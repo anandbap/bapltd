@@ -214,7 +214,18 @@ func RunSessionStart(args []string) error {
 	}
 	body, _ := json.Marshal(startPayload)
 	client := httptransport.New(3 * time.Second)
-	resp, err := client.Post(serverURL+"/api/v1/sessions/start", "application/json", bytes.NewReader(body))
+	req, reqErr := http.NewRequest("POST", serverURL+"/api/v1/sessions/start", bytes.NewReader(body))
+	var resp *http.Response
+	var err error
+	if reqErr == nil {
+		req.Header.Set("Content-Type", "application/json")
+		if tok := resolveStoredSessionToken(); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		resp, err = client.Do(req)
+	} else {
+		resp, err = client.Post(serverURL+"/api/v1/sessions/start", "application/json", bytes.NewReader(body))
+	}
 	if err == nil && resp != nil {
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusForbidden {
@@ -479,7 +490,18 @@ func flushPromptSpool(serverURL, sessionID string) {
 		if !sessionReportingPath(endpoint) {
 			continue
 		}
-		resp, err := client.Post(strings.TrimRight(serverURL, "/")+endpoint, "application/json", bytes.NewReader(env.Body))
+		req, reqErr := http.NewRequest("POST", strings.TrimRight(serverURL, "/")+endpoint, bytes.NewReader(env.Body))
+		var resp *http.Response
+		var err error
+		if reqErr == nil {
+			req.Header.Set("Content-Type", "application/json")
+			if tok := resolveStoredSessionToken(); tok != "" {
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			resp, err = client.Do(req)
+		} else {
+			resp, err = client.Post(strings.TrimRight(serverURL, "/")+endpoint, "application/json", bytes.NewReader(env.Body))
+		}
 		if err != nil {
 			return
 		}
@@ -1026,7 +1048,17 @@ func pulseHeartbeat(serverURL, sessionID string) (string, string, int64) {
 	client := httptransport.New(2 * time.Second)
 	var resp *http.Response
 	for attempt := 0; attempt < 2; attempt++ {
-		r, err := client.Post(serverURL+"/api/v1/sessions/heartbeat", "application/json", bytes.NewReader(body))
+		req, reqErr := http.NewRequest("POST", serverURL+"/api/v1/sessions/heartbeat", bytes.NewReader(body))
+		var r *http.Response
+		if reqErr == nil {
+			req.Header.Set("Content-Type", "application/json")
+			if tok := resolveStoredSessionToken(); tok != "" {
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			r, err = client.Do(req)
+		} else {
+			r, err = client.Post(serverURL+"/api/v1/sessions/heartbeat", "application/json", bytes.NewReader(body))
+		}
 		if err == nil && (r.StatusCode == http.StatusUnauthorized || r.StatusCode == http.StatusForbidden) {
 			closeHeartbeatResponse(r)
 			return "unauthenticated", "Workstation identity rejected", 0
@@ -1095,7 +1127,17 @@ func postJSONWithRetry(url string, payload any, maxAttempts int, initialBackoff 
 	var lastErr error
 	backoff := initialBackoff
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		resp, err := client.Post(url, "application/json", bytes.NewReader(body))
+		req, reqErr := http.NewRequest("POST", url, bytes.NewReader(body))
+		var resp *http.Response
+		if reqErr == nil {
+			req.Header.Set("Content-Type", "application/json")
+			if tok := resolveStoredSessionToken(); tok != "" {
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+			resp, err = client.Do(req)
+		} else {
+			resp, err = client.Post(url, "application/json", bytes.NewReader(body))
+		}
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {

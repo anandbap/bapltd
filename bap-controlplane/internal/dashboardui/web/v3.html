@@ -2887,18 +2887,21 @@
     }
   });
 
-  // Check URL query, localStorage, sessionStorage, or cookies for admin token on startup
+  // Check URL query, localStorage, sessionStorage, or meta-tag for admin token on startup
   (function initAdminAuth() {
     var q = new URLSearchParams(location.search);
     var qToken = q.get('token') || q.get('admin_token');
-    // Only an explicit token (URL query) or this tab's own verified session may unlock admin.
+    var meta = document.querySelector('meta[name="bap-admin-token"]');
+    var metaToken = meta ? (meta.getAttribute('content') || '') : '';
+    // Only an explicit token (URL query, loopback meta-tag) or this tab's own verified session may unlock admin.
     // Never trust ambient cookies/localStorage: a server-set cookie once made admin look active without a password.
     try {
       localStorage.removeItem('bap_admin_token');
       document.cookie = 'bap_admin_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
     } catch (_) {}
-    var saved = qToken || sessionStorage.getItem('bap_admin_token') || '';
+    var saved = qToken || sessionStorage.getItem('bap_admin_token') || metaToken || '';
     if (saved) {
+      S.adminToken = saved;
       verifyAdminToken(saved).then(function (ok) {
         if (ok) {
           activateAdmin(saved);

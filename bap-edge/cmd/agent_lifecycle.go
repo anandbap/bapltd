@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 
 	"bap-edge/internal/config"
 	"bap-edge/internal/coverage"
@@ -91,3 +92,51 @@ func RunCodex(args []string) error       { return runGovernedAgent("codex", args
 func RunAntigravity(args []string) error { return runGovernedAgent("antigravity", args) }
 func RunCopilot(args []string) error     { return runGovernedAgent("copilot", args) }
 func RunOpenCode(args []string) error    { return runGovernedAgent("opencode", args) }
+
+// RunClient provides the unified 'bapedge client' command suite.
+// Supports: login, logout, status, list, and launching governed agents (claude, agy, codex, copilot, opencode).
+func RunClient(args []string) error {
+	if len(args) == 0 || strings.EqualFold(args[0], "list") {
+		fmt.Println("================================================================================")
+		fmt.Println("  [BAP ZERO-TRUST] 🤖 Governed AI Coding Clients")
+		fmt.Println("================================================================================")
+		fmt.Println("  Commands:")
+		fmt.Println("    bapedge client login      Authenticate workstation with corporate IdP (OIDC/Device Flow)")
+		fmt.Println("    bapedge client logout     Deregister workstation and purge active credentials")
+		fmt.Println("    bapedge client status     Inspect local client sessions and 5-layer compliance")
+		fmt.Println("    bapedge client list       List supported AI coding clients and integration status")
+		fmt.Println()
+		fmt.Println("  Launch Governed Assistant:")
+		fmt.Println("    bapedge client claude     Launch Claude Code CLI in active zero-trust sandbox")
+		fmt.Println("    bapedge client agy        Launch Google Antigravity CLI (agy)")
+		fmt.Println("    bapedge client codex      Launch OpenAI Codex CLI")
+		fmt.Println("    bapedge client copilot    Launch GitHub Copilot CLI")
+		fmt.Println("    bapedge client opencode   Launch OpenCode CLI")
+		fmt.Println("================================================================================")
+		return nil
+	}
+
+	action := strings.ToLower(args[0])
+	subArgs := args[1:]
+
+	switch action {
+	case "login":
+		return RunLogin(subArgs)
+	case "logout", "deregister":
+		return RunLogout(subArgs)
+	case "status":
+		return RunStatus(subArgs)
+	case "claude", "claude-code":
+		return RunClaude(subArgs)
+	case "codex", "openai-codex":
+		return RunCodex(subArgs)
+	case "antigravity", "agy":
+		return RunAntigravity(subArgs)
+	case "copilot", "github-copilot":
+		return RunCopilot(subArgs)
+	case "opencode", "open-code":
+		return RunOpenCode(subArgs)
+	default:
+		return fmt.Errorf("unknown client action %q; supported: login, logout, status, list, claude, agy, codex, copilot, opencode", args[0])
+	}
+}
