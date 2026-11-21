@@ -492,7 +492,6 @@ func flushPromptSpool(serverURL, sessionID string) {
 		}
 		req, reqErr := http.NewRequest("POST", strings.TrimRight(serverURL, "/")+endpoint, bytes.NewReader(env.Body))
 		var resp *http.Response
-		var err error
 		if reqErr == nil {
 			req.Header.Set("Content-Type", "application/json")
 			if tok := resolveStoredSessionToken(); tok != "" {

@@ -474,60 +474,59 @@ func (s *DaemonServer) runHeartbeatWorker(ctx context.Context) {
 					response, err = client.Post(strings.TrimRight(s.state.ServerURL, "/")+"/api/v1/control/heartbeat", "application/json", bytes.NewReader(body))
 				}
 				if err == nil {
-						var directive struct {
-							Epoch              int64 `json:"scan_epoch"`
-							EnrollmentRequired bool  `json:"enrollment_required"`
-						}
-						valid := response.StatusCode == http.StatusOK && json.NewDecoder(response.Body).Decode(&directive) == nil
-						s.mu.Lock()
-						s.authHeartbeatStatus = "rejected"
-						if response.StatusCode == 401 || response.StatusCode == 403 {
-							s.authHeartbeatStatus = "authentication_failed"
-						}
-						if valid {
-							s.authHeartbeatAt = time.Now().UTC()
-							s.authHeartbeatStatus = "acknowledged"
-							if directive.EnrollmentRequired {
-								s.authHeartbeatStatus = "login_required"
-							}
-						}
-						s.mu.Unlock()
-						if valid {
-							s.requestDiscovery(directive.Epoch)
-						}
-						closeHeartbeatResponse(response)
+					var directive struct {
+						Epoch              int64 `json:"scan_epoch"`
+						EnrollmentRequired bool  `json:"enrollment_required"`
 					}
+					valid := response.StatusCode == http.StatusOK && json.NewDecoder(response.Body).Decode(&directive) == nil
+					s.mu.Lock()
+					s.authHeartbeatStatus = "rejected"
+					if response.StatusCode == 401 || response.StatusCode == 403 {
+						s.authHeartbeatStatus = "authentication_failed"
+					}
+					if valid {
+						s.authHeartbeatAt = time.Now().UTC()
+						s.authHeartbeatStatus = "acknowledged"
+						if directive.EnrollmentRequired {
+							s.authHeartbeatStatus = "login_required"
+						}
+					}
+					s.mu.Unlock()
+					if valid {
+						s.requestDiscovery(directive.Epoch)
+					}
+					closeHeartbeatResponse(response)
+				}
 
-					// Sync remote revocations
-					if rResp, rErr := client.Get(strings.TrimRight(s.state.ServerURL, "/") + "/api/v1/control/revocations"); rErr == nil {
-						if rResp.StatusCode == http.StatusOK {
-							var rData remoteRevocations
-							if json.NewDecoder(rResp.Body).Decode(&rData) == nil {
-								targets := []string{creds.AgentID, creds.InstanceID, creds.UserEmail}
-								isDereg := false
-								for _, t := range targets {
-									if t == "" {
-										continue
-									}
-									for _, d := range rData.DeregisteredAgents {
-										if strings.EqualFold(d, t) {
-											isDereg = true
-											break
-										}
+				// Sync remote revocations
+				if rResp, rErr := client.Get(strings.TrimRight(s.state.ServerURL, "/") + "/api/v1/control/revocations"); rErr == nil {
+					if rResp.StatusCode == http.StatusOK {
+						var rData remoteRevocations
+						if json.NewDecoder(rResp.Body).Decode(&rData) == nil {
+							targets := []string{creds.AgentID, creds.InstanceID, creds.UserEmail}
+							isDereg := false
+							for _, t := range targets {
+								if t == "" {
+									continue
+								}
+								for _, d := range rData.DeregisteredAgents {
+									if strings.EqualFold(d, t) {
+										isDereg = true
+										break
 									}
 								}
-								if isDereg {
-									_ = os.Remove(state.CredentialsPath())
-									fmt.Println("[!] NOTICE: This workstation was deregistered by central administrator. Local credentials cleared and session terminated.")
-								}
-								// Update cached policy state
-								_ = os.MkdirAll(".bap", 0700)
-								statePath := filepath.Join(".bap", "policy-state.json")
-								_ = writeRevocationCache(statePath, rData, targets)
 							}
+							if isDereg {
+								_ = os.Remove(state.CredentialsPath())
+								fmt.Println("[!] NOTICE: This workstation was deregistered by central administrator. Local credentials cleared and session terminated.")
+							}
+							// Update cached policy state
+							_ = os.MkdirAll(".bap", 0700)
+							statePath := filepath.Join(".bap", "policy-state.json")
+							_ = writeRevocationCache(statePath, rData, targets)
 						}
-						closeHeartbeatResponse(rResp)
 					}
+					closeHeartbeatResponse(rResp)
 				}
 			}
 			if !identityLoaded {
