@@ -21,6 +21,40 @@ import (
 
 const sessionWatcherFreshness = 15 * time.Second
 
+// resolveStoredSessionToken retrieves the enrolled workstation credential token
+// for authenticating agent sessions, heartbeats, and telemetry to the Control Plane.
+func resolveStoredSessionToken() string {
+	if tok := os.Getenv("BAP_SESSION_TOKEN"); tok != "" {
+		return tok
+	}
+	if creds, ok := loadFirstValidCredentials(); ok && creds.SessionToken != "" {
+		return creds.SessionToken
+	}
+	// Fallback check in standard paths directly for any valid token
+	paths := []string{
+		DefaultCredentialsPath(),
+		state.CredentialsPath(),
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		paths = append(paths,
+			filepath.Join(home, ".bapstate", "credentials.json"),
+			filepath.Join(home, ".ltd", "credentials.json"),
+			filepath.Join(home, ".bap", "credentials.json"),
+		)
+	}
+	for _, p := range paths {
+		if data, err := os.ReadFile(p); err == nil && len(data) > 0 {
+			var c struct {
+				SessionToken string `json:"session_token"`
+			}
+			if json.Unmarshal(data, &c) == nil && c.SessionToken != "" {
+				return c.SessionToken
+			}
+		}
+	}
+	return ""
+}
+
 // IsWatcherAlive checks if the detached background watcher for this session is actively pulsing.
 func IsWatcherAlive(sessionID string) bool {
 	if sessionID == "" {
@@ -213,12 +247,16 @@ func EnsureSessionStarted(sessionID, appID string, clientPID int, initialPrompt 
 	var credEmail string
 	var credSPIFFE string
 	var instanceID string
-	if data, err := os.ReadFile(DefaultCredentialsPath()); err == nil {
-		var creds StoredCredentials
-		if json.Unmarshal(data, &creds) == nil {
-			credEmail = creds.UserEmail
-			credSPIFFE = creds.SPIFFEID
-			instanceID = creds.InstanceID
+	if creds, ok := loadFirstValidCredentials(); ok {
+		credEmail = creds.UserEmail
+		credSPIFFE = creds.SPIFFEID
+		instanceID = creds.InstanceID
+	} else if data, err := os.ReadFile(DefaultCredentialsPath()); err == nil {
+		var c StoredCredentials
+		if json.Unmarshal(data, &c) == nil {
+			credEmail = c.UserEmail
+			credSPIFFE = c.SPIFFEID
+			instanceID = c.InstanceID
 		}
 	}
 	if credEmail == "" {
@@ -285,7 +323,18 @@ func EnsureSessionStarted(sessionID, appID string, clientPID int, initialPrompt 
 		fmt.Fprintf(os.Stderr, "BAP reporting: durable startup outbox unavailable: %v\n", queueErr)
 	}
 	client := httptransport.New(800 * time.Millisecond)
-	resp, err := client.Post(serverURL+"/api/v1/sessions/start", "application/json", bytes.NewReader(body))
+	req, reqErr := http.NewRequest("POST", serverURL+"/api/v1/sessions/start", bytes.NewReader(body))
+	var resp *http.Response
+	var err error
+	if reqErr == nil {
+		req.Header.Set("Content-Type", "application/json")
+		if tok := resolveStoredSessionToken(); tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		resp, err = client.Do(req)
+	} else {
+		resp, err = client.Post(serverURL+"/api/v1/sessions/start", "application/json", bytes.NewReader(body))
+	}
 	if err == nil && resp != nil {
 		defer resp.Body.Close()
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {

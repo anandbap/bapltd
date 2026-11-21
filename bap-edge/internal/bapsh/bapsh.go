@@ -356,6 +356,9 @@ func resolvePowerShellExe() string {
 // POSIX exec-handler shims
 // ---------------------------------------------------------------------------
 
+// lookPathFunc abstracts exec.LookPath so tests can isolate PATH evaluations deterministically.
+var lookPathFunc = exec.LookPath
+
 // resolveWindowsArgs rewrites a POSIX command to its Windows cmd.exe
 // equivalent when the binary is absent from PATH on Windows.
 // Returns (rewrittenArgs, true) on rewrite, (original, false) otherwise.
@@ -367,7 +370,7 @@ func resolveWindowsArgs(args []string) ([]string, bool) {
 	cmd = strings.TrimSuffix(cmd, ".exe")
 
 	// Binary already findable → no rewrite needed
-	if _, err := exec.LookPath(args[0]); err == nil {
+	if _, err := lookPathFunc(args[0]); err == nil {
 		return args, false
 	}
 

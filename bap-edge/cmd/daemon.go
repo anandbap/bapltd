@@ -454,17 +454,26 @@ func (s *DaemonServer) runHeartbeatWorker(ctx context.Context) {
 
 			// Pulse registered agent identity & sync revocations
 			identityLoaded := false
-			if credsData, err := os.ReadFile(state.CredentialsPath()); err == nil {
-				var creds StoredCredentials
-				if json.Unmarshal(credsData, &creds) == nil && creds.AgentID != "" {
-					identityLoaded = true
-					agentHeartbeat := map[string]any{
-						"id":          creds.AgentID,
-						"agent_id":    creds.AgentID,
-						"instance_id": creds.InstanceID,
+			if creds, ok := loadFirstValidCredentials(); ok && creds.AgentID != "" {
+				identityLoaded = true
+				agentHeartbeat := map[string]any{
+					"id":          creds.AgentID,
+					"agent_id":    creds.AgentID,
+					"instance_id": creds.InstanceID,
+				}
+				body, _ := json.Marshal(agentHeartbeat)
+				req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(s.state.ServerURL, "/")+"/api/v1/control/heartbeat", bytes.NewReader(body))
+				var response *http.Response
+				if reqErr == nil {
+					req.Header.Set("Content-Type", "application/json")
+					if creds.SessionToken != "" {
+						req.Header.Set("Authorization", "Bearer "+creds.SessionToken)
 					}
-					body, _ := json.Marshal(agentHeartbeat)
-					if response, err := client.Post(strings.TrimRight(s.state.ServerURL, "/")+"/api/v1/control/heartbeat", "application/json", bytes.NewReader(body)); err == nil {
+					response, err = client.Do(req)
+				} else {
+					response, err = client.Post(strings.TrimRight(s.state.ServerURL, "/")+"/api/v1/control/heartbeat", "application/json", bytes.NewReader(body))
+				}
+				if err == nil {
 						var directive struct {
 							Epoch              int64 `json:"scan_epoch"`
 							EnrollmentRequired bool  `json:"enrollment_required"`
