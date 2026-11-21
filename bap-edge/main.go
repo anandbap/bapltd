@@ -49,6 +49,7 @@ Execution & Protocol Integration:
   antigravity  Launch Google Antigravity CLI (agy) in active zero-trust transactional sandbox
   copilot      Launch GitHub Copilot CLI with shared lifecycle and boundary reporting
   opencode     Launch OpenCode CLI with shared lifecycle and boundary reporting
+  client       Manage AI coding clients (login, logout, status, list, claude, codex, agy, copilot)
   review       Inspect recent agent sessions, policy decisions, and performance
   plugin       Manage native agent plugins for Claude Code & Copilot (BAP-806)
   exec         Evaluate command against Cedar policy and run in sandboxed kernel namespace
@@ -225,6 +226,11 @@ func main() {
 	case "opencode", "open-code":
 		if err := cmd.RunOpenCode(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running OpenCode: %v\n", err)
+			os.Exit(1)
+		}
+	case "client", "clients":
+		if err := cmd.RunClient(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error in client command: %v\n", err)
 			os.Exit(1)
 		}
 	case "recommend":
@@ -437,6 +443,17 @@ func requiresEnrolledWorkstation(command string, args []string) bool {
 		"antigravity", "agy",
 		"attest", "onboarding":
 		return true
+	case "client", "clients":
+		if len(args) > 0 {
+			switch strings.ToLower(args[0]) {
+			case "claude", "claude-code",
+				"codex", "openai-codex",
+				"antigravity", "agy",
+				"copilot", "github-copilot",
+				"opencode", "open-code":
+				return true
+			}
+		}
 	}
 	return false
 }

@@ -493,6 +493,9 @@ func runStart(args []string) {
 	log.Printf("[bapcontrolplane] Central Control Plane for Bounded Authority Plane starting on %s://%s (Mode: %s)", proto, addr, strings.ToUpper(*mode))
 	log.Printf("[bapcontrolplane] Trust Domain: %s (SPIFFE format: spiffe://%s/app/{app_id}/instance/{instance_id})", *trustDomain, *trustDomain)
 	log.Printf("[bapcontrolplane] Features: Agent Registry, Multi-Instance Quotas, Binary Hash Attestation, Dynamic Policy Sync, Audit Ingestion, Session Lifecycle")
+	if *adminToken != "" {
+		log.Printf("[bapcontrolplane] 📊 Web Dashboard: %s://localhost:%d/dashboard/v3/?token=%s", proto, *port, *adminToken)
+	}
 
 	srv := &http.Server{
 		Addr:         addr,

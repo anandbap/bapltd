@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -291,16 +290,18 @@ func TestBapsh_ResolveWindowsArgs_Aliases(t *testing.T) {
 		t.Skip("Windows-only test")
 	}
 
-	// Isolate PATH to System32 only, where cmd.exe exists but Unix binaries
-	// (ls.exe, cat.exe, etc., which Git for Windows or MSYS may install) do not.
-	sysRoot := os.Getenv("SystemRoot")
-	if sysRoot == "" {
-		sysRoot = `C:\Windows`
-	}
-	sys32 := filepath.Join(sysRoot, "System32")
-	t.Setenv("PATH", sys32)
+	origLookPath := lookPathFunc
+	defer func() { lookPathFunc = origLookPath }()
 
-	// In System32, 'ls' does not exist -> must rewrite to cmd.exe /d /s /c dir
+	// Simulate PATH where 'cmd.exe' is present, but POSIX commands ('ls', 'cat', etc.) are absent.
+	lookPathFunc = func(file string) (string, error) {
+		if strings.EqualFold(file, "cmd.exe") || strings.EqualFold(file, "cmd") {
+			return `C:\Windows\System32\cmd.exe`, nil
+		}
+		return "", exec.ErrNotFound
+	}
+
+	// 'ls' does not exist in PATH -> must rewrite to cmd.exe /d /s /c dir
 	got, ok := resolveWindowsArgs([]string{"ls", "-al"})
 	if !ok {
 		t.Fatal("expected rewrite for ls on Windows when absent from PATH")
@@ -312,7 +313,7 @@ func TestBapsh_ResolveWindowsArgs_Aliases(t *testing.T) {
 		t.Errorf("expected user arg -al preserved, got %v", got)
 	}
 
-	// 'cat' does not exist -> must rewrite to cmd.exe /d /s /c type
+	// 'cat' does not exist in PATH -> must rewrite to cmd.exe /d /s /c type
 	got, ok = resolveWindowsArgs([]string{"cat", "README.md"})
 	if !ok {
 		t.Fatal("expected rewrite for cat on Windows when absent from PATH")
@@ -321,7 +322,7 @@ func TestBapsh_ResolveWindowsArgs_Aliases(t *testing.T) {
 		t.Errorf("unexpected rewrite for cat: %v", got)
 	}
 
-	// cmd.exe is in System32 (in PATH) -> must NOT rewrite
+	// cmd.exe is in PATH -> must NOT rewrite
 	_, ok = resolveWindowsArgs([]string{"cmd.exe", "/c", "echo", "hi"})
 	if ok {
 		t.Error("cmd.exe is in PATH, should not be rewritten")
@@ -331,6 +332,15 @@ func TestBapsh_ResolveWindowsArgs_Aliases(t *testing.T) {
 	_, ok = resolveWindowsArgs([]string{"nonexistentcmd98765"})
 	if ok {
 		t.Error("unknown command should not be rewritten")
+	}
+
+	// When POSIX binary IS findable in PATH (e.g. Git for Windows installed), it must NOT rewrite
+	lookPathFunc = func(file string) (string, error) {
+		return `C:\Program Files\Git\usr\bin\` + file + `.exe`, nil
+	}
+	_, ok = resolveWindowsArgs([]string{"ls", "-al"})
+	if ok {
+		t.Error("ls is found on PATH, should not be rewritten")
 	}
 }
 

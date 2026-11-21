@@ -62,6 +62,9 @@ func (s *DaemonServer) pulseAttachedSessions(ctx context.Context, client *http.C
 					continue
 				}
 				req.Header.Set("Content-Type", "application/json")
+				if tok := resolveStoredSessionToken(); tok != "" {
+					req.Header.Set("Authorization", "Bearer "+tok)
+				}
 				resp, err := client.Do(req)
 				if err != nil {
 					atomic.AddInt64(&s.heartbeatFailed, 1)

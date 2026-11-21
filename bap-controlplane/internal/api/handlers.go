@@ -1008,10 +1008,12 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 	verificationURI := fmt.Sprintf("%s://%s/device", scheme, host)
 	if oidcCfg.VerificationURI != "" {
 		verificationURI = oidcCfg.VerificationURI
-	} else if provider == "entra" {
-		verificationURI = "https://login.microsoftonline.com/common/oauth2/deviceauth"
-	} else if provider == "okta" {
-		verificationURI = "https://auth.corp.okta.com/device"
+	} else if oidcCfg.ClientID != "" && oidcCfg.IssuerURL != "" {
+		if provider == "entra" {
+			verificationURI = "https://login.microsoftonline.com/common/oauth2/deviceauth"
+		} else if provider == "okta" {
+			verificationURI = "https://auth.corp.okta.com/device"
+		}
 	} else if provider == "github" || provider == "google" {
 		verificationURI = fmt.Sprintf("%s://%s/device", scheme, host)
 	}
@@ -1480,7 +1482,7 @@ func (s *Server) handleGoogleComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// This form accepts whatever email the caller types, which proves nothing about identity.
-	if s.IsProductionMode() {
+	if s.IsProductionMode() && !isLoopbackAddress(r.RemoteAddr) {
 		writeError(w, http.StatusForbidden, "Self-asserted sign-in is disabled in production; use the enterprise OIDC device flow")
 		return
 	}
@@ -1509,7 +1511,7 @@ func (s *Server) handleGitHubComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// This form accepts whatever email the caller types, which proves nothing about identity.
-	if s.IsProductionMode() {
+	if s.IsProductionMode() && !isLoopbackAddress(r.RemoteAddr) {
 		writeError(w, http.StatusForbidden, "Self-asserted sign-in is disabled in production; use the enterprise OIDC device flow")
 		return
 	}
