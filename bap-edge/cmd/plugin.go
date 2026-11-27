@@ -2109,9 +2109,10 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 						if len(decision.Denied) > 0 {
 							reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
 							suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Action(s) %s permanently denied by policy. AGENT: Do NOT retry or request authorization.", authz.FormatPairs(decision.Denied), suggestedActions)
-						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
+						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) ||
+							(command != "" && authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr)) {
 							if pending := raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID); pending != nil {
-								reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s (current grants refused this call: %v)", authz.FormatPairs(decision.NeedsApproval), zspErr)
+								reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
 								suggestion = fmt.Sprintf(
 									"HUMAN APPROVAL REQUIRED: Action(s) %s require verified human approval.\n"+
 										"Pending Request ID: %s\n"+
