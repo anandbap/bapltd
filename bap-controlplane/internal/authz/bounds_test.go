@@ -1,0 +1,117 @@
+package authz
+
+import (
+	"testing"
+	"time"
+
+	"bap-controlplane/pkg/types"
+)
+
+func TestResourceWithin(t *testing.T) {
+	for _, tc := range []struct {
+		granted, requested string
+		want               bool
+	}{
+		{"/api/issues/1", "/api/issues/1", true},
+		{"/api/issues/1", "/api/issues/1/comments", true},
+		{"/api/issues/1", "/api/issues/1?fields=title", true},
+		{"/api/issues/1", "/api/issues/10", false},
+		{"/api/issues/1", "/api/issues/1-admin", false},
+		{"/api/issues/1", "/api/issues", false},
+		{"/api/issues/1", "/api/issues/1/../2", false},
+		{"/api/issues/1", "/api/issues/1/%2e%2e/2", false},
+		{"/api/issues/1", "/api/issues/1/%zz", false},
+		{"/workspace/*", "/workspace/src/main.go", true},
+		{"/workspace/*", "/workspace-evil/main.go", false},
+		{"/workspace/*", "/workspace/../etc/passwd", false},
+		{"/workspace/src/*", "/workspace/src-evil", false},
+		{"repo*", "repository", true},
+		{"*", "anything", true},
+	} {
+		if got := resourceWithin(tc.granted, tc.requested); got != tc.want {
+			t.Errorf("resourceWithin(%q, %q) = %v, want %v", tc.granted, tc.requested, got, tc.want)
+		}
+	}
+}
+
+func TestConsumeRejectsSiblingResource(t *testing.T) {
+	minter := NewTokenMinter("test-secret", time.Minute)
+	agent := &types.RegisteredAgent{AgentID: "a", PermittedScopes: []string{"api:write"}}
+	token, _, _, err := minter.MintWithDetails(agent, "hash", nil, "s", "issue.update", "/api/issues/1", nil, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := minter.ConsumeWithDetails(token, "issue.update", "/api/issues/10", "s"); err == nil {
+		t.Fatal("grant for issue 1 authorized issue 10")
+	}
+	// A refused attempt must not spend the grant.
+	if _, err := minter.ConsumeWithDetails(token, "issue.update", "/api/issues/1", "s"); err != nil {
+		t.Fatalf("intended resource refused: %v", err)
+	}
+}
+
+func TestMintRejectsUnboundedTargetsForScopedAgents(t *testing.T) {
+	minter := NewTokenMinter("test-secret", time.Minute)
+	scoped := &types.RegisteredAgent{AgentID: "a", PermittedScopes: []string{"api:read"}}
+	for _, target := range [][2]string{{"*", "/api/x"}, {"read", "*"}, {"read", "/*"}, {"read", "/"}, {"read", "**"}} {
+		if _, _, _, err := minter.MintWithDetails(scoped, "hash", nil, "s", target[0], target[1], nil, "v1"); err == nil {
+			t.Errorf("scoped agent minted action %q resource %q", target[0], target[1])
+		}
+	}
+	unbounded := &types.RegisteredAgent{AgentID: "b", PermittedScopes: []string{"*"}}
+	if _, _, _, err := minter.MintWithDetails(unbounded, "hash", nil, "s", "*", "*", nil, "v1"); err != nil {
+		t.Fatalf("agent registered with * was refused: %v", err)
+	}
+}
+
+func TestDelegationCannotWidenParent(t *testing.T) {
+	minter := NewTokenMinter("test-secret", time.Minute)
+	parent := &types.RegisteredAgent{AgentID: "parent", PermittedScopes: []string{"api:read"}}
+	child := &types.RegisteredAgent{AgentID: "child"}
+	delegate := func(token, action, resource string, limits *types.GrantConstraints) (*GrantClaims, error) {
+		_, _, _, claims, err := minter.DelegateAttenuatedChild(token, child, nil, "c", action, resource, limits, 1)
+		return claims, err
+	}
+
+	unscoped, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "", "", nil, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := delegate(unscoped, "*", "", nil); err == nil {
+		t.Error("child gained a wildcard action from a parent without one")
+	}
+	if _, err := delegate(unscoped, "", "*", nil); err == nil {
+		t.Error("child gained a wildcard resource from a parent without one")
+	}
+
+	single, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "read", "/api/x", nil, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := delegate(single, "", "", &types.GrantConstraints{MaxUses: 2}); err == nil {
+		t.Error("single-use parent delegated a multi-use child")
+	}
+
+	capped, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "read", "/api/x", &types.GrantConstraints{MaxUses: 3, MaxAmount: 50}, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := delegate(capped, "", "", &types.GrantConstraints{MaxAmount: 51}); err == nil {
+		t.Error("child exceeded parent max_amount")
+	}
+	claims, err := delegate(capped, "", "", &types.GrantConstraints{MaxUses: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims.Constraints == nil || claims.Constraints.MaxUses != 2 || claims.Constraints.MaxAmount != 50 {
+		t.Fatalf("child constraints = %+v, want 2 uses and inherited amount 50", claims.Constraints)
+	}
+
+	workstation, _, err := minter.MintWorkstationSession(parent, "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := delegate(workstation, "read", "/api/x", nil); err == nil {
+		t.Error("workstation identity was delegated into an execution grant")
+	}
+}

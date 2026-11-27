@@ -169,6 +169,11 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	if agent.RecoveryOnly {
 		return "", time.Time{}, "", fmt.Errorf("recovered reporting identity must re-enroll before receiving authority")
 	}
+	// The caller chooses action and resource, and consumption trusts them over
+	// scopes, so an unbounded value needs an unbounded registration.
+	if err := checkBoundedTarget(agent.PermittedScopes, action, resource); err != nil {
+		return "", time.Time{}, "", err
+	}
 	now := time.Now()
 
 	scopes := agent.PermittedScopes
@@ -366,7 +371,7 @@ func (tm *TokenMinter) ConsumeWithDetails(tokenStr, action, resource, sessionID 
 	// 4. Resource validation (BAP-412)
 	if resource != "" {
 		if claims.Resource != "" {
-			if claims.Resource != "*" && !strings.EqualFold(claims.Resource, resource) && !strings.HasPrefix(resource, strings.TrimSuffix(claims.Resource, "*")) {
+			if !resourceWithin(claims.Resource, resource) {
 				return nil, fmt.Errorf("resource mismatch: grant authorized resource %q, requested resource is %q", claims.Resource, resource)
 			}
 		} else {
@@ -506,20 +511,8 @@ func VerifyAttenuation(parentScopes, childScopes []string, parentResource, child
 		if childResource == "" || childResource == "*" {
 			return fmt.Errorf("PrivilegeEscalationBlocked: child subagent cannot broaden resource from %q to wildcard or empty", parentResource)
 		}
-		if strings.HasSuffix(parentResource, "/*") {
-			base := strings.TrimSuffix(parentResource, "/*")
-			if !strings.HasPrefix(childResource, base) {
-				return fmt.Errorf("PrivilegeEscalationBlocked: child subagent resource %q violates parent boundary %q", childResource, parentResource)
-			}
-		} else if strings.HasSuffix(parentResource, "*") {
-			base := strings.TrimSuffix(parentResource, "*")
-			if !strings.HasPrefix(childResource, base) {
-				return fmt.Errorf("PrivilegeEscalationBlocked: child subagent resource %q violates parent boundary %q", childResource, parentResource)
-			}
-		} else {
-			if childResource != parentResource && !strings.HasPrefix(childResource, parentResource+"/") {
-				return fmt.Errorf("PrivilegeEscalationBlocked: child subagent resource %q exceeds parent resource boundary %q", childResource, parentResource)
-			}
+		if !resourceWithin(parentResource, childResource) {
+			return fmt.Errorf("PrivilegeEscalationBlocked: child subagent resource %q exceeds parent resource boundary %q", childResource, parentResource)
 		}
 	}
 
@@ -558,6 +551,10 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		return "", time.Time{}, "", nil, fmt.Errorf("parent grant %s is revoked: %s", parentClaims.GrantID, reason)
 	}
 
+	if IsWorkstationCredential(parentClaims) {
+		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: workstation identity is not a delegable grant")
+	}
+
 	// Monotonic Attenuation check
 	childScopes := requestedScopes
 	if len(childScopes) == 0 {
@@ -573,6 +570,22 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 	}
 
 	if err := VerifyAttenuation(parentClaims.Scopes, childScopes, parentClaims.Resource, childResource, parentClaims.Action, childAction); err != nil {
+		return "", time.Time{}, "", nil, err
+	}
+	// A child may inherit what the parent already holds, but a parent without an
+	// action or resource cannot hand out an unbounded one.
+	newAction, newResource := childAction, childResource
+	if newAction == parentClaims.Action {
+		newAction = ""
+	}
+	if newResource == parentClaims.Resource {
+		newResource = ""
+	}
+	if err := checkBoundedTarget(parentClaims.Scopes, newAction, newResource); err != nil {
+		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: %w", err)
+	}
+	constraints, err = attenuateConstraints(parentClaims.Constraints, constraints)
+	if err != nil {
 		return "", time.Time{}, "", nil, err
 	}
 
