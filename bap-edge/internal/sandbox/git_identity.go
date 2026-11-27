@@ -27,12 +27,17 @@ func envHas(env []string, name string) bool {
 }
 
 func gitConfigValue(key string) string {
+	return gitConfigOutput("--get", key)
+}
+
+// gitConfigOutput runs `git config` and returns its output, or "" if it fails.
+func gitConfigOutput(args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "config", "--get", key)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"config"}, args...)...)
 	// This lookup runs in the broker, before the sandbox child is constructed.
 	// A git shim on PATH must delegate to real git instead of starting another
-	// broker (which would recursively try to resolve the same identity).
+	// broker (which would recursively try to resolve the same settings).
 	cmd.Env = append(os.Environ(), "BAP_IN_BROKER=1")
 	// A timed-out shim can leave descendants holding stdout/stderr open. Bound
 	// the pipe drain as well as the direct process's lifetime.
