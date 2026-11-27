@@ -349,16 +349,7 @@ func RunSandboxedCommandWithOptions(cmdStr, shell string, options ExecOptions) E
 
 		// Under Windows restricted token sandboxing, Git cannot read user profile config files.
 		// Default GIT_CONFIG_GLOBAL=NUL and GIT_CONFIG_NOSYSTEM=1 if not explicitly overridden by developer.
-		hasGitConfig := false
-		for _, e := range env {
-			if strings.HasPrefix(strings.ToUpper(e), "GIT_CONFIG_GLOBAL=") {
-				hasGitConfig = true
-				break
-			}
-		}
-		if !hasGitConfig {
-			env = append(env, "GIT_CONFIG_GLOBAL=NUL", "GIT_CONFIG_NOSYSTEM=1", "XDG_CONFIG_HOME=NUL")
-		}
+		env = isolateGitConfig(env, cmdStr)
 	}
 
 	// The restricted child cannot read the developer's git config; give it the identity so `git commit` works (BAP-937).
