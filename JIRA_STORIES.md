@@ -851,6 +851,162 @@ broader capability roadmap or cross-platform acceptance is closed by this story.
 - [x] All agent guidance documents and launcher engines updated.
 - [x] Go and Python test suites pass cleanly across Windows, Linux, and macOS.
 
+**Status amendment 2026-11-21 (code review):** "DONE" covers the feature and its unit tests, not the security claim. A read-through found that bapsh runs unsandboxed in the broker process, guards only `exec` (not redirects or builtins), and that PowerShell mode is a best-effort pre-check. The security claim is reopened as BAP-1110, BAP-1112, BAP-1113 and BAP-1114 below. Do not describe bapsh as a "restricted shell" or "containment" in customer material until those close.
+
+---
+
+### Code review 2026-11-21: bapsh and ZSP findings (local tracker, all OPEN)
+
+Source: read-only review of `bap-edge/internal/bapsh`, `internal/authz` (ZSP engine, permission policy, batch authorization), `cmd/exec.go`, `cmd/zsp_approval.go` and `cmd/human_lineage.go`. Findings come from reading code. Tests were not run and the bypasses below were not exercised, so each story's first task is a failing regression test that proves or disproves the finding. These are local tracking IDs, not Jira keys.
+
+Existing P0 items this depends on and does not duplicate: **ZSP-REVIEW-01** (independent approval authority), **ZSP-REVIEW-01a** (OS-enforced ACL and separate identity for the PEP and `pepper.key`), **ENDPOINT-STEPUP-01**.
+
+#### BAP-1110 — bapsh runs in the broker process with no OS sandbox (P0, OPEN)
+
+**Evidence:** [exec.go:1658](bap-edge/cmd/exec.go) calls `bapsh.Run` in-process when `--shell bapsh`; every other shell goes through `sandbox.RunSandboxedCommandWithOptions` (windows-restricted-token, Linux and macOS profiles). `CLAUDE.md` mandates bapsh, so the mandated path is the least contained one. In-process also means the interpreter holds the broker's full user token and can read `pepper.key`.
+
+**Required fix:** execute bapsh-approved commands as children through the sandbox, or run the interpreter itself inside a sandboxed helper process. The decision (AST interception) and the containment (OS) must be separate layers and both must apply.
+
+**Acceptance:** a bapsh command cannot read `pepper.key`, `autoapprove.json`, `.env`, `.ssh` or the signing keys even if every bapsh check is disabled in a test build. The receipt for a bapsh run shows the same `sandbox_profile` as other shells. Streaming output works (it is currently buffered whole).
+
+#### BAP-1111 — Policy allows write-then-execute through build and test rules (P0, OPEN)
+
+**Evidence:** `default_permission_policy.json` allows `fs:file:write` (25 uses, 600s) and `allow-build-and-test` (`dev:go:test`, `dev:go:build`, `dev:cargo:build`, `dev:mvn:test`, `dev:gradle:test`, `dev:package:test`, `dev:test:exec`). A test file, `build.rs`, `TestMain`, Gradle script or npm script written by the agent is arbitrary code run without approval, defeating the `approve-interpreters-and-unknown-exec` rule.
+
+**Required fix:** treat build and test runners as interpreters. Either move them to `approve`, or allow them only when (a) they run in the sandbox of BAP-1110 with no access to authority state, no network and a workspace-only write scope, and (b) any file changed since the last approved run that the runner would execute is surfaced. Add a "taint" rule: after the agent writes executable-capable files, the next runner invocation is not auto-granted.
+
+**Acceptance:** a test that writes a `_test.go` which reads `pepper.key` and then runs `go test` is refused or fails inside the sandbox. Ordinary `go test` on unchanged code still runs without a prompt. Document the usability tradeoff and measure prompt rate.
+
+#### BAP-1112 — bapsh guards `exec` only: redirects and builtins bypass it (P0, OPEN)
+
+**Evidence:** `runPOSIX` sets only `interp.ExecHandler`. No `OpenHandler`, `CallHandler`, `ReadDirHandler` or `StatHandler`, so `> file`, `< ~/.ssh/id_rsa`, `$(<.env)`, `read`, `source`, `.`, `cd`, `printf >`, `echo >` are never checked by `bapGuard`. The credential check is a substring match on `.env`, `.aws/credentials`, `.ssh/id_` (false positives such as `.environment`, misses `*.key`, `*.pem`, `.npmrc`, `.netrc`, cloud config). `bapedge exec` may catch some of this in the outer classifier, but `bapedge bapsh -c` has no outer layer.
+
+**Required fix:** add `OpenHandler` (deny or classify every open by path and mode, resolved through `ResolveCanonicalPath`), `CallHandler` to catch builtins, and a shared credential and authority path classifier used by both bapsh and the native hooks. Reuse `LooksLikeCredentialPath` and `isCredentialStorePath` instead of a second ad-hoc list.
+
+**Acceptance:** table-driven tests for redirect in and out, here-docs, command substitution of file reads, `read`, `source`, `exec`, `eval`, `trap`, process substitution, symlink and `..` traversal, 8.3 short names, and Windows alternate data streams. All fail closed on credential and authority paths.
+
+#### BAP-1113 — PowerShell mode is a best-effort pre-flight, not enforcement (P1, OPEN)
+
+**Evidence:** `tokenizePowerShellLine` keeps only text before the first ` | `, so `Get-ChildItem | Remove-Item -Recurse` is classified as a read-only listing and the whole script is then run by `pwsh`. `splitPowerShellStatements` does not understand `&&`, `||`, `{ }` blocks, `$( )`, `& $x`, `iex`, backtick escapes, here-strings or string concatenation (`'.e'+'nv'`). Tests cover splitting and tokenizing but no pipeline, chaining or evasion cases.
+
+**Required fix:** parse PowerShell for real (the PowerShell parser via `System.Management.Automation.Language.Parser` in a sandboxed helper, returning the AST of every command including pipeline elements and nested blocks), or run under Constrained Language Mode with a command allow-list, or refuse PowerShell scripts that contain constructs the checker cannot model (fail closed). Classify every pipeline element.
+
+**Acceptance:** pipelines into `Remove-Item`, `Set-Content`, `Out-File`, `Invoke-Expression` and `Start-Process` are classified by their most dangerous element. Unparseable or dynamic scripts are refused with a clear message. The "best-effort" wording is removed from the package doc once this closes.
+
+#### BAP-1114 — `--shell cmd` silently runs the POSIX interpreter (P1, OPEN)
+
+**Evidence:** `ParseShellHint("cmd")` returns `ShellModePOSIX`. `%VAR%`, `dir /b`, `&`, `^` and `call` do not have cmd.exe semantics, so classification and execution can disagree.
+
+**Required fix:** a real `cmd` mode (parse cmd syntax for classification, execute under the sandbox) or reject `cmd` with a message telling the agent to use `pwsh` or `bash`. Never map one shell name to another engine silently.
+
+**Acceptance:** `echo %PATH%` under `--shell cmd` behaves as cmd or is refused. A test asserts the mapping table for every accepted hint.
+
+#### BAP-1115 — Grant action and resource matching uses unbounded prefixes (P1, OPEN)
+
+**Evidence:** [zsp_engine.go](bap-edge/internal/authz/zsp_engine.go) `actionMatchesGrant` ends with `strings.HasPrefix(t, a+":") || strings.HasPrefix(t, a)`. The second term makes the first redundant and lets a grant for `git:log` match `git:logout…`. `resourceMatchesGrant` falls through to `strings.HasPrefix(t, a)`, so `file://C:/proj` matches `file://C:/proj-evil`.
+
+**Required fix:** match on segment boundaries (`a == t` or `t` starts with `a + ":"` for actions; `a + "/"` for resources) after canonicalization. Remove the bare prefix path.
+
+**Acceptance:** property tests: no grant for X authorizes a sibling whose name merely starts with X. Existing grant tests still pass.
+
+#### BAP-1116 — Hook false positives and unverified enforcement mode (P1, OPEN)
+
+**Evidence:** during the review, a `git ls-files` pipeline containing a regex was parsed as file paths and raised an approval request; `ToolSearch` was blocked as an out-of-workspace native action. Receipts showed `"mode": "dev"`. Friction like this is what pushes developers to auto-approve and dev-override, which is the real attack surface.
+
+**Required fix:** (a) classify quoted regex and flag arguments correctly in the command decomposer; (b) define an explicit allow-class for agent-runtime tools that touch no workspace resource (tool search, plan updates, web search with approval policy); (c) make the receipt show unambiguously whether enforcement was real, shadow or dev-override, and have `bapedge doctor` fail when a production endpoint reports `dev`; (d) track approval-prompts-per-session as a product metric with a target.
+
+**Acceptance:** a corpus of 200 real agent commands from audit logs has under 2% false approvals. A fleet endpoint in dev mode is flagged in the dashboard.
+
+#### BAP-1117 — Authority material sits in the agent's working directory (P2, OPEN)
+
+**Evidence:** the workspace root holds `bap-root-ca.key`, `policy-signing.key`, `controlplane-key.pem`, the control-plane DB and many `.exe` and `.old` files. They are gitignored, not committed, but they are readable by the agent's user and by any tool that lists the directory.
+
+**Required fix:** move signing keys and the CA key out of the repo working tree to a per-user protected location (DPAPI or OS keychain, or HSM for the control plane); add `*.key`, `*.pem`, `*.pfx`, `*.p12`, `.npmrc`, `.netrc` to the shared credential classifier; delete stale binaries and `.old` files and add a hygiene check to CI.
+
+**Acceptance:** a scan of a fresh clone plus a developer's run directory finds no private key material under the workspace. Rotating the CA and policy-signing key is documented and tested.
+
+---
+
+### Epic: Keycard-class capability (candid gap assessment, 2026-11-21)
+
+**Scope caveat:** Keycard facts below come from the author's general knowledge, not a live check of their product or docs. Verify against current Keycard material before using this in a deck or a sales conversation.
+
+**Candid assessment: the gap is large, and it is architectural, not a feature list.**
+
+- BAP enforces at the *command* on a developer machine. Keycard-style products enforce at the *credential*: an agent has a verifiable identity, a human delegates to it, a token service issues short-lived, audience-bound, scope-attenuated credentials per task, and downstream APIs and MCP servers verify them. If the token is not issued, the agent cannot act, whatever shell it uses. BAP cannot offer that today, because its approval and grant authority is a symmetric key and a terminal prompt on the same machine as the agent.
+- BAP has no credential brokering. It denies credential access, so agents either cannot do real work or users approve constantly. The alternative to "deny" is "inject a scoped short-lived token the agent never sees"; BAP has no STS, no provider catalog and no OAuth delegation flow.
+- BAP agent identity is locally minted. There is no device-bound key, no federation with the customer's IdP for agent identity, and no verifiable delegation chain across user, agent and sub-agent that a third-party resource server can check.
+- BAP's strengths are different: broad coverage of coding-agent clients on the endpoint, JIT exact-batch grants, signed policy distribution, and tamper-evident local audit. Those are real and Keycard-style products mostly do not cover the developer shell.
+- **Realistic sizing (author's estimate, not a plan commitment):** reaching a credible Keycard-comparable *subset* (identity, independent approval, STS, brokering for three providers, MCP authorization, audit linkage) is roughly 12 to 18 months for a team of 5 to 6 experienced engineers, and that excludes SOC 2, multi-tenant SaaS operations and a provider catalog that grows to dozens of integrations. Full parity with a funded, focused competitor is not realistic for a small team. The honest strategic options are: (A) integrate, with BAP as the endpoint enforcement point that consumes Keycard or IdP-issued tokens; (B) narrow, and be the best developer-endpoint guard and auditor, claiming only what is enforced; (C) build the identity plane. Option A or B is far cheaper; C is a different company.
+
+#### BAP-1120 — ADR-003: build, integrate or narrow (P0, OPEN, decision story)
+
+Write ADR-003 deciding between options A, B and C above, with named customer evidence for each. Output: a one-page positioning statement, a list of claims the product may and may not make today, and a go or no-go on stories BAP-1121 to BAP-1128. Nothing in the epic starts before this lands, because options A and B make several stories unnecessary.
+
+**Acceptance:** decision recorded, claims list reviewed against code, README, `VISION.md` and `ARCHITECTURE.md` edited to match.
+
+#### BAP-1121 — Real agent and workload identity (P1, OPEN, depends on BAP-1120)
+
+Replace locally minted agent SVIDs with identities issued by the control plane: OIDC or SPIFFE, bound to a device key (TPM, Secure Enclave or Windows Hello key where available), rooted in the customer's IdP for the human owner. Support delegation chains (user to agent to sub-agent) with attenuation that a third party can verify offline.
+
+**Acceptance:** a resource server given only a public JWKS and the token can verify agent, owner, device, task and scope. A stolen token fails off-device. Sub-agent scope is never wider than its parent.
+
+#### BAP-1122 — Independent approval channel (P0, OPEN; closes ZSP-REVIEW-01)
+
+Move approval off the agent's machine context: push or WebAuthn or CIBA-style approval through the control plane, signed by a human-held key, with a decision receipt bound to request digest, session, action, resource, expiry and a single use. The local PEP verifies the receipt; a typed code is not accepted as authority. This is the prerequisite for every claim of "zero standing privileges" being true against a hostile agent.
+
+**Acceptance:** the ZSP-REVIEW-01 acceptance list passes, including self-created PTY, marker removal, receipt replay, request substitution and local state tampering, verified by someone other than the author.
+
+#### BAP-1123 — Token exchange service (STS) with task-bound credentials (P1, OPEN, depends on BAP-1121, BAP-1122)
+
+Control-plane STS following RFC 8693 token exchange: given an approved task grant, mint short-lived, audience-bound, scope-attenuated tokens, revocable, with the grant ID in the token so downstream audit joins to the approval. Replace the HMAC-on-a-local-file grant signature with asymmetric signatures verifiable by third parties.
+
+**Acceptance:** token lifetime under 5 minutes by default; revocation propagates under a stated SLO; a token cannot be used for a different audience or after its grant is burned.
+
+#### BAP-1124 — Credential brokering at the gateway (P1, OPEN, depends on BAP-1123)
+
+Let the gateway inject scoped credentials into outbound calls (`git push`, GitHub API, one cloud provider, one SaaS) so the agent never holds a long-lived secret. Ship three providers first, with a documented provider interface. Deny-by-default for anything not in the catalog.
+
+**Acceptance:** `git push` to an approved repo succeeds with no PAT on disk or in the agent environment; the same push after the grant expires fails; the audit trail links approval, token and API call.
+
+#### BAP-1125 — MCP authorization (P1, OPEN, depends on BAP-1123)
+
+Act as an OAuth 2.1 authorization server or proxy for MCP servers with resource metadata discovery, per-tool scopes, and gateway enforcement. Build on `bapmcp.exe` and the MCP code in `bap-edge/internal/mcp`.
+
+**Acceptance:** an MCP client discovers authorization automatically, gets a task-scoped token, and calls only the tools the approval named. Unapproved tools are refused at the gateway, not just in a hook.
+
+#### BAP-1126 — Delegation-aware central policy (P2, OPEN)
+
+Extend the signed Cedar policy distribution to express per-user, per-agent and per-delegation-chain rules with attenuation, and show the effective policy for any (user, agent, resource) triple in the dashboard.
+
+**Acceptance:** an admin can answer "what can agent X acting for user Y do on resource Z, and why" from the UI, with the rule IDs.
+
+#### BAP-1127 — End-to-end verifiable audit and SIEM export (P2, OPEN)
+
+Link approval receipt, grant, token and downstream call in one verifiable chain; export in OCSF or a documented schema to common SIEMs; keep the hash-chained local log. Remove any claim of non-repudiation until receipts are asymmetrically signed.
+
+**Acceptance:** given a downstream API call, produce the approval and the human who made it, verifiably, without trusting the endpoint.
+
+#### BAP-1128 — Developer experience and onboarding (P2, OPEN)
+
+SDK and CLI for registering agents and resources, a quickstart that gets a first brokered call working in under 15 minutes, and a measured prompt-rate and time-to-first-success target. Today the repo has about a hundred launcher scripts and demo files, which is a signal of the integration surface rather than a product surface.
+
+**Acceptance:** an engineer outside the team completes the quickstart unaided, timed.
+
+#### BAP-1129 — Enterprise readiness (P2, OPEN)
+
+Multi-tenant control plane on a replicated database (the current SQLite single-writer design is documented as not the multi-replica project), admin SSO, backup and restore proof, load targets, SOC 2 readiness plan, data-residency and retention policy.
+
+**Acceptance:** a restore drill and a load test with published numbers; an external auditor-ready control map.
+
+#### BAP-1130 — Independent security assessment and claims audit (P0, OPEN)
+
+Commission an external test of bapsh, ZSP and the approval channel once BAP-1110 to BAP-1113 and BAP-1122 close. Until then, audit every public claim ("zero trust", "restricted shell", "containment", "tamper-proof", "non-repudiation") against code and remove or qualify the ones the code does not support.
+
+**Acceptance:** assessment report with findings triaged; claims list from BAP-1120 matches the report.
+
+**Suggested order:** BAP-1110, BAP-1112 and BAP-1115 first (small, mechanical, high value). Then BAP-1111 and BAP-1122 (the two that decide whether ZSP is a boundary). BAP-1120 should be decided in parallel, because it determines whether BAP-1121 to BAP-1129 are built, bought or dropped.
+
 ---
 
 - **Hooks-first prompt fallback follow-up (2026-11-14):** MCP reporting is default-on, unrelated hook heartbeats cannot suppress it, and session/turn correlation now owns prompt counting and source priority across audit and prompt ingestion. Late hooks supersede fallback text/classification without adding a turn; canonical transcript deduplicates corroboration while raw audit evidence remains immutable. Added native/broker turn-ID propagation and SQLite/checkpoint correlation persistence. Identical repeated turns require distinct native IDs; legacy hash-only correlation is qualified. Per-session telemetry batches prevent a refused old session from blocking live sessions. Fresh sign-in is acknowledged, but live historical backlog reconciliation and deployment remain open. See `docs/POLICY_AND_REPORTING_HEALTH.md`.
