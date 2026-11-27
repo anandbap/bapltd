@@ -43,6 +43,10 @@ Linux provider rendering and relay plumbing are implemented; native escape accep
 
 The converter's Set and the runner's Profile intentionally remain distinct. The Profile can grant workspace read/write access; automatically translating a read-only Set into it would widen authority. Active Set-to-runner binding, comprehensive credential masking and broker-side credential injection remain incomplete. See [CAPABILITY_MODEL.md](CAPABILITY_MODEL.md).
 
+## Managed launch (proposed)
+
+None of the paths above establishes the identity of a running agent instance. [ADR-007](adr/ADR-007-Workload-Identity-And-Managed-Launch.md) proposes a separate managed path and a [provider contract](../bap-edge/internal/managed/contract.go) that fails closed on unqualified capabilities. No provider implements it. The [issuer and resource libraries](adr/ADR-008-Managed-Grants-And-Resource-Consumption.md) that such a launch would use are not connected to any path above.
+
 ## Revocation, process lifetime and evidence
 
 A cached kill switch blocks subsequent protected decisions. Ending or freezing an already-running workload needs the appropriate running watcher/provider and a process association. Do not equate policy receipt with universal process termination.

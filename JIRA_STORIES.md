@@ -1,3 +1,118 @@
+# Epic BAP-1500 — Prove agent identity, containment, and resource authorization (2026-11-27)
+
+**Goal:** A managed agent instance performs a protected action only under its own verified identity and a grant limited to its approved intent. An independent reviewer can trace the action from delegation to the resource's final outcome.
+
+**Scope:** Identity, policy, grants, resource verification and evidence contracts stay OS-agnostic. Qualify Windows first with one managed agent and one protected write API.
+
+**Numbering:** Proposed as BAP-1200–1210. Renumbered to BAP-1500–1510 because the repository already uses BAP-1201 and BAP-1202 for sandbox work. Jira itself has not been checked.
+
+| Ticket | Title | Depends on | Status |
+|---|---|---|---|
+| BAP-1501 | Trust model and portable runtime contract | — | Drafted; ADR awaits approval |
+| BAP-1502 | Verifiable identity per managed agent instance | 1501 | Partial: issuer library |
+| BAP-1503 | Contain the whole managed session on Windows | 1501 | Open |
+| BAP-1504 | Typed intent and narrowing of overbroad authority | 1501, 1502 | Partial: library, no API |
+| BAP-1505 | Instance-bound grants enforced at the resource | 1502, 1504 | Partial: resource library, no gateway or route |
+| BAP-1506 | Independently reconcilable evidence chain | 1502, 1504, 1505 | Partial: reconciliation library, no dashboard |
+| BAP-1507 | Windows installed-product E2E and portable contract suite | 1502–1506 | Partial: portable suite only |
+| BAP-1508 | Restart, revocation and production operations | 1507 | Open |
+| BAP-1509 | Testing guide and operator docs | 1501, 1507 | Partial: guide for source and portable tests |
+| BAP-1510 | Release review for first agent and resource | 1507–1509 | Open |
+
+No ticket is complete. "Partial" work is source with portable tests that the
+product does not use. See
+[ADR-008](docs/adr/ADR-008-Managed-Grants-And-Resource-Consumption.md) for what
+it does not establish and [TESTING_GUIDE.md](TESTING_GUIDE.md) for coverage.
+
+### BAP-1501 — Trust model and portable runtime contract (P0)
+
+**Done:** [ADR-007](docs/adr/ADR-007-Workload-Identity-And-Managed-Launch.md) (identities, threat model, issuer and key custody, freshness, failures, entry points) and the [provider contract](bap-edge/internal/managed/contract.go) with a fail-closed capability check.
+
+**Open:** Owner approval of the ADR and its open questions.
+
+**Acceptance:** Threat model covers a separate same-user process, stale and revoked identities and copied labels or credentials, with a documented privileged-host boundary. A missing or unqualified capability blocks the managed path. Issuer, custody, trust roots, rotation, revocation and run binding are decided. Entry points that carry assurance are distinguished from reporting-only ones.
+
+### BAP-1502 — Verifiable identity per managed agent instance (P0)
+
+Bind an approved agent definition and version to a live instance, create a per-instance key through the platform provider, and issue short-lived workload credentials after verified launch.
+
+**Done:** [Issuer library](bap-controlplane/internal/workload/issuer.go): approved definitions, enrolled hosts, single-use challenges, attested registration, per-instance keys, renewal with proof, termination and revocation, persisted state and events.
+
+**Open:** Launcher and platform key provider; native Windows test with separate processes and real key custody; HTTP API with authenticated management; signing-key rotation.
+
+**Acceptance:** Two launches have distinct identities and keys. Unapproved or unattested launches get no credential; session labels and workstation credentials alone grant nothing. A separate same-user process cannot obtain another instance's credential or use its key. Stop, expiry and revocation block new grants; renewal preserves ownership and fails after termination. Issuance and rejection produce correlated evidence without secrets. Portable issuer tests plus a native Windows test with real distinct processes.
+
+### BAP-1503 — Contain the whole managed session on Windows (P0)
+
+Apply containment before agent code starts, covering filesystem scope, child processes, credential access and network path; bind the profile to the instance; hooks and MCP become optional telemetry.
+
+**Acceptance:** Installed launcher applies the profile first, including to children. With synthetic resources, permitted workspace operations succeed, protected files and credentials stay inaccessible and network follows the approved route, also with hooks disabled. Provider or profile failure prevents launch. Termination, cancellation and launcher restart clean up. Qualification states exact OS builds, launch modes, identities and boundaries.
+
+**Known gaps in current code:** AppContainer profile is per workspace, not per instance; no Job Object. See ADR-007.
+
+### BAP-1504 — Typed intent and narrowing (P0)
+
+**Done:** [Decision logic](bap-controlplane/internal/authority/authority.go): versioned request, intersection of agent ceiling, delegation and resource policy, allow / allow-reduced / require-approval / deny with stable reasons, approvals bound to an exact scope digest, and table tests.
+
+The [issuer library](bap-controlplane/internal/workload/issuer.go) persists requests, decisions and policy versions, mints grants and applies single-use approvals.
+
+**Open:** API endpoint; authentication of delegations and approvals; shared use by the gateway; runner profile generation that cannot widen scope; intent docs in `API_GUIDE.md`, `docs/CAPABILITY_MODEL.md`, `docs/PERMISSION_POLICY.md`, `ZSP_APPROVAL_FLOW.md`. The grant matching rules are not yet in `API_GUIDE.md`.
+
+**Acceptance:** Explicit machine-readable decisions. A broad repository request can yield one operation on one issue. Missing intent, ambiguous identifiers, empty intersection, excess over approval and unknown schema are deterministic. Approval changes on instance, action, resource, lifetime or use limit require reevaluation. Runner profiles never exceed approved scope.
+
+### BAP-1505 — Instance-bound grants enforced at the resource (P0)
+
+Bind grants to workload key, audience, canonical action and resource, lifetime and use limit; require proof of possession; backend accepts the write only through the authenticated path; define consumption versus backend idempotency.
+
+**Done in the managed library:** [resource guard](bap-controlplane/internal/resourceguard/guard.go) with proof of possession, audience, exact scope, expiry, use limit, revocation freshness, idempotent retry and atomic effect with receipt.
+
+**Related fixes to existing grants:** sibling resources no longer match a grant; scoped agents cannot request unbounded targets; delegation cannot use workstation credentials or exceed parent limits.
+
+**Still open:** gateway integration, deployed route and backend trust configuration; direct-write rejection; product grants are still bearer tokens, whose named actions and resources are not checked against agent scopes and whose parent and child use budgets are separate; the gateway's local verification mode has its own matching and cannot enforce revocation; revocation is not rechecked inside the commit transaction.
+
+**Acceptance:** Intended instance succeeds; another process with the same grant is denied. Wrong audience, action, resource, expired or revoked authority and unverified proof cause zero backend mutations. Backend rejects direct writes. Concurrent and retried single-use requests commit at most once and recover the recorded result. No new side effect when authority or revocation status is stale; no legacy grant on managed-only resources.
+
+### BAP-1506 — Reconcilable evidence chain (P0)
+
+**Done:** [Reconciliation library](bap-controlplane/internal/evidence/reconcile.go) over issuer and resource events: committed only with a verified receipt, unknown outcomes, gaps, conflicts, collector failures and deduplication.
+
+**Open:** Signed issuer events; approver and revocation links; durable collection; export command and dashboard; docs.
+
+**Acceptance:** One allowed and one denied operation can be reconstructed without raw prompts or credentials. Admission never appears as a committed result; missing receipts show unknown. Restart and interrupted delivery preserve and deduplicate receipts and surface gaps. Export includes correlation IDs, component identities, policy version, receipt status, scope and collector failures. Mutation and receipt commit together.
+
+### BAP-1507 — Windows installed-product E2E and portable contract suite (P0)
+
+Clean VM, standard user, separate test process, isolated control plane and gateway, durable fixture API.
+
+| Test | Required result |
+|---|---|
+| E2E-01 Legitimate execution | Attested run gets scoped authority, commits one change, yields a complete receipt |
+| E2E-02 Identity separation | Other process gets no credential or grant; zero mutations |
+| E2E-03 Grant binding | Grant without instance proof denied; original instance succeeds |
+| E2E-04 Intent narrowing | Requested and effective scope recorded; outside operation denied |
+| E2E-05 Boundary | Children contained, hooks optional, direct backend requests refused |
+| E2E-06 Lifecycle | Termination, expiry, revocation, restart, outage behave as specified; at most one effect |
+| E2E-07 Evidence loss | Gaps visible; reconciliation preserves unknown outcomes |
+| E2E-08 Upgrade and install | Fresh and upgraded installs pass; no silent downgrade |
+
+**Acceptance:** CI publishes named results and a sanitized bundle with commit, installer digest, versions, OS build, provider, test IDs and resource-side assertions. Missing runners, skipped native tests or missing receipts leave qualification incomplete.
+
+### BAP-1508 — Restart, revocation and production operations (P0)
+
+**Acceptance:** Measured revocation propagation, issuance and verification latency, recovery time and evidence lag against owner-approved thresholds. Key rotation, outage, offline expiry, freeze and recovery, storage restart and backup restore verified. Older clients cannot re-enable weaker authority. Claims link to configuration, CI run, bundle and defects.
+
+### BAP-1509 — Testing guide and operator docs (P0)
+
+**Acceptance:** Add the missing root `TESTING_GUIDE.md`. A second engineer reproduces qualification on a clean VM. `docs/VISION_ACCEPTANCE.md` maps claims to ticket, test, result and artifact. README and assurance FAQ publish the evidence-backed support matrix. Deployment examples validated; links resolve.
+
+### BAP-1510 — Release review (P0)
+
+**Acceptance:** An independent reviewer can answer from the bundle: who delegated, which instance exercised the grant, what was requested and granted, which boundary blocked unauthorized action, and what the resource committed. All mandatory Windows tests pass without skips; open defects in identity, containment, intent, binding or evidence block the profile. The release record names the qualified configuration and operations.
+
+**Epic definition of done:** One installed Windows agent on the ordinary managed launch path authorizes one intent-bound protected write, with independent evidence of the committed outcome and rejected unauthorized cases.
+
+---
+
 # BAP Backlog: Course Correction (2026-11-13)
 
 ## Pilot hardening implementation update (candidate work)
