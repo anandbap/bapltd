@@ -34,7 +34,6 @@ package bapsh
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -598,7 +597,7 @@ func bapGuard(
 			return fmt.Errorf("BAP POLICY DENIAL: Action(s) %s permanently denied by enterprise policy",
 				authz.FormatPairs(decision.Denied))
 		}
-		if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
+		if authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr) {
 			p, rErr := authz.RaisePendingApproval(zspDir, authz.PendingApproval{
 				SessionID:           sess,
 				RequestingSessionID: sess,
@@ -609,9 +608,7 @@ func bapGuard(
 				Resources:           reqResources,
 				MaxUses:             1,
 				TTLSeconds:          300,
-				Reason: fmt.Sprintf(
-					"high-risk execution in bapsh requires human approval: %s",
-					authz.FormatPairs(decision.NeedsApproval)),
+				Reason: authz.ApprovalRefusalReason(decision, authz.SummarizeZSPActions(zspChecks), zspErr),
 			})
 			if rErr == nil && p != nil {
 				return fmt.Errorf(
@@ -622,7 +619,7 @@ func bapGuard(
 						"Current grants refused this call: %w",
 					p.ID, p.ID, p.ID, zspErr)
 			}
-			return errors.New("HUMAN APPROVAL REQUIRED: High-risk action requires interactive human approval")
+			return fmt.Errorf("HUMAN APPROVAL REQUIRED: the action requires interactive human approval, but no request could be recorded: %w", zspErr)
 		}
 	}
 	return fmt.Errorf("ZeroStandingPrivilegeViolation: %w", zspErr)
