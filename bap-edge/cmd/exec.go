@@ -1232,15 +1232,14 @@ func RunExec(args []string) {
 						zspDir := authz.ResolveZSPDir()
 						if _, _, _, secret, sErr := authz.EnsureSessionPrincipal(zspDir, ec.sessionID, ec.source); sErr == nil {
 							if policy, pErr := authz.LoadPermissionPolicy(zspDir, secret); pErr == nil {
-								targetRes := res
-							if !escapes {
-								targetRes = "workspace://current"
-							}
-							decision := policy.Evaluate([]string{action}, []string{targetRes})
+								reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy,
+									[]authz.ZSPActionCheck{{Action: action, CanonicalResource: res, EscapesWorkspace: escapes}}, wsRoot, ec.sessionID)
 								if len(decision.Denied) > 0 {
 									suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Native tool action %s on %s is permanently denied by policy. AGENT: Do not retry or request authorization.", authz.FormatPairs(decision.Denied), action, *targetFlag)
 								} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
-									if pending := raiseHITLRequest(ec.sessionID, ec.source, "NATIVE_TOOL", *toolNameFlag+" "+*targetFlag, []string{action}, []string{res}, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
+									if refusal := authz.NativeApprovalRefusal(*targetFlag, res, reqResources[0], wsRoot); refusal != nil {
+										suggestion = fmt.Sprintf("BAP BOUNDARY: %v. No approval request was raised for %s. AGENT: stop and tell the developer; do not retry.", refusal, *targetFlag)
+									} else if pending := raiseHITLRequest(ec.sessionID, ec.source, "NATIVE_TOOL", *toolNameFlag+" "+*targetFlag, reqActions, reqResources, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
 										suggestion = fmt.Sprintf(
 											"HUMAN APPROVAL REQUIRED: Native tool action %s on %s requires human approval.\n"+
 												"Pending Request ID: %s\n"+
@@ -1472,6 +1471,8 @@ func RunExec(args []string) {
 	// Agents start with ZERO standing permissions and must hold an active signed TaskGrant covering the action & resource,
 	// except when invoking atomic ZSP control commands (e.g. 'bapedge zsp authorize' / 'bapedge status').
 	// An active development-only override suspends the grant requirement for bootstrapping BAP itself.
+	// bapsh checks each command it runs; this records what the single use spent here already covers.
+	var executionAuthorization *authz.ExecutionAuthorization
 	if allowed && isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsZSPControlCommand(fullCommand) &&
 		(authz.IsAutomaticBatchCandidate(fullCommand, workspaceRoot, ec.shell) ||
 			(!authz.IsLocalReadOnlyCommand(fullCommand, executable, cmdArguments, workspaceRoot) &&
@@ -1508,23 +1509,13 @@ func RunExec(args []string) {
 					zspDir := authz.ResolveZSPDir()
 					if _, _, _, secret, sErr := authz.EnsureSessionPrincipal(zspDir, ec.sessionID, ec.source); sErr == nil {
 						if policy, pErr := authz.LoadPermissionPolicy(zspDir, secret); pErr == nil {
-							reqActions := make([]string, 0, len(zspChecks))
-							reqResources := make([]string, 0, len(zspChecks))
-							for _, c := range zspChecks {
-								reqActions = append(reqActions, c.Action)
-								res := c.CanonicalResource
-								if res == "" || !c.EscapesWorkspace {
-									res = "workspace://current"
-								}
-								reqResources = append(reqResources, res)
-							}
-							decision := policy.Evaluate(reqActions, reqResources)
+							reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, workspaceRoot, ec.sessionID)
 							if len(decision.Denied) > 0 {
 								reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
 								suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Action(s) %s permanently denied by policy. AGENT: Do NOT retry or request authorization.", authz.FormatPairs(decision.Denied), suggestedActions)
 							} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
 								if pending := raiseHITLRequest(ec.sessionID, ec.source, "TASK_EXECUTION", fullCommand, reqActions, reqResources, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
-									reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s", authz.FormatPairs(decision.NeedsApproval))
+									reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s (current grants refused this call: %v)", authz.FormatPairs(decision.NeedsApproval), zspErr)
 									suggestion = fmt.Sprintf(
 										"HUMAN APPROVAL REQUIRED: Action(s) %s require verified human approval.\n"+
 											"Pending Request ID: %s\n"+
@@ -1549,6 +1540,9 @@ func RunExec(args []string) {
 			}
 		} else if grant != nil {
 			ec.zspGrantID = grant.GrantID
+			if !ec.decisionOnly {
+				executionAuthorization = authz.NewExecutionAuthorization(grant, zspChecks, workspaceRoot, ec.sessionID)
+			}
 		}
 	}
 
@@ -1666,6 +1660,7 @@ func RunExec(args []string) {
 			Stderr:        &outBuf,
 			Stdin:         os.Stdin,
 			Timeout:       *timeoutFlag,
+			Authorization: executionAuthorization,
 		}
 		runErr := bapsh.Run(execCtx, fullCommand, shOpts)
 		exitCode := 0

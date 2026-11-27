@@ -435,6 +435,9 @@ type Options struct {
 	Stderr        io.Writer
 	Env           []string
 	Timeout       time.Duration
+	// Authorization holds the operations the calling broker already spent a grant use on for this
+	// script. Nil means bapsh authorizes every command itself.
+	Authorization *authz.ExecutionAuthorization
 }
 
 // ---------------------------------------------------------------------------
@@ -495,6 +498,7 @@ func bapGuard(
 	originalArgs []string,
 	ws, sess, client string,
 	timeout time.Duration,
+	authorization *authz.ExecutionAuthorization,
 ) error {
 	cmdName := originalArgs[0]
 	fullLine := strings.Join(originalArgs, " ")
@@ -521,7 +525,12 @@ func bapGuard(
 		return nil // permitted — no grant consumed
 	}
 
-	// 3. ZSP grant / HITL flow for mutating or high-risk commands
+	// 3. The broker already spent a grant use on this operation for this execution
+	if authorization.Spend(originalArgs, ws, sess) {
+		return nil
+	}
+
+	// 4. ZSP grant / HITL flow for mutating or high-risk commands
 	zspDir := authz.ResolveZSPDir()
 	zspChecks := authz.ResolveZSPCommandChecks(fullLine, cmdName, cmdArgs, "", "", ws)
 	_, _, _, zspErr := authz.AuthorizeSessionCommandBatch(
@@ -531,17 +540,6 @@ func bapGuard(
 	)
 	if zspErr == nil {
 		return nil // grant obtained
-	}
-
-	// Collect what was denied / needs approval
-	var reqActions, reqResources []string
-	for _, c := range zspChecks {
-		reqActions = append(reqActions, c.Action)
-		res := c.CanonicalResource
-		if res == "" || !c.EscapesWorkspace {
-			res = "workspace://current"
-		}
-		reqResources = append(reqResources, res)
 	}
 
 	// Load permission policy for decision routing
@@ -554,7 +552,7 @@ func bapGuard(
 	}
 
 	if policy != nil {
-		decision := policy.Evaluate(reqActions, reqResources)
+		reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, ws, sess)
 		if len(decision.Denied) > 0 {
 			return fmt.Errorf("BAP POLICY DENIAL: Action(s) %s permanently denied by enterprise policy",
 				authz.FormatPairs(decision.Denied))
@@ -579,8 +577,9 @@ func bapGuard(
 					"HUMAN APPROVAL REQUIRED: Action(s) require verified human approval.\n"+
 						"Pending Request ID: %s\n"+
 						"DEVELOPER ACTION: Run 'bapedge zsp approve %s' in your terminal.\n"+
-						"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; retry once approved",
-					p.ID, p.ID, p.ID)
+						"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; retry once approved\n"+
+						"Current grants refused this call: %w",
+					p.ID, p.ID, p.ID, zspErr)
 			}
 			return errors.New("HUMAN APPROVAL REQUIRED: High-risk action requires interactive human approval")
 		}
@@ -684,7 +683,7 @@ func runPOSIX(
 		}
 
 		// ── BAP policy guard (always against originalArgs) ────────────────
-		if err := bapGuard(originalArgs, ws, sess, client, timeout); err != nil {
+		if err := bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization); err != nil {
 			// Read-only? bapGuard returned nil — but we still need to exec.
 			// Non-nil means denied/needs-approval: return the error.
 			return err
@@ -748,7 +747,7 @@ func runPowerShell(
 		if len(tokens) == 0 {
 			continue
 		}
-		if err := bapGuard(tokens, ws, sess, client, timeout); err != nil {
+		if err := bapGuard(tokens, ws, sess, client, timeout, opts.Authorization); err != nil {
 			return err
 		}
 	}
