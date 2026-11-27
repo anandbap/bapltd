@@ -17,8 +17,11 @@
 //
 // # BAP Policy Enforcement (all modes)
 //
-//  1. Credential / authority-path guard – checked against the original logical
-//     command tokens; never bypassed by platform shims.
+//  1. Credential / authority-path / protected-asset guard – checked against the
+//     expanded command arguments (and, in POSIX mode, redirection targets);
+//     never bypassed by platform shims. PowerShell is not expanded: a file change
+//     that uses variables or pipeline input is not run, and the developer is asked
+//     to run it and review the results (ManualRunError).
 //  2. IsLocalReadOnlyCommand – grants read-only commands automatically.
 //  3. ZSP grant checks  – mutating commands require a task grant or HITL
 //     approval (bapedge zsp approve <req-id>).
@@ -39,6 +42,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"bap-edge/internal/authz"
@@ -385,6 +389,19 @@ func resolveWindowsArgs(args []string) ([]string, bool) {
 	return rewritten, true
 }
 
+// reinterpretedByCmd returns the first argument that cmd.exe would read as syntax, running
+// something other than the command that was checked. An argument is quoted on the way to cmd.exe
+// only when it has a space or tab, and %VAR% expands even inside quotes.
+func reinterpretedByCmd(args []string) (string, bool) {
+	for _, arg := range args {
+		if strings.ContainsAny(arg, "\"%") ||
+			(strings.ContainsAny(arg, "&|<>^\r\n") && !strings.ContainsAny(arg, " \t")) {
+			return arg, true
+		}
+	}
+	return "", false
+}
+
 // resolvePowerShellCmdletArgs detects a PowerShell cmdlet token in args[0] and
 // rewrites the invocation to run via pwsh.  Called only in POSIX mode when the
 // host's exec.LookPath cannot find the cmdlet as a binary.
@@ -489,6 +506,30 @@ func ExtractCallCommands(f *syntax.File) [][]string {
 // ---------------------------------------------------------------------------
 // BAP policy helpers (shared by both POSIX and PowerShell paths)
 // ---------------------------------------------------------------------------
+
+// guardProtectedCommand refuses a command whose arguments would modify a protected asset. It runs
+// before any grant is considered: approval never covers these targets.
+func guardProtectedCommand(args []string, dir, ws string) error {
+	if target, found := authz.ProtectedCommandTarget(args, dir, ws); found {
+		return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: %q may not modify protected asset %q", args[0], target)
+	}
+	return nil
+}
+
+// guardRedirection screens a file the shell opens itself (>, >>, <, $(<file), source). Those never
+// reach the command guard.
+func guardRedirection(target string, flags int, dir, ws string) error {
+	if authz.IsStandardDevicePath(target) {
+		return nil
+	}
+	if authz.LooksLikeCredentialPath(target) || authz.LooksLikeCredentialPath(authz.ResolveCanonicalPath(target, dir)) {
+		return fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", target)
+	}
+	if flags&(os.O_CREATE|os.O_TRUNC|os.O_APPEND) != 0 && authz.IsProtectedTarget(target, dir, ws) {
+		return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: redirection may not modify protected asset %q", target)
+	}
+	return nil
+}
 
 // bapGuard runs credential-access, authority-path, and ZSP checks against the
 // original logical command (originalArgs) and returns nil when the command is
@@ -654,6 +695,25 @@ func runPOSIX(
 	subCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// The first refusal is returned from Run even when a pipeline or subshell swallows it.
+	var refusalMu sync.Mutex // pipeline stages run concurrently
+	var refusal error
+	refuse := func(err error) error {
+		refusalMu.Lock()
+		defer refusalMu.Unlock()
+		if refusal == nil {
+			refusal = err
+		}
+		return err
+	}
+
+	openHandler := func(hCtx context.Context, path string, flags int, perm os.FileMode) (io.ReadWriteCloser, error) {
+		if err := guardRedirection(path, flags, interp.HandlerCtx(hCtx).Dir, ws); err != nil {
+			return nil, refuse(err)
+		}
+		return interp.DefaultOpenHandler()(hCtx, path, flags, perm)
+	}
+
 	execHandler := func(hCtx context.Context, args []string) error {
 		if len(args) == 0 {
 			return nil
@@ -673,16 +733,25 @@ func runPOSIX(
 
 		if rewritten, ok := resolveWindowsArgs(args); ok {
 			// Windows POSIX alias: exec via cmd.exe shim
+			if arg, unsafe := reinterpretedByCmd(args[1:]); unsafe {
+				return refuse(fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: cmd.exe would reinterpret argument %q of %q", arg, args[0]))
+			}
 			args = rewritten
 		} else if rewritten, ok, psErr := resolvePowerShellCmdletArgs(args); psErr != nil {
 			// PowerShell cmdlet detected but pwsh is not installed
 			return psErr
 		} else if ok {
-			// PowerShell cmdlet: delegate to pwsh -Command "…"
+			// PowerShell cmdlet: delegate to pwsh -Command "…", which reads the line again
+			if err := reviewPowerShell(strings.Join(originalArgs, " "), interp.HandlerCtx(hCtx).Dir, ws); err != nil {
+				return refuse(err)
+			}
 			args = rewritten
 		}
 
 		// ── BAP policy guard (always against originalArgs) ────────────────
+		if err := guardProtectedCommand(originalArgs, interp.HandlerCtx(hCtx).Dir, ws); err != nil {
+			return refuse(err)
+		}
 		if err := bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization); err != nil {
 			// Read-only? bapGuard returned nil — but we still need to exec.
 			// Non-nil means denied/needs-approval: return the error.
@@ -694,6 +763,7 @@ func runPOSIX(
 
 	var runnerOpts []interp.RunnerOption
 	runnerOpts = append(runnerOpts, interp.ExecHandler(execHandler))
+	runnerOpts = append(runnerOpts, interp.OpenHandler(openHandler))
 	runnerOpts = append(runnerOpts, interp.Dir(ws))
 	runnerOpts = append(runnerOpts, interp.StdIO(opts.Stdin, opts.Stdout, opts.Stderr))
 	runnerOpts = append(runnerOpts, interp.Env(expand.ListEnviron(envList...)))
@@ -702,7 +772,13 @@ func runPOSIX(
 	if err != nil {
 		return fmt.Errorf("bapsh init error: %w", err)
 	}
-	return runner.Run(subCtx, f)
+	runErr := runner.Run(subCtx, f)
+	refusalMu.Lock()
+	defer refusalMu.Unlock()
+	if refusal != nil {
+		return refusal
+	}
+	return runErr
 }
 
 // ---------------------------------------------------------------------------
@@ -732,6 +808,12 @@ func runPowerShell(
 				"  Linux/macOS: https://learn.microsoft.com/powershell/scripting/install/installing-powershell\n"+
 				"  Windows:     winget install Microsoft.PowerShell",
 		)
+	}
+
+	// Refuse protected targets, and leave changes that cannot be verified to the developer,
+	// before any grant is spent.
+	if err := reviewPowerShell(script, ws, ws); err != nil {
+		return err
 	}
 
 	// ── Pre-flight BAP policy check per logical statement ─────────────────

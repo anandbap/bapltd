@@ -70,6 +70,7 @@ type execContext struct {
 	callerHash          string
 	zspPrincipal        string
 	zspGrantID          string
+	manualRunRequired   bool
 }
 
 type sessionRiskState struct {
@@ -758,6 +759,8 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	result := "ALLOWED_EXECUTED"
 	if ec.stepUpDecision != "" && resp.Allowed {
 		result = "ALLOWED_STEPUP"
+	} else if ec.manualRunRequired {
+		result = "MANUAL_RUN_REQUIRED" // handed to the developer, not a denial that raises session risk
 	} else if ec.decisionOnly {
 		result = "DECISION_ONLY"
 	} else if ec.shadowDenied {
@@ -1464,6 +1467,32 @@ func RunExec(args []string) {
 	if !allowed && !authz.IsStrictTierMandated() {
 		if !isCedarInvariantViolation(reason) {
 			allowed = true
+		}
+	}
+
+	// A PowerShell script that changes a protected target is refused, and one whose changes cannot be
+	// verified goes to the developer. Answer before a grant is spent or an approval is requested.
+	// This covers bapsh and, for agent callers, every other route that ends in PowerShell.
+	if allowed {
+		script, mode, review := fullCommand, bapsh.ShellModePowerShell, false
+		if strings.EqualFold(ec.shell, "bapsh") {
+			mode, review = bapsh.ParseShellHint(ec.shellHint), true
+		} else if isZSPRequiredForExec(ec) {
+			script, review = sandbox.PowerShellScript(fullCommand, ec.shell)
+		}
+		var reviewErr error
+		if review {
+			reviewErr = bapsh.Preflight(script, bapsh.Options{Mode: mode, WorkspaceRoot: workspaceRoot})
+		}
+		if reviewErr != nil {
+			var manual *bapsh.ManualRunError
+			suggestion := "Approval never covers this target. Do not retry it another way."
+			if errors.As(reviewErr, &manual) {
+				ec.manualRunRequired = true
+				suggestion = "AGENT: Ask the developer to run this script in their own terminal and review the results."
+			}
+			ec.exit(types.ExecResponse{Allowed: false, ExitCode: 1, Mode: ec.enforcementMode, Reason: reviewErr.Error(), Suggestion: suggestion}, 1)
+			return
 		}
 	}
 
