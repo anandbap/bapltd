@@ -1785,27 +1785,25 @@ func evaluateWithBapedge(sessionID, client, command, filePath string) types.Exec
 	return evaluateWithBapedgeTool(sessionID, client, "", command, filePath)
 }
 
-func unwrapPluginBrokerCommand(command, expectedSessionID string) (string, error) {
+// unwrapPluginBrokerCommand returns the command to classify together with the shell the invocation
+// declares, which must be used for that classification.
+func unwrapPluginBrokerCommand(command, expectedSessionID string) (brokerCommand, error) {
+	none := brokerCommand{}
 	stripped, _ := authz.StripLeadingPowerShellCallOperator(command)
 	words := splitShellWords(strings.TrimSpace(stripped))
 	if len(words) == 0 {
-		return command, nil
+		return brokerCommand{Command: command}, nil
 	}
 	executable := strings.Trim(words[0], `"'`)
 	executable = filepath.Base(strings.ReplaceAll(executable, `\`, "/"))
 	switch strings.ToLower(executable) {
 	case "bapedge", "bapedge.exe", "ltd-agent", "ltd-agent.exe":
 	default:
-		return command, nil
+		return brokerCommand{Command: command}, nil
 	}
 
 	if len(words) >= 2 && words[1] == "exec" && !strings.Contains(stripped, "--cmd-b64") {
-		idx := strings.Index(stripped, "exec")
-		rawInner := strings.TrimSpace(stripped[idx+4:])
-		rawInner = strings.Trim(rawInner, `"'`)
-		if rawInner != "" {
-			return rawInner, nil
-		}
+		return parseDirectBrokerExec(stripped)
 	}
 
 	// Atomic control subcommands are handled downstream by IsZSPControlCommand.
@@ -1813,19 +1811,36 @@ func unwrapPluginBrokerCommand(command, expectedSessionID string) (string, error
 		sub := strings.ToLower(strings.Trim(words[1], `"'`))
 		switch sub {
 		case "zsp", "status", "why", "version":
-			return stripped, nil
+			return brokerCommand{Command: stripped}, nil
 		}
 	}
 
 	if authz.HasUnquotedControlOperator(stripped) {
-		return "", fmt.Errorf("untrusted BAPEdge invocation: chained command operators are not permitted")
+		return none, brokerExecError("chained command operators are not permitted")
 	}
 
-	var sourceVal, sessionVal, b64Val string
+	var sourceVal, sessionVal, b64Val, shellVal, hintVal string
 	hasExec := false
 	for i := 1; i < len(words); i++ {
 		arg := strings.Trim(words[i], `"'`)
-		if arg == "exec" {
+		if name, value, inline := strings.Cut(arg, "="); name == "--shell" || name == "--shell-hint" {
+			if !inline {
+				if i+1 >= len(words) {
+					return none, brokerExecError("flag %s requires a value", name)
+				}
+				i++
+				value = words[i]
+			}
+			value = strings.ToLower(unquoteBrokerValue(value))
+			target, allowed := &shellVal, brokerExecShells
+			if name == "--shell-hint" {
+				target, allowed = &hintVal, brokerExecShellHints
+			}
+			if !allowed[value] || *target != "" {
+				return none, brokerExecError("unsupported or repeated value for %s", name)
+			}
+			*target = value
+		} else if arg == "exec" {
 			hasExec = true
 		} else if arg == "--source" && i+1 < len(words) {
 			sourceVal = strings.Trim(words[i+1], `"'`)
@@ -1836,27 +1851,27 @@ func unwrapPluginBrokerCommand(command, expectedSessionID string) (string, error
 		} else if arg == "--cmd-b64" && i+1 < len(words) {
 			b64Val = strings.Trim(words[i+1], `"'`)
 			i++
-		} else if (arg == "--shell" || arg == "--caller-binary" || arg == "--caller-hash") && i+1 < len(words) {
+		} else if (arg == "--caller-binary" || arg == "--caller-hash") && i+1 < len(words) {
 			i++
 		} else {
-			return "", fmt.Errorf("untrusted BAPEdge invocation: unexpected argument %q", arg)
+			return none, brokerExecError("unexpected argument %q", arg)
 		}
 	}
 	if !hasExec || sourceVal == "" || sessionVal == "" || b64Val == "" {
-		return "", fmt.Errorf("untrusted BAPEdge invocation: expected valid bapedge exec wrapper")
+		return none, brokerExecError("expected valid bapedge exec wrapper")
 	}
 	if expectedSessionID != "" && sessionVal != expectedSessionID {
-		return "", fmt.Errorf("untrusted BAPEdge invocation: session binding mismatch")
+		return none, brokerExecError("session binding mismatch")
 	}
 	payload, err := base64.StdEncoding.DecodeString(b64Val)
 	if err != nil {
-		return "", fmt.Errorf("untrusted BAPEdge invocation: invalid command payload")
+		return none, brokerExecError("invalid command payload")
 	}
 	decoded := strings.TrimSpace(string(payload))
 	if decoded == "" {
-		return "", fmt.Errorf("untrusted BAPEdge invocation: empty command payload")
+		return none, brokerExecError("empty command payload")
 	}
-	return decoded, nil
+	return brokerCommand{Command: decoded, Shell: shellVal, ShellHint: hintVal}, nil
 }
 
 func isProtectedPluginAsset(normPath string) bool {
@@ -1931,6 +1946,7 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 	wsRoot := authz.GetWorkspaceRoot()
 	normClient := normalizeClientAppID(client)
 
+	declaredShell := ""
 	if command != "" {
 		unwrapped, unwrapErr := unwrapPluginBrokerCommand(command, sessionID)
 		if unwrapErr != nil {
@@ -1938,10 +1954,10 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 				Allowed:    false,
 				ExitCode:   1,
 				Reason:     "Security Invariant Violation: " + unwrapErr.Error(),
-				Suggestion: "Invoke BAPEdge control commands (such as bapedge zsp authorize) standalone without chaining operators.",
+				Suggestion: `Use 'bapedge exec --shell <shell> "<command>"' with the whole command inside one pair of quotes (only --shell and --shell-hint are accepted). Run BAPEdge control commands (such as bapedge zsp status) standalone without chaining operators.`,
 			}
 		}
-		command = unwrapped
+		command, declaredShell = unwrapped.Command, unwrapped.Shell
 	}
 
 	// Secret Protection
@@ -2058,9 +2074,14 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 		if command == "" && len(invocation) > 0 && invocation[0].ID != "" {
 			svid, grant, _, zspErr = authz.AuthorizeNativeToolInvocation(authz.ResolveZSPDir(), sessionID, normClient, toolName, filePath, wsRoot, invocation[0])
 		} else {
+			// A shell declared on the invocation is the one that will run the command.
+			shell := sandbox.ToolShell(toolName)
+			if declaredShell != "" {
+				shell = declaredShell
+			}
 			svid, grant, _, zspErr = authz.AuthorizeSessionCommandBatch(
 				authz.ResolveZSPDir(), sessionID, normClient, command, wsRoot, zspChecks, consumeHere, nil,
-				sandbox.ToolShell(toolName),
+				shell,
 			)
 		}
 		if svid != nil {
@@ -2084,23 +2105,13 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 				zspDir := authz.ResolveZSPDir()
 				if _, _, _, secret, sErr := authz.EnsureSessionPrincipal(zspDir, sessionID, normClient); sErr == nil {
 					if policy, pErr := authz.LoadPermissionPolicy(zspDir, secret); pErr == nil {
-						reqActions := make([]string, 0, len(zspChecks))
-						reqResources := make([]string, 0, len(zspChecks))
-						for _, c := range zspChecks {
-							reqActions = append(reqActions, c.Action)
-							res := c.CanonicalResource
-							if res == "" || !c.EscapesWorkspace {
-								res = "workspace://current"
-							}
-							reqResources = append(reqResources, res)
-						}
-						decision := policy.Evaluate(reqActions, reqResources)
+						reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, wsRoot, sessionID)
 						if len(decision.Denied) > 0 {
 							reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
 							suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Action(s) %s permanently denied by policy. AGENT: Do NOT retry or request authorization.", authz.FormatPairs(decision.Denied), suggestedActions)
 						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
 							if pending := raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID); pending != nil {
-								reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s", authz.FormatPairs(decision.NeedsApproval))
+								reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s (current grants refused this call: %v)", authz.FormatPairs(decision.NeedsApproval), zspErr)
 								suggestion = fmt.Sprintf(
 									"HUMAN APPROVAL REQUIRED: Action(s) %s require verified human approval.\n"+
 										"Pending Request ID: %s\n"+

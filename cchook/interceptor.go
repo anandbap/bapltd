@@ -1137,42 +1137,69 @@ func stripLeadingPowerShellCallOp(command string) string {
 }
 
 func unwrapBrokerCommand(command, expectedSessionID string) (string, bool, error) {
+	parsed, err := parseBrokerCommand(command, expectedSessionID)
+	return parsed.Command, parsed.Wrapped, err
+}
+
+// parseBrokerCommand is unwrapBrokerCommand plus the shell the invocation declares, which must be
+// used both to classify the command and to run it.
+func parseBrokerCommand(command, expectedSessionID string) (brokerCommand, error) {
+	rejected := func(format string, args ...any) (brokerCommand, error) {
+		return brokerCommand{Wrapped: true}, brokerExecError(format, args...)
+	}
 	command = stripLeadingPowerShellCallOp(command)
 	fields := splitShellWords(command)
 	if len(fields) == 0 {
-		return command, false, nil
+		return brokerCommand{Command: command}, nil
 	}
 	executable := strings.Trim(fields[0], `"'`)
 	executable = filepath.Base(strings.ReplaceAll(executable, `\`, "/"))
 	switch strings.ToLower(executable) {
 	case "bapedge", "bapedge.exe", "ltd-agent", "ltd-agent.exe":
 	default:
-		return command, false, nil
+		return brokerCommand{Command: command}, nil
 	}
 	// Direct agent invocation via bapedge exec "<command>" as instructed by AGENTS.md / GEMINI.md
 	if len(fields) >= 2 && fields[1] == "exec" && !strings.Contains(command, "--cmd-b64") {
-		idx := strings.Index(command, "exec")
-		rawInner := strings.TrimSpace(command[idx+4:])
-		rawInner = strings.Trim(rawInner, `"'`)
-		if rawInner != "" {
-			return rawInner, false, nil
+		parsed, err := parseDirectBrokerExec(command)
+		if err != nil {
+			return brokerCommand{Wrapped: true}, err
 		}
+		return parsed, nil
 	}
 	// Atomic BAP control-plane commands (e.g. bapedge zsp authorize/status/init/revoke, bapedge status/why/version)
 	// must be runnable directly by zero-standing-privilege agents without chaining operators.
 	if len(fields) >= 2 && isZSPControlSubcommand(fields[1]) && !strings.Contains(command, "--cmd-b64") {
 		if hasUnquotedControlOperators(command) {
-			return "", true, fmt.Errorf("untrusted BAPEdge invocation: chained command operators are not permitted (run 'bapedge %s ...' as a standalone command without '&&', ';', or '|')", strings.ToLower(strings.Trim(fields[1], `"'`)))
+			return rejected("chained command operators are not permitted (run 'bapedge %s ...' as a standalone command without '&&', ';', or '|')", strings.ToLower(strings.Trim(fields[1], `"'`)))
 		}
-		return command, false, nil
+		return brokerCommand{Command: command}, nil
 	}
 	if hasUnquotedControlOperators(command) {
-		return "", true, fmt.Errorf("untrusted BAPEdge invocation: chained command operators are not permitted")
+		return rejected("chained command operators are not permitted")
 	}
-	var sourceVal, sessionVal, b64Val string
+	var sourceVal, sessionVal, b64Val, shellVal, hintVal string
 	hasExec := false
 	for i := 1; i < len(fields); i++ {
-		if fields[i] == "exec" {
+		name, value, inline := strings.Cut(fields[i], "=")
+		if name == "--shell" || name == "--shell-hint" {
+			if !inline {
+				if i+1 >= len(fields) {
+					return rejected("flag %s requires a value", name)
+				}
+				i++
+				value = fields[i]
+			}
+			value = strings.ToLower(unquoteBrokerValue(value))
+			target, allowed := &shellVal, brokerExecShells
+			if name == "--shell-hint" {
+				target, allowed = &hintVal, brokerExecShellHints
+			}
+			if !allowed[value] || *target != "" {
+				return rejected("unsupported or repeated value for %s", name)
+			}
+			*target = value
+		} else if fields[i] == "exec" {
 			hasExec = true
 		} else if fields[i] == "--source" && i+1 < len(fields) {
 			sourceVal = fields[i+1]
@@ -1183,28 +1210,28 @@ func unwrapBrokerCommand(command, expectedSessionID string) (string, bool, error
 		} else if fields[i] == "--cmd-b64" && i+1 < len(fields) {
 			b64Val = fields[i+1]
 			i++
-		} else if (fields[i] == "--shell" || fields[i] == "--caller-binary" || fields[i] == "--caller-hash") && i+1 < len(fields) {
+		} else if (fields[i] == "--caller-binary" || fields[i] == "--caller-hash") && i+1 < len(fields) {
 			i++
 		} else {
-			return "", true, fmt.Errorf("untrusted BAPEdge invocation: unexpected argument %q", fields[i])
+			return rejected("unexpected argument %q", fields[i])
 		}
 	}
 	validSource := isClaudeApp(sourceVal) || sourceVal == "copilot" || sourceVal == "antigravity" || sourceVal == "codex" || sourceVal == "cursor"
 	if !hasExec || !validSource || sessionVal == "" || b64Val == "" {
-		return "", true, fmt.Errorf("untrusted BAPEdge invocation: expected the broker-owned exec wrapper")
+		return rejected("expected the broker-owned exec wrapper")
 	}
 	if expectedSessionID == "" || sessionVal != expectedSessionID {
-		return "", true, fmt.Errorf("untrusted BAPEdge invocation: session binding mismatch")
+		return rejected("session binding mismatch")
 	}
 	payload, err := base64.StdEncoding.DecodeString(b64Val)
 	if err != nil {
-		return "", true, fmt.Errorf("untrusted BAPEdge invocation: invalid command payload")
+		return rejected("invalid command payload")
 	}
 	decoded := strings.TrimSpace(string(payload))
 	if decoded == "" {
-		return "", true, fmt.Errorf("untrusted BAPEdge invocation: empty command payload")
+		return rejected("empty command payload")
 	}
-	return decoded, true, nil
+	return brokerCommand{Command: decoded, Wrapped: true, Shell: shellVal, ShellHint: hintVal}, nil
 }
 
 func resolveServerURL() string {
@@ -3611,12 +3638,21 @@ func main() {
 		}
 	}
 
-	decodedCommand, brokerWrapped, unwrapErr := unwrapBrokerCommand(command, sessionID)
+	broker, unwrapErr := parseBrokerCommand(command, sessionID)
 	if unwrapErr != nil {
-		outputDecision("deny", unwrapErr.Error(), "Invoke BAPEdge control commands (such as bapedge zsp authorize) as standalone commands first without chaining operators (&&, ;, |), then run your governed command.")
+		outputDecision("deny", unwrapErr.Error(), `Use 'bapedge exec --shell <shell> "<command>"' with the whole command inside one pair of quotes (only --shell and --shell-hint are accepted). Run BAPEdge control commands (such as bapedge zsp status) standalone without chaining operators (&&, ;, |).`)
 		return
 	}
-	command = decodedCommand
+	command = broker.Command
+	brokerWrapped := broker.Wrapped
+	if isHumanRecommendationCommand(command) {
+		outputDecision("deny", "Recommendation submission is a human-operator action", "Ask the developer to inspect and submit the recommendation in their own terminal.")
+		return
+	}
+	if verb, humanOnly := humanOnlyBrokerCommand(command); humanOnly && broker.Direct {
+		outputDecision("deny", "Security Invariant Violation: `bap "+verb+"` is a human-operator command and cannot be run by an agent", "AGENT: stop and ask the developer to run it in their own terminal. Do not retry or work around this.")
+		return
+	}
 
 	// Invariant 1: Block credential access in commands
 	lowerCmd := strings.ToLower(filepath.ToSlash(command))
@@ -3713,7 +3749,7 @@ func main() {
 		execArgs = []string{"check", "--source", callerSource, "--session-id", sessionID, "--json", "--cmd-b64", cmdB64}
 	}
 	execArgs = append(execArgs, "--reporting-layer", "hook")
-	execArgs = append(execArgs, "--shell", brokerShellForTool(payload.ToolName))
+	execArgs = append(execArgs, brokerCheckShellArgs(payload.ToolName, broker)...)
 	if caller.BinaryPath != "" {
 		execArgs = append(execArgs, "--caller-binary", caller.BinaryPath)
 	}
@@ -3790,7 +3826,7 @@ func main() {
 		if callerSource == "" {
 			callerSource = "claude-code"
 		}
-		shellArg := brokerShellFlag(payload.ToolName)
+		shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
 		execBin := ltdBin
 		baseName := filepath.Base(ltdBin)
 		if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
@@ -3836,7 +3872,7 @@ func main() {
 				if callerSource == "" {
 					callerSource = "claude-code"
 				}
-				shellArg := brokerShellFlag(payload.ToolName)
+				shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
 				execBin := ltdBin
 				baseName := filepath.Base(ltdBin)
 				if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
@@ -3874,7 +3910,7 @@ func main() {
 					if callerSource == "" {
 						callerSource = "claude-code"
 					}
-					shellArg := brokerShellFlag(payload.ToolName)
+					shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
 					execBin := ltdBin
 					baseName := filepath.Base(ltdBin)
 					if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {

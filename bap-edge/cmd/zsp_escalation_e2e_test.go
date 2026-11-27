@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/state"
 )
 
 // End-to-end replay (BAP-925 / BAP-926 / BAP-930) of the Claude Code <-> BAP calls report.
@@ -19,7 +20,15 @@ func e2eEnv(t *testing.T) (zspDir string) {
 	t.Helper()
 	zspDir = t.TempDir()
 	t.Setenv("BAP_ZSP_DIR", zspDir)
+	// The state directory is cached on first use: without a reset, session markers left by earlier
+	// tests stay visible. Registered first, the cleanup runs after the environment is restored.
+	t.Cleanup(state.ResetForTesting)
 	t.Setenv("BAP_STATE_DIR", t.TempDir())
+	state.ResetForTesting()
+	// Live agent sessions, hook settings and trust files under the real home must not reach these tests.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("BAP_ZSP", "enforce")
 	t.Setenv("BAP_MODE", "enforce")
 	t.Setenv("BAP_IN_BROKER", "")
