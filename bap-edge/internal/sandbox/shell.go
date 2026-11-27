@@ -21,6 +21,30 @@ func ToolShell(tool string) string {
 	return "auto"
 }
 
+// PowerShellScript returns the text PowerShell would be given if command ran under shell, including
+// when "auto" detection routes it to PowerShell.
+func PowerShellScript(command, shell string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(shell)) {
+	case "powershell", "pwsh":
+		return command, true
+	case "", "auto":
+		args := BuildExecCmdWithShell(command, shell).Args
+		if len(args) == 0 {
+			return "", false
+		}
+		base := strings.ToLower(args[0][strings.LastIndexAny(args[0], `\/`)+1:])
+		if base = strings.TrimSuffix(base, ".exe"); base != "powershell" && base != "pwsh" {
+			return "", false
+		}
+		for i := 1; i < len(args)-1; i++ {
+			if strings.EqualFold(args[i], "-Command") {
+				return strings.Join(args[i+1:], " "), true
+			}
+		}
+	}
+	return "", false
+}
+
 func explicitShellCommand(command, shell string) *exec.Cmd {
 	shell = strings.ToLower(strings.TrimSpace(shell))
 	var names, args []string

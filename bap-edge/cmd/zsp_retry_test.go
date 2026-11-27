@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -191,6 +192,53 @@ func TestRetryAfterApproval_ExecBapshUseCoversOneExecution(t *testing.T) {
 		if _, err := os.Stat(victim); err != nil {
 			t.Fatalf("refused run touched %s: %v", victim, err)
 		}
+	}
+}
+
+// A PowerShell change bapsh cannot verify goes to the developer; no approval request is raised.
+func TestExecBapshUnverifiablePowerShellAsksDeveloperToRun(t *testing.T) {
+	f := newRetryFixture(t)
+	resp := f.broker(t, "sess-manual-run", "--shell", "bapsh", "--shell-hint", "pwsh", "$f = 'victim.txt'; Remove-Item $f")
+	list, err := authz.ListPendingApprovals(f.zsp)
+	if err != nil || len(list) != 0 || resp.Allowed || !strings.Contains(resp.Reason, "MANUAL RUN REQUIRED") {
+		t.Fatalf("allowed=%v requests=%+v reason=%q err=%v", resp.Allowed, list, resp.Reason, err)
+	}
+	if resp.Receipt == nil || resp.Receipt.Result != "MANUAL_RUN_REQUIRED" {
+		t.Fatalf("receipt must record the handoff: %+v", resp.Receipt)
+	}
+}
+
+// The same checks apply when the broker runs PowerShell itself, including through auto detection.
+func TestExecPowerShellShellsGetTheSameChecks(t *testing.T) {
+	f := newRetryFixture(t)
+	victim := filepath.Join(f.root, "victim.txt")
+	if err := os.WriteFile(victim, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	shells := []string{"pwsh", "powershell"}
+	if runtime.GOOS == "windows" {
+		shells = append(shells, "auto")
+	}
+	for _, shell := range shells {
+		resp := f.broker(t, "sess-ps-"+shell, "--shell", shell, "$f = 'victim.txt'; Remove-Item $f")
+		if resp.Allowed || resp.Receipt == nil || resp.Receipt.Result != "MANUAL_RUN_REQUIRED" {
+			t.Fatalf("%s: want a manual run request, got allowed=%v reason=%q", shell, resp.Allowed, resp.Reason)
+		}
+		resp = f.broker(t, "sess-ps-protected-"+shell, "--shell", shell, "Set-Content CLAUDE.md changed")
+		if resp.Allowed || !strings.Contains(resp.Reason, "protected asset") {
+			t.Fatalf("%s: want a protected asset refusal, got allowed=%v reason=%q", shell, resp.Allowed, resp.Reason)
+		}
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Fatalf("a handed-off script must not run: %v", err)
+	}
+	if list, err := authz.ListPendingApprovals(f.zsp); err != nil || len(list) != 0 {
+		t.Fatalf("neither outcome raises an approval request: %+v err=%v", list, err)
+	}
+	// A literal change still follows the normal approval flow.
+	resp := f.broker(t, "sess-ps-literal", "--shell", "pwsh", "--decision-only", "Remove-Item victim.txt")
+	if strings.Contains(resp.Reason, "MANUAL RUN REQUIRED") || strings.Contains(resp.Reason, "protected asset") {
+		t.Fatalf("literal change was not left to the approval flow: %q", resp.Reason)
 	}
 }
 
