@@ -66,6 +66,8 @@ Local paths: [ZSP engine](bap-edge/internal/authz/zsp_engine.go), [principal/sto
 
 No blanket claim of zero task-grant exemptions is correct: signed read exemptions, per-machine approved effects, configured operating modes and human-activated development overrides affect the local grant gate. Credential/boundary rules are separate checks. Agents must not activate overrides; official release behavior and a development build must be distinguished.
 
+Per-instance workload identity, intent-bound grants and resource-side proof of possession are **proposed**: see [ADR-007](docs/adr/ADR-007-Workload-Identity-And-Managed-Launch.md) and [ADR-008](docs/adr/ADR-008-Managed-Grants-And-Resource-Consumption.md). They exist as libraries with portable tests; no API, gateway or launcher uses them. The grants the product issues today remain bearer tokens.
+
 ## 4. Execution paths
 
 | Path | What happens | What it cannot establish |

@@ -59,6 +59,30 @@ boundaries. Brokered credential injection and comprehensive credential masking
 inside writable workspaces remain open; an environment allowlist alone does not
 complete BAP-1014.
 
+## Remote grant matching
+
+These rules apply to control-plane execution grants, not to the capability Set
+above. The gateway's local verification mode matches resources exactly, apart
+from a bare `*`.
+
+- A grant for `/api/issues/1` covers that resource, paths beneath it and its
+  query strings. It does not cover `/api/issues/10`. Only a trailing `*` matches
+  by prefix. Anything other than an exact match is refused when the requested
+  path contains `.` or `..` segments, including encoded ones. A grant of `*`
+  covers everything.
+- Acquisition and delegation refuse an `action` of `*`, or a `resource` made only
+  of `*` and `/`, unless the registered scopes include `*`. Named actions and
+  resources are **not** yet checked against scopes.
+- A workstation credential cannot be a delegation parent. A child cannot exceed
+  the parent's `max_uses` (1 when unset) or `max_amount`. Parent and child count
+  uses separately.
+
+Typed intent narrowing (BAP-1504) exists as
+[decision logic](../bap-controlplane/internal/authority/authority.go) used by the
+managed issuer library of
+[ADR-008](adr/ADR-008-Managed-Grants-And-Resource-Consumption.md). No API calls
+either yet, so the rules above still describe the product.
+
 ## Official packaging and laptop development
 
 `python scripts/build_wheel.py --universal` requires a Go toolchain and builds
