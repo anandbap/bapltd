@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,9 @@ import (
 
 // runAppContainer is the Windows provider: no admin, no Docker, no WSL. The command runs in an
 // AppContainer that can see only the workspace (plus the tool binaries it needs), has no network, and
-// reaches the world only through the BAP egress proxy over a unix socket (relay shim inside).
-func runAppContainer(p capability.Profile, argv []string, timeout time.Duration) error {
+// reaches the world only through the BAP egress proxy over a unix socket (relay shim inside). A
+// non-empty modelSocket adds one more route, to a model gateway listening there (ADR-009).
+func runAppContainer(p capability.Profile, argv []string, timeout time.Duration, modelSocket string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -39,6 +41,20 @@ func runAppContainer(p capability.Profile, argv []string, timeout time.Duration)
 		return fmt.Errorf("egress proxy: %w", err)
 	}
 	defer stop()
+	shim := []string{self, "__shim", "--socket", sock}
+	if modelSocket != "" {
+		target, err := modelGatewaySocket(p.Workspace, modelSocket)
+		if err != nil {
+			return err
+		}
+		inner := filepath.Join(runDir, "model.sock")
+		stopModel, err := egress.ForwardUnix(inner, target)
+		if err != nil {
+			return fmt.Errorf("model gateway forwarder: %w", err)
+		}
+		defer stopModel()
+		shim = append(shim, "--model-socket", inner)
+	}
 
 	readable := []string{self}
 	if exe, lerr := exec.LookPath(argv[0]); lerr == nil {
@@ -55,8 +71,8 @@ func runAppContainer(p capability.Profile, argv []string, timeout time.Duration)
 	}
 	code, err := appcontainer.Run(appcontainer.Options{
 		Name: name, Dir: p.Workspace, Env: env, Timeout: timeout,
-		Argv:     append([]string{self, "__shim", "--socket", sock, "--"}, argv...),
-		Writable: []string{p.Workspace, runDir}, // workspace + the proxy socket dir only
+		Argv:     append(append(shim, "--"), argv...),
+		Writable: []string{p.Workspace, runDir}, // workspace + this run's socket dir only
 		Readable: readable,
 	})
 	if err != nil {
@@ -66,6 +82,24 @@ func runAppContainer(p capability.Profile, argv []string, timeout time.Duration)
 		return fmt.Errorf("sandboxed command exited with status %d", code)
 	}
 	return nil
+}
+
+// modelGatewaySocket resolves the operator's socket path and checks that something answers there. The
+// socket must be outside the workspace, where the contained process could replace it.
+func modelGatewaySocket(workspace, path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("model socket: %w", err)
+	}
+	if rel, err := filepath.Rel(workspace, abs); err == nil && filepath.IsLocal(rel) {
+		return "", fmt.Errorf("model socket %s is inside the workspace; the contained process could replace it", abs)
+	}
+	c, err := net.DialTimeout("unix", abs, 2*time.Second)
+	if err != nil {
+		return "", fmt.Errorf("model socket %s is not reachable: %w", abs, err)
+	}
+	_ = c.Close()
+	return abs, nil
 }
 
 // allowPrivateEgressForTest lets the end-to-end test use a loopback origin; never set in production.
