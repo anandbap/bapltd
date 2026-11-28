@@ -3237,10 +3237,15 @@ func (s *Server) handleGetRevocations(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// BAP-470: handleControlSweep sweeps orphaned and idle sessions across the fleet and reconciles unpresented grants.
+// BAP-470: handleControlSweep ends a crashed session and, for the administrator, sweeps idle sessions
+// across the fleet and reconciles unpresented grants. A workstation can end only its own sessions.
 func (s *Server) handleControlSweep(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	claims, ok := s.adminOrWorkstation(w, r)
+	if !ok {
 		return
 	}
 
@@ -3251,8 +3256,16 @@ func (s *Server) handleControlSweep(w http.ResponseWriter, r *http.Request) {
 		Reason           string `json:"reason"`
 	}
 
-	if r.Method == http.MethodPost && r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&req)
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
+	}
+
+	// A session this control plane does not know has nothing to end. Another workstation's is refused.
+	if claims != nil && req.SessionID != "" {
+		if sess, err := s.sessionStore.GetSummary(req.SessionID); err == nil && sess.InstanceID != claims.InstanceID {
+			writeError(w, http.StatusForbidden, "Session belongs to another workstation")
+			return
+		}
 	}
 
 	sweptSessions := 0
@@ -3271,18 +3284,20 @@ func (s *Server) handleControlSweep(w http.ResponseWriter, r *http.Request) {
 		idleTimeout = time.Duration(req.StaleIdleSeconds) * time.Second
 	}
 
-	if s.sessionStore != nil {
-		sweptSessions += s.sessionStore.PurgeStale(idleTimeout)
-	}
-	if s.registry != nil {
-		s.registry.PurgeStale(idleTimeout)
-	}
-
+	// The fleet-wide sweep takes a caller-chosen idle limit and closes other machines' sessions, so
+	// it is the administrator's. The server also purges long-idle sessions on its own.
 	reconciledGrants := 0
-	if s.govStore != nil {
-		rep := s.govStore.ReconcileOrphans(idleTimeout)
-		if rep != nil {
-			reconciledGrants = rep.ReconciledCount
+	if claims == nil {
+		if s.sessionStore != nil {
+			sweptSessions += s.sessionStore.PurgeStale(idleTimeout)
+		}
+		if s.registry != nil {
+			s.registry.PurgeStale(idleTimeout)
+		}
+		if s.govStore != nil {
+			if rep := s.govStore.ReconcileOrphans(idleTimeout); rep != nil {
+				reconciledGrants = rep.ReconciledCount
+			}
 		}
 	}
 
@@ -5898,8 +5913,13 @@ func (s *Server) handleAttestIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	claims, ok := s.adminOrWorkstation(w, r)
+	if !ok {
+		return
+	}
+
 	var req types.AttestIntentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
@@ -5918,7 +5938,20 @@ func (s *Server) handleAttestIntent(w http.ResponseWriter, r *http.Request) {
 		ttl = time.Duration(req.TTLSeconds) * time.Second
 	}
 
+	if _, usable := s.usableSession(claims, req.SessionID); !usable {
+		writeError(w, http.StatusForbidden, "The session is not one this caller may use")
+		return
+	}
+	// A workstation does not choose who the operator is.
+	if claims != nil {
+		req.RootOperatorEmail = claims.UserEmail
+	}
+
 	att, err := s.intentMgr.AttestIntent(req.TaskID, req.SessionID, req.RootOperatorEmail, req.GoalDescription, req.PermittedEnvs, req.PermittedActions, ttl)
+	if errors.Is(err, intent.ErrTaskAttested) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -5948,14 +5981,24 @@ func (s *Server) handleVerifyIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	claims, ok := s.adminOrWorkstation(w, r)
+	if !ok {
+		return
+	}
+
 	var req types.VerifyIntentRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
 
 	if strings.TrimSpace(req.TaskID) == "" {
 		writeError(w, http.StatusBadRequest, "task_id is required")
+		return
+	}
+
+	if _, visible := s.visibleIntent(claims, req.TaskID); claims != nil && !visible {
+		writeError(w, http.StatusNotFound, intent.ErrTaskNotFound.Error())
 		return
 	}
 
@@ -5998,6 +6041,11 @@ func (s *Server) handleGetIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	claims, ok := s.adminOrWorkstation(w, r)
+	if !ok {
+		return
+	}
+
 	taskID := strings.TrimPrefix(r.URL.Path, "/api/v1/intent/")
 	taskID = strings.TrimSpace(taskID)
 	if taskID == "" {
@@ -6005,9 +6053,9 @@ func (s *Server) handleGetIntent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	att, err := s.intentMgr.GetAttestation(taskID)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+	att, visible := s.visibleIntent(claims, taskID)
+	if !visible {
+		writeError(w, http.StatusNotFound, intent.ErrTaskNotFound.Error())
 		return
 	}
 
