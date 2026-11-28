@@ -146,6 +146,7 @@ func TestRetryAfterApproval_ExecUnrecognizedExecutable(t *testing.T) {
 func TestExecAssignmentPrefixStillNeedsApproval(t *testing.T) {
 	for _, command := range []string{
 		"GOOS=linux go vet ./x", "X=1 git push origin main", "X=1 python script.py", "X=1 rm victim.txt",
+		`"python" script.py`, "'rm' victim.txt", `"git" push origin main`,
 	} {
 		f := newRetryFixture(t)
 		resp := f.broker(t, "sess-prefix", "--shell", "bash", "--decision-only", command)
