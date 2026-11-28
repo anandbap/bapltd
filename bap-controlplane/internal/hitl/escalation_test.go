@@ -52,6 +52,17 @@ func TestEscalationManager_ContextualEscalationAndApproval(t *testing.T) {
 	}
 }
 
+// With no configured secret there is no key an outsider could know: each manager signs differently.
+func TestEscalationManager_UnconfiguredSigningKeyIsRandom(t *testing.T) {
+	first, second := NewEscalationManager("", 0, 0), NewEscalationManager("", 0, 0)
+	if len(first.signingSecret) != 32 || string(first.signingSecret) == string(second.signingSecret) {
+		t.Fatalf("signing keys: %d bytes, equal=%v", len(first.signingSecret), string(first.signingSecret) == string(second.signingSecret))
+	}
+	if got := NewEscalationManager("configured", 0, 0); string(got.signingSecret) != "configured" {
+		t.Fatal("configured secret was not used")
+	}
+}
+
 func TestEscalationManager_ApprovalFatigueThrottling(t *testing.T) {
 	em := NewEscalationManager("test-hitl-secret-key", 2*time.Second, 5)
 

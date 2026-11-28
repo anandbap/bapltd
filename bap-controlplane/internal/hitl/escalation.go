@@ -53,6 +53,19 @@ type EscalationRequest struct {
 	Status         EscalationStatus `json:"status"`
 	EphemeralGrant string           `json:"ephemeral_grant,omitempty"`
 	ExpiresAt      *time.Time       `json:"expires_at,omitempty"`
+	// Requester is taken from the credential that created the request, never from its body. It is
+	// empty for a request made with the administrator credential.
+	Requester Requester `json:"requester"`
+	// ResolvedWith names the credential that decided the request. ReviewerEmail is what that caller
+	// typed and is not verified.
+	ResolvedWith string `json:"resolved_with,omitempty"`
+}
+
+// Requester identifies the enrolled workstation that asked for an escalation.
+type Requester struct {
+	InstanceID string `json:"instance_id,omitempty"`
+	AppID      string `json:"app_id,omitempty"`
+	UserEmail  string `json:"user_email,omitempty"`
 }
 
 // EscalationManager governs contextual task step-up escalation and approval fatigue throttling
@@ -66,10 +79,15 @@ type EscalationManager struct {
 	taskAttemptCounts  map[string]int       // taskID -> total escalation requests
 }
 
-// NewEscalationManager initializes the HITL escalation subsystem
+// NewEscalationManager initializes the HITL escalation subsystem. With an empty secret, grants are
+// signed with a random key that lasts as long as the process.
 func NewEscalationManager(secret string, cooldown time.Duration, maxAttempts int) *EscalationManager {
+	key := []byte(secret)
 	if secret == "" {
-		secret = "bap-default-hitl-escalation-secret"
+		key = make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			panic("hitl: no random source for the escalation signing key: " + err.Error())
+		}
 	}
 	if cooldown <= 0 {
 		cooldown = 30 * time.Second
@@ -78,7 +96,7 @@ func NewEscalationManager(secret string, cooldown time.Duration, maxAttempts int
 		maxAttempts = 5
 	}
 	return &EscalationManager{
-		signingSecret:      []byte(secret),
+		signingSecret:      key,
 		cooldownDuration:   cooldown,
 		maxAttemptsPerTask: maxAttempts,
 		requests:           make(map[string]*EscalationRequest),
@@ -109,13 +127,24 @@ func AssessRisk(resource, action string) RiskRating {
 	return RiskLow
 }
 
-// RequestEscalation submits a new out-of-scope escalation request with approval fatigue suppression
+// RequestEscalation submits a request that no workstation is named on
 func (em *EscalationManager) RequestEscalation(taskID, sessionID, agentID, resource, action, reason string) (*EscalationRequest, error) {
+	return em.RequestEscalationFrom(Requester{}, taskID, sessionID, agentID, resource, action, reason)
+}
+
+// RequestEscalationFrom submits a new out-of-scope escalation request with approval fatigue
+// suppression. Suppression and attempt limits are counted per workstation, so one cannot use up
+// another's by naming the same task.
+func (em *EscalationManager) RequestEscalationFrom(requester Requester, taskID, sessionID, agentID, resource, action, reason string) (*EscalationRequest, error) {
 	em.mu.Lock()
 	defer em.mu.Unlock()
 
 	now := time.Now().UTC()
-	dedupKey := computeDeduplicationKey(taskID, resource, action)
+	attemptKey := taskID
+	if requester.InstanceID != "" {
+		attemptKey = requester.InstanceID + "|" + taskID
+	}
+	dedupKey := computeDeduplicationKey(attemptKey, resource, action)
 
 	// 1. Fatigue Prevention: Check duplicate request within cooldown window
 	if lastReq, exists := em.recentAttempts[dedupKey]; exists {
@@ -126,7 +155,7 @@ func (em *EscalationManager) RequestEscalation(taskID, sessionID, agentID, resou
 	}
 
 	// 2. Max attempts check
-	attempts := em.taskAttemptCounts[taskID]
+	attempts := em.taskAttemptCounts[attemptKey]
 	if attempts >= em.maxAttemptsPerTask {
 		return nil, fmt.Errorf("%w: task %s reached maximum allowed %d escalations", ErrMaxAttemptsExceeded, taskID, em.maxAttemptsPerTask)
 	}
@@ -149,17 +178,19 @@ func (em *EscalationManager) RequestEscalation(taskID, sessionID, agentID, resou
 		RiskRating:   risk,
 		RequestedAt:  now,
 		Status:       StatusPending,
+		Requester:    requester,
 	}
 
 	em.requests[escID] = req
 	em.recentAttempts[dedupKey] = now
-	em.taskAttemptCounts[taskID] = attempts + 1
+	em.taskAttemptCounts[attemptKey] = attempts + 1
 
 	return req, nil
 }
 
-// ResolveEscalation applies a human reviewer's decision to an active escalation request
-func (em *EscalationManager) ResolveEscalation(escalationID, decision, reviewerEmail string, ttlDuration time.Duration) (*EscalationRequest, error) {
+// ResolveEscalation applies a decision to an active escalation request. resolvedWith names the
+// credential the caller authenticated with; the optional value keeps older callers valid.
+func (em *EscalationManager) ResolveEscalation(escalationID, decision, reviewerEmail string, ttlDuration time.Duration, resolvedWith ...string) (*EscalationRequest, error) {
 	em.mu.Lock()
 	defer em.mu.Unlock()
 
@@ -175,6 +206,7 @@ func (em *EscalationManager) ResolveEscalation(escalationID, decision, reviewerE
 	now := time.Now().UTC()
 	req.ResolvedAt = &now
 	req.ReviewerEmail = reviewerEmail
+	req.ResolvedWith = strings.Join(resolvedWith, ",")
 
 	decisionLower := strings.ToLower(strings.TrimSpace(decision))
 	if decisionLower == "approve" || decisionLower == "approved" || decisionLower == "allow" {

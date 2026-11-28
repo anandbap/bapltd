@@ -108,10 +108,12 @@
     $('approvalList').innerHTML = requests.map(function (r) {
       var pending = String(r.status).toUpperCase() === 'PENDING';
       var id = String(r.escalation_id || '');
+      var from = r.requester || {};
+      var workstation = from.instance_id ? [from.instance_id, from.app_id, from.user_email].filter(Boolean).join(' / ') : 'No enrolled workstation recorded';
       return '<article class="panel" data-approval-id="' + esc(id) + '"><h3>' + esc(r.action) + ' <span class="chip">' + esc(r.status) + '</span></h3>' +
-        '<dl><dt>Resource</dt><dd>' + esc(r.resource) + '</dd><dt>Agent / session</dt><dd>' + esc(r.agent_id) + ' / ' + esc(r.session_id) + '</dd>' +
+        '<dl><dt>Resource</dt><dd>' + esc(r.resource) + '</dd><dt>Agent / session</dt><dd>' + esc(r.agent_id) + ' / ' + esc(r.session_id) + '</dd><dt>Workstation</dt><dd>' + esc(workstation) + '</dd>' +
         '<dt>Reason</dt><dd>' + esc(r.reason) + '</dd><dt>Risk</dt><dd>' + esc(r.risk_rating) + '</dd><dt>Requested</dt><dd>' + esc(r.requested_at) + '</dd>' +
-        (r.reviewer_email ? '<dt>Reviewer</dt><dd>' + esc(r.reviewer_email) + '</dd>' : '') +
+        (r.reviewer_email ? '<dt>Reviewer (typed, not verified)</dt><dd>' + esc(r.reviewer_email) + '</dd>' : '') +
         (r.expires_at ? '<dt>Grant expires</dt><dd>' + esc(r.expires_at) + '</dd>' : '') + '</dl>' +
         (pending ? '<div class="btns"><button class="btn" data-approval-decision="approve" data-approval-id="' + esc(id) + '"' + (deciding.has(id) ? ' disabled' : '') + '>Approve</button>' +
         '<button class="btn" data-approval-decision="deny" data-approval-id="' + esc(id) + '"' + (deciding.has(id) ? ' disabled' : '') + '>Deny</button></div>' : '') + '</article>';

@@ -135,6 +135,9 @@ func RunStepUp(args []string) error {
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		outBytes, _ := json.Marshal(out)
 		fmt.Println(string(outBytes))
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("escalation status unavailable (status %d); only the enrolled workstation that made the request can read it", resp.StatusCode)
+		}
 		return nil
 
 	case "list":

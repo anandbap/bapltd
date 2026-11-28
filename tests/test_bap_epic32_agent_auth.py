@@ -420,16 +420,41 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
     # =========================================================================
     def test_06_bap565_task_hitl_escalation_and_fatigue_throttling(self):
         """Verify task-scoped HITL step-up escalation, reviewer context, and approval fatigue throttling."""
+        # 0. Enroll the requesting workstation, keeping its state inside the test directory
+        env_cli = dict(os.environ)
+        env_cli["BAP_SERVER_URL"] = CP_URL
+        env_cli["BAP_STATE_DIR"] = os.path.join(self.test_dir, ".bapstate_stepup")
+        env_cli["BAP_CREDENTIALS"] = os.path.join(self.test_dir, "stepup_creds.json")
+        pre_reg = {
+            "app_id": "s3-migrator-app",
+            "owner_email": "devops@company.internal",
+            "agent_name": "S3Migrator",
+            "env_profile": "dev",
+        }
+        st_pre, body_pre, _ = http_req(f"{CP_URL}/api/v1/agents/pre-register", method="POST", data=pre_reg,
+                                       headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
+        self.assertIn(st_pre, [200, 201], f"Pre-register failed: {body_pre}")
+        reg_res = subprocess.run(
+            [BAPEDGE_BIN, "register", "--server", CP_URL, "--code", body_pre.get("one_time_code"),
+             "--config", env_cli["BAP_CREDENTIALS"]],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_cli,
+        )
+        self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
+        with open(env_cli["BAP_CREDENTIALS"], "r", encoding="utf-8") as f:
+            workstation = {"Authorization": "Bearer " + json.load(f)["session_token"]}
+
         # 1. Agent submits out-of-scope escalation request (S3 write)
         esc_req = {
             "task_id": "task-migration-55",
-            "session_id": "sess-worker-77",
-            "agent_id": "agent-s3-migrator",
             "resource": "s3://external-audit-logs/backup.tar.gz",
             "action": "s3:PutObject",
             "reason": "Need to archive pre-migration logs to external bucket",
         }
-        st_esc, body_esc, _ = http_req(f"{CP_URL}/api/v1/escalation/request", method="POST", data=esc_req)
+        st_anon, body_anon, _ = http_req(f"{CP_URL}/api/v1/escalation/request", method="POST", data=esc_req)
+        self.assertEqual(st_anon, 401, f"Expected 401 without a credential, got {st_anon}: {body_anon}")
+
+        st_esc, body_esc, _ = http_req(f"{CP_URL}/api/v1/escalation/request", method="POST", data=esc_req,
+                                       headers=workstation)
         self.assertEqual(st_esc, 201, f"Expected 201 Created for escalation request, got {st_esc}: {body_esc}")
         esc_id = body_esc.get("escalation_id")
         self.assertTrue(esc_id)
@@ -437,7 +462,8 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertEqual(body_esc.get("risk_rating"), "HIGH")
 
         # 2. Immediate duplicate escalation request within cooldown window MUST be throttled (429)
-        st_dup, body_dup, _ = http_req(f"{CP_URL}/api/v1/escalation/request", method="POST", data=esc_req)
+        st_dup, body_dup, _ = http_req(f"{CP_URL}/api/v1/escalation/request", method="POST", data=esc_req,
+                                       headers=workstation)
         self.assertEqual(st_dup, 429, f"Expected 429 for duplicate escalation request, got {st_dup}: {body_dup}")
         self.assertEqual(body_dup.get("status"), "THROTTLED")
         self.assertEqual(body_dup.get("error"), "ApprovalFatigueThrottled")
@@ -463,8 +489,8 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertGreaterEqual(body_list.get("count", 0), 1)
 
         # 5. CLI Query via 'bapedge stepup status'
-        env_cli = dict(os.environ)
-        env_cli["BAP_SERVER_URL"] = CP_URL
+        st_read, body_read, _ = http_req(f"{CP_URL}/api/v1/escalation/{esc_id}")
+        self.assertEqual(st_read, 401, f"Expected 401 reading without a credential, got {st_read}: {body_read}")
         res_cli = subprocess.run(
             [BAPEDGE_BIN, "stepup", "status", esc_id],
             capture_output=True,
