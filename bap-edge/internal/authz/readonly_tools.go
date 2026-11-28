@@ -29,6 +29,16 @@ func isLocalReadAction(action string) bool {
 	return false
 }
 
+// IsToolDiscoveryCall reports a call that only loads tool definitions into the agent. It needs no
+// grant unless the machine requires grants for reads. It authorizes nothing about calling the
+// loaded tools, which are checked only to the extent the hook checks them.
+func IsToolDiscoveryCall(toolName, target string) bool {
+	if strictReadsForced() || (ReadExemptProvider != nil && !ReadExemptProvider()) {
+		return false
+	}
+	return strings.TrimSpace(target) == "" && strings.EqualFold(strings.TrimSpace(toolName), "ToolSearch")
+}
+
 // IsLocalReadOnlyCommand reports whether a shell command's EVERY effect is a plain local read
 // inside the workspace, so it needs no task grant (the same reasoning as Read/Glob/Grep). It is
 // conservative on purpose: any output redirection, any non-read effect, any target outside the

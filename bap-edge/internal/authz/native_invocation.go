@@ -23,7 +23,15 @@ type NativeToolInvocation struct {
 }
 
 var ErrNativeInvocation = errors.New("native tool invocation cannot be reused")
+
+// ErrNativeUngrantable marks a refusal made before or regardless of grants. Asking a human to
+// approve it would be pointless: the retry would be refused the same way.
+var ErrNativeUngrantable = errors.New("no approval can authorize this native tool call")
 const nativeDecisionWindow = 30 * time.Second
+
+// targetlessGrantableTools may be authorized by a grant although they name no file. ToolSearch is
+// normally exempt (IsToolDiscoveryCall) and needs a grant only when reads do.
+var targetlessGrantableTools = map[string]bool{"websearch": true, "toolsearch": true}
 
 type nativeDecision struct {
 	Fingerprint string `json:"fingerprint"`
@@ -112,7 +120,7 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 	// BAP's own authority state (signing key, approvals, auto-approve window, grants) is never reachable
 	// through a native tool, for any action and for legacy clients that send no invocation ID either.
 	if IsBAPAuthorityPath(target) || IsBAPAuthorityPath(canonical) {
-		return nil, nil, nil, fmt.Errorf("%w: native target is BAP authority state", ErrResourceNotGranted)
+		return nil, nil, nil, fmt.Errorf("%w: %w: native target is BAP authority state", ErrNativeUngrantable, ErrResourceNotGranted)
 	}
 	if invocation.ID == "" {
 		// Legacy clients do not get guessed IDs or content/time-based reuse.
@@ -122,9 +130,16 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 	if len(invocation.ID) > 512 || session == "" || err != nil || len(digest) != sha256.Size {
 		return nil, nil, nil, fmt.Errorf("%w: stable tool-use ID and complete input SHA-256 required", ErrNativeInvocation)
 	}
-	if target == "" || escapes || LooksLikeCredentialPath(target) || isCredentialStorePath(canonical) || IsFilesystemRootTarget(canonical) ||
+	if target == "" {
+		// Only the listed tools are meaningful without a file. Their grant names the tool
+		// ("tool:websearch") for the workspace and is spent like any other; it is not tied to the
+		// call's arguments.
+		if !targetlessGrantableTools[tool] {
+			return nil, nil, nil, fmt.Errorf("%w: %w: native tool %q has no file target, so no grant can cover it", ErrNativeUngrantable, ErrResourceNotGranted, tool)
+		}
+	} else if escapes || LooksLikeCredentialPath(target) || isCredentialStorePath(canonical) || IsFilesystemRootTarget(canonical) ||
 		(action == "fs:file:write" && nativeProtectedTarget(canonical)) {
-		return nil, nil, nil, fmt.Errorf("%w: native target is protected or outside workspace", ErrResourceNotGranted)
+		return nil, nil, nil, fmt.Errorf("%w: %w: native target is protected or outside workspace", ErrNativeUngrantable, ErrResourceNotGranted)
 	}
 	svid, _, minter, secret, err := EnsureSessionPrincipal(dir, session, client)
 	if err != nil { return nil, nil, nil, err }
@@ -137,7 +152,7 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 	for _, rule := range policy.Rules {
 		if len(rule.ResourceMatch) > 0 && globAny(rule.Match, action) && globAny(rule.ResourceMatch, strings.ToLower(resource)) {
 			if rule.Tier == TierDeny { return svid, nil, nil, ErrActionDenied }
-			if rule.Tier == TierApprove { return svid, nil, nil, fmt.Errorf("native target requires a target-scoped human authorization") }
+			if rule.Tier == TierApprove { return svid, nil, nil, fmt.Errorf("%w: native target requires a target-scoped human authorization", ErrNativeUngrantable) }
 		}
 	}
 	fingerprint, _ := NativeToolInputDigest([]string{session, svid.Subject, canonicalBatchWorkspace(workspace), tool, canonical, invocation.InputDigest})
