@@ -111,7 +111,7 @@ be relied on.
 | The consume route does not authenticate its caller | Anyone holding a grant can consume it and report any digest. The recorded digest is only as trustworthy as that caller | Open |
 | When the egress guard's first check failed, it retried with no action and no resource | A grant bound to one action or resource was accepted for any egress target that passed the tenant check | Fixed: the [guard](../../bap-gateway/main.go) checks once |
 | Client headers such as `X-GitHub-Org` and `X-Tenant-ID` overrode the tenant read from the target, and chose which service a host was | A caller could name an approved tenant while targeting another one | Fixed: see [egress tenants](#egress-tenants) |
-| Offline verification compares only a grant's bound action and resource, not its scopes | A grant bound to neither is accepted for anything offline | Open |
+| Offline verification compared only a grant's bound action and resource, not its scopes | A grant bound to neither was accepted for anything offline | Fixed: it [checks scopes](../../bap-gateway/scopes.go) as consumption does |
 
 Since the egress fix, a grant consumed centrally must cover both the action
 `HTTP:<METHOD>` and the resource the gateway derives, for example
@@ -138,7 +138,7 @@ Open:
 - The control plane lets any enrolled agent acquire a grant naming this action and
   resource: acquisition refuses only an unbounded value. Deciding who may exchange
   needs a policy at acquisition.
-- Offline verification still ignores scopes, as listed above.
+- Offline verification cannot see revocation or earlier use at the control plane.
 - Nothing was found that accepts the brokered credential.
 - The unused `ExchangeRFC8693Token` function takes the authorized scopes from the
   request. No route calls it.

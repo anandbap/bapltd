@@ -124,6 +124,7 @@ func TestEgressPepGuard_ApprovedTenantPermitted(t *testing.T) {
 		GrantID: "grant-test-3",
 		Sub:     "agent-dev-1",
 		AppID:   "github-copilot",
+		Scopes:  []string{"HTTP:*", "github://corp-org/*"},
 		Exp:     time.Now().Add(10 * time.Minute).Unix(),
 	}
 	token := makeTestToken(claims, secret)
