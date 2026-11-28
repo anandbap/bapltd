@@ -130,7 +130,14 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 	if len(invocation.ID) > 512 || session == "" || err != nil || len(digest) != sha256.Size {
 		return nil, nil, nil, fmt.Errorf("%w: stable tool-use ID and complete input SHA-256 required", ErrNativeInvocation)
 	}
-	if target == "" {
+	fetch := webFetchTools[tool]
+	if fetch {
+		if !fetchableURL(target) {
+			return nil, nil, nil, fmt.Errorf("%w: %w: web fetch needs an http or https URL without credentials, outside metadata addresses", ErrNativeUngrantable, ErrResourceNotGranted)
+		}
+		command = "tool:" + tool + " " + target
+		canonical = target
+	} else if target == "" {
 		// Only the listed tools are meaningful without a file. Their grant names the tool
 		// ("tool:websearch") for the workspace and is spent like any other; it is not tied to the
 		// call's arguments.
@@ -145,7 +152,11 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 	if err != nil { return nil, nil, nil, err }
 	policy, err := LoadPermissionPolicy(dir, secret)
 	if err != nil { return svid, nil, nil, err }
-	decision := policy.Evaluate([]string{action}, []string{"workspace://current"})
+	evaluated := "workspace://current"
+	if fetch {
+		evaluated = resource
+	}
+	decision := policy.Evaluate([]string{action}, []string{evaluated})
 	if len(decision.Denied) > 0 { return svid, nil, nil, ErrActionDenied }
 	// Evaluate explicit target rules too. The generic file:// default is not
 	// in-boundary, but a matching target restriction must never be discarded.

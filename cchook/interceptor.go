@@ -864,6 +864,13 @@ func (input *ToolInput) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// webFetchURL returns the "url" argument of a fetch tool, or "" if it is absent or not a string.
+func webFetchURL(input ToolInput) string {
+	var url string
+	_ = json.Unmarshal(input.Extra["url"], &url)
+	return strings.TrimSpace(url)
+}
+
 // AntigravityToolCall represents toolCall structure in Antigravity hook payloads.
 type AntigravityToolCall struct {
 	Name string                 `json:"name"`
@@ -3554,6 +3561,16 @@ func main() {
 				return
 			}
 			outputDecision("allow", "", "File operation permitted")
+			return
+		}
+
+		// Web fetch is network egress: the broker decides, and sees the URL. Without one it refuses.
+		if toolLower == "webfetch" || toolLower == "web_fetch" {
+			if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, webFetchURL(payload.ToolInput), payload); !ok {
+				outputDecision("deny", denyReason, ctxMsg)
+				return
+			}
+			outputDecision("allow", "", "Web fetch authorized by BAP policy")
 			return
 		}
 
