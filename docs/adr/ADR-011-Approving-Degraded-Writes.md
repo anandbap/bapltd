@@ -280,14 +280,81 @@ Open:
 
 - A workstation may still obtain any scope the audience list allows, and bind a token
   with any scope. Neither checks the agent's permitted scopes.
-- Found while reading nearby routes: `/api/v1/control/sweep` needs no authentication
-  and ends sessions idle longer than the caller says, and `/api/v1/intent/attest`
-  signs a task intent for anyone.
 
 Step 4 therefore needs a real sign-in for approvers: the authorization code flow
 with PKCE against the configured issuer, verification of the identity token's
 signature, issuer, audience, expiry and nonce, a sign-in time no older than the
 setting allows, and an approver role taken from a verified claim.
+
+## Sweep and intent routes
+
+`/api/v1/control/sweep` ended any session for anyone, and ended every session idle
+longer than a limit the caller chose. `/api/v1/intent/attest` signed a task intent for
+anyone, with a key built into the source, and let a later call replace it. Fixed:
+
+- All of them need the administrator or an enrolled workstation.
+- A workstation's sweep ends only the session it names, if that session is its own.
+  The fleet-wide sweep needs the administrator, so `bapedge`'s clean sweep reports
+  zero swept sessions and grants when it runs with a workstation credential.
+- A task intent needs a session the caller may use, records the workstation's own
+  user, and cannot be replaced.
+- A workstation can read and verify only the intents of its own sessions.
+- The signing key is random for each run.
+
+Session ownership, which these routes and the token service routes rely on, can still
+be taken over through grant delegation (below).
+
+## Routes still open
+
+Found by reading every route the control plane registers. None of these is reproduced
+by a test. None needs a credential unless it says so.
+
+They change state:
+
+- `/api/v1/grants/delegate` needs a task grant, but the caller names the child agent
+  and the session ID. The child grant carries a registered agent's identity if one is
+  named, and the delegation rewrites an existing session that is not revoked: its
+  owning workstation changes, and a closed session becomes active.
+- `/api/v1/governance/proposals`, with its `transition`, `approve` and `remediate`
+  actions: anyone can submit, move and approve a proposal. The actor, approver and
+  operator names come from the request and go into the audit log, and the
+  self-approval check compares those names. Grant acquisition does not consult
+  proposals.
+- `/api/v1/zsp/grants/sync`: anyone can add grant records, and change the remaining
+  uses and burned state of existing ones. `bapedge` already sends its credential.
+- `/api/v1/endpoint/compliance` stores whatever is posted for a host and agent.
+- `/api/v1/endpoint/stepup/verify` never checks the biometric signature, and returns a
+  signed step-up token for any agent. Nothing found accepts that token.
+
+They disclose data:
+
+- `/api/v1/sessions/transcript` returns command lines, decision reasons and grant
+  users. Only prompt and response text is masked. The SIEM export, which carries the
+  same command lines, needs the administrator.
+- `/api/v1/zsp/grants` and `/api/v1/zsp/grants/{id}` return grant owners and consumed
+  commands.
+- `/api/v1/sessions/{id}/principal` returns the owner's email and identity, and creates
+  a record when none exists. `/api/v1/sessions/{id}` answers anyone, with identity
+  fields redacted when an administrator token is configured.
+- `/api/v1/control/quarantine` (GET) returns the full records of quarantined agents.
+- `/api/v1/control/revocations` lists revoked sessions, users and agents.
+- `/api/v1/agents/verify` and `/api/v1/control/verify` return an agent's email, host
+  and instance ID for its agent ID.
+- `/api/v1/governance/proposals` and `/api/v1/governance/timeline/{id}` return
+  proposals and their history.
+
+`bapedge` reads the revocation and verify routes without a credential, so closing them
+needs an edge change first.
+
+Also open: `/api/v1/grants/consume` accepts anyone who holds the grant token.
+
+Open and low in value: health and signing keys, the policy bundle and current Cedar
+policy, policy sync outside production, Cedar validation, prompt analysis, audit chain
+verification, governance simulation, the gateway status and simulation routes, the
+endpoint layer, profile and offline classification routes, the dashboard configuration,
+and `/api/v1/financial-records`, which serves sample data and echoes identity headers
+it does not verify. Enrollment and the device and provider sign-in routes are open by
+design and check their own codes.
 
 ## Decisions needed from the owner
 

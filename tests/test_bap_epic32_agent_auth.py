@@ -198,7 +198,14 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             "ttl_seconds": 1800,
         }
 
+        admin = {"X-BAP-Admin-Token": TEST_ADMIN_TOKEN}
+        st_sess, body_sess, _ = http_req(f"{CP_URL}/api/v1/sessions/start", method="POST",
+                                         data={"session_id": session_id, "app_id": "deploy-worker"}, headers=admin)
+        self.assertIn(st_sess, [200, 201], f"Session start failed: {body_sess}")
         status, body, _ = http_req(f"{CP_URL}/api/v1/intent/attest", method="POST", data=attest_payload)
+        self.assertEqual(status, 401, f"Expected 401 without a credential, got {status}: {body}")
+
+        status, body, _ = http_req(f"{CP_URL}/api/v1/intent/attest", method="POST", data=attest_payload, headers=admin)
         self.assertIn(status, [200, 201], f"Attest failed: {body}")
         self.assertIn("intent_digest", body)
 
@@ -208,7 +215,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             "attempted_action": "deploy",
             "target_env": "staging",
         }
-        status_ok, body_ok, _ = http_req(f"{CP_URL}/api/v1/intent/verify", method="POST", data=verify_ok)
+        status_ok, body_ok, _ = http_req(f"{CP_URL}/api/v1/intent/verify", method="POST", data=verify_ok, headers=admin)
         self.assertEqual(status_ok, 200)
         self.assertTrue(body_ok.get("allowed"))
         self.assertEqual(body_ok.get("status"), "IntentVerified")
@@ -219,7 +226,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             "attempted_action": "deploy",
             "target_env": "production",
         }
-        status_drift, body_drift, _ = http_req(f"{CP_URL}/api/v1/intent/verify", method="POST", data=verify_drift_prod)
+        status_drift, body_drift, _ = http_req(f"{CP_URL}/api/v1/intent/verify", method="POST", data=verify_drift_prod, headers=admin)
         self.assertEqual(status_drift, 403)
         self.assertFalse(body_drift.get("allowed"))
         self.assertIn("IntentDriftViolation", body_drift.get("reason", ""))
@@ -230,7 +237,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             "attempted_action": "drop_database",
             "target_env": "staging",
         }
-        status_dest, body_dest, _ = http_req(f"{CP_URL}/api/v1/intent/verify", method="POST", data=verify_drift_destroy)
+        status_dest, body_dest, _ = http_req(f"{CP_URL}/api/v1/intent/verify", method="POST", data=verify_drift_destroy, headers=admin)
         self.assertEqual(status_dest, 403)
         self.assertFalse(body_dest.get("allowed"))
         self.assertIn("IntentDriftViolation", body_dest.get("reason", ""))

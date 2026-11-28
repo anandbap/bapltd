@@ -2,6 +2,7 @@ package intent
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,10 +13,11 @@ import (
 )
 
 var (
-	ErrTaskNotFound    = errors.New("IntentAttestationError: task intent not found in registry")
-	ErrTaskExpired     = errors.New("IntentAttestationError: task intent attestation has expired")
-	ErrIntentDrift     = errors.New("TaskIntentDriftViolation: attempted operation diverges from attested task intent")
+	ErrTaskNotFound     = errors.New("IntentAttestationError: task intent not found in registry")
+	ErrTaskExpired      = errors.New("IntentAttestationError: task intent attestation has expired")
+	ErrIntentDrift      = errors.New("TaskIntentDriftViolation: attempted operation diverges from attested task intent")
 	ErrInvalidSignature = errors.New("IntentAttestationError: cryptographic intent signature mismatch")
+	ErrTaskAttested     = errors.New("IntentAttestationError: task intent is already attested and cannot be replaced")
 )
 
 // IntentAttestation represents an immutable, signed task context bound to an agent session
@@ -39,13 +41,18 @@ type IntentManager struct {
 	attestations map[string]*IntentAttestation
 }
 
-// NewIntentManager creates an initialized IntentManager
+// NewIntentManager creates an initialized IntentManager. With an empty secret, attestations are
+// signed with a random key that lasts as long as the process, as the attestations do.
 func NewIntentManager(secret string) *IntentManager {
+	key := []byte(secret)
 	if secret == "" {
-		secret = "bap-default-intent-signing-secret"
+		key = make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			panic("intent: no random source for the signing key: " + err.Error())
+		}
 	}
 	return &IntentManager{
-		signingKey:   []byte(secret),
+		signingKey:   key,
 		attestations: make(map[string]*IntentAttestation),
 	}
 }
@@ -60,6 +67,11 @@ func (m *IntentManager) AttestIntent(taskID, sessionID, email, goal string, envs
 	}
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, errors.New("sessionID is required for intent attestation")
+	}
+
+	// Replacing one would let a later caller widen what the task may do.
+	if _, exists := m.attestations[taskID]; exists {
+		return nil, ErrTaskAttested
 	}
 
 	if ttl <= 0 {
