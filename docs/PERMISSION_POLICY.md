@@ -116,8 +116,14 @@ statement beginning with `$` or a backtick, and in every shell to `& $x`, `& (..
 Approval is needed even for a harmless one such as `& $git status`. `bapsh` checks the program after
 expanding the variable instead.
 
+In PowerShell, the command on the right of `$x =` (also `+=` and the like, inside `(...)` or
+`@(...)`, and later pipeline stages) is judged like the command alone. Numbers, quoted strings,
+variables, hashtables and drive paths without an extension are values.
+
 Known limits:
 
+* Method calls run code and are still read as expressions: `[System.IO.File]::Delete("a")`,
+  `$item.Delete()`, with or without an assignment. So are commands inside hashtable values.
 * The variables themselves are not judged. One such as `PATH`, `LD_PRELOAD` or `GIT_EXTERNAL_DIFF`
   can change what an allowed program runs, and needs no extra approval.
 * The shell has to be known. A POSIX command sent as `auto` on Windows, or by a caller that declares

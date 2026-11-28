@@ -158,6 +158,18 @@ func TestExecAssignmentPrefixStillNeedsApproval(t *testing.T) {
 	}
 }
 
+// PowerShell runs the command on the right of an assignment. Decision-only so nothing is executed.
+func TestExecAssignedPowerShellCommandNeedsApproval(t *testing.T) {
+	for _, command := range []string{
+		"$x = Remove-Item victim.txt", "$r = git push origin main", "$x = (python script.py)",
+	} {
+		f := newRetryFixture(t)
+		if resp := f.broker(t, "sess-assigned", "--shell", "pwsh", "--decision-only", command); resp.Allowed {
+			t.Errorf("%q: allowed without approval: %+v", command, resp)
+		}
+	}
+}
+
 // Same defect in the opposite direction on the broker's native-tool path: the request
 // names file://<target> while verification asks for workspace://current.
 func TestRetryAfterApproval_ExecNativeToolInsideWorkspace(t *testing.T) {
