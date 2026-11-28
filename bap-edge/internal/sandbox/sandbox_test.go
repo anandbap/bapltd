@@ -111,6 +111,8 @@ func TestParseProgramLooksPastAssignments(t *testing.T) {
 		{`A="b c" D=1 python -m pytest -q`, "pytest", "-m pytest -q"},
 		{"git status", "git", "status"},
 		{"FOO=bar", "write-output", ""},
+		{`"python" script.py`, "python", "script.py"},
+		{`X=1 'rm' victim.txt`, "rm", "victim.txt"},
 	} {
 		if exec, args := ParseProgram(tc.input); exec != tc.exec || args != tc.args {
 			t.Errorf("%q: %q %q", tc.input, exec, args)

@@ -2,6 +2,7 @@ package authz
 
 import (
 	"path"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -74,10 +75,14 @@ func classifyCommandRaw(rawExec string, args []string, fullCmd string, isQuoted 
 	// 1. Quoted Single Tokens, Bare Strings with spaces, and Section Banners
 	// In PowerShell/Bash, a single quoted string or bare text line (e.g. "git not found", "exists", "Listing files:")
 	// that is not a file path is an output expression / literal, NOT an executable program.
+	// A POSIX shell does run a quoted program name (`"python" x.py`), so a quoted first word followed by
+	// more words is text only if it cannot name a program.
 	if !isPath {
 		isStructurePrefix := strings.HasPrefix(clean, "(") || strings.HasPrefix(clean, "[") ||
 			strings.HasPrefix(clean, "@") || strings.HasPrefix(clean, "$") || strings.HasPrefix(clean, "{")
-		if !isStructurePrefix && (isQuoted || (len(args) <= 1 && (strings.Contains(clean, " ") || strings.HasPrefix(fullCmd, "\"") || strings.HasPrefix(fullCmd, "'")))) {
+		quoted := isQuoted || strings.HasPrefix(fullCmd, "\"") || strings.HasPrefix(fullCmd, "'")
+		quotedText := quoted && (!programNameRe.MatchString(clean) || commandWordCount(fullCmd) <= 1)
+		if !isStructurePrefix && (quotedText || (len(args) <= 1 && strings.Contains(clean, " "))) {
 			return CommandClassification{
 				CanonicalExec: "write-output",
 				ActionType:    "read",
@@ -331,6 +336,25 @@ func classifyCommandRaw(rawExec string, args []string, fullCmd string, isQuoted 
 		CanonicalExec: canonicalName,
 		ActionType:    actionType,
 	}
+}
+
+// programNameRe matches a word that could name a program found on PATH.
+var programNameRe = regexp.MustCompile(`^[A-Za-z0-9_.+-]*[A-Za-z][A-Za-z0-9_.+-]*$`)
+
+// commandWordCount counts the words of one statement, leaving out redirections and their targets.
+func commandWordCount(command string) int {
+	count, target := 0, false
+	for _, t := range tokenizeShell(command) {
+		switch {
+		case t.typ == TokenRedirect:
+			target = !strings.Contains(t.value, "&")
+		case t.typ == TokenWord && target:
+			target = false
+		case t.typ == TokenWord:
+			count++
+		}
+	}
+	return count
 }
 
 // isNumeric returns true if s is an integer or decimal number.

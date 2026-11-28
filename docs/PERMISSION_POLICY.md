@@ -106,10 +106,18 @@ command without the prefix. `$(...)` inside a value is judged as a command of it
 naming a credential file is refused. A statement that only sets variables is a read. A path that
 contains `=`, such as `./a=b.sh`, is a program.
 
-Known limits: the variables themselves are not judged. One such as `PATH`, `LD_PRELOAD` or
-`GIT_EXTERNAL_DIFF` can change what an allowed program runs, and needs no extra approval.
+A quoted program name (`"python" x.py`) is judged as the program. Quoted text counts as output only
+when it stands alone or cannot name a program, so a PowerShell expression such as `"a" + "b"` asks
+for approval.
 
-Tests: `go test -C bap-edge ./internal/authz -run Assignment` and
+Known limits:
+
+* The variables themselves are not judged. One such as `PATH`, `LD_PRELOAD` or `GIT_EXTERNAL_DIFF`
+  can change what an allowed program runs, and needs no extra approval.
+* A program named by a variable (`$CMD x`, `"$CMD" x`, `$'rm' x`) is read as a PowerShell expression,
+  although a POSIX shell would run it.
+
+Tests: `go test -C bap-edge ./internal/authz -run "Assignment|Quoted"` and
 `go test -C bap-edge ./cmd -run TestExecAssignmentPrefix`.
 
 ## Overriding the policy (human operator only)
