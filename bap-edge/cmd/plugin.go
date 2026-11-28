@@ -2045,6 +2045,7 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 	if sessionID != "synthetic-probe-session" && taskGrantsEnforced() &&
 		!(command == "" && authz.IsWorkspaceReadOnlyToolCall(toolName, filePath, wsRoot)) &&
 		!(command == "" && authz.IsApprovedToolCall(toolName, filePath, wsRoot)) &&
+		!(command == "" && authz.IsToolDiscoveryCall(toolName, filePath)) &&
 		!(command != "" && func() bool {
 			en, ea := sandbox.ParseCommand(command)
 			return authz.IsLocalReadOnlyCommand(command, en, ea, wsRoot) ||
@@ -2109,6 +2110,8 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 						if len(decision.Denied) > 0 {
 							reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
 							suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Action(s) %s permanently denied by policy. AGENT: Do NOT retry or request authorization.", authz.FormatPairs(decision.Denied), suggestedActions)
+						} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
+							suggestion = authz.UngrantableNativeSuggestion(zspErr, suggestedActions)
 						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) ||
 							(command != "" && authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr)) {
 							if pending := raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID); pending != nil {

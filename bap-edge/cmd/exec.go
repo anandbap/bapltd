@@ -1214,7 +1214,7 @@ func RunExec(args []string) {
 			}
 
 			if isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsWorkspaceReadOnlyToolCall(*toolNameFlag, *targetFlag, wsRoot) &&
-				!authz.IsApprovedToolCall(*toolNameFlag, *targetFlag, wsRoot) {
+				!authz.IsApprovedToolCall(*toolNameFlag, *targetFlag, wsRoot) && !authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) {
 				var svid *types.CryptographicAgentSVID
 				var grant *types.TaskGrant
 				var zspErr error
@@ -1241,6 +1241,8 @@ func RunExec(args []string) {
 									[]authz.ZSPActionCheck{{Action: action, CanonicalResource: res, EscapesWorkspace: escapes}}, wsRoot, ec.sessionID)
 								if len(decision.Denied) > 0 {
 									suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Native tool action %s on %s is permanently denied by policy. AGENT: Do not retry or request authorization.", authz.FormatPairs(decision.Denied), action, *targetFlag)
+								} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
+									suggestion = authz.UngrantableNativeSuggestion(zspErr, action)
 								} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
 									if refusal := authz.NativeApprovalRefusal(*targetFlag, res, reqResources[0], wsRoot); refusal != nil {
 										suggestion = fmt.Sprintf("BAP BOUNDARY: %v. No approval request was raised for %s. AGENT: stop and tell the developer; do not retry.", refusal, *targetFlag)

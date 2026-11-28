@@ -48,6 +48,12 @@ func ApprovalRefusalReason(decision PolicyEvaluation, actions string, err error)
 	return fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s (current grants refused this call: %v)", need, err)
 }
 
+// UngrantableNativeSuggestion is the guidance for ErrNativeUngrantable, in either grant mode.
+func UngrantableNativeSuggestion(err error, actions string) string {
+	return fmt.Sprintf("BAP BOUNDARY: %s refused: %v. No approval request was raised, because approving could not change this. "+
+		"AGENT: stop and tell the developer; do not retry or work around it.", actions, err)
+}
+
 // AgentRefusalSuggestion is the guidance for a refusal that raised no request.
 func AgentRefusalSuggestion(err error, principal, sessionID, goal, actions string, checkCount int) string {
 	if !BrokerMediated() {
