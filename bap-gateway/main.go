@@ -630,7 +630,8 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 
-		// 3. Grant Validation & Atomic Consumption
+		// 3. Grant Validation & Atomic Consumption. The grant must cover this action and this
+		// resource: a check that leaves either empty skips it, so there is no second attempt.
 		action := "HTTP:" + r.Method
 		resource := extraction.CanonicalResource
 		if resource == "" {
@@ -650,28 +651,23 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		durationMs := time.Since(start).Milliseconds()
 
 		if !valid || err != nil {
-			// Fallback check: try with standard egress action/resource if specific didn't match
-			valid2, claims2, err2 := validateGrantWithDetails(cfg, token, "", "", sessID, requestDigest)
-			if !valid2 || err2 != nil {
-				reason := "Invalid, expired, or replayed BAP Grant"
-				if err != nil {
-					reason = err.Error()
-				}
-				log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED FORBIDDEN] 403 Forbidden | Target: %s | Reason: %s", targetURL, reason)
-
-				emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-agent", "unknown", targetURL, r.Method, "deny",
-					"BLOCKED FORBIDDEN: "+reason+" (HTTP 403)", extraction.TenantID, extraction.CanonicalResource, durationMs, 403)
-
-				writeJSON(w, http.StatusForbidden, map[string]any{
-					"error":         "Forbidden",
-					"gateway":       "bap-gateway-pep",
-					"pep_decision":  "DENY",
-					"message":       "BAP Grant verification failed for egress: " + reason,
-					"security_note": "Token signature invalid, expired, or already burned.",
-				})
-				return
+			reason := "Invalid, expired, or replayed BAP Grant"
+			if err != nil {
+				reason = err.Error()
 			}
-			claims = claims2
+			log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED FORBIDDEN] 403 Forbidden | Target: %s | Reason: %s", targetURL, reason)
+
+			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-agent", "unknown", targetURL, r.Method, "deny",
+				"BLOCKED FORBIDDEN: "+reason+" (HTTP 403)", extraction.TenantID, extraction.CanonicalResource, durationMs, 403)
+
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":         "Forbidden",
+				"gateway":       "bap-gateway-pep",
+				"pep_decision":  "DENY",
+				"message":       "BAP Grant verification failed for egress: " + reason,
+				"security_note": "The grant is invalid, expired, already used, or does not cover " + action + " on " + resource + ".",
+			})
+			return
 		}
 
 		// 4. Permitted Governed Egress Request: Inject verified headers into request context
