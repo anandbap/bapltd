@@ -2527,9 +2527,12 @@ func validAssetID(id string) bool {
 //	POST   /api/v1/admin/policy/settings {asset_id, zsp_read_exempt}
 //	                                       asset_id "*" (or omitted) sets the fleet default
 //	DELETE /api/v1/admin/policy/settings?asset_id=<id>         -> machine follows the fleet again
+//	POST   /api/v1/admin/policy/settings {write_approval: {approver, sign_in_max_age_seconds}}
+//	                                       organization-wide, sent on its own
 //
-// Changes bump the single policy version, are Ed25519-signed per asset on the next sync, and are
-// audited. Clients pick them up within their sync interval (seconds).
+// Changes to client settings bump the single policy version, are Ed25519-signed per asset on the
+// next sync, and are picked up within the sync interval (seconds). Write approval is enforced by the
+// control plane and is not sent to clients. Every change is audited.
 func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 	if !s.isAdminCaller(r) {
 		writeError(w, http.StatusUnauthorized, "Administrator authentication required")
@@ -2552,9 +2555,33 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 			AssetID       string  `json:"asset_id"`
 			ZSPReadExempt *bool   `json:"zsp_read_exempt"`
 			PromptCapture *string `json:"prompt_capture"`
+			WriteApproval *struct {
+				Approver            *string `json:"approver"`
+				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
+			} `json:"write_approval"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+			return
+		}
+		if req.WriteApproval != nil {
+			// Sent on its own, so that a refused request changes nothing.
+			if asset := strings.TrimSpace(req.AssetID); (asset != "" && asset != policy.FleetAssetID) || req.PromptCapture != nil || req.ZSPReadExempt != nil {
+				writeError(w, http.StatusBadRequest, "write_approval is organization-wide and must be sent on its own")
+				return
+			}
+			before, after, err := s.policyStore.SetWriteApproval(req.WriteApproval.Approver, req.WriteApproval.SignInMaxAgeSeconds)
+			if errors.Is(err, policy.ErrWriteApprovalSetting) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
+				return
+			}
+			record(fmt.Sprintf("policy-settings --write_approval approver=%s sign_in_max_age_seconds=%d", after.Approver, after.SignInMaxAgeSeconds),
+				fmt.Sprintf("Write approval changed from approver=%s sign_in_max_age_seconds=%d", before.Approver, before.SignInMaxAgeSeconds))
+			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if req.PromptCapture != nil {

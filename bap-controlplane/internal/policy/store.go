@@ -95,6 +95,8 @@ type Store struct {
 
 	approvedEffects map[string][]string // asset id -> admin-approved effects
 	recommendations []Recommendation
+
+	writeApproval *WriteApprovalSettings // nil means the defaults
 }
 
 // SetSigner enables asset-scoped Ed25519 signing of every sync response.

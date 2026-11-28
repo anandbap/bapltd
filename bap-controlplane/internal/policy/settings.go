@@ -30,6 +30,7 @@ type SettingsSnapshot struct {
 	AssetOverrides  map[string]AssetOverride `json:"asset_overrides"`
 	EnrolledAssets  map[string]string        `json:"enrolled_assets"`  // instance id -> asset id (find ids for overrides here)
 	ApprovedEffects map[string][]string      `json:"approved_effects"` // asset id -> effects approved from recommendations
+	WriteApproval   WriteApprovalSettings    `json:"write_approval"`   // who may approve a degraded write
 }
 
 type persistedSettings struct {
@@ -40,6 +41,7 @@ type persistedSettings struct {
 	EnrolledAssets  map[string]string        `json:"enrolled_assets,omitempty"`
 	ApprovedEffects map[string][]string      `json:"approved_effects,omitempty"`
 	Recommendations []Recommendation         `json:"recommendations,omitempty"`
+	WriteApproval   *WriteApprovalSettings   `json:"write_approval,omitempty"`
 }
 
 // EnrolledAssetFor derives the asset id for an enrolled workstation: the hardware id it
@@ -152,6 +154,7 @@ func (s *Store) EnablePersistence(path string) error {
 	if ps.Recommendations != nil {
 		s.recommendations = ps.Recommendations
 	}
+	s.writeApproval = ps.WriteApproval
 	if ps.Version >= s.bundle.Version {
 		s.bundle.Version = ps.Version + 1
 	}
@@ -194,7 +197,7 @@ func (s *Store) saveSettingsLocked() error {
 		return nil
 	}
 	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
-		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations}
+		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return err
@@ -325,7 +328,7 @@ func (s *Store) Settings() SettingsSnapshot {
 	if pc == "" {
 		pc = PromptCaptureRequired
 	}
-	out := SettingsSnapshot{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: pc, AssetOverrides: map[string]AssetOverride{}, EnrolledAssets: map[string]string{}, ApprovedEffects: map[string][]string{}}
+	out := SettingsSnapshot{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: pc, AssetOverrides: map[string]AssetOverride{}, EnrolledAssets: map[string]string{}, ApprovedEffects: map[string][]string{}, WriteApproval: effectiveWriteApproval(s.writeApproval)}
 	for asset, effects := range s.approvedEffects {
 		out.ApprovedEffects[asset] = append([]string(nil), effects...)
 	}
