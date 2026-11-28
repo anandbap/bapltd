@@ -61,6 +61,30 @@ func checkBoundedTarget(permitted []string, action, resource string) error {
 	return nil
 }
 
+// scopesCoverAction reports whether any scope covers an action: "*", the action itself, a prefix
+// ending in "*", or api:read and api:write for the operations they stand for.
+func scopesCoverAction(scopes []string, action string) bool {
+	for _, s := range scopes {
+		if s == "*" || strings.EqualFold(s, action) || (strings.HasSuffix(s, "*") && strings.HasPrefix(action, strings.TrimSuffix(s, "*"))) {
+			return true
+		}
+		if (s == "api:read" && strings.HasSuffix(action, ".read")) || (s == "api:write" && (strings.HasSuffix(action, ".write") || strings.HasSuffix(action, ".update") || strings.HasSuffix(action, ".transfer"))) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkActionPermitted refuses a named action that the scopes do not cover. The caller names the
+// action and consumption trusts it over scopes, so it is checked when the grant is made. Resources
+// are not checked: registrations list actions and seldom resources.
+func checkActionPermitted(scopes []string, action string) error {
+	if action == "" || scopesCoverAction(scopes, action) {
+		return nil
+	}
+	return fmt.Errorf("action %q is outside the permitted scopes", action)
+}
+
 // attenuateConstraints keeps a delegated grant within its parent's limits. A
 // grant without an explicit use limit is single-use. It does not make parent
 // and child share one use budget.

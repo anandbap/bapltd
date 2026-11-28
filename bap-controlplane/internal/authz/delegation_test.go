@@ -62,7 +62,7 @@ func TestDelegateAttenuatedChild_SuccessAndRevocation(t *testing.T) {
 		AgentID:         "root-orchestrator",
 		AgentName:       "Root Orchestrator",
 		AppID:           "claude-code",
-		PermittedScopes: []string{"fs:read", "fs:write", "api:read"},
+		PermittedScopes: []string{"fs:read", "fs:write", "api:read", "exec"},
 	}
 
 	parentToken, _, parentGrantID, err := minter.MintWithDetails(
