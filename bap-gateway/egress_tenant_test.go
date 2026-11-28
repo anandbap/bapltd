@@ -10,10 +10,10 @@ import (
 
 const tenantSecret = "test-secret-key-egress-32-bytes!"
 
-// guardedEgress sends one request through the egress guard with an offline grant. An empty resource
-// leaves the grant unbound, so only the tenant check can refuse it.
+// guardedEgress sends one request through the egress guard with an offline grant. With an empty
+// resource the grant covers everything, so only the tenant check can refuse it.
 func guardedEgress(resource, target string, headers map[string]string) (int, map[string]any) {
-	token := makeTestToken(TokenClaims{GrantID: "grant-tenant", Sub: "agent", AppID: "app",
+	token := makeTestToken(TokenClaims{GrantID: "grant-tenant", Sub: "agent", AppID: "app", Scopes: []string{"*"},
 		Resource: resource, Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret)
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/egress/proxy", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
@@ -73,7 +73,7 @@ func TestEgressTenantCannotBeClaimedByHeader(t *testing.T) {
 }
 
 func TestEgressSecondOwnerHeaderIsRefused(t *testing.T) {
-	token := makeTestToken(TokenClaims{GrantID: "grant-tenant", Sub: "agent", AppID: "app", Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret)
+	token := makeTestToken(TokenClaims{GrantID: "grant-tenant", Sub: "agent", AppID: "app", Scopes: []string{"*"}, Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret)
 	r := httptest.NewRequest(http.MethodPut, "/api/v1/egress/proxy", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("X-BAP-Target-URL", "https://bucket.s3.amazonaws.com/key")
