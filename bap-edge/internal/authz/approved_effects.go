@@ -75,7 +75,7 @@ func strictReadsForced() bool {
 // or an effect the administrator approved for this machine, all inside the workspace. Credential
 // stores, filesystem roots and anything that escapes the workspace are never covered, and output
 // redirection still needs a grant. Cedar invariants are evaluated separately and are not relaxed.
-func IsApprovedLocalCommand(command, executable, args, workspaceRoot string) bool {
+func IsApprovedLocalCommand(command, executable, args, workspaceRoot string, shell ...string) bool {
 	if strictReadsForced() {
 		return false
 	}
@@ -83,7 +83,7 @@ func IsApprovedLocalCommand(command, executable, args, workspaceRoot string) boo
 	if len(approved) == 0 || strings.TrimSpace(command) == "" || strings.Contains(command, ">") {
 		return false
 	}
-	checks := ResolveZSPCommandChecks(command, executable, args, "", "", workspaceRoot)
+	checks := ResolveZSPCommandChecks(command, executable, args, "", "", workspaceRoot, shell...)
 	if len(checks) == 0 {
 		return false
 	}

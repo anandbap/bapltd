@@ -802,7 +802,9 @@ func collectAtomicZSPNodes(nodes []*ASTNode) []*ASTNode {
 
 // ResolveZSPCommandChecks decomposes a shell command (including chained statements and subcommands)
 // or native tool call into every ZSP action/resource check that must be authorized.
-func ResolveZSPCommandChecks(fullCommand, executable, args, toolName, targetPath, workspaceRoot string) []ZSPActionCheck {
+// The optional shell is the one that will run the command; it decides whether a variable in program
+// position runs.
+func ResolveZSPCommandChecks(fullCommand, executable, args, toolName, targetPath, workspaceRoot string, shell ...string) []ZSPActionCheck {
 	if strings.TrimSpace(fullCommand) == "" && strings.TrimSpace(toolName) != "" {
 		act, res, esc := ResolveZSPActionAndResource(fullCommand, executable, args, toolName, targetPath, workspaceRoot)
 		return []ZSPActionCheck{{Action: act, CanonicalResource: res, EscapesWorkspace: esc}}
@@ -824,6 +826,9 @@ func ResolveZSPCommandChecks(fullCommand, executable, args, toolName, targetPath
 						CanonicalResource: res,
 						EscapesWorkspace:  esc,
 					})
+					if runsVariableProgram(node, strings.Join(shell, "")) {
+						checks = append(checks, ZSPActionCheck{Action: variableProgramAction, CanonicalResource: "system://local"})
+					}
 				}
 				if len(checks) > 0 {
 					return checks

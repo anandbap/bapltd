@@ -22,6 +22,8 @@ type ASTNode struct {
 	Redirections []Redirection
 	SubCommands  []*ASTNode
 	Operator     string // Chaining operator connecting to next node: "&&", "||", ";", "|", "&", ""
+	// CalledByOperator marks a statement that begins with "&", PowerShell's call operator.
+	CalledByOperator bool
 }
 
 // ASTPipeline represents a parsed sequence of command nodes.
@@ -60,6 +62,7 @@ func ParseAST(fullCommand string) (*ASTPipeline, error) {
 	var nodes []*ASTNode
 	var currentTokens []token
 	var currentRedirs []Redirection
+	called := false
 
 	flushNode := func(op string) {
 		if len(currentTokens) == 0 && len(currentRedirs) == 0 {
@@ -122,7 +125,10 @@ func ParseAST(fullCommand string) (*ASTPipeline, error) {
 			Assignments:  assignments,
 			Redirections: currentRedirs,
 			Operator:     op,
+
+			CalledByOperator: called,
 		}
+		called = false
 
 		// Recursively extract subshell substitutions from full command and arguments
 		subCmds := append(extractSubshells(strings.Join(assignments, " ")), extractSubshells(fullCmd)...)
@@ -157,7 +163,11 @@ func ParseAST(fullCommand string) (*ASTPipeline, error) {
 			flushNode(";")
 			i++
 		case TokenBackground:
-			flushNode("&")
+			if len(currentTokens) == 0 && len(currentRedirs) == 0 {
+				called = true // nothing precedes it, so it applies to what follows
+			} else {
+				flushNode("&")
+			}
 			i++
 		case TokenRedirect:
 			target := ""

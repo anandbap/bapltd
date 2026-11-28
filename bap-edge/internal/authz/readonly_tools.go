@@ -44,7 +44,7 @@ func IsToolDiscoveryCall(toolName, target string) bool {
 // conservative on purpose: any output redirection, any non-read effect, any target outside the
 // workspace or in a credential store makes it false, and a mixed command needs a grant covering
 // all of its effects.
-func IsLocalReadOnlyCommand(command, executable, args, workspaceRoot string) bool {
+func IsLocalReadOnlyCommand(command, executable, args, workspaceRoot string, shell ...string) bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("BAP_ZSP_STRICT_READS"))) {
 	case "1", "true", "on", "yes":
 		return false
@@ -55,7 +55,7 @@ func IsLocalReadOnlyCommand(command, executable, args, workspaceRoot string) boo
 	if strings.TrimSpace(command) == "" || strings.Contains(command, ">") {
 		return false
 	}
-	checks := ResolveZSPCommandChecks(command, executable, args, "", "", workspaceRoot)
+	checks := ResolveZSPCommandChecks(command, executable, args, "", "", workspaceRoot, shell...)
 	if len(checks) == 0 {
 		return false
 	}

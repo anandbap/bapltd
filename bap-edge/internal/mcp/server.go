@@ -14,6 +14,7 @@ import (
 
 	"bap-edge/internal/audit"
 	"bap-edge/internal/authz"
+	"bap-edge/internal/bapsh"
 	"bap-edge/internal/pinning"
 	"bap-edge/internal/sandbox"
 )
@@ -82,6 +83,27 @@ type ServerConfig struct {
 	AuditLogPath     string
 	EnforcementMode  string
 	IdentityResolver func() (userID, userEmail, spiffeID string)
+	// GrantsEnforced reports whether task grants apply, as they do for the broker. Nil means they do.
+	GrantsEnforced func() bool
+}
+
+func (c ServerConfig) grantsEnforced() bool { return c.GrantsEnforced == nil || c.GrantsEnforced() }
+
+const useBrokerSuggestion = `AGENT: run it with your shell tool as bapedge exec --shell <shell> "<command>", which checks task grants and asks the developer to approve.`
+
+// beyondInspection returns why bap_execute must not run command, or "" if the command only inspects
+// the workspace. bap_execute spends no task grant, so it may run only what needs none.
+func beyondInspection(command, executable, args, workspaceRoot string) string {
+	// PowerShell can change files from inside an expression, so it gets the broker's review too.
+	if script, ok := sandbox.PowerShellScript(command, "auto"); ok {
+		if err := bapsh.Preflight(script, bapsh.Options{Mode: bapsh.ShellModePowerShell, WorkspaceRoot: workspaceRoot}); err != nil {
+			return err.Error()
+		}
+	}
+	if !authz.IsLocalReadOnlyCommand(command, executable, args, workspaceRoot, "auto") {
+		return "ZeroStandingPrivilegeViolation: bap_execute runs only commands that inspect the workspace"
+	}
+	return ""
 }
 
 // StartServer runs the stdio JSON-RPC loop for the MCP server.
@@ -155,9 +177,9 @@ func handleRequest(w *bufio.Writer, req JSONRPCRequest, authorizer *authz.Author
 		tools := []Tool{
 			{
 				Name: "bap_execute",
-				Description: "Executes a shell command inside the BAP Zero-Trust kernel sandbox. " +
-					"Every command is strictly evaluated against enterprise Cedar security invariants before execution. " +
-					"Injects authenticated corporate identity tokens and records immutable audit telemetry.",
+				Description: "Runs a command that only inspects the workspace (for example git status or a file listing). " +
+					"Anything else is refused: run it with your shell tool through bapedge exec, which handles task grants and approvals. " +
+					"Every command is evaluated against enterprise Cedar security invariants and recorded.",
 				InputSchema: InputSchema{
 					Type: "object",
 					Properties: map[string]interface{}{
@@ -419,8 +441,18 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 
 	isAudit := strings.EqualFold(cfg.EnforcementMode, "audit") || strings.EqualFold(cfg.EnforcementMode, "shadow")
 
+	needsBroker := false
+	if allowed && cfg.grantsEnforced() {
+		if why := beyondInspection(cleaned, executable, cmdArguments, authz.GetWorkspaceRoot()); why != "" {
+			allowed, reason, needsBroker = false, why, true
+		}
+	}
+
 	if !allowed {
 		suggestion := GenerateSuggestion(cleaned, executable, reason)
+		if needsBroker {
+			suggestion = useBrokerSuggestion
+		}
 		durationMs := time.Since(startTime).Milliseconds()
 
 		decision := "deny"
@@ -814,6 +846,10 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 		}
 	}
 
+	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused {
+		return res
+	}
+
 	// 3. Write file
 	dir := filepath.Dir(absPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -940,6 +976,9 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 			}
 		}
 	}
+	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused {
+		return res
+	}
 	data, err := os.ReadFile(absPath)
 	if err != nil {
 		return CallToolResult{
@@ -965,6 +1004,17 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 		Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("Successfully edited %s", absPath)}},
 		IsError: false,
 	}
+}
+
+// refuseProtectedTarget keeps the write tools away from BAP policy, hooks, state and binaries.
+func refuseProtectedTarget(path, workspaceRoot string) (CallToolResult, bool) {
+	if !authz.IsProtectedTarget(path, workspaceRoot, workspaceRoot) {
+		return CallToolResult{}, false
+	}
+	return CallToolResult{
+		Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] Security Invariant Violation: modifying BAP protected asset %q is strictly forbidden", path)}},
+		IsError: true,
+	}, true
 }
 
 func handleListDir(args map[string]interface{}) CallToolResult {

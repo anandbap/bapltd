@@ -2041,6 +2041,12 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 	principalIdentity := fmt.Sprintf("spiffe://bap.local/agent/%s", normClient)
 	grantID := ""
 
+	// A shell declared on the invocation is the one that will run the command.
+	shell := sandbox.ToolShell(toolName)
+	if declaredShell != "" {
+		shell = declaredShell
+	}
+
 	// Zero Standing Privileges Enforcement for real agent sessions
 	if sessionID != "synthetic-probe-session" && taskGrantsEnforced() &&
 		!(command == "" && authz.IsWorkspaceReadOnlyToolCall(toolName, filePath, wsRoot)) &&
@@ -2048,8 +2054,8 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 		!(command == "" && authz.IsToolDiscoveryCall(toolName, filePath)) &&
 		!(command != "" && func() bool {
 			en, ea := sandbox.ParseProgram(command)
-			return authz.IsLocalReadOnlyCommand(command, en, ea, wsRoot) ||
-				authz.IsApprovedLocalCommand(command, en, ea, wsRoot)
+			return authz.IsLocalReadOnlyCommand(command, en, ea, wsRoot, shell) ||
+				authz.IsApprovedLocalCommand(command, en, ea, wsRoot, shell)
 		}()) {
 		if command == "" && filePath == "" && toolName == "" {
 			return types.ExecResponse{
@@ -2060,7 +2066,7 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 			}
 		}
 		execName, execArgs := sandbox.ParseProgram(command)
-		zspChecks := authz.ResolveZSPCommandChecks(command, execName, execArgs, toolName, filePath, wsRoot)
+		zspChecks := authz.ResolveZSPCommandChecks(command, execName, execArgs, toolName, filePath, wsRoot, shell)
 
 		// Avoid double-burning a single-use grant if standalone settings.json hook
 		// is also configured to wrap shell execution through `bapedge exec`.
@@ -2075,11 +2081,6 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 		if command == "" && len(invocation) > 0 && invocation[0].ID != "" {
 			svid, grant, _, zspErr = authz.AuthorizeNativeToolInvocation(authz.ResolveZSPDir(), sessionID, normClient, toolName, filePath, wsRoot, invocation[0])
 		} else {
-			// A shell declared on the invocation is the one that will run the command.
-			shell := sandbox.ToolShell(toolName)
-			if declaredShell != "" {
-				shell = declaredShell
-			}
 			svid, grant, _, zspErr = authz.AuthorizeSessionCommandBatch(
 				authz.ResolveZSPDir(), sessionID, normClient, command, wsRoot, zspChecks, consumeHere, nil,
 				shell,
