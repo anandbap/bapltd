@@ -110,7 +110,10 @@ a temporary folder.
 | Reading a file in a temporary folder outside the workspace | Access denied |
 | `git --version` and PowerShell, started by the contained shell | Ran |
 
-**Not shown:** an agent session. Sign-in, network use, writing agent settings,
+A [later spike](ADR-009-Contained-Agent-Sign-In.md#spike-stand-in-gateway) ran
+one non-interactive turn against a fake model.
+
+**Not shown by this spike:** an agent session. Sign-in, network use, writing agent settings,
 interactive input, tool use by the agent and runs longer than 30 seconds were not
 tested. Launching a program installed under `Program Files` directly was not
 tested.
@@ -125,4 +128,5 @@ death of the caller.
 [Windows tests](../../bap-edge/internal/appcontainer/lifecycle_windows_test.go)
 for a 32-second run and for child cleanup after timeout and after exit passed on
 the same machine. Death of the caller is not tested. Sign-in and the per-workspace
-profile remain open.
+profile remain open. Sign-in is proposed in
+[ADR-009](ADR-009-Contained-Agent-Sign-In.md).

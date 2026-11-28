@@ -70,7 +70,62 @@ func TestRelayToUnixSocketEnforcesPolicyEndToEnd(t *testing.T) {
 }
 
 func TestRunShimRequiresACommand(t *testing.T) {
-	if code, err := RunShim("x", nil); err == nil || code == 0 {
+	if code, err := RunShim(ShimOptions{Socket: "x"}, nil); err == nil || code == 0 {
 		t.Error("shim with no command must fail")
+	}
+}
+
+func TestParseShimArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args    string
+		options ShimOptions
+		argv    string
+	}{
+		{"--socket e -- run -x", ShimOptions{Socket: "e"}, "run -x"},
+		{"--socket e --model-socket m -- run", ShimOptions{Socket: "e", ModelSocket: "m"}, "run"},
+		// Options after the separator belong to the command.
+		{"--socket e -- run --model-socket other", ShimOptions{Socket: "e"}, "run --model-socket other"},
+	} {
+		options, argv := ParseShimArgs(strings.Fields(tc.args))
+		if options != tc.options || strings.Join(argv, " ") != tc.argv {
+			t.Errorf("%q: %+v %q", tc.args, options, argv)
+		}
+	}
+}
+
+func TestForwardUnixReachesAServiceOnAnotherSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("", "bap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	target := filepath.Join(dir, "t.sock")
+	service, err := net.Listen("unix", target)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("model " + r.URL.Path)) })}
+	go func() { _ = srv.Serve(service) }()
+	defer srv.Close()
+
+	inner := filepath.Join(dir, "i.sock")
+	stop, err := ForwardUnix(inner, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	l, err := Relay("127.0.0.1:0", inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	resp, err := c.Get("http://" + l.Addr().String() + "/v1/messages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if b, _ := io.ReadAll(resp.Body); string(b) != "model /v1/messages" {
+		t.Fatalf("got %q", b)
 	}
 }
