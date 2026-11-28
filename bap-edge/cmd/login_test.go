@@ -12,6 +12,7 @@ import (
 )
 
 func TestRunLogin_EndToEnd(t *testing.T) {
+	t.Setenv("BAP_ADMIN_TOKEN", "test-admin-token")
 	// Set up mock control plane server
 	mux := http.NewServeMux()
 
@@ -37,6 +38,9 @@ func TestRunLogin_EndToEnd(t *testing.T) {
 	})
 
 	mux.HandleFunc("/api/v1/auth/oidc/device-verify", func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer test-admin-token" {
+			t.Errorf("--verify-now sent %q, want the administrator token", got)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"status": "authorized",
@@ -111,6 +115,7 @@ func TestRunLogin_EndToEnd(t *testing.T) {
 }
 
 func TestRunLogin_DuplicatePreventionAndForce(t *testing.T) {
+	t.Setenv("BAP_ADMIN_TOKEN", "test-admin-token")
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/api/v1/auth/oidc/config", func(w http.ResponseWriter, r *http.Request) {
