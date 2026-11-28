@@ -486,8 +486,19 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		action, resource := deriveOperation(r.Method, r.URL.Path)
 		sessID := r.Header.Get("X-BAP-Session-ID")
 
+		// The digest is computed here, from what the gateway received. It is taken before the grant
+		// is consumed, so a request that cannot be read costs no grant.
+		var requestDigest string
+		if cfg.UseConsume {
+			var err error
+			if requestDigest, err = digestRequest(r); err != nil {
+				writeUnreadableRequest(w, err)
+				return
+			}
+		}
+
 		// 2. Grant Validation & Atomic Consumption (BAP-412 & BAP-417)
-		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID)
+		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest)
 		durationMs := time.Since(start).Milliseconds()
 
 		if !valid || err != nil {
@@ -626,12 +637,21 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			resource = targetURL
 		}
 
-		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID)
+		var requestDigest string
+		if cfg.UseConsume {
+			var err error
+			if requestDigest, err = digestRequest(r, targetURL, extraction.TenantID, extraction.CanonicalResource); err != nil {
+				writeUnreadableRequest(w, err)
+				return
+			}
+		}
+
+		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest)
 		durationMs := time.Since(start).Milliseconds()
 
 		if !valid || err != nil {
 			// Fallback check: try with standard egress action/resource if specific didn't match
-			valid2, claims2, err2 := validateGrantWithDetails(cfg, token, "", "", sessID)
+			valid2, claims2, err2 := validateGrantWithDetails(cfg, token, "", "", sessID, requestDigest)
 			if !valid2 || err2 != nil {
 				reason := "Invalid, expired, or replayed BAP Grant"
 				if err != nil {
@@ -721,10 +741,10 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 }
 
 func validateGrant(cfg GatewayConfig, token, resource string) (bool, *TokenClaims, error) {
-	return validateGrantWithDetails(cfg, token, "", resource, "")
+	return validateGrantWithDetails(cfg, token, "", resource, "", "")
 }
 
-func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessionID string) (bool, *TokenClaims, error) {
+func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessionID, requestDigest string) (bool, *TokenClaims, error) {
 	// Mode A: Central Control Plane Atomic Consumption (/api/v1/grants/consume)
 	if cfg.UseConsume {
 		payload := map[string]string{
@@ -732,6 +752,9 @@ func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessio
 			"action":     action,
 			"resource":   resource,
 			"session_id": sessionID,
+		}
+		if requestDigest != "" {
+			payload["request_digest"] = requestDigest
 		}
 		body, _ := json.Marshal(payload)
 		url := fmt.Sprintf("%s/api/v1/grants/consume", cfg.ControlPlane)
@@ -948,6 +971,15 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			"security_boundary": "Downstream JIT Credential Isolation Enforced",
 		})
 	}
+}
+
+func writeUnreadableRequest(w http.ResponseWriter, err error) {
+	writeJSON(w, http.StatusBadRequest, map[string]any{
+		"error":        "UnreadableRequest",
+		"gateway":      "bap-gateway-pep",
+		"pep_decision": "DENY",
+		"message":      "The request body could not be read; the grant was not used: " + err.Error(),
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {

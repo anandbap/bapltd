@@ -82,13 +82,33 @@ developer's processes cannot administer, not one running on their machine.
      labeled that way.
    - The built-in signing secret is replaced by a random key made at each start,
      which needs no configuration.
-2. Send the operation digest from the gateway at consumption.
+2. Send the operation digest from the gateway at consumption. Done:
+   - The [gateway](../../bap-gateway/operation_digest.go) digests the method, path,
+     query, content type, content encoding and body, and for egress the target it
+     acts on. Other headers are not covered. A body over 1 MiB gets no digest and
+     is forwarded as before. A body that cannot be read is refused and the grant is
+     not used.
+   - The [control plane](../../bap-controlplane/internal/api/request_digest.go)
+     records the digest with the grant in the audit log, without URL credentials,
+     query or fragment. Nothing compares or enforces it.
+   - Not covered: the Envoy authorization route, gateways verifying grants offline
+     and the token exchange route send no digest, so step 5 must refuse degraded
+     writes on them.
 3. Store pending requests and approvals so they survive a restart.
 4. Add approver sign-in and the review screen.
 5. Refuse unapproved degraded writes, behind an organization setting that is turned
    on once steps 1 to 4 work.
 6. End-to-end test: an unapproved write is refused; an approved one runs once; a
    changed body is refused; hooks disabled changes nothing.
+
+## Found while building step 2
+
+Read in source, not tested. Both must be fixed before step 5 can be relied on.
+
+| Finding | Effect |
+|---|---|
+| The consume route does not authenticate its caller | Anyone holding a grant can consume it and report any digest. The recorded digest is only as trustworthy as that caller |
+| When the egress guard's first check fails, it [retries](../../bap-gateway/main.go) with no action and no resource | A grant bound to one action or resource is accepted for any egress target that passes the tenant check |
 
 ## Decisions needed from the owner
 
