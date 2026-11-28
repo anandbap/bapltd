@@ -90,7 +90,7 @@ func TestBapRunAppContainerEndToEnd(t *testing.T) {
 
 	self, _ := os.Executable()
 	err = runAppContainer(prof, []string{self, "-bapclient", ws, strings.TrimPrefix(origin.URL, "http://"),
-		origin.URL + "/,http://blocked.example/steal"})
+		origin.URL + "/,http://blocked.example/steal"}, 30*time.Second)
 	if err != nil {
 		if strings.Contains(err.Error(), "access permissions") || strings.Contains(err.Error(), "CreateAppContainerProfile") || strings.Contains(err.Error(), "DeriveAppContainerSid") || strings.Contains(err.Error(), "The parameter is incorrect") {
 			t.Skipf("appcontainer / unix socket unsupported in this environment: %v", err)

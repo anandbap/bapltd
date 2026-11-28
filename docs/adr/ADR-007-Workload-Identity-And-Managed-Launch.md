@@ -12,7 +12,7 @@ BAP enrolls workstations and issues bounded grants, but cannot show that a speci
 - The control plane accepts a reported binary hash and session ID. Neither proves which process is calling.
 - [IssueSVID](../../bap-controlplane/internal/attestation/spiffe.go) returns a placeholder certificate string with no key pair.
 - The [AppContainer runner](../../bap-edge/cmd/boundary_appcontainer.go) names its profile after the workspace, so two runs in one workspace share a SID.
-- The [AppContainer launch](../../bap-edge/internal/appcontainer/appcontainer_windows.go) uses no Job Object; on timeout it terminates the direct process only.
+- The [AppContainer launch](../../bap-edge/internal/appcontainer/appcontainer_windows.go) used no Job Object and terminated only the direct process on timeout. This was fixed after the spike below.
 
 ## Identities
 
@@ -93,4 +93,36 @@ Managed launch will be a new, explicit path. Adding it must not change what the 
 1. May the pilot require a service installed with administrator rights? Current containment needs none; decision 2 does.
 2. Which identity provider verifies delegators for the pilot?
 3. Which Windows builds are in the first matrix, and is a TPM required?
-4. Can the first agent run inside an AppContainer at all? This needs a spike before BAP-1503.
+4. Can the first agent run a session inside an AppContainer? Partly answered, see
+   below.
+
+## Containment spike
+
+Run on November 27, 2026, Windows build 26300, with
+[the probe](../../scripts/spikes/appcontainer_agent_probe.ps1) and an installed
+`bapedge` built from commit `b0abcffd`. Copies of each launched program ran from
+a temporary folder.
+
+| Observed inside `bap run` | Result |
+|---|---|
+| Claude Code 2.1.330 `--version` and `--help` | Ran |
+| Command shell, and reading a workspace file | Ran |
+| Reading a file in a temporary folder outside the workspace | Access denied |
+| `git --version` and PowerShell, started by the contained shell | Ran |
+
+**Not shown:** an agent session. Sign-in, network use, writing agent settings,
+interactive input, tool use by the agent and runs longer than 30 seconds were not
+tested. Launching a program installed under `Program Files` directly was not
+tested.
+
+**Blockers found in source:** the runner stopped a process after 30 seconds and
+had no Job Object; credential-named variables are refused and nothing supplies a
+credential on the agent's behalf; the profile is per workspace.
+
+**Fixed afterward:** there is no implicit time limit (`bap run --timeout` sets
+one), and the process tree shares a Job Object that is closed on exit, timeout or
+death of the caller.
+[Windows tests](../../bap-edge/internal/appcontainer/lifecycle_windows_test.go)
+for a 32-second run and for child cleanup after timeout and after exit passed on
+the same machine. Death of the caller is not tested. Sign-in and the per-workspace
+profile remain open.

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"bap-edge/internal/appcontainer"
 	"bap-edge/internal/capability"
@@ -17,7 +18,7 @@ import (
 // runAppContainer is the Windows provider: no admin, no Docker, no WSL. The command runs in an
 // AppContainer that can see only the workspace (plus the tool binaries it needs), has no network, and
 // reaches the world only through the BAP egress proxy over a unix socket (relay shim inside).
-func runAppContainer(p capability.Profile, argv []string) error {
+func runAppContainer(p capability.Profile, argv []string, timeout time.Duration) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -53,7 +54,7 @@ func runAppContainer(p capability.Profile, argv []string) error {
 		}
 	}
 	code, err := appcontainer.Run(appcontainer.Options{
-		Name: name, Dir: p.Workspace, Env: env,
+		Name: name, Dir: p.Workspace, Env: env, Timeout: timeout,
 		Argv:     append([]string{self, "__shim", "--socket", sock, "--"}, argv...),
 		Writable: []string{p.Workspace, runDir}, // workspace + the proxy socket dir only
 		Readable: readable,

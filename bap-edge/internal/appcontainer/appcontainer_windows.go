@@ -15,8 +15,11 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
+
+	"bap-edge/internal/sandbox"
 )
 
 var (
@@ -32,6 +35,7 @@ var (
 	pUpdAttr    = modKernel.NewProc("UpdateProcThreadAttribute")
 	pDelAttr    = modKernel.NewProc("DeleteProcThreadAttributeList")
 	pCreateProc = modKernel.NewProc("CreateProcessW")
+	pResume     = modKernel.NewProc("ResumeThread")
 )
 
 const (
@@ -39,7 +43,10 @@ const (
 	procThreadAttributeHandleList           = 0x00020002
 	extendedStartupInfoPresent              = 0x00080000
 	createUnicodeEnvironment                = 0x00000400
+	createSuspended                         = 0x00000004
 	errAlreadyExistsHR                      = 0x800700B7
+	waitSignaled                            = 0x00000000
+	waitTimedOut                            = 0x00000102
 )
 
 type securityCapabilities struct {
@@ -65,6 +72,7 @@ type Options struct {
 	Stdin    *os.File
 	Stdout   *os.File
 	Stderr   *os.File
+	Timeout  time.Duration // zero means no limit
 }
 
 func hrFailed(r uintptr) bool { return int32(r) < 0 }
@@ -157,8 +165,18 @@ func quoteArg(a string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(a, `\`, `\\`), `"`, `\"`) + `"`
 }
 
+// waitMilliseconds converts a timeout for WaitForSingleObject, where all ones means forever.
+func waitMilliseconds(timeout time.Duration) uint32 {
+	if timeout <= 0 {
+		return syscall.INFINITE
+	}
+	ms := (timeout + time.Millisecond - 1) / time.Millisecond
+	return uint32(min(ms, time.Duration(syscall.INFINITE-1)))
+}
+
 // Run grants the AppContainer access to Writable/Readable, starts argv inside it with no capabilities
-// (no network), waits, and returns the exit code.
+// (no network), waits, and returns the exit code. The process and everything it starts belong to one
+// job object: they are all terminated when argv exits, when Timeout passes, or when the caller dies.
 func Run(o Options) (int, error) {
 	if len(o.Argv) == 0 {
 		return 2, fmt.Errorf("appcontainer: no command")
@@ -248,9 +266,18 @@ func Run(o Options) (int, error) {
 	if o.Dir != "" {
 		dir, _ = syscall.UTF16PtrFromString(o.Dir)
 	}
+	// Closing the job's only handle kills every process still in it, so cleanup also happens if this
+	// process is terminated. Breaking away from the job is not permitted.
+	job, err := sandbox.CreateRestrictedJob()
+	if err != nil {
+		return 2, fmt.Errorf("create job object: %w", err)
+	}
+	defer syscall.CloseHandle(job)
+
 	var pi syscall.ProcessInformation
+	// Suspended, so that no code runs before the process is in the job.
 	r, _, e := pCreateProc.Call(0, uintptr(unsafe.Pointer(cmdline)), 0, 0, bInherit,
-		extendedStartupInfoPresent|createUnicodeEnvironment,
+		extendedStartupInfoPresent|createUnicodeEnvironment|createSuspended,
 		uintptr(unsafe.Pointer(envBlock(o.Env))), uintptr(unsafe.Pointer(dir)),
 		uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi)))
 	if r == 0 {
@@ -259,14 +286,20 @@ func Run(o Options) (int, error) {
 	defer syscall.CloseHandle(pi.Thread)
 	defer syscall.CloseHandle(pi.Process)
 
-	// Bounded wait to prevent indefinite hangs in CI / testing: 30 seconds max.
-	const waitTimeoutMs = 30000
-	ev, err := syscall.WaitForSingleObject(pi.Process, waitTimeoutMs)
-	if ev == 0x00000102 { // WAIT_TIMEOUT
+	if err := sandbox.AssignProcessToJob(job, int(pi.ProcessId)); err != nil {
 		_ = syscall.TerminateProcess(pi.Process, 1)
-		return 2, fmt.Errorf("appcontainer process timed out after 30s")
+		return 2, fmt.Errorf("assign process to job object: %w", err)
 	}
-	if err != nil || ev != 0 {
+	if previous, _, e := pResume.Call(uintptr(pi.Thread)); uint32(previous) == 0xFFFFFFFF {
+		_ = syscall.TerminateProcess(pi.Process, 1)
+		return 2, fmt.Errorf("resume contained process: %v", e)
+	}
+
+	ev, err := syscall.WaitForSingleObject(pi.Process, waitMilliseconds(o.Timeout))
+	if ev == waitTimedOut {
+		return 2, fmt.Errorf("appcontainer process timed out after %s", o.Timeout) // closing the job kills the tree
+	}
+	if err != nil || ev != waitSignaled {
 		return 2, fmt.Errorf("wait: %v", err)
 	}
 	var code uint32
