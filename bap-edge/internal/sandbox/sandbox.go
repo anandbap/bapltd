@@ -289,14 +289,22 @@ func CleanOutput(raw string) string {
 	return strings.TrimSpace(s)
 }
 
+// Receipt values that name no platform protection.
+const (
+	ProfileNone        = "none"         // a command ran with no operating system restriction from BAP
+	ProfileNotExecuted = "not-executed" // nothing was started
+)
+
 // ExecResult encapsulates full execution telemetry including exit code, output, and process ancestry.
 type ExecResult struct {
-	Output      string
-	ExitCode    int
-	Error       error
-	ParentPID   int
-	ProcessPID  int
-	ProcessTree []string
+	// SandboxProfile names what was actually applied to the started process. Empty if none was started.
+	SandboxProfile string
+	Output         string
+	ExitCode       int
+	Error          error
+	ParentPID      int
+	ProcessPID     int
+	ProcessTree    []string
 }
 
 // RunSandboxedCommandWithDetails executes the shell command in an isolated sandbox,
@@ -422,7 +430,7 @@ func RunSandboxedCommandWithOptions(cmdStr, shell string, options ExecOptions) E
 		fmt.Sprintf("child:%d", childPID),
 	}
 
-	postCleanup := PostStartProcess(cmd)
+	postCleanup, applied := PostStartProcess(cmd)
 	if postCleanup != nil {
 		defer postCleanup()
 	}
@@ -472,12 +480,13 @@ func RunSandboxedCommandWithOptions(cmdStr, shell string, options ExecOptions) E
 	}
 
 	return ExecResult{
-		Output:      cleaned,
-		ExitCode:    exitCode,
-		Error:       waitErr,
-		ParentPID:   parentPID,
-		ProcessPID:  childPID,
-		ProcessTree: tree,
+		SandboxProfile: applied,
+		Output:         cleaned,
+		ExitCode:       exitCode,
+		Error:          waitErr,
+		ParentPID:      parentPID,
+		ProcessPID:     childPID,
+		ProcessTree:    tree,
 	}
 }
 

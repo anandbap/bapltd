@@ -71,6 +71,7 @@ type execContext struct {
 	zspPrincipal        string
 	zspGrantID          string
 	manualRunRequired   bool
+	sandboxProfile      string // what was applied to the command that ran; empty if none ran
 }
 
 type sessionRiskState struct {
@@ -691,7 +692,11 @@ func generateExecutionReceipt(ec *execContext, result string, exitCode int) *typ
 	}
 	delegation := fmt.Sprintf("user:%s->agent:%s", userStr, ec.source)
 
-	sandboxProfile := sandbox.GetActiveProfile()
+	// Only what was applied to a command that ran, never what this platform could apply.
+	sandboxProfile := ec.sandboxProfile
+	if sandboxProfile == "" {
+		sandboxProfile = sandbox.ProfileNotExecuted
+	}
 	if ec.decisionOnly {
 		sandboxProfile = "bap-decision-only"
 	}
@@ -1701,15 +1706,18 @@ func RunExec(args []string) {
 			exitCode = 1
 		}
 		execRes = sandbox.ExecResult{
-			ExitCode:   exitCode,
-			Output:     outBuf.String(),
-			Error:      runErr,
-			ParentPID:  os.Getppid(),
-			ProcessPID: os.Getpid(),
+			// bapsh checks each command against policy but starts programs with the broker's own token.
+			SandboxProfile: sandbox.ProfileNone,
+			ExitCode:       exitCode,
+			Output:         outBuf.String(),
+			Error:          runErr,
+			ParentPID:      os.Getppid(),
+			ProcessPID:     os.Getpid(),
 		}
 	} else {
 		execRes = sandbox.RunSandboxedCommandWithOptions(fullCommand, ec.shell, options)
 	}
+	ec.sandboxProfile = execRes.SandboxProfile
 	ec.parentPID = execRes.ParentPID
 	ec.processPID = execRes.ProcessPID
 	ec.processTree = execRes.ProcessTree
