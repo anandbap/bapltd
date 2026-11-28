@@ -33,6 +33,7 @@ INTERCEPTOR_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "interce
 
 TEST_SECRET = "matrix-test-signing-key-32-chars-long-ok!"
 TEST_ADMIN_TOKEN = "matrix-test-admin-token-secret-12345"
+TEST_GATEWAY_TOKEN = "matrix-test-gateway-token-secret-12345"
 CP_PORT = 19080
 GW_PORT = 19090
 CP_URL = f"http://127.0.0.1:{CP_PORT}"
@@ -97,10 +98,12 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
         env_cp = os.environ.copy()
         env_cp["BAP_SECRET_KEY"] = TEST_SECRET
         env_cp["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
+        env_cp["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
         cls.cp_proc = subprocess.Popen(
             [
                 CONTROL_PLANE_BIN,
                 "-port", str(CP_PORT),
+                "-mode", "dev",
                 "-secret", TEST_SECRET,
                 "-admin-token", TEST_ADMIN_TOKEN,
                 "-db", db_path,
@@ -128,6 +131,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
         # 2. Start Gateway PEP
         env_gw = os.environ.copy()
         env_gw["BAP_SECRET_KEY"] = TEST_SECRET
+        env_gw["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
         cls.gw_proc = subprocess.Popen(
             [
                 GATEWAY_BIN,
