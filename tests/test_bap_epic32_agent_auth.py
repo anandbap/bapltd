@@ -28,6 +28,7 @@ CP_URL = f"http://127.0.0.1:{CP_PORT}"
 GW_PORT = 19396
 GW_URL = f"http://127.0.0.1:{GW_PORT}"
 TEST_ADMIN_TOKEN = "bap-epic32-admin-token-test-secret"
+TEST_GATEWAY_TOKEN = "bap-epic32-gateway-token-test-secret"
 
 
 def http_req(url, method="GET", data=None, headers=None, retries=3):
@@ -86,10 +87,11 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         cp_env["PORT"] = str(CP_PORT)
         cp_env["BAP_STATE_DIR"] = cls.cp_state
         cp_env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
+        cp_env["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
         cp_env["BAP_SECRET_KEY"] = "bap-test-hmac-secret-key-32bytes-len!"
 
         cls.cp_proc = subprocess.Popen(
-            [CONTROL_PLANE_BIN, "serve", "--port", str(CP_PORT)],
+            [CONTROL_PLANE_BIN, "serve", "--port", str(CP_PORT), "--mode", "dev"],
             cwd=cls.test_dir,
             env=cp_env,
             stdout=subprocess.DEVNULL,
@@ -103,6 +105,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         gw_env["BAP_CONTROL_PLANE_URL"] = CP_URL
         gw_env["BAP_SERVER_URL"] = CP_URL
         gw_env["BAP_STATE_DIR"] = cls.gw_state
+        gw_env["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
         gw_env["BAP_SECRET_KEY"] = "bap-test-hmac-secret-key-32bytes-len!"
 
         cls.gw_proc = subprocess.Popen(
