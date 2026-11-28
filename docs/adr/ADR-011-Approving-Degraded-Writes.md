@@ -110,7 +110,7 @@ be relied on.
 |---|---|---|
 | The consume route does not authenticate its caller | Anyone holding a grant can consume it and report any digest. The recorded digest is only as trustworthy as that caller | Open |
 | When the egress guard's first check failed, it retried with no action and no resource | A grant bound to one action or resource was accepted for any egress target that passed the tenant check | Fixed: the [guard](../../bap-gateway/main.go) checks once |
-| Client headers such as `X-GitHub-Org` and `X-Tenant-ID` override the tenant read from the [target path](../../bap-gateway/internal/egress/tenant.go) | A caller appears able to name an approved tenant while targeting another one | Open |
+| Client headers such as `X-GitHub-Org` and `X-Tenant-ID` overrode the tenant read from the target, and chose which service a host was | A caller could name an approved tenant while targeting another one | Fixed: see [egress tenants](#egress-tenants) |
 | Offline verification compares only a grant's bound action and resource, not its scopes | A grant bound to neither is accepted for anything offline | Open |
 
 Since the egress fix, a grant consumed centrally must cover both the action
@@ -118,6 +118,32 @@ Since the egress fix, a grant consumed centrally must cover both the action
 `github://corp-org/repos/corp-org/repo/pulls`. A grant bound to neither needs
 scopes that cover both. A grant that names the target as a web address, or an S3
 bucket without the account suffix the gateway adds, is now refused.
+
+## Egress tenants
+
+Owner decision: refuse what the target does not prove, keeping S3. The
+[gateway](../../bap-gateway/internal/egress/tenant.go) takes the service from the
+host and accepts only absolute `http` or `https` targets with an ASCII host and no
+`.` or `..` path segments.
+
+| Service | Tenant comes from | Refused |
+|---|---|---|
+| GitHub | `/repos/` or `/orgs/` on the API and upload hosts; the first path segment on `github.com` | Addresses naming no owner, such as `/user/repos` or `/graphql`; other GitHub hosts; a header naming someone else |
+| S3 | One `x-amz-expected-bucket-owner` header on an S3 API host | No owner header; website and other S3 endpoints |
+| Slack | An incoming webhook address | Everything else, including the Slack API |
+| Google | Nothing | Everything |
+| Other hosts | None. A tenant header can only get the request refused and is not reported as verified | An unapproved claimed tenant |
+
+Limits:
+
+- The S3 rule holds only if whatever sends the request passes the owner header to
+  S3 unchanged. The gateway's proxy route forwards nothing, so it cannot ensure
+  that. That S3 rejects a wrong owner is AWS behavior not tested here.
+- A host that serves one of these services under another name is treated as an
+  ordinary host and is limited only by the grant.
+- The gateway logs the full target, including any secret in a webhook address or
+  query.
+- Both guards now remove `X-BAP-Verified-` headers sent by the client.
 
 ## Decisions needed from the owner
 
