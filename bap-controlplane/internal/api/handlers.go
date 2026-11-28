@@ -5947,6 +5947,11 @@ func (s *Server) handleEscalationRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	claims, ok := s.escalationCaller(w, r)
+	if !ok {
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req types.StepUpEscalationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -5959,7 +5964,21 @@ func (s *Server) handleEscalationRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	esc, err := s.escalationMgr.RequestEscalation(req.TaskID, req.SessionID, req.AgentID, req.Resource, req.Action, req.Reason)
+	// What the reviewer is told about the requester comes from its credential. The administrator
+	// may describe any session.
+	var requester hitl.Requester
+	if claims != nil {
+		if req.SessionID != "" {
+			if sess, err := s.sessionStore.GetSummary(req.SessionID); err != nil || sess.InstanceID != claims.InstanceID {
+				writeError(w, http.StatusForbidden, "Session is not registered to this workstation")
+				return
+			}
+		}
+		requester = escalationRequester(claims)
+		req.AgentID = claims.AgentID
+	}
+
+	esc, err := s.escalationMgr.RequestEscalationFrom(requester, req.TaskID, req.SessionID, req.AgentID, req.Resource, req.Action, req.Reason)
 	if err != nil {
 		if errors.Is(err, hitl.ErrDuplicateRequestThrottled) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]any{
@@ -5987,7 +6006,7 @@ func (s *Server) handleEscalationRequest(w http.ResponseWriter, r *http.Request)
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "hitl_governance",
 			Executable:  "escalation_request",
-			FullCommand: fmt.Sprintf("ESCALATION_REQUEST task=%s action=%s risk=%s", esc.TaskID, esc.Action, esc.RiskRating),
+			FullCommand: fmt.Sprintf("ESCALATION_REQUEST task=%s action=%s risk=%s workstation=%q user=%q", esc.TaskID, esc.Action, esc.RiskRating, esc.Requester.InstanceID, esc.Requester.UserEmail),
 			Decision:    "PENDING",
 			Reason:      esc.Reason,
 		}})
@@ -6025,7 +6044,7 @@ func (s *Server) handleEscalationResolve(w http.ResponseWriter, r *http.Request)
 	}
 
 	ttl := time.Duration(req.TTLSeconds) * time.Second
-	res, err := s.escalationMgr.ResolveEscalation(req.EscalationID, req.Decision, req.ReviewerEmail, ttl)
+	res, err := s.escalationMgr.ResolveEscalation(req.EscalationID, req.Decision, req.ReviewerEmail, ttl, resolvedWithAdminToken)
 	if err != nil {
 		if errors.Is(err, hitl.ErrEscalationNotFound) {
 			writeError(w, http.StatusNotFound, err.Error())
@@ -6045,9 +6064,9 @@ func (s *Server) handleEscalationResolve(w http.ResponseWriter, r *http.Request)
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "hitl_governance",
 			Executable:  "escalation_resolve",
-			FullCommand: fmt.Sprintf("ESCALATION_RESOLVE id=%s decision=%s reviewer=%s", res.EscalationID, res.Status, req.ReviewerEmail),
+			FullCommand: fmt.Sprintf("ESCALATION_RESOLVE id=%s decision=%s resolved_with=%s typed_reviewer=%s", res.EscalationID, res.Status, res.ResolvedWith, req.ReviewerEmail),
 			Decision:    string(res.Status),
-			Reason:      fmt.Sprintf("Escalation resolved by %s", req.ReviewerEmail),
+			Reason:      fmt.Sprintf("Escalation resolved with the administrator token; reviewer typed as %s (not verified)", req.ReviewerEmail),
 		}})
 	}
 
@@ -6068,10 +6087,16 @@ func (s *Server) handleListEscalations(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// BAP-565: handleGetEscalation returns a specific escalation by ID
+// BAP-565: handleGetEscalation returns a specific escalation by ID to the administrator or the
+// workstation that requested it. The response can carry a grant.
 func (s *Server) handleGetEscalation(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	claims, ok := s.escalationCaller(w, r)
+	if !ok {
 		return
 	}
 
@@ -6083,6 +6108,10 @@ func (s *Server) handleGetEscalation(w http.ResponseWriter, r *http.Request) {
 	}
 
 	esc, err := s.escalationMgr.GetEscalation(escID)
+	// Another workstation's request is answered like one that does not exist.
+	if err == nil && claims != nil && esc.Requester != escalationRequester(claims) {
+		err = hitl.ErrEscalationNotFound
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error())
 		return

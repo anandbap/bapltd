@@ -262,6 +262,11 @@ The CLI implements `request`, `status`, and `list` only. Central escalation deci
 use the authorized control-plane UI/API. Local `zsp approve` handles local pending
 ZSP requests; these are separate workflows.
 
+`request` and `status` need an enrolled workstation. A session ID, if set, must be
+registered to that workstation, and `status` answers only for requests it made. The
+control plane records the workstation's agent ID, replacing the one sent. `list` is an
+administrator route; the CLI sends the workstation credential, so it is refused.
+
 ### 2.7 Cross-Folder Authority & Permissions
 
 | Command | Arguments / Flags | Description |
