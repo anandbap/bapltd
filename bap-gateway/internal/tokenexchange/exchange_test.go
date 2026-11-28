@@ -49,6 +49,11 @@ func TestTokenExchangeGateway_BrokerDownstreamCredential(t *testing.T) {
 		t.Errorf("expected ~5min TTL, got %v", cred.ExpiresAt.Sub(cred.IssuedAt))
 	}
 
+	// The credential identifies the grant without repeating it
+	if !strings.HasPrefix(cred.BurnedGrantTokenID, "sha256:") || strings.Contains(cred.BurnedGrantTokenID, "grant-valid-001") {
+		t.Errorf("grant identifier: %s", cred.BurnedGrantTokenID)
+	}
+
 	// Replay with the same grant token must fail
 	_, errReplay := gw.BrokerDownstreamCredential("railway", "staging", "task-deploy-001", "sess-123", "grant-valid-001")
 	if errReplay == nil {

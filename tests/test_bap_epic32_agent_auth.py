@@ -292,7 +292,44 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
     # =========================================================================
     def test_04_bap563_jit_token_brokering_and_single_use_burning(self):
         """Verify Gateway PEP brokers downstream JIT tokens and rejects grant replay attacks."""
-        single_use_grant = "grant-bap563-test-token-singleuse-8877"
+        # 0. Enroll an agent and acquire a grant for exactly this exchange
+        env_edge = dict(os.environ)
+        env_edge["BAP_STATE_DIR"] = os.path.join(self.test_dir, ".bapstate_exchange")
+        creds_path = os.path.join(self.test_dir, "exchange_creds.json")
+        env_edge["BAP_CREDENTIALS"] = creds_path
+        admin = {"X-BAP-Admin-Token": TEST_ADMIN_TOKEN}
+        pre_reg = {
+            "app_id": "deploy-agent-app",
+            "owner_email": "devops@company.internal",
+            "agent_name": "DeployAgent",
+            "env_profile": "dev",
+            "permitted_scopes": ["credential.exchange", "credential://railway/staging"],
+        }
+        st_pre, body_pre, _ = http_req(f"{CP_URL}/api/v1/agents/pre-register", method="POST", data=pre_reg, headers=admin)
+        self.assertIn(st_pre, [200, 201], f"Pre-register failed: {body_pre}")
+        reg_res = subprocess.run(
+            [BAPEDGE_BIN, "register", "--server", CP_URL, "--code", body_pre.get("one_time_code"), "--config", creds_path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_edge,
+        )
+        self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
+        with open(creds_path, "r", encoding="utf-8") as f:
+            creds = json.load(f)
+        acquire_req = {
+            "agent_id": creds["agent_id"],
+            "app_id": "deploy-agent-app",
+            "binary_hash": creds.get("binary_hash"),
+            "action": "credential.exchange",
+            "resource": "credential://railway/staging",
+            "session_id": "sess-deploy-42",
+        }
+        st_acq, body_acq, _ = http_req(f"{CP_URL}/api/v1/grants/acquire", method="POST", data=acquire_req, headers=admin)
+        self.assertEqual(st_acq, 200, f"Acquire grant failed: {body_acq}")
+        single_use_grant = body_acq.get("token")
+
+        # A made-up string is not a grant
+        forged_req = {"service": "railway", "target_env": "staging", "grant_token": "grant-made-up-1234"}
+        st_forged, body_forged, _ = http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=forged_req)
+        self.assertEqual(st_forged, 403, f"Expected 403 for a made-up grant, got {st_forged}: {body_forged}")
 
         # 1. First exchange attempt: Exchange valid single-use BAP grant for downstream Railway token
         exchange_req = {
@@ -309,11 +346,12 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertEqual(cred.get("target_env"), "staging")
         self.assertTrue(cred.get("ephemeral_token", "").startswith("jit-railway-staging-"))
 
-        # 2. Replay attack: Immediate re-exchange using the SAME grant token MUST be rejected (401 / GrantAlreadyBurned)
+        # 2. Replay attack: Immediate re-exchange using the SAME grant token MUST be rejected. With central
+        # consumption the control plane refuses it.
         status_replay, body_replay, _ = http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=exchange_req)
         self.assertIn(status_replay, [401, 403], f"Expected 401/403 for replayed burned token, got {status_replay}: {body_replay}")
         self.assertEqual(body_replay.get("pep_decision"), "DENY")
-        self.assertIn("GrantAlreadyBurned", body_replay.get("message", ""))
+        self.assertIn("replay blocked", body_replay.get("message", ""))
 
         # 3. Unapproved destination service MUST be rejected
         unapproved_req = {

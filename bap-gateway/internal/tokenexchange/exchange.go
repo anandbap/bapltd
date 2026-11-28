@@ -29,9 +29,9 @@ const (
 
 // ExchangedCredential represents an ephemeral, short-lived credential brokered for a downstream service
 type ExchangedCredential struct {
-	Service            string    `json:"service"`             // e.g. "railway", "aws", "github", "salesforce"
-	TargetEnv          string    `json:"target_env"`          // e.g. "staging", "dev"
-	EphemeralToken     string    `json:"ephemeral_token"`     // short-lived 5-minute downstream token
+	Service            string    `json:"service"`         // e.g. "railway", "aws", "github", "salesforce"
+	TargetEnv          string    `json:"target_env"`      // e.g. "staging", "dev"
+	EphemeralToken     string    `json:"ephemeral_token"` // short-lived 5-minute downstream token
 	BoundTaskID        string    `json:"bound_task_id"`
 	BoundSessionID     string    `json:"bound_session_id"`
 	IssuedAt           time.Time `json:"issued_at"`
@@ -71,15 +71,35 @@ type TokenExchangeGateway struct {
 	signingSecret  []byte
 }
 
-// NewTokenExchangeGateway initializes the JIT token exchange gateway
+// NewTokenExchangeGateway initializes the JIT token exchange gateway. With an empty secret,
+// credentials are signed with a random key that lasts as long as the process.
 func NewTokenExchangeGateway(secret string) *TokenExchangeGateway {
+	key := []byte(secret)
 	if secret == "" {
-		secret = "bap-default-exchange-gateway-secret"
+		key = make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			panic("tokenexchange: no random source for the signing key: " + err.Error())
+		}
 	}
 	return &TokenExchangeGateway{
 		consumedGrants: make(map[string]time.Time),
-		signingSecret:  []byte(secret),
+		signingSecret:  key,
 	}
+}
+
+// ApprovedService reports whether downstream credentials are brokered for a service.
+func ApprovedService(service string) bool {
+	switch strings.ToLower(service) {
+	case "railway", "aws", "github", "salesforce", "stripe":
+		return true
+	}
+	return false
+}
+
+// grantFingerprint identifies a grant without repeating the token.
+func grantFingerprint(grantToken string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(grantToken)))
+	return "sha256:" + hex.EncodeToString(sum[:8])
 }
 
 // BurnGrantOnce atomically consumes a single-use grant token, rejecting replay attacks
@@ -102,7 +122,8 @@ func (g *TokenExchangeGateway) BurnGrantOnce(grantToken string) (bool, string, e
 	return true, "GrantBurnedSuccessfully", nil
 }
 
-// BrokerDownstreamCredential mints an ephemeral, short-lived downstream credential
+// BrokerDownstreamCredential mints an ephemeral, short-lived downstream credential. It does not
+// verify the grant: the caller must have done that.
 func (g *TokenExchangeGateway) BrokerDownstreamCredential(service, targetEnv, taskID, sessionID, grantToken string) (*ExchangedCredential, error) {
 	// First burn the grant token
 	burned, status, err := g.BurnGrantOnce(grantToken)
@@ -114,7 +135,7 @@ func (g *TokenExchangeGateway) BrokerDownstreamCredential(service, targetEnv, ta
 	envLower := strings.ToLower(targetEnv)
 
 	// Validate service
-	if serviceLower != "railway" && serviceLower != "aws" && serviceLower != "github" && serviceLower != "salesforce" && serviceLower != "stripe" {
+	if !ApprovedService(serviceLower) {
 		return nil, fmt.Errorf("%w: %q", ErrUnapprovedService, service)
 	}
 
@@ -138,7 +159,7 @@ func (g *TokenExchangeGateway) BrokerDownstreamCredential(service, targetEnv, ta
 		BoundSessionID:     sessionID,
 		IssuedAt:           now,
 		ExpiresAt:          now.Add(5 * time.Minute),
-		BurnedGrantTokenID: grantToken,
+		BurnedGrantTokenID: grantFingerprint(grantToken),
 	}
 
 	return cred, nil

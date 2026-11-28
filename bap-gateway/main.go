@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -923,7 +924,16 @@ type TokenExchangeRequest struct {
 	GrantToken string `json:"grant_token,omitempty"`
 }
 
-// handleTokenExchange validates/burns a single-use BAP grant and brokers an ephemeral downstream token
+// credentialExchangeAction is the action a grant must cover to be exchanged for a downstream
+// credential. The resource is credential://<service>/<target environment>.
+const credentialExchangeAction = "credential.exchange"
+
+const maxExchangeBody = 64 << 10
+
+var targetEnvPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+
+// handleTokenExchange verifies a BAP grant for the requested service and environment, uses it up,
+// and brokers an ephemeral downstream token
 func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExchangeGateway) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -935,8 +945,13 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			return
 		}
 
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxExchangeBody))
+		if err != nil {
+			writeUnreadableRequest(w, err)
+			return
+		}
 		var req TokenExchangeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.Unmarshal(raw, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{
 				"error":   "InvalidPayload",
 				"message": "Malformed JSON payload: " + err.Error(),
@@ -966,28 +981,63 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			return
 		}
 
-		// Broker downstream credential (atomically burns single-use grant token)
-		cred, err := exchangeGw.BrokerDownstreamCredential(req.Service, req.TargetEnv, req.TaskID, sessID, grantToken)
-		durationMs := time.Since(start).Milliseconds()
+		service := strings.ToLower(strings.TrimSpace(req.Service))
+		targetEnv := strings.ToLower(strings.TrimSpace(req.TargetEnv))
+		resource := "credential://" + service + "/" + targetEnv
+		deny := func(status int, reason string) {
+			emitGatewayAuditWithTenant(cfg, sessID, "agent", "token-broker", "/api/v1/egress/exchange", r.Method, "deny",
+				"BROKERING DENIED: "+reason, "", resource, time.Since(start).Milliseconds(), status)
+			writeJSON(w, status, map[string]any{
+				"error":        "Forbidden",
+				"pep_decision": "DENY",
+				"message":      reason,
+			})
+		}
 
+		// A request that could never be brokered is refused before the grant is used.
+		if !tokenexchange.ApprovedService(service) {
+			deny(http.StatusForbidden, fmt.Sprintf("%v: %q", tokenexchange.ErrUnapprovedService, req.Service))
+			return
+		}
+		if !targetEnvPattern.MatchString(targetEnv) {
+			deny(http.StatusBadRequest, "target_env must be 1 to 32 letters, digits or hyphens")
+			return
+		}
+
+		var requestDigest string
+		if cfg.UseConsume {
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			if requestDigest, err = digestRequest(r, resource); err != nil {
+				writeUnreadableRequest(w, err)
+				return
+			}
+		}
+		// The gateway names the action and resource, and the grant must cover both.
+		valid, claims, err := validateGrantWithDetails(cfg, grantToken, credentialExchangeAction, resource, sessID, requestDigest)
+		if !valid || err != nil {
+			reason := "Invalid, expired, or replayed BAP Grant"
+			if err != nil {
+				reason = err.Error()
+			}
+			deny(http.StatusForbidden, "BAP Grant verification failed: "+reason)
+			return
+		}
+
+		// Broker downstream credential (burns the grant here too, which offline verification
+		// relies on to refuse a replay)
+		cred, err := exchangeGw.BrokerDownstreamCredential(service, targetEnv, req.TaskID, sessID, grantToken)
 		if err != nil {
 			status := http.StatusForbidden
 			if strings.Contains(err.Error(), "GrantAlreadyBurned") {
 				status = http.StatusUnauthorized
 			}
-			emitGatewayAuditWithTenant(cfg, sessID, "agent", "token-broker", "/api/v1/egress/exchange", r.Method, "deny",
-				"BROKERING DENIED: "+err.Error(), "", req.Service, durationMs, status)
-			writeJSON(w, status, map[string]any{
-				"error":        "Forbidden",
-				"pep_decision": "DENY",
-				"message":      err.Error(),
-			})
+			deny(status, err.Error())
 			return
 		}
 
-		emitGatewayAuditWithTenant(cfg, sessID, "agent", "token-broker", "/api/v1/egress/exchange", r.Method, "allow",
+		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, "/api/v1/egress/exchange", r.Method, "allow",
 			fmt.Sprintf("JIT credential brokered for service %s (env: %s)", cred.Service, cred.TargetEnv),
-			"", cred.Service, durationMs, 200)
+			"", resource, time.Since(start).Milliseconds(), 200)
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":            "success",
