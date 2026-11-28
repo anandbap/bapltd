@@ -135,13 +135,34 @@ not used before received a downstream credential. Fixed:
 
 Open:
 
-- The control plane lets any enrolled agent acquire a grant naming this action and
-  resource: acquisition refuses only an unbounded value. Deciding who may exchange
-  needs a policy at acquisition.
+- Any agent whose scopes cover `credential.exchange` can acquire a grant for every
+  listed service and environment, because [grant issuing](#grant-issuing) does not
+  check resources.
 - Offline verification cannot see revocation or earlier use at the control plane.
 - Nothing was found that accepts the brokered credential.
 - The unused `ExchangeRFC8693Token` function takes the authorized scopes from the
   request. No route calls it.
+
+## Grant issuing
+
+Found by reading source: the caller named a grant's action and resource, only an
+unbounded value was refused, and consumption trusted those names over the scopes. An
+agent registered for one narrow scope could acquire a grant for any other action.
+
+Owner decision: enforce actions. The
+[control plane](../../bap-controlplane/internal/authz/bounds.go) now refuses a named
+action that the agent's registered scopes do not cover, with the matching rules used
+at consumption. A delegated grant is held to the scopes the child receives when the
+parent names no action.
+
+- Scopes must spell actions: `billing:reconcile` does not cover
+  `billing.reconcile`.
+- Signed-in workstations hold `cli:exec` and `mcp:access` unless given more, so they
+  can no longer acquire grants for API actions.
+- The Python SDK's automatic grants name `http:<method>`, which `api:read` and
+  `api:write` do not cover. The SDK then sends the request without a grant.
+- Resources are not checked. An agent allowed an action may name any bounded
+  resource for it.
 
 ## Egress tenants
 

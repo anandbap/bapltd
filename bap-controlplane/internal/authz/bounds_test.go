@@ -64,6 +64,59 @@ func TestMintRejectsUnboundedTargetsForScopedAgents(t *testing.T) {
 	}
 }
 
+func TestGrantActionMustBeWithinPermittedScopes(t *testing.T) {
+	minter := NewTokenMinter("test-secret", time.Minute)
+	agent := &types.RegisteredAgent{AgentID: "a", PermittedScopes: []string{"api:read", "git:read", "deploy:*"}}
+	mint := func(of *types.RegisteredAgent, scopes []string, action string) error {
+		_, _, _, err := minter.MintWithDetails(of, "hash", scopes, "s", action, "/api/x", nil, "v1")
+		return err
+	}
+	for _, action := range []string{"", "git:read", "GIT:READ", "deploy:staging", "financial.records.read"} {
+		if err := mint(agent, nil, action); err != nil {
+			t.Errorf("permitted action %q refused: %v", action, err)
+		}
+	}
+	for _, action := range []string{"git:write", "financial.records.write", "core_banking.transfer", "credential.exchange", "cli:exec"} {
+		if err := mint(agent, nil, action); err == nil {
+			t.Errorf("action %q was granted", action)
+		}
+		// Asking for fewer scopes does not open anything the registration lacks.
+		if err := mint(agent, []string{"git:read"}, action); err == nil {
+			t.Errorf("action %q was granted with narrowed scopes", action)
+		}
+	}
+	// An agent registered without scopes holds the defaults only.
+	bare := &types.RegisteredAgent{AgentID: "b"}
+	if err := mint(bare, nil, "cli:exec"); err != nil {
+		t.Errorf("default scope refused: %v", err)
+	}
+	if err := mint(bare, nil, "git:read"); err == nil {
+		t.Error("agent without scopes was granted git:read")
+	}
+}
+
+func TestDelegatedActionMustBeWithinChildScopes(t *testing.T) {
+	minter := NewTokenMinter("test-secret", time.Minute)
+	parent := &types.RegisteredAgent{AgentID: "parent", PermittedScopes: []string{"git:read", "git:write"}}
+	unnamed, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "", "", nil, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegate := func(scopes []string, action string) error {
+		_, _, _, _, err := minter.DelegateAttenuatedChild(unnamed, &types.RegisteredAgent{AgentID: "child"}, scopes, "c", action, "repo/path", nil, 1)
+		return err
+	}
+	if err := delegate(nil, "git:write"); err != nil {
+		t.Errorf("action within the parent's scopes refused: %v", err)
+	}
+	if err := delegate(nil, "core_banking.transfer"); err == nil {
+		t.Error("child gained an action outside the parent's scopes")
+	}
+	if err := delegate([]string{"git:read"}, "git:write"); err == nil {
+		t.Error("child gained an action outside its own scopes")
+	}
+}
+
 func TestDelegationCannotWidenParent(t *testing.T) {
 	minter := NewTokenMinter("test-secret", time.Minute)
 	parent := &types.RegisteredAgent{AgentID: "parent", PermittedScopes: []string{"api:read"}}
@@ -84,7 +137,7 @@ func TestDelegationCannotWidenParent(t *testing.T) {
 		t.Error("child gained a wildcard resource from a parent without one")
 	}
 
-	single, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "read", "/api/x", nil, "v1")
+	single, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "item.read", "/api/x", nil, "v1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +145,7 @@ func TestDelegationCannotWidenParent(t *testing.T) {
 		t.Error("single-use parent delegated a multi-use child")
 	}
 
-	capped, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "read", "/api/x", &types.GrantConstraints{MaxUses: 3, MaxAmount: 50}, "v1")
+	capped, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "item.read", "/api/x", &types.GrantConstraints{MaxUses: 3, MaxAmount: 50}, "v1")
 	if err != nil {
 		t.Fatal(err)
 	}

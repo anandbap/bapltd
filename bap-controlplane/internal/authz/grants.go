@@ -183,6 +183,7 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	if len(scopes) == 0 {
 		scopes = []string{"cli:exec", "zero-trust"}
 	}
+	registered := scopes
 	if len(requestedScopes) > 0 {
 		for _, requested := range requestedScopes {
 			allowed := false
@@ -197,6 +198,11 @@ func (tm *TokenMinter) mintWithCustomTTL(
 			}
 		}
 		scopes = requestedScopes
+	}
+	// Checked against the registration, not the requested scopes: the caller chooses those and could
+	// ask for any of the registered ones.
+	if err := checkActionPermitted(registered, action); err != nil {
+		return "", time.Time{}, "", err
 	}
 
 	idBytes := make([]byte, 8)
@@ -354,18 +360,7 @@ func (tm *TokenMinter) ConsumeWithDetails(tokenStr, action, resource, sessionID 
 			}
 		} else {
 			// Check against granted scopes
-			matched := false
-			for _, s := range claims.Scopes {
-				if s == "*" || strings.EqualFold(s, action) || (strings.HasSuffix(s, "*") && strings.HasPrefix(action, strings.TrimSuffix(s, "*"))) {
-					matched = true
-					break
-				}
-				if (s == "api:read" && strings.HasSuffix(action, ".read")) || (s == "api:write" && (strings.HasSuffix(action, ".write") || strings.HasSuffix(action, ".update") || strings.HasSuffix(action, ".transfer"))) {
-					matched = true
-					break
-				}
-			}
-			if !matched && len(claims.Scopes) > 0 {
+			if len(claims.Scopes) > 0 && !scopesCoverAction(claims.Scopes, action) {
 				return nil, fmt.Errorf("grant scope does not authorize requested action %q", action)
 			}
 		}
@@ -585,6 +580,10 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		newResource = ""
 	}
 	if err := checkBoundedTarget(parentClaims.Scopes, newAction, newResource); err != nil {
+		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: %w", err)
+	}
+	// An action the parent does not itself name must be within the scopes the child receives.
+	if err := checkActionPermitted(childScopes, newAction); err != nil {
 		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: %w", err)
 	}
 	constraints, err = attenuateConstraints(parentClaims.Constraints, constraints)

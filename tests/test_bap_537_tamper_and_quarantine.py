@@ -202,7 +202,7 @@ class TestBAP537TamperAndQuarantine(unittest.TestCase):
             "owner_email": "silence@corp.internal",
             "agent_name": "SilenceAgent",
             "env_profile": "test",
-            "permitted_scopes": ["api:read", "financial:read"],
+            "permitted_scopes": ["api:read", "financial:read", "Action::HTTP:Get"],
         }
         st, pr_res, _ = http_req(f"{CP_URL}/api/v1/agents/pre-register", method="POST", data=prereg, headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
         self.assertIn(st, [200, 201])
