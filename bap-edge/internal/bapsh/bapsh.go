@@ -708,7 +708,18 @@ func runPOSIX(
 		if err := guardRedirection(path, flags, interp.HandlerCtx(hCtx).Dir, ws); err != nil {
 			return nil, refuse(err)
 		}
-		return interp.DefaultOpenHandler()(hCtx, path, flags, perm)
+		f, err := interp.DefaultOpenHandler()(hCtx, path, flags, perm)
+		if err != nil {
+			return nil, err
+		}
+		// Hide *os.File.Fd() for regular files so mvdan.cc/sh's cancelreader does not
+		// block in kqueue EVFILT_READ at EOF on macOS when a file lacks a trailing newline.
+		if osFile, ok := f.(*os.File); ok {
+			if info, statErr := osFile.Stat(); statErr == nil && info.Mode().IsRegular() {
+				return struct{ io.ReadWriteCloser }{osFile}, nil
+			}
+		}
+		return f, nil
 	}
 
 	execHandler := func(hCtx context.Context, args []string) error {
