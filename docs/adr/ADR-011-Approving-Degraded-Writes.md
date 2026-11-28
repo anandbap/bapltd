@@ -119,6 +119,30 @@ Since the egress fix, a grant consumed centrally must cover both the action
 scopes that cover both. A grant that names the target as a web address, or an S3
 bucket without the account suffix the gateway adds, is now refused.
 
+## Token exchange
+
+Found by reading source: the exchange route verified nothing. Any non-empty string
+not used before received a downstream credential. Fixed:
+
+- The [gateway](../../bap-gateway/main.go) now verifies the grant as its other
+  routes do, for the action `credential.exchange` and the resource
+  `credential://<service>/<environment>`, both derived from the request. It sends a
+  request digest when consuming.
+- An unlisted service or a missing or malformed environment is refused before the
+  grant is used.
+- The response identifies the grant by a fingerprint instead of repeating it.
+- The built-in signing secret is replaced by a random key when none is configured.
+
+Open:
+
+- The control plane lets any enrolled agent acquire a grant naming this action and
+  resource: acquisition refuses only an unbounded value. Deciding who may exchange
+  needs a policy at acquisition.
+- Offline verification still ignores scopes, as listed above.
+- Nothing was found that accepts the brokered credential.
+- The unused `ExchangeRFC8693Token` function takes the authorized scopes from the
+  request. No route calls it.
+
 ## Egress tenants
 
 Owner decision: refuse what the target does not prove, keeping S3. The
