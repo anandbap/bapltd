@@ -141,9 +141,15 @@ Limits:
   that. That S3 rejects a wrong owner is AWS behavior not tested here.
 - A host that serves one of these services under another name is treated as an
   ordinary host and is limited only by the grant.
-- The gateway logs the full target, including any secret in a webhook address or
-  query.
 - Both guards now remove `X-BAP-Verified-` headers sent by the client.
+
+The gateway's logs and audit events [record a target](../../bap-gateway/target_record.go)
+without credentials or query. The path is kept for a recognized GitHub owner or S3
+bucket owner, and a Slack webhook is recorded without its secret. Every other target
+is recorded as scheme and host, and a grant refusal as its kind only; the caller
+still receives the full message. The control plane is still sent the resource it
+matches grants against, which for other hosts includes the path, and its record of a
+consumed grant keeps that path.
 
 ## Decisions needed from the owner
 
