@@ -206,10 +206,29 @@ still receives the full message. The control plane is still sent the resource it
 matches grants against, which for other hosts includes the path, and its record of a
 consumed grant keeps that path.
 
+## Who may approve
+
+Owner decision: an administrator setting for the whole organization, sent on its own
+to `POST /api/v1/admin/policy/settings`:
+
+```json
+{"write_approval": {"approver": "other_person", "sign_in_max_age_seconds": 300}}
+```
+
+| Value | Choices | Default |
+|---|---|---|
+| `approver` | `other_person`, or `requester_after_sign_in`, which also lets the requester approve | `other_person` |
+| `sign_in_max_age_seconds` | 60 to 3600: how recent the approver's sign-in must be | 300 |
+
+Changes are saved with the other
+[policy settings](../../bap-controlplane/internal/policy/write_approval.go) and
+recorded with the earlier value. Nothing reads the setting until steps 4 and 5. It
+is only as strong as the administrator sign-in, today one static token, so it does
+not remove the need for a control plane the developer's processes cannot
+administer. The dashboard has no control for it.
+
 ## Decisions needed from the owner
 
-1. May developers approve their own writes after a fresh sign-in, or must someone
-   else approve?
-2. Which identity provider, and how recent must the sign-in be?
-3. Will every deployment that allows degraded writes have a control plane off the
+1. Which identity provider signs approvers in?
+2. Will every deployment that allows degraded writes have a control plane off the
    developer's machine?

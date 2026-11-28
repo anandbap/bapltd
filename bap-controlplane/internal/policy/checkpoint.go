@@ -14,6 +14,8 @@ type checkpointState struct {
 	Assets          map[string]string
 	Effects         map[string][]string
 	Recommendations []Recommendation
+	// WriteApproval is absent from older checkpoints, which means the defaults.
+	WriteApproval *WriteApprovalSettings
 }
 
 // UseCheckpointPersistence disables legacy per-setting file writes once the server's atomic
@@ -47,6 +49,7 @@ func (s *Store) MarshalCheckpoint() ([]byte, error) {
 		Assets:          assets,
 		Effects:         effects,
 		Recommendations: s.recommendations,
+		WriteApproval:   s.writeApproval,
 	})
 }
 
@@ -75,6 +78,7 @@ func (s *Store) RestoreCheckpoint(raw []byte) error {
 	s.enrolledAssets = state.Assets
 	s.approvedEffects = state.Effects
 	s.recommendations = state.Recommendations
+	s.writeApproval = state.WriteApproval
 
 	return nil
 }
