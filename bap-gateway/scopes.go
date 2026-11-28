@@ -18,7 +18,25 @@ func checkScopes(claims *TokenClaims, action, resource string) error {
 	if claims.Resource == "" && resource != "" && !scopesCoverResource(claims.Scopes, resource) {
 		return fmt.Errorf("grant scope does not authorize the requested resource: %q", resource)
 	}
+	if claims.Resource == "" && resource != "" && len(claims.ResourceLimits) > 0 && !withinLimits(claims.ResourceLimits, resource) {
+		return fmt.Errorf("grant scope does not authorize the requested resource: %q", resource)
+	}
 	return nil
+}
+
+// withinLimits reports whether a resource is one the registration is limited to, or lies beneath
+// one. A path beneath may not climb back out.
+func withinLimits(limits []string, resource string) bool {
+	for _, limit := range limits {
+		if scopeMatches(limit, resource) {
+			return true
+		}
+		beneath := strings.TrimSuffix(limit, "/")
+		if !strings.Contains(resource, "..") && (strings.HasPrefix(resource, beneath+"/") || strings.HasPrefix(resource, beneath+"?")) {
+			return true
+		}
+	}
+	return false
 }
 
 // scopeMatches reports whether a scope is "*", names the value, or is a prefix ending in "*".

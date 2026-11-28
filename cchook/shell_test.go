@@ -18,6 +18,16 @@ func TestBrokerShellToolMatrix(t *testing.T) {
 }
 
 func TestSessionStartAndPromptDeliverConsistentZSPContext(t *testing.T) {
+	// The workstation's own mode must not decide what this test sees.
+	t.Setenv("BAP_ENFORCEMENT_MODE", "shadow")
+	original := hookManagedDir
+	hookManagedDir = func() string { return "" }
+	t.Cleanup(func() { hookManagedDir = original })
+	shadow := claudeZSPHookResponse("SessionStart", "fresh-session").HookSpecificOutput.AdditionalContext
+	if !strings.Contains(shadow, "shadow mode") || strings.Contains(shadow, "bapedge zsp approve") {
+		t.Fatalf("a shadow session was told to ask for approval: %q", shadow)
+	}
+	t.Setenv("BAP_ENFORCEMENT_MODE", "enforce")
 	for _, auto := range []string{"0", "1"} {
 		t.Setenv("BAP_ZSP_AUTO_GRANTS", auto)
 		start := claudeZSPHookResponse("SessionStart", "fresh-session")

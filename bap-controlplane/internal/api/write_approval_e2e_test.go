@@ -27,7 +27,9 @@ func TestDegradedWriteApprovalEndToEnd(t *testing.T) {
 	}
 	var idpURL string
 	var currentEmail = "requester@company.internal"
+	currentRoles, currentAMR := []string{"write-approver"}, []string{"pwd", "mfa"}
 	var lastNonce string
+	t.Setenv("BAP_OIDC_APPROVER_ROLE", "write-approver")
 	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
@@ -56,6 +58,8 @@ func TestDegradedWriteApprovalEndToEnd(t *testing.T) {
 				"auth_time": now,
 				"nonce":     lastNonce,
 				"email":     currentEmail,
+				"roles":     currentRoles,
+				"amr":       currentAMR,
 			})
 			pay := base64.RawURLEncoding.EncodeToString(payBytes)
 			sig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, []byte(hdr+"."+pay)))
@@ -117,7 +121,12 @@ func TestDegradedWriteApprovalEndToEnd(t *testing.T) {
 		loc, _ := url.Parse(startW.Header().Get("Location"))
 		state := loc.Query().Get("state")
 		lastNonce = loc.Query().Get("nonce")
-		cbW := call(s, http.MethodGet, "/api/v1/write-approvals/auth/callback?code=authcode&state="+url.QueryEscape(state), nil, nil)
+		callback := "/api/v1/write-approvals/auth/callback?code=authcode&state=" + url.QueryEscape(state)
+		if foreign := call(s, http.MethodGet, callback, nil, nil); foreign.Code != http.StatusForbidden {
+			t.Fatalf("callback from another browser = %d, want 403", foreign.Code)
+		}
+		browser := map[string]string{"Cookie": approverStateCookie + "=" + state}
+		cbW := call(s, http.MethodGet, callback, nil, browser)
 		if cbW.Code != http.StatusSeeOther {
 			t.Fatalf("auth callback = %d: %s", cbW.Code, cbW.Body.String())
 		}
@@ -129,6 +138,25 @@ func TestDegradedWriteApprovalEndToEnd(t *testing.T) {
 		t.Fatal("missing approver session cookie")
 		return nil
 	}
+
+	// A signed-in person without the role or without multi-factor cannot become an approver.
+	signInStatus := func() int {
+		start := call(s, http.MethodGet, "/api/v1/write-approvals/auth/start", nil, nil)
+		loc, _ := url.Parse(start.Header().Get("Location"))
+		state := loc.Query().Get("state")
+		lastNonce = loc.Query().Get("nonce")
+		return call(s, http.MethodGet, "/api/v1/write-approvals/auth/callback?code=authcode&state="+url.QueryEscape(state), nil,
+			map[string]string{"Cookie": approverStateCookie + "=" + state}).Code
+	}
+	currentRoles = []string{"developers"}
+	if code := signInStatus(); code != http.StatusForbidden {
+		t.Fatalf("sign-in without the approver role = %d, want 403", code)
+	}
+	currentRoles, currentAMR = []string{"write-approver"}, []string{"pwd"}
+	if code := signInStatus(); code != http.StatusForbidden {
+		t.Fatalf("sign-in without multi-factor = %d, want 403", code)
+	}
+	currentAMR = []string{"pwd", "mfa"}
 
 	// 2. Self-approval is refused under default other_person policy.
 	selfCookie := signInApprover("requester@company.internal")

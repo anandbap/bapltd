@@ -21,7 +21,7 @@ func TestRetryAfterApproval_BapshUnrecognizedExecutable(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	args := []string{"fixture-unknown-tool", "--check"}
-	guard := func() error { return bapGuard(args, root, "sess-retry-bapsh-guard", "claude-code", time.Minute, nil) }
+	guard := func() error { return bapGuard(args, root, "sess-retry-bapsh-guard", "claude-code", time.Minute, nil, nil) }
 
 	if err := guard(); err == nil {
 		t.Fatal("first attempt must need human approval")

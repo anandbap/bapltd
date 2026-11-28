@@ -26,7 +26,7 @@ The current contract is specified in [session identity and recovery](docs/SESSIO
 | `POST` | `/api/v1/agents/register` | Edge LTD enrollment, binary attestation & SPIFFE SVID | One-Time Code / Fleet Token |
 | `GET` | `/api/v1/agents` | List all registered agents and attestation status | None |
 | `POST` | `/api/v1/grants/acquire` | Mint short-lived OBO JWT authority grants (with SPIFFE ID) | Attested Agent ID |
-| `POST` | `/api/v1/grants/consume` | Downstream PEP atomic grant consumption | Bearer Token |
+| `POST` | `/api/v1/grants/consume` | Downstream PEP atomic grant consumption | Admin or Gateway Token |
 | `GET` | `/api/v1/policy/bundle` | Get current authoritative Cedar policy & schema | None |
 | `POST` | `/api/v1/policy/sync` | Edge LTD policy synchronization & directives | None |
 | `POST` | `/api/v1/audit/ingest` | Central ingestion for edge audit logs | Workstation, scoped collector, or administrative credential |
@@ -1236,8 +1236,14 @@ bapedge verify-log [--file <path>]
 | `POST` | `/api/v1/managed/instances/end` | Terminate a live managed instance | Admin (`requireAdminAuth`) |
 | `POST` | `/api/v1/managed/grants/revoke` | Revoke an issued `grant_id` | Admin (`requireAdminAuth`) |
 | `GET` | `/api/v1/managed/status` | Fetch issuer-signed revocation status token | None |
+| `POST` | `/api/v1/managed/resource-keys` | Enroll a resource server's receipt key (`observer`: `resource:<audience>`, `public_key`) | Admin (`requireAdminAuth`) |
 | `GET` | `/api/v1/managed/events` | List issuer lifecycle & decision events | Admin Viewer |
 | `POST` | `/api/v1/managed/evidence/reconcile` | Reconcile issuer + `resourceguard` event streams & receipts | Admin Viewer |
+
+- Receipts verify only with enrolled resource keys. A `resource_keys` entry that differs from the enrolled key, and any caller-supplied `issuer:` stream, is refused with `400`.
+- An approval made with the administrator token is recorded as `admin-token (unverified: <name>)`. A signed-in approver session records the verified email instead.
+- Set `BAP_WORKLOAD_ISSUER_KEY` (base64 Ed25519 seed, 32 bytes) so credentials and grants keep verifying after a restart. An invalid value stops startup.
+- After 120 rejection events in a minute the issuer records one notice and drops the rest of that minute.
 
 ### 5.3. Degraded-Write Human Approval Endpoints (ADR-011)
 | Method | Endpoint | Description | Auth Required |
@@ -1246,5 +1252,23 @@ bapedge verify-log [--file <path>]
 | `GET` | `/api/v1/write-approvals` | List pending/decided degraded-write approval requests | Admin / Approver Session |
 | `POST` | `/api/v1/write-approvals/{id}/decide` | Approve or deny a pending degraded write (`enforce` mode) | Approver OIDC Session (non-self) |
 | `GET` | `/api/v1/write-approvals/auth/start` | Start OIDC PKCE + `prompt=login` approver sign-in | None |
-| `GET` | `/api/v1/write-approvals/auth/callback` | Complete OIDC PKCE callback & verify JWKS ID token | OIDC Code |
+| `GET` | `/api/v1/write-approvals/auth/callback` | Complete OIDC PKCE callback & verify JWKS ID token | OIDC Code, same browser |
+
+Approver sign-in settings:
+
+| Variable | Effect |
+| :--- | :--- |
+| `BAP_OIDC_APPROVER_ROLE` | **Required.** A `roles` or `groups` value the approver must hold. Without it sign-in returns `503`. |
+| `BAP_OIDC_APPROVER_REQUIRE_MFA` | The ID token's `amr` must contain `mfa` unless this is `false`. Check that your provider sends `amr`. |
+| `BAP_OIDC_CLIENT_SECRET` | Client secret for the code exchange, if the provider needs one. |
+| `BAP_APPROVER_SESSION_KEY` | Key of at least 32 characters for approver cookies. Random at each start if unset. |
+
+An ID token with `email_verified: false`, or an email outside the configured allowed domains, is refused. Under `other_person`, a request that names no requesting person cannot be approved.
+
+### 5.4. Caller Credentials and Scope Bounds
+- `/api/v1/grants/consume` needs the administrator or `BAP_GATEWAY_TOKEN`. Set the same value on the control plane and on every gateway.
+- A workstation may request from the token service only scopes it is permitted. A new sign-in permits `cli:exec` and `mcp:access`, so a request that relies on the default `repo:read` scope is refused until the agent is given it.
+- A registration's resource restrictions apply to every grant and delegated grant made from it, whichever scopes are requested.
+- With `--consume=false` a gateway process accepts each grant once.
+- `/api/v1/control/revocations` answers callers without a credential, leaving out email addresses.
 

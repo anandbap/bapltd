@@ -363,11 +363,7 @@ func RunStatus(args []string) error {
 			// If control plane is reachable and not already out-of-sync, check revocations list
 			if !outOfSync && targetCP != "" {
 				cClient := httptransport.New(2 * time.Second)
-				rReq, rReqErr := http.NewRequest(http.MethodGet, targetCP+"/api/v1/control/revocations", nil)
-				if rReqErr == nil && creds.SessionToken != "" {
-					rReq.Header.Set("Authorization", "Bearer "+creds.SessionToken)
-				}
-				if rResp, rErr := cClient.Do(rReq); rErr == nil && rResp.StatusCode == http.StatusOK {
+				if rResp, rErr := cClient.Get(targetCP + "/api/v1/control/revocations"); rErr == nil && rResp.StatusCode == http.StatusOK {
 					var rData struct {
 						DeregisteredAgents []string `json:"deregistered_agents"`
 						RevokedSessions    []string `json:"revoked_sessions"`
@@ -1804,6 +1800,14 @@ type controlSweepResponse struct {
 	ReconciledGrants int    `json:"reconciled_grants"`
 }
 
+func adminTokenSafe(u *url.URL) bool {
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return u.Scheme == "https" && os.Getenv("BAP_INSECURE_SKIP_VERIFY") != "1"
+}
+
 func executeControlPlaneSweep(serverURL string) (*controlSweepResponse, error) {
 	client := httptransport.New(3 * time.Second)
 	reqBody, _ := json.Marshal(map[string]any{
@@ -1815,12 +1819,12 @@ func executeControlPlaneSweep(serverURL string) (*controlSweepResponse, error) {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if tok := strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")); tok != "" {
+	// The transport adds the workstation credential for the enrolled server. The administrator
+	// token goes only to this machine or over verified HTTPS, and follows no redirect.
+	if tok := strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")); tok != "" && adminTokenSafe(req.URL) {
 		req.Header.Set("X-BAP-Admin-Token", tok)
-	} else if credsData, err := os.ReadFile(state.CredentialsPath()); err == nil {
-		var creds StoredCredentials
-		if json.Unmarshal(credsData, &creds) == nil && creds.SessionToken != "" {
-			req.Header.Set("Authorization", "Bearer "+creds.SessionToken)
+		client.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return fmt.Errorf("refusing to redirect an administrator request")
 		}
 	}
 	resp, err := client.Do(req)

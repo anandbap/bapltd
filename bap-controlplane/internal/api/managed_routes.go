@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -35,19 +36,26 @@ func initWorkloadIssuer(persistDB *sql.DB) *workload.Issuer {
 			panic("workload: failed to open sqlite memory db: " + err.Error())
 		}
 	}
+	// The issuer requires one connection. The session store shares this pool; its only query made
+	// while rows are open runs while loading, before this.
 	db.SetMaxOpenConns(1)
 
 	var priv ed25519.PrivateKey
 	if seedB64 := strings.TrimSpace(os.Getenv("BAP_WORKLOAD_ISSUER_KEY")); seedB64 != "" {
-		if raw, err := base64.StdEncoding.DecodeString(seedB64); err == nil && len(raw) == ed25519.SeedSize {
-			priv = ed25519.NewKeyFromSeed(raw)
+		raw, err := base64.StdEncoding.DecodeString(seedB64)
+		if err != nil || len(raw) != ed25519.SeedSize {
+			panic("workload: BAP_WORKLOAD_ISSUER_KEY must be a base64 Ed25519 seed of 32 bytes")
 		}
+		priv = ed25519.NewKeyFromSeed(raw)
 	}
 	if priv == nil {
 		var err error
 		_, priv, err = ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			panic("workload: failed to generate issuer key: " + err.Error())
+		}
+		if persistDB != nil {
+			log.Print("[workload] BAP_WORKLOAD_ISSUER_KEY is not set: managed credentials and grants stop verifying after a restart")
 		}
 	}
 
@@ -68,18 +76,53 @@ func (s *Server) registerManagedRoutes() {
 	s.mux.HandleFunc("/api/v1/managed/definitions/withdraw", s.requireAdminAuth(s.handleManagedWithdrawDefinition))
 	s.mux.HandleFunc("/api/v1/managed/hosts", s.requireAdminAuth(s.handleManagedEnrollHost))
 	s.mux.HandleFunc("/api/v1/managed/hosts/disable", s.requireAdminAuth(s.handleManagedDisableHost))
-	s.mux.HandleFunc("/api/v1/managed/challenge", s.handleManagedChallenge)
-	s.mux.HandleFunc("/api/v1/managed/register", s.handleManagedRegister)
-	s.mux.HandleFunc("/api/v1/managed/renew", s.handleManagedRenew)
+	// These four authenticate by signature, inside the issuer, so their size is bounded first.
+	s.mux.HandleFunc("/api/v1/managed/challenge", limitBody(1<<16, s.handleManagedChallenge))
+	s.mux.HandleFunc("/api/v1/managed/register", limitBody(1<<18, s.handleManagedRegister))
+	s.mux.HandleFunc("/api/v1/managed/renew", limitBody(1<<18, s.handleManagedRenew))
 	s.mux.HandleFunc("/api/v1/managed/delegations", s.requireAdminAuth(s.handleManagedDelegate))
 	s.mux.HandleFunc("/api/v1/managed/policies", s.requireAdminAuth(s.handleManagedSetPolicy))
-	s.mux.HandleFunc("/api/v1/managed/authorize", s.handleManagedAuthorize)
+	s.mux.HandleFunc("/api/v1/managed/authorize", limitBody(1<<18, s.handleManagedAuthorize))
+	s.mux.HandleFunc("/api/v1/managed/resource-keys", s.requireAdminAuth(s.handleManagedResourceKey))
 	s.mux.HandleFunc("/api/v1/managed/approvals", s.requireAdminAuth(s.handleManagedApproveDecision))
 	s.mux.HandleFunc("/api/v1/managed/instances/end", s.requireAdminAuth(s.handleManagedEndInstance))
 	s.mux.HandleFunc("/api/v1/managed/grants/revoke", s.requireAdminAuth(s.handleManagedRevokeGrant))
 	s.mux.HandleFunc("/api/v1/managed/status", s.handleManagedStatus)
 	s.mux.HandleFunc("/api/v1/managed/events", s.requireAdminViewer(s.handleManagedEvents))
-	s.mux.HandleFunc("/api/v1/managed/evidence/reconcile", s.requireAdminViewer(s.handleManagedEvidenceReconcile))
+	s.mux.HandleFunc("/api/v1/managed/evidence/reconcile", s.requireAdminViewer(limitBody(16<<20, s.handleManagedEvidenceReconcile)))
+}
+
+func limitBody(limit int64, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		next(w, r)
+	}
+}
+
+// handleManagedResourceKey enrolls the key a resource server signs its receipts with.
+func (s *Server) handleManagedResourceKey(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Observer  string `json:"observer"`
+		PublicKey []byte `json:"public_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeManagedJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	pub, err := proto.ParsePublicKey(req.PublicKey)
+	if err != nil {
+		writeManagedJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid public_key: " + err.Error()})
+		return
+	}
+	if err := s.workloadIssuer.EnrollResourceKey(req.Observer, pub); err != nil {
+		writeManagedErr(w, err)
+		return
+	}
+	writeManagedJSON(w, http.StatusCreated, map[string]string{"status": "enrolled", "observer": req.Observer})
 }
 
 func writeManagedJSON(w http.ResponseWriter, status int, v any) {
@@ -348,7 +391,15 @@ func (s *Server) handleManagedApproveDecision(w http.ResponseWriter, r *http.Req
 	if req.TTLSeconds > 0 {
 		ttl = time.Duration(req.TTLSeconds) * time.Second
 	}
-	if err := s.workloadIssuer.Approve(req.DecisionID, req.Approver, ttl); err != nil {
+	// A signed-in approver is named by the sign-in. The administrator token names no person, so a
+	// name sent with it is recorded as unverified.
+	approver := ""
+	if signedIn, err := parseApproverCookie(r); err == nil {
+		approver = signedIn.Email
+	} else if name := strings.TrimSpace(req.Approver); name != "" {
+		approver = "admin-token (unverified: " + name + ")"
+	}
+	if err := s.workloadIssuer.Approve(req.DecisionID, approver, ttl); err != nil {
 		writeManagedErr(w, err)
 		return
 	}
@@ -456,16 +507,27 @@ func (s *Server) handleManagedEvidenceReconcile(w http.ResponseWriter, r *http.R
 			Events:   events,
 		})
 	}
-	streams = append(streams, req.Streams...)
-
-	keys := make(map[string]crypto.PublicKey, len(req.ResourceKeys))
-	for aud, raw := range req.ResourceKeys {
-		pub, err := proto.ParsePublicKey(raw)
-		if err != nil {
-			writeManagedJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid resource key for " + aud + ": " + err.Error()})
+	for _, stream := range req.Streams {
+		if strings.HasPrefix(stream.Observer, "issuer:") {
+			writeManagedJSON(w, http.StatusBadRequest, map[string]string{"error": "issuer events come only from this issuer; use include_issuer"})
 			return
 		}
-		keys[aud] = pub
+		streams = append(streams, stream)
+	}
+
+	// Receipts verify only with enrolled keys. A key sent with the request must match.
+	keys, err := s.workloadIssuer.ResourceKeys()
+	if err != nil {
+		writeManagedJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	for observer, raw := range req.ResourceKeys {
+		sent, err := proto.ParsePublicKey(raw)
+		enrolled, ok := keys[observer].(interface{ Equal(crypto.PublicKey) bool })
+		if err != nil || !ok || !enrolled.Equal(sent) {
+			writeManagedJSON(w, http.StatusBadRequest, map[string]string{"error": "resource key for " + observer + " is not the enrolled one"})
+			return
+		}
 	}
 	report := evidence.Reconcile(streams, keys)
 	writeManagedJSON(w, http.StatusOK, report)
