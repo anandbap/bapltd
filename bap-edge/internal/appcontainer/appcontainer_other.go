@@ -5,6 +5,7 @@ package appcontainer
 import (
 	"fmt"
 	"os"
+	"time"
 )
 
 type Options struct {
@@ -17,6 +18,7 @@ type Options struct {
 	Stdin    *os.File
 	Stdout   *os.File
 	Stderr   *os.File
+	Timeout  time.Duration // zero means no limit
 }
 
 func SID(string) (string, error) { return "", fmt.Errorf("AppContainer is Windows-only") }

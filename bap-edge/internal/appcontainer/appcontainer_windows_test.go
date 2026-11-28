@@ -17,6 +17,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "-bap-probe" {
 		os.Exit(0)
 	}
+	if code, handled := lifecycleHelper(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	if len(os.Args) >= 6 && os.Args[1] == "-bapac" {
 		ws := os.Args[2]
 		os.Setenv("BAP_AC_OUTSIDE", os.Args[3])
@@ -107,7 +110,7 @@ func TestAppContainerBoundaryWithoutAdmin(t *testing.T) {
 	}()
 
 	exe, _ := os.Executable()
-	code, err := Run(Options{Name: "bap.test.boundary", Argv: []string{exe, "-bapac", ws, secret, l.Addr().String(), sock}, Dir: ws, Env: []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + ws, "TMP=" + ws},
+	code, err := Run(Options{Name: "bap.test.boundary", Timeout: 30 * time.Second, Argv: []string{exe, "-bapac", ws, secret, l.Addr().String(), sock}, Dir: ws, Env: []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + ws, "TMP=" + ws},
 		Writable: []string{ws}, Readable: []string{exe}})
 	if err != nil {
 		if strings.Contains(err.Error(), "access permissions") || strings.Contains(err.Error(), "CreateAppContainerProfile") || strings.Contains(err.Error(), "DeriveAppContainerSid") || strings.Contains(err.Error(), "The parameter is incorrect") {

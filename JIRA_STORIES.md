@@ -10,7 +10,7 @@
 |---|---|---|---|
 | BAP-1501 | Trust model and portable runtime contract | — | Drafted; ADR awaits approval |
 | BAP-1502 | Verifiable identity per managed agent instance | 1501 | Partial: issuer library |
-| BAP-1503 | Contain the whole managed session on Windows | 1501 | Open |
+| BAP-1503 | Contain the whole managed session on Windows | 1501 | Partial: process lifetime only |
 | BAP-1504 | Typed intent and narrowing of overbroad authority | 1501, 1502 | Partial: library, no API |
 | BAP-1505 | Instance-bound grants enforced at the resource | 1502, 1504 | Partial: resource library, no gateway or route |
 | BAP-1506 | Independently reconcilable evidence chain | 1502, 1504, 1505 | Partial: reconciliation library, no dashboard |
@@ -48,7 +48,11 @@ Apply containment before agent code starts, covering filesystem scope, child pro
 
 **Acceptance:** Installed launcher applies the profile first, including to children. With synthetic resources, permitted workspace operations succeed, protected files and credentials stay inaccessible and network follows the approved route, also with hooks disabled. Provider or profile failure prevents launch. Termination, cancellation and launcher restart clean up. Qualification states exact OS builds, launch modes, identities and boundaries.
 
-**Known gaps in current code:** AppContainer profile is per workspace, not per instance; no Job Object. See ADR-007.
+**Spike (2026-11-27):** the Claude Code program runs inside the current AppContainer and an outside file is refused; no agent session has been run. See ADR-007.
+
+**Done:** no implicit run time limit; optional `bap run --timeout`; the process tree shares a Job Object, with Windows tests for timeout and exit cleanup.
+
+**Known gaps in current code:** no way to supply sign-in credentials; AppContainer profile is per workspace, not per instance; cleanup on caller death is untested.
 
 ### BAP-1504 — Typed intent and narrowing (P0)
 
