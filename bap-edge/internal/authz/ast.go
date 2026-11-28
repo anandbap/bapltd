@@ -140,6 +140,9 @@ func ParseAST(fullCommand string) (*ASTPipeline, error) {
 				node.SubCommands = append(node.SubCommands, scAST.Nodes...)
 			}
 		}
+		if len(args) > 0 {
+			node.SubCommands = append(node.SubCommands, commandsInAssignment(assignedExpression(currentTokens[prefix:]))...)
+		}
 
 		nodes = append(nodes, node)
 		currentTokens = nil
