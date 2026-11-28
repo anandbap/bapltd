@@ -55,10 +55,16 @@ var (
 	}
 )
 
-// handleSTSToken implements RFC 8693 OAuth 2.0 Security Token Service (STS) endpoint (BAP-810)
+// handleSTSToken implements RFC 8693 OAuth 2.0 Security Token Service (STS) endpoint (BAP-810).
+// The caller authenticates as the administrator or an enrolled workstation; the subject token only
+// says which of that caller's sessions the token is for.
 func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	caller, ok := s.adminOrWorkstation(w, r)
+	if !ok {
 		return
 	}
 
@@ -125,14 +131,21 @@ func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 			writeOAuthError(w, http.StatusForbidden, "access_denied", "Attested user has been revoked")
 			return
 		}
-		if sess, err := s.sessionStore.Get(sessionID); err == nil && sess != nil {
-			if userEmail == "" && sess.UserEmail != "" {
-				userEmail = sess.UserEmail
-			}
-			if appID == "" && sess.AppID != "" {
-				appID = sess.AppID
-			}
-		}
+	}
+
+	// Naming a session is not enough: it must be one this caller may act for, and who it belongs to
+	// is taken from the session, not from the request.
+	sess, usable := s.usableSession(caller, sessionID)
+	if !usable {
+		s.recordSTSRejection(req, sessionID, userEmail, "session_not_usable", "Session is unknown, closed or belongs to another workstation")
+		writeOAuthError(w, http.StatusForbidden, "access_denied", "The session is not one this caller may use")
+		return
+	}
+	userEmail, appID = sess.UserEmail, sess.AppID
+	if userEmail != "" && s.sessionStore.IsUserRevoked(userEmail) {
+		s.recordSTSRejection(req, sessionID, userEmail, "user_revoked", "User is revoked")
+		writeOAuthError(w, http.StatusForbidden, "access_denied", "Attested user has been revoked")
+		return
 	}
 
 	if userEmail == "" {
