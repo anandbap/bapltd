@@ -88,6 +88,11 @@ func (s *Server) handleZSPGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	claims, ok := s.sessionReader(w, r)
+	if !ok {
+		return
+	}
+
 	if s.sessionStore == nil {
 		writeError(w, http.StatusServiceUnavailable, "Session store unavailable")
 		return
@@ -106,6 +111,15 @@ func (s *Server) handleZSPGrants(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to list ZSP grants: "+err.Error())
 		return
 	}
+	if claims != nil {
+		own := make([]*types.TaskGrant, 0, len(grants))
+		for _, g := range grants {
+			if s.ownsSession(claims, g.SessionID) {
+				own = append(own, g)
+			}
+		}
+		grants = own
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"count":  len(grants),
@@ -117,6 +131,11 @@ func (s *Server) handleZSPGrants(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleZSPGrantByID(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	claims, ok := s.sessionReader(w, r)
+	if !ok {
 		return
 	}
 
@@ -135,6 +154,11 @@ func (s *Server) handleZSPGrantByID(w http.ResponseWriter, r *http.Request) {
 	grant, err := s.sessionStore.GetZSPGrant(grantID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "Grant not found: "+err.Error())
+		return
+	}
+	// Another workstation's record is answered like an unknown one.
+	if claims != nil && !s.ownsSession(claims, grant.SessionID) {
+		writeError(w, http.StatusNotFound, "Grant not found")
 		return
 	}
 

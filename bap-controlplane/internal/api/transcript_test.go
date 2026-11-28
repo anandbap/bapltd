@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-func transcriptText(t *testing.T, s *Server, configure func(*http.Request)) (text string, unlocked bool) {
-	t.Helper()
+func transcriptResponse(s *Server, configure func(*http.Request)) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("GET", "/api/v1/sessions/transcript?session_id=sess-t", nil)
 	r.RemoteAddr = "127.0.0.1:1234"
 	if configure != nil {
@@ -19,6 +18,12 @@ func transcriptText(t *testing.T, s *Server, configure func(*http.Request)) (tex
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
+	return w
+}
+
+func transcriptText(t *testing.T, s *Server, configure func(*http.Request)) (text string, unlocked bool) {
+	t.Helper()
+	w := transcriptResponse(s, configure)
 	if w.Code != 200 {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -44,18 +49,18 @@ func seedTranscript(t *testing.T, s *Server) {
 	}
 }
 
-// Admin view must only turn on when a valid token is presented, never by default and never
-// because the caller is on loopback or because no token is configured.
+// The transcript is read only with a valid token, never because the caller is on loopback or
+// because no token is configured.
 func TestTranscriptUnlocksOnlyWithAdminToken(t *testing.T) {
-	// A token is configured: loopback alone does not unlock.
+	// A token is configured: loopback alone reads nothing.
 	s := setupTestServer()
 	s.SetAdminSecurity("test-admin", true)
 	seedTranscript(t, s)
-	if text, unlocked := transcriptText(t, s, nil); unlocked || text == "secret prompt text" {
-		t.Fatalf("unauthenticated loopback viewer must be locked, got unlocked=%v text=%q", unlocked, text)
+	if w := transcriptResponse(s, nil); w.Code != 401 {
+		t.Fatalf("unauthenticated loopback viewer: %d %s", w.Code, w.Body.String())
 	}
-	if _, unlocked := transcriptText(t, s, func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }); unlocked {
-		t.Fatal("wrong token must not unlock")
+	if w := transcriptResponse(s, func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }); w.Code != 403 {
+		t.Fatalf("wrong token: %d %s", w.Code, w.Body.String())
 	}
 	if text, unlocked := transcriptText(t, s, func(r *http.Request) { r.Header.Set("Authorization", "Bearer test-admin") }); !unlocked || text != "secret prompt text" {
 		t.Fatalf("valid token must unlock, got unlocked=%v text=%q", unlocked, text)
@@ -64,11 +69,11 @@ func TestTranscriptUnlocksOnlyWithAdminToken(t *testing.T) {
 		t.Fatal("dashboard cookie token must unlock")
 	}
 
-	// No token configured: still locked, since there is nothing to enter.
+	// No token configured: still refused, since there is nothing to enter.
 	open := setupTestServer()
 	seedTranscript(t, open)
-	if text, unlocked := transcriptText(t, open, nil); unlocked || text == "secret prompt text" {
-		t.Fatalf("no configured token must not mean admin, got unlocked=%v text=%q", unlocked, text)
+	if w := transcriptResponse(open, nil); w.Code != 503 {
+		t.Fatalf("no configured token must not mean admin: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -83,7 +88,7 @@ func TestTranscriptCallsFormatIncludesAllowedBlockedAndNarrowed(t *testing.T) {
 			EventID: "ev-c2", SessionID: "sess-calls", Source: "claude-code", Executable: "bapedge",
 			FullCommand: "bapedge zsp authorize --actions repo:*", Decision: "allow",
 			GrantID: "grant-narrow-1", NarrowingApplied: true,
-			NarrowingReason: "Monotonic scope attenuation: [repo:*] -> [repo:read, repo:push]",
+			NarrowingReason:  "Monotonic scope attenuation: [repo:*] -> [repo:read, repo:push]",
 			RequestedActions: []string{"repo:*"}, AllowedActions: []string{"repo:read", "repo:push"},
 			ZSPConcept: "ZSP_SCOPE_NARROWED",
 		},
@@ -93,7 +98,7 @@ func TestTranscriptCallsFormatIncludesAllowedBlockedAndNarrowed(t *testing.T) {
 
 	r := httptest.NewRequest("GET", "/api/v1/sessions/transcript?session_id=sess-calls&format=calls", nil)
 	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
+	serveAsAdmin(s, w, r)
 	if w.Code != 200 {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}

@@ -47,7 +47,10 @@ def http_post_json(url, data, headers=None):
         return e.code, parsed
 
 def http_get_json(url, headers=None):
-    req = urllib.request.Request(url, headers=headers or {})
+    hdrs = dict(headers or {})
+    if "/api/v1/sessions/" in url:
+        hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
+    req = urllib.request.Request(url, headers=hdrs)
     try:
         with urllib.request.urlopen(req) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
