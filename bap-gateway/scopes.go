@@ -1,0 +1,55 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// checkScopes applies a grant's scopes to whatever the grant does not name outright. It follows
+// ConsumeWithDetails in bap-controlplane/internal/authz/grants.go, so that offline verification
+// accepts no grant that consumption would refuse for its scopes. As there, a grant without any
+// scope is limited only by the resource it names.
+//
+// The messages put the requested value after a colon, which keeps it out of recordedReason.
+func checkScopes(claims *TokenClaims, action, resource string) error {
+	if claims.Action == "" && action != "" && len(claims.Scopes) > 0 && !scopesCoverAction(claims.Scopes, action) {
+		return fmt.Errorf("grant scope does not authorize the requested action: %q", action)
+	}
+	if claims.Resource == "" && resource != "" && !scopesCoverResource(claims.Scopes, resource) {
+		return fmt.Errorf("grant scope does not authorize the requested resource: %q", resource)
+	}
+	return nil
+}
+
+// scopeMatches reports whether a scope is "*", names the value, or is a prefix ending in "*".
+func scopeMatches(scope, value string) bool {
+	return scope == "*" || strings.EqualFold(scope, value) ||
+		(strings.HasSuffix(scope, "*") && strings.HasPrefix(value, strings.TrimSuffix(scope, "*")))
+}
+
+func scopesCoverAction(scopes []string, action string) bool {
+	for _, scope := range scopes {
+		if scopeMatches(scope, action) {
+			return true
+		}
+		if scope == "api:read" && strings.HasSuffix(action, ".read") {
+			return true
+		}
+		if scope == "api:write" && (strings.HasSuffix(action, ".write") || strings.HasSuffix(action, ".update") || strings.HasSuffix(action, ".transfer")) {
+			return true
+		}
+	}
+	return false
+}
+
+func scopesCoverResource(scopes []string, resource string) bool {
+	for _, scope := range scopes {
+		if scopeMatches(scope, resource) {
+			return true
+		}
+		if (scope == "api:read" || scope == "api:write") && strings.HasPrefix(resource, "/api/") {
+			return true
+		}
+	}
+	return false
+}

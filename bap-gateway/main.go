@@ -863,6 +863,9 @@ func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessio
 	if claims.Resource != "" && resource != "" && claims.Resource != "*" && !strings.EqualFold(claims.Resource, resource) {
 		return false, nil, fmt.Errorf("resource mismatch: grant authorized %s, requested %s", claims.Resource, resource)
 	}
+	if err := checkScopes(&claims, action, resource); err != nil {
+		return false, nil, err
+	}
 
 	return true, &claims, nil
 }

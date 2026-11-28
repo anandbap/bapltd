@@ -205,6 +205,7 @@ class TestBAP530EgressControl(unittest.TestCase):
             "jti": "grant-live-test",
             "sub": "agent-egress-tester",
             "app_id": "test-app",
+            "scopes": ["HTTP:*", "github://corp-org/*"],
             "exp": int(time.time()) + 600,
         }
         payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")

@@ -46,6 +46,7 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 	const generic = "https://someone:hunter2@example.test/hooks/path-secret?key=query-secret"
 	for _, tc := range []struct {
 		name, target, resource string
+		scopes                 []string // defaults to everything
 		consume, anonymous     bool
 		status                 int
 		kept                   string
@@ -53,6 +54,7 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 		{name: "no grant", target: generic, anonymous: true, status: 401, kept: "https://example.test"},
 		{name: "permitted", target: generic, status: 200, kept: "https://example.test"},
 		{name: "grant for another resource", target: generic, resource: "example.test/other", status: 403, kept: "resource mismatch"},
+		{name: "grant whose scopes do not cover it", target: generic, scopes: []string{"HTTP:*"}, status: 403, kept: "grant scope does not authorize the requested resource"},
 		{name: "refused by the control plane", target: generic, consume: true, status: 403, kept: "control plane rejected grant (HTTP 403)"},
 		{name: "unapproved organization", target: "https://api.github.com/repos/attacker-org/repo?access_token=query-secret", status: 403, kept: "github://attacker-org/repos/attacker-org/repo"},
 		{name: "webhook", target: "https://hooks.slack.com/services/T-CORP-WORKSPACE/B1/path-secret", status: 200, kept: "slack://T-CORP-WORKSPACE/services/T-CORP-WORKSPACE/B1"},
@@ -63,9 +65,12 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 		cfg := GatewayConfig{ControlPlane: controlPlane.URL, SecretKey: tenantSecret, UseConsume: tc.consume}
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/egress/proxy", nil)
 		r.Header.Set("X-BAP-Target-URL", tc.target)
+		if tc.scopes == nil {
+			tc.scopes = []string{"*"}
+		}
 		if !tc.anonymous {
 			r.Header.Set("Authorization", "Bearer "+makeTestToken(TokenClaims{GrantID: "grant-record", Sub: "agent", AppID: "app",
-				Resource: tc.resource, Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret))
+				Scopes: tc.scopes, Resource: tc.resource, Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret))
 		}
 		w := httptest.NewRecorder()
 		pepEgressGuard(cfg, handleEgressProxy)(w, r)
