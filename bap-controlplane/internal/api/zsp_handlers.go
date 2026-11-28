@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"bap-controlplane/internal/authz"
 	"bap-controlplane/pkg/types"
 )
 
@@ -16,13 +17,18 @@ func (s *Server) handleZSPGrantsSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	claims, ok := s.adminOrWorkstation(w, r)
+	if !ok {
+		return
+	}
+
 	if s.sessionStore == nil {
 		writeError(w, http.StatusServiceUnavailable, "Session store unavailable")
 		return
 	}
 
 	var payload json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&payload); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
@@ -37,15 +43,42 @@ func (s *Server) handleZSPGrantsSync(w http.ResponseWriter, r *http.Request) {
 		grants = []*types.TaskGrant{&single}
 	}
 
-	if err := s.sessionStore.SaveZSPGrants(grants); err != nil {
+	accepted := grants
+	if claims != nil {
+		accepted = s.workstationGrants(claims, grants)
+	}
+
+	if err := s.sessionStore.SaveZSPGrants(accepted); err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to persist ZSP grants: "+err.Error())
 		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "synced",
-		"count":  len(grants),
+		"status":   "synced",
+		"count":    len(accepted),
+		"rejected": len(grants) - len(accepted),
 	})
+}
+
+// workstationGrants keeps the records a workstation may write, those of its own sessions, under its
+// own user. A record cannot move to another session, so no workstation can rewrite another's.
+func (s *Server) workstationGrants(claims *authz.GrantClaims, grants []*types.TaskGrant) []*types.TaskGrant {
+	own := make([]*types.TaskGrant, 0, len(grants))
+	for _, g := range grants {
+		if g == nil || g.GrantID == "" {
+			continue
+		}
+		// A closed or revoked session still takes records: they are evidence of what it did.
+		if sess, err := s.sessionStore.GetSummary(g.SessionID); err != nil || sess.InstanceID != claims.InstanceID {
+			continue
+		}
+		if existing, err := s.sessionStore.GetZSPGrant(g.GrantID); err == nil && existing.SessionID != g.SessionID {
+			continue
+		}
+		g.HumanOwner = s.workstationUser(claims)
+		own = append(own, g)
+	}
+	return own
 }
 
 // handleZSPGrants lists grants with rich details, optionally filtered by session_id.

@@ -450,7 +450,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/governance/admin/action", s.requireAdminAuth(s.handleAdminAction))
 	s.mux.HandleFunc("/api/v1/governance/reconciliation", s.requireAdminAuth(s.handleReconcileOrphans))
 	s.mux.HandleFunc("/api/v1/governance/simulate", s.handleSimulateGovernance)
-	s.mux.HandleFunc("/api/v1/governance/timeline/", s.handleGetTimeline)
+	s.mux.HandleFunc("/api/v1/governance/timeline/", s.requireAdminViewer(s.handleGetTimeline))
 
 	// Epic 10: Dynamic Cedar Policy Authoring & Simulation (BAP-1001, BAP-1002)
 	s.mux.HandleFunc("/api/v1/policies/cedar/validate", s.handleValidateCedarPolicy)
@@ -485,8 +485,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/endpoint/layers", s.handleEndpointLayers)
 	s.mux.HandleFunc("/api/v1/endpoint/compliance", s.handleEndpointCompliance)
 	s.mux.HandleFunc("/api/v1/endpoint/mdm/profile", s.handleEndpointMDMProfile)
-	s.mux.HandleFunc("/api/v1/endpoint/stepup/challenge", s.handleEndpointStepUpChallenge)
-	s.mux.HandleFunc("/api/v1/endpoint/stepup/verify", s.handleEndpointStepUpVerify)
+	// No biometric signature is verified yet, so a step-up token carries only the administrator's word.
+	s.mux.HandleFunc("/api/v1/endpoint/stepup/challenge", s.requireAdminAuth(s.handleEndpointStepUpChallenge))
+	s.mux.HandleFunc("/api/v1/endpoint/stepup/verify", s.requireAdminAuth(s.handleEndpointStepUpVerify))
 	s.mux.HandleFunc("/api/v1/endpoint/offline/classify", s.handleEndpointOfflineClassify)
 
 	// Epic 28: Canonical Activity Telemetry, Live Stream, Topology & Intent Deviation (BAP-520 - BAP-525)
@@ -1918,19 +1919,24 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	childAgent, err := s.registry.Get(childAgentID)
-	if err != nil || childAgent == nil {
-		childAppID := req.ChildAppID
-		if childAppID == "" {
-			childAppID = "subagent"
-		}
-		childAgent = &types.RegisteredAgent{
-			AgentID:    childAgentID,
-			AgentName:  childAgentID,
-			AppID:      childAppID,
-			InstanceID: req.SessionID,
-			Status:     types.StatusActive,
-		}
+	parentClaims, err := s.minter.Verify(parentToken)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "Delegation rejected: invalid parent grant token: "+err.Error())
+		return
+	}
+	if s.delegationRootBlocked(parentClaims) {
+		writeError(w, http.StatusForbidden, "Delegation rejected: the delegating agent is not active")
+		return
+	}
+	childAgent, usable := s.delegationChild(parentClaims, childAgentID, req.ChildAppID)
+	if !usable {
+		writeError(w, http.StatusForbidden, "Delegation rejected: the child agent is not an active agent of the delegating workstation")
+		return
+	}
+	sessionExists, usable := s.delegationSession(parentClaims, req.SessionID)
+	if !usable {
+		writeError(w, http.StatusForbidden, "Delegation rejected: the session is not a live session of the delegating workstation")
+		return
 	}
 
 	requestedScopes := req.RequestedScopes
@@ -1963,7 +1969,8 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.SessionID != "" && s.sessionStore != nil {
+	// An existing session keeps its record; delegation only creates the child's.
+	if req.SessionID != "" && !sessionExists && s.sessionStore != nil {
 		_, _ = s.sessionStore.Start(session.SessionStartRequest{
 			SessionID:       req.SessionID,
 			AppID:           childAgent.AppID,
@@ -4997,11 +5004,26 @@ func (s *Server) handleProposalRoutes(w http.ResponseWriter, r *http.Request) {
 	path = strings.TrimPrefix(path, "/")
 	if path == "" {
 		if r.Method == http.MethodPost {
+			claims, ok := s.adminOrWorkstation(w, r)
+			if !ok {
+				return
+			}
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			var req types.SubmitProposalRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
 				return
+			}
+			// A workstation proposes as its own agent and user, in its own sessions.
+			if claims != nil {
+				if req.SessionID != "" {
+					if _, usable := s.usableSession(claims, req.SessionID); !usable {
+						writeError(w, http.StatusForbidden, "The session is not one this caller may use")
+						return
+					}
+				}
+				req.AgentID = workstationAgent(claims)
+				req.HumanID = s.workstationUser(claims)
 			}
 			proposal, err := s.govStore.SubmitProposal(req)
 			if err != nil {
@@ -5011,6 +5033,9 @@ func (s *Server) handleProposalRoutes(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusCreated, proposal)
 			return
 		} else if r.Method == http.MethodGet {
+			if !admitted(s.requireAdminViewer, w, r) {
+				return
+			}
 			proposals := s.govStore.ListProposals()
 			writeJSON(w, http.StatusOK, map[string]any{"count": len(proposals), "proposals": proposals})
 			return
@@ -5024,6 +5049,9 @@ func (s *Server) handleProposalRoutes(w http.ResponseWriter, r *http.Request) {
 
 	if len(parts) == 1 {
 		if r.Method == http.MethodGet {
+			if !admitted(s.requireAdminViewer, w, r) {
+				return
+			}
 			p, err := s.govStore.GetProposal(id)
 			if err != nil {
 				writeError(w, http.StatusNotFound, err.Error())
@@ -5038,6 +5066,10 @@ func (s *Server) handleProposalRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if len(parts) == 2 {
+		// Deciding a proposal is the administrator's, who vouches for the names it records.
+		if r.Method == http.MethodPost && !admitted(s.requireAdminAuth, w, r) {
+			return
+		}
 		subAction := parts[1]
 		if subAction == "remediate" && r.Method == http.MethodPost {
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -5579,10 +5611,18 @@ func (s *Server) handleEndpointCompliance(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
+	claims, ok := s.adminOrWorkstation(w, r)
+	if !ok {
+		return
+	}
 	var report endpoint.EndpointReport
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&report); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
+	}
+	// A workstation reports only for its own agent.
+	if claims != nil {
+		report.AgentID = workstationAgent(claims)
 	}
 	evaluated := s.endpointMgr.EvaluateCompliance(report)
 	writeJSON(w, http.StatusOK, evaluated)

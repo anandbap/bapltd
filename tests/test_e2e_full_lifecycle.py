@@ -53,7 +53,7 @@ def http_req(url, method="GET", data=None, headers=None, retries=2):
     ):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     # BAP-1098: simulated identity/attestation/sandbox endpoints and audit read lists are admin-only.
-    if any(p in url for p in ADMIN_ONLY_PATHS):
+    if any(p in url for p in ADMIN_ONLY_PATHS + ("/api/v1/governance/proposals", "/api/v1/governance/timeline/")):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     if "Connection" not in hdrs:
         hdrs["Connection"] = "close"
