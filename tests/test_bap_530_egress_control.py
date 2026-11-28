@@ -76,12 +76,14 @@ class TestBAP530EgressControl(unittest.TestCase):
 
         env = os.environ.copy()
         env["BAP_TEST_MODE"] = "1"
+        env["BAP_GATEWAY_TOKEN"] = "bap-530-gateway-token-test-secret"
 
         # 1. Start Control Plane
         cls.cp_proc = subprocess.Popen(
             [
                 CONTROL_PLANE_BIN,
                 "-port", str(CP_PORT),
+                "-mode", "dev",
                 "-admin-token", TEST_ADMIN_TOKEN,
                 "-allow-remote-admin",
                 "-db", cls.db_path,
