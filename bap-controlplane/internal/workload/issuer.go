@@ -3,8 +3,9 @@
 // BAP-1505).
 //
 // The management methods (ApproveDefinition, EnrollHost, Delegate,
-// SetResourcePolicy, Approve and the revocations) trust their caller. Whatever
-// exposes them must authenticate it. No HTTP handler exposes this package yet.
+// SetResourcePolicy, Approve, EnrollResourceKey and the revocations) trust their
+// caller. Whatever exposes them must authenticate it, as the control plane's
+// /api/v1/managed routes do with the administrator token.
 package workload
 
 import (
@@ -68,6 +69,10 @@ type AuthorizeResult struct {
 type Issuer struct {
 	config Config
 	mu     sync.Mutex // serializes all state changes
+
+	// rejections counts the rejection events of the current minute, under mu.
+	rejectionsSince time.Time
+	rejections      int
 }
 
 const schema = `
@@ -82,7 +87,11 @@ CREATE TABLE IF NOT EXISTS wl_decisions (id TEXT PRIMARY KEY, instance_id TEXT N
 CREATE TABLE IF NOT EXISTS wl_approvals (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, scope_digest TEXT NOT NULL, approved_by TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS wl_grants (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, correlation_id TEXT NOT NULL, revoked INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS wl_events (seq INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wl_resource_keys (observer TEXT PRIMARY KEY, public_key BLOB NOT NULL);
 `
+
+// maxRejectionsPerMinute bounds the events that callers who prove nothing can add.
+const maxRejectionsPerMinute = 120
 
 // New opens an issuer over its database.
 func New(config Config) (*Issuer, error) {
@@ -133,10 +142,22 @@ func (i *Issuer) record(tx *sql.Tx, event proto.Event) error {
 }
 
 // reject records why something was declined and returns that reason. If the
-// record cannot be written both errors are returned.
+// record cannot be written both errors are returned. Past the limit for a
+// minute, one record says that the rest are left out. The caller holds mu.
 func (i *Issuer) reject(kind, instanceID string, cause error) error {
+	if now := i.now(); now.Sub(i.rejectionsSince) >= time.Minute {
+		i.rejectionsSince, i.rejections = now, 0
+	}
+	i.rejections++
+	reason := cause.Error()
+	switch {
+	case i.rejections == maxRejectionsPerMinute+1:
+		instanceID, reason = "", "further rejections in this minute are not recorded"
+	case i.rejections > maxRejectionsPerMinute+1:
+		return cause
+	}
 	err := i.change(func(tx *sql.Tx) error {
-		return i.record(tx, proto.Event{Kind: kind, InstanceID: instanceID, Reason: cause.Error()})
+		return i.record(tx, proto.Event{Kind: kind, InstanceID: instanceID, Reason: reason})
 	})
 	return errors.Join(cause, err)
 }
@@ -192,6 +213,10 @@ func (i *Issuer) Challenge(hostID string) (string, error) {
 	var active bool
 	if err := i.config.DB.QueryRow(`SELECT active FROM wl_hosts WHERE id = ?`, hostID).Scan(&active); err != nil || !active {
 		return "", refused("host %q is not enrolled and active", hostID)
+	}
+	// An expired challenge can never be used, so it is not kept.
+	if _, err := i.config.DB.Exec(`DELETE FROM wl_challenges WHERE expires <= ?`, i.now().UnixNano()); err != nil {
+		return "", err
 	}
 	nonce := proto.NewID("nonce")
 	_, err := i.config.DB.Exec(`INSERT INTO wl_challenges (nonce, host_id, expires, used) VALUES (?, ?, ?, 0)`,

@@ -108,6 +108,10 @@ type GrantClaims struct {
 	Caveats         []string `json:"caveats,omitempty"`
 	Depth           int      `json:"depth,omitempty"`
 
+	// ResourceLimits are the registration's resource restrictions. They bind this grant and its
+	// children even when the scopes asked for leave them out.
+	ResourceLimits []string `json:"resource_limits,omitempty"`
+
 	// UseBudgets holds each ancestor's use limit. A use of this grant also counts against them.
 	UseBudgets []UseBudget `json:"use_budgets,omitempty"`
 	Iss        string      `json:"iss"`
@@ -207,7 +211,8 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	if err := checkActionPermitted(registered, action); err != nil {
 		return "", time.Time{}, "", err
 	}
-	if err := checkResourcePermitted(scopes, resource); err != nil {
+	// Resources too: asking for fewer scopes must not drop the registration's resource limits.
+	if err := checkResourcePermitted(registered, resource); err != nil {
 		return "", time.Time{}, "", err
 	}
 
@@ -252,6 +257,7 @@ func (tm *TokenMinter) mintWithCustomTTL(
 		Constraints:    constraints,
 		PolicyVersion:  policyVersion,
 		Scopes:         scopes,
+		ResourceLimits: resourceLimits(registered),
 		UserEmail:      userEmail,
 		Department:     agent.Department,
 		Groups:         agent.Groups,
@@ -378,6 +384,9 @@ func (tm *TokenMinter) ConsumeWithDetails(tokenStr, action, resource, sessionID 
 				return nil, fmt.Errorf("resource mismatch: grant authorized resource %q, requested resource is %q", claims.Resource, resource)
 			}
 		} else {
+			if err := checkWithinLimits(claims.ResourceLimits, resource); err != nil {
+				return nil, err
+			}
 			// Check against granted scopes
 			matched := false
 			for _, s := range claims.Scopes {
@@ -599,6 +608,15 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 	if err := checkActionPermitted(childScopes, newAction); err != nil {
 		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: %w", err)
 	}
+	if err := checkWithinLimits(parentClaims.ResourceLimits, childResource); err != nil {
+		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: %w", err)
+	}
+	if isCredentialResource(newResource) {
+		held := append(append([]string{}, childScopes...), parentClaims.ResourceLimits...)
+		if err := checkResourcePermitted(held, newResource); err != nil {
+			return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: %w", err)
+		}
+	}
 	constraints, err = attenuateConstraints(parentClaims.Constraints, constraints)
 	if err != nil {
 		return "", time.Time{}, "", nil, err
@@ -677,6 +695,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		Constraints:     constraints,
 		PolicyVersion:   parentClaims.PolicyVersion,
 		Scopes:          childScopes,
+		ResourceLimits:  parentClaims.ResourceLimits,
 		UserEmail:       parentClaims.UserEmail,
 		Department:      parentClaims.Department,
 		Groups:          parentClaims.Groups,

@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -28,7 +29,12 @@ import (
 	"bap-controlplane/pkg/types"
 )
 
-const approverCookieName = "bap_approver_session"
+const (
+	approverCookieName = "bap_approver_session"
+	// approverStateCookie ties a sign-in to the browser that started it.
+	approverStateCookie = "bap_approver_state"
+	approverAuthPath    = "/api/v1/write-approvals/auth/"
+)
 
 type approverAuthState struct {
 	Verifier  string
@@ -72,6 +78,13 @@ func (s *Server) registerWriteApprovalRoutes() {
 	s.mux.HandleFunc("/api/v1/write-approvals/", s.handleWriteApprovalDecision)
 	s.mux.HandleFunc("/api/v1/write-approvals/auth/start", s.handleApproverOIDCStart)
 	s.mux.HandleFunc("/api/v1/write-approvals/auth/callback", s.handleApproverOIDCCallback)
+}
+
+func (s *Server) writeApprovalSettings() policy.WriteApprovalSettings {
+	if s.policyStore != nil {
+		return s.policyStore.WriteApproval()
+	}
+	return policy.WriteApprovalSettings{Approver: policy.ApproverOtherPerson, SignInMaxAgeSeconds: int(policy.DefaultSignInMaxAge.Seconds())}
 }
 
 func (s *Server) degradedWriteEnforced() bool {
@@ -177,6 +190,10 @@ func (s *Server) handleApproverOIDCStart(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusServiceUnavailable, "OIDC issuer_url and client_id must be configured for approver sign-in")
 		return
 	}
+	if approverRole() == "" {
+		writeError(w, http.StatusServiceUnavailable, "BAP_OIDC_APPROVER_ROLE must name the role that may approve writes")
+		return
+	}
 	disc, err := discoverOIDC(cfg.IssuerURL)
 	if err != nil || disc.AuthorizationEndpoint == "" {
 		writeError(w, http.StatusBadGateway, "Unable to discover OIDC authorization endpoint")
@@ -198,15 +215,20 @@ func (s *Server) handleApproverOIDCStart(w http.ResponseWriter, r *http.Request)
 	approverStates[state] = approverAuthState{Verifier: verifier, Nonce: nonce, CreatedAt: now}
 	approverStateMu.Unlock()
 
-	scheme := "https"
-	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "http"
-	}
-	redirectURI := fmt.Sprintf("%s://%s/api/v1/write-approvals/auth/callback", scheme, r.Host)
+	redirectURI := approverRedirectURI(r)
 	maxAge := policy.DefaultSignInMaxAge
 	if s.policyStore != nil {
 		maxAge = time.Duration(s.policyStore.WriteApproval().SignInMaxAgeSeconds) * time.Second
 	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     approverStateCookie,
+		Value:    state,
+		Path:     approverAuthPath,
+		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   600,
+	})
 
 	q := url.Values{
 		"response_type":         {"code"},
@@ -218,8 +240,59 @@ func (s *Server) handleApproverOIDCStart(w http.ResponseWriter, r *http.Request)
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
 		"max_age":               {fmt.Sprintf("%d", int(maxAge.Seconds()))},
+		"prompt":                {"login"},
 	}
 	http.Redirect(w, r, disc.AuthorizationEndpoint+"?"+q.Encode(), http.StatusFound)
+}
+
+func approverRedirectURI(r *http.Request) string {
+	scheme := "http"
+	if requestIsHTTPS(r) {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://%s%scallback", scheme, r.Host, approverAuthPath)
+}
+
+// approverRole is the role or group an approver must hold. Without one nobody can approve.
+func approverRole() string {
+	return strings.TrimSpace(os.Getenv("BAP_OIDC_APPROVER_ROLE"))
+}
+
+// checkApprover applies the rules an approver must meet beyond a valid ID token.
+func checkApprover(claims *oidcIDClaims, allowedDomains []string) error {
+	role := approverRole()
+	holds := false
+	for _, held := range append(append([]string{}, claims.Roles...), claims.Groups...) {
+		if role != "" && strings.EqualFold(held, role) {
+			holds = true
+		}
+	}
+	if !holds {
+		return errors.New("approver lacks the required role")
+	}
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("BAP_OIDC_APPROVER_REQUIRE_MFA")), "false") {
+		mfa := false
+		for _, method := range claims.AMR {
+			mfa = mfa || strings.EqualFold(method, "mfa")
+		}
+		if !mfa {
+			return errors.New("the sign-in does not report multi-factor authentication (amr)")
+		}
+	}
+	// Providers that omit the claim are accepted; an explicit denial is not.
+	if v := strings.ToLower(fmt.Sprint(claims.EmailVerified)); v == "false" {
+		return errors.New("the identity provider reports the email address as unverified")
+	}
+	if len(allowedDomains) > 0 {
+		email := strings.ToLower(claims.Email)
+		for _, domain := range allowedDomains {
+			if strings.HasSuffix(email, "@"+strings.ToLower(domain)) {
+				return nil
+			}
+		}
+		return errors.New("approver email domain is not allowed")
+	}
+	return nil
 }
 
 // handleApproverOIDCCallback exchanges the authorization code, verifies the ID token signature,
@@ -233,6 +306,10 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 	state := r.URL.Query().Get("state")
 	if code == "" || state == "" {
 		writeError(w, http.StatusBadRequest, "code and state are required")
+		return
+	}
+	if c, err := r.Cookie(approverStateCookie); err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
+		writeError(w, http.StatusForbidden, "This sign-in was not started in this browser")
 		return
 	}
 	approverStateMu.Lock()
@@ -250,16 +327,10 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadGateway, "Unable to discover OIDC token or JWKS endpoint")
 		return
 	}
-	scheme := "https"
-	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "http"
-	}
-	redirectURI := fmt.Sprintf("%s://%s/api/v1/write-approvals/auth/callback", scheme, r.Host)
-
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
-		"redirect_uri":  {redirectURI},
+		"redirect_uri":  {approverRedirectURI(r)},
 		"client_id":     {cfg.ClientID},
 		"code_verifier": {st.Verifier},
 	}
@@ -298,18 +369,9 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, "Approver sign-in is too old; re-authentication required")
 		return
 	}
-	if reqRole := strings.TrimSpace(os.Getenv("BAP_OIDC_APPROVER_ROLE")); reqRole != "" {
-		hasRole := false
-		for _, r := range append(claims.Roles, claims.Groups...) {
-			if strings.EqualFold(r, reqRole) {
-				hasRole = true
-				break
-			}
-		}
-		if !hasRole {
-			writeError(w, http.StatusForbidden, "Approver lacks required role")
-			return
-		}
+	if err := checkApprover(claims, cfg.AllowedDomains); err != nil {
+		writeError(w, http.StatusForbidden, "Approver sign-in refused: "+err.Error())
+		return
 	}
 
 	sess := approverSession{
@@ -324,22 +386,26 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 		Value:    signApproverCookie(sess),
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(maxAge.Seconds()),
 	})
+	http.SetCookie(w, &http.Cookie{Name: approverStateCookie, Path: approverAuthPath, MaxAge: -1})
 	http.Redirect(w, r, "/write-approvals", http.StatusSeeOther)
 }
 
 type oidcIDClaims struct {
-	Iss      string   `json:"iss"`
-	Aud      any      `json:"aud"`
-	Exp      int64    `json:"exp"`
-	Iat      int64    `json:"iat"`
-	AuthTime int64    `json:"auth_time"`
-	Nonce    string   `json:"nonce"`
-	Email    string   `json:"email"`
-	Roles    []string `json:"roles"`
-	Groups   []string `json:"groups"`
+	Iss           string   `json:"iss"`
+	Aud           any      `json:"aud"`
+	Exp           int64    `json:"exp"`
+	Iat           int64    `json:"iat"`
+	AuthTime      int64    `json:"auth_time"`
+	Nonce         string   `json:"nonce"`
+	Email         string   `json:"email"`
+	EmailVerified any      `json:"email_verified"`
+	AMR           []string `json:"amr"`
+	Roles         []string `json:"roles"`
+	Groups        []string `json:"groups"`
 }
 
 func verifyOIDCIDToken(idToken, jwksURI, expectedIss, expectedAud, expectedNonce string) (*oidcIDClaims, error) {
@@ -479,7 +545,7 @@ func (s *Server) handleListWriteApprovals(w http.ResponseWriter, r *http.Request
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"requests": s.writeApprovals.List(),
-		"settings": s.policyStore.WriteApproval(),
+		"settings": s.writeApprovalSettings(),
 	})
 }
 
@@ -537,9 +603,15 @@ func (s *Server) handleWriteApprovalDecision(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusNotFound, writeapproval.ErrNotFound.Error())
 		return
 	}
-	if body.Approve && setting.Approver == policy.ApproverOtherPerson && strings.EqualFold(approver.Email, target.Operation.UserEmail) {
-		writeError(w, http.StatusForbidden, "Organization policy (other_person) forbids approving your own degraded write")
-		return
+	if body.Approve && setting.Approver == policy.ApproverOtherPerson {
+		if strings.TrimSpace(target.Operation.UserEmail) == "" {
+			writeError(w, http.StatusForbidden, "Organization policy (other_person) cannot be checked: the request names no requesting person")
+			return
+		}
+		if strings.EqualFold(approver.Email, target.Operation.UserEmail) {
+			writeError(w, http.StatusForbidden, "Organization policy (other_person) forbids approving your own degraded write")
+			return
+		}
 	}
 
 	decided, err := s.writeApprovals.Decide(id, body.Approve, approver.Email, time.Duration(body.LifetimeSeconds)*time.Second)
@@ -649,10 +721,20 @@ func (s *Server) checkDegradedWriteApproval(w http.ResponseWriter, token, action
 	if effRes == "" {
 		effRes = recordedResource(claims.Resource)
 	}
+	// A grant without an instance or session still needs an approvable identity. The prefixes keep
+	// these apart from real IDs; a sessionless approval holds only for the grant that asked.
+	instanceID := claims.InstanceID
+	if instanceID == "" {
+		instanceID = "agent:" + claims.Sub
+	}
+	sessionID := claims.SessionID
+	if sessionID == "" {
+		sessionID = "grant:" + claims.GrantID
+	}
 	op := writeapproval.Operation{
 		Subject:    claims.Sub,
-		InstanceID: claims.InstanceID,
-		SessionID:  claims.SessionID,
+		InstanceID: instanceID,
+		SessionID:  sessionID,
 		UserEmail:  claims.UserEmail,
 		Action:     effAction,
 		Resource:   effRes,

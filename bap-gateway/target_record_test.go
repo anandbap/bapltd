@@ -69,7 +69,7 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 			tc.scopes = []string{"*"}
 		}
 		if !tc.anonymous {
-			r.Header.Set("Authorization", "Bearer "+makeTestToken(TokenClaims{GrantID: "grant-record", Sub: "agent", AppID: "app",
+			r.Header.Set("Authorization", "Bearer "+makeTestToken(TokenClaims{GrantID: "grant-record " + tc.name, Sub: "agent", AppID: "app",
 				Scopes: tc.scopes, Resource: tc.resource, Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret))
 		}
 		w := httptest.NewRecorder()

@@ -478,6 +478,20 @@ func TestManagedWorkloadEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A key nobody enrolled cannot vouch for a receipt.
+	unenrolled, _ := doManagedReq(t, ts, http.MethodPost, "/api/v1/managed/evidence/reconcile", "managed-admin-secret", map[string]any{
+		"resource_keys": map[string][]byte{guard.Observer(): rgPKIX},
+	})
+	if unenrolled != http.StatusBadRequest {
+		t.Fatalf("reconcile with an unenrolled key status=%d, want 400", unenrolled)
+	}
+	code, raw = doManagedReq(t, ts, http.MethodPost, "/api/v1/managed/resource-keys", "managed-admin-secret", map[string]any{
+		"observer":   guard.Observer(),
+		"public_key": rgPKIX,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("POST /resource-keys status=%d body=%s", code, raw)
+	}
 	code, raw = doManagedReq(t, ts, http.MethodPost, "/api/v1/managed/evidence/reconcile", "managed-admin-secret", map[string]any{
 		"include_issuer": true,
 		"streams": []evidence.Stream{{
