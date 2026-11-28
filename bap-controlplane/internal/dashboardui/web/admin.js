@@ -36,11 +36,31 @@
     showMessage('promptStatus', 'Current setting: ' + label + '.');
     promptControls();
   }
+  function renderWriteApproval(wa) {
+    if (!wa) return;
+    if ($('waApprover')) $('waApprover').value = wa.approver || 'other_person';
+    if ($('waMaxAge')) $('waMaxAge').value = wa.sign_in_max_age_seconds || 300;
+    if ($('waEnforce')) $('waEnforce').checked = !!wa.enforce;
+    if ($('waStatus')) showMessage('waStatus', 'Approver: ' + (wa.approver || 'other_person') + ' · max age: ' + (wa.sign_in_max_age_seconds || 300) + 's · enforce: ' + (!!wa.enforce));
+  }
+  function saveWriteApproval() {
+    if (!authorized()) return Promise.resolve();
+    var approver = $('waApprover') ? $('waApprover').value : 'other_person';
+    var maxAge = $('waMaxAge') ? parseInt($('waMaxAge').value, 10) || 300 : 300;
+    var enforce = $('waEnforce') ? !!$('waEnforce').checked : false;
+    showMessage('waStatus', 'Saving...');
+    return post('/api/v1/admin/policy/settings', {write_approval: {approver: approver, sign_in_max_age_seconds: maxAge, enforce: enforce}})
+      .then(function (data) { renderWriteApproval(data && data.write_approval); showMessage('waStatus', $('waStatus').textContent + ' (Saved)'); })
+      .catch(function (err) { showMessage('waStatus', 'Not saved: ' + err.message); });
+  }
   function loadPromptMode() {
     if (!authorized()) return Promise.resolve();
     var run = epoch;
     return deps.getJSON('/api/v1/admin/policy/settings').then(function (data) {
-      if (run === epoch) renderPromptMode(data.prompt_capture || 'required');
+      if (run === epoch) {
+        renderPromptMode(data.prompt_capture || 'required');
+        renderWriteApproval(data.write_approval);
+      }
     }).catch(function (err) { if (run === epoch) showMessage('promptStatus', 'Could not load prompt reporting setting: ' + err.message); });
   }
   function savePromptMode() {
@@ -229,6 +249,7 @@
       $('adminUnlock').addEventListener('click', deps.requireAdminLogin);
       $('policyReload').addEventListener('click', loadPolicy);
       $('promptSave').addEventListener('click', savePromptMode);
+      if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
       promptRadios().forEach(function (r) { r.addEventListener('change', promptControls); });
       $('approvalsRefresh').addEventListener('click', loadRequests);
       $('recommendationsRefresh').addEventListener('click', loadRecommendations);

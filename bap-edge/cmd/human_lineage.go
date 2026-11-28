@@ -32,8 +32,21 @@ var agentLineageProbe = detectAgentLineage
 
 type agentSessionMarker struct {
 	SessionID string `json:"session_id"`
+	AppID     string `json:"app_id"`
 	PID       int    `json:"pid"`
 	Birth     string `json:"process_birth"`
+}
+
+// isTerminalHostAppID reports whether appID names a shared terminal/shell host rather than an
+// actual coding agent. Recording a shared terminal multiplexer (such as WindowsTerminal.exe) as an
+// agent PID would lock the developer out of every unrelated tab in that terminal window.
+func isTerminalHostAppID(appID string) bool {
+	switch strings.ToLower(strings.TrimSpace(appID)) {
+	case "windowsterminal", "conhost", "powershell", "pwsh", "cmd", "bash", "zsh", "sh", "fish", "terminal", "iterm2", "wezterm", "alacritty":
+		return true
+	default:
+		return false
+	}
 }
 
 // liveAgentMarker returns the session recorded for pid when BAP registered that exact live process.
@@ -52,6 +65,9 @@ func liveAgentMarker(pid int) (string, bool) {
 		}
 		var m agentSessionMarker
 		if json.Unmarshal(data, &m) != nil || m.SessionID == "" || m.PID != pid || m.Birth == "" {
+			continue
+		}
+		if isTerminalHostAppID(m.AppID) || strings.HasPrefix(strings.ToLower(m.SessionID), "sess-windowsterminal-") {
 			continue
 		}
 		if processBirth(pid) != m.Birth {

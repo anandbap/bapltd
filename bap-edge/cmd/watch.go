@@ -571,8 +571,8 @@ func writeSessionMarker(sessionID, serverURL, appID, username, hostname, initial
 		_ = os.MkdirAll(filepath.Dir(p), 0700)
 		_ = os.WriteFile(p, data, 0600)
 
-		// 2. Write per-PID marker
-		if watchPID > 0 {
+		// 2. Write per-PID marker (only for actual agent hosts, never shared terminal hosts)
+		if watchPID > 0 && !isTerminalHostAppID(appID) {
 			_ = os.WriteFile(sessionPIDMarkerPath(watchPID), data, 0600)
 		}
 

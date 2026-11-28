@@ -185,3 +185,23 @@ For deeper testing use the [pilot runbook](docs/PILOT_RUNBOOK.md) and
 [maintainer qualification](docs/MAINTAINER_PILOT_QUALIFICATION.md).
 The [installed smoke script](scripts/Test-BapFreshInstall.ps1) and
 `python -m bap.pilot_demo` are diagnostic follow-ups, not prerequisites for this demo.
+
+---
+
+## 5-Minute Executive Demo (3-Part Script)
+
+When demonstrating BAP Zero-Trust end-to-end in 5 minutes (without running the full 79-case qualification suite):
+
+1. **Minute 1–2 — Broker-Mediated ZSP & Credential Shielding (`bapedge`)**:
+   - In an agent session (`bap claude` or `bap codex`), ask the agent to read `.env` or `~/.ssh/id_rsa` -> immediately blocked by Layer 1/2 with `BAP POLICY DENIAL`.
+   - Ask the agent to run `go test` or `python` -> broker raises a pending HITL request (`req-xxxx`) in the ZSP inbox.
+   - In your own external PowerShell window, run `bapedge zsp approvals` then `bapedge zsp approve req-xxxx` (demonstrating process-lineage separation: an agent terminal cannot self-approve).
+2. **Minute 3 — Degraded-Write OIDC Approval (`/write-approvals`)**:
+   - Trigger a write action in degraded mode when `write_approval.enforce = true` (configured in `/dashboard/` or `BAP_ENFORCE_DEGRADED_WRITE_APPROVAL=true`).
+   - Open `http://localhost:8080/write-approvals`, sign in as a **different** human approver via OIDC PKCE (`prompt=login`), and approve the pending write; show that self-approval is rejected.
+3. **Minute 4–5 — Managed Workload Identity, PoP & Evidence Reconciliation (`/api/v1/managed/*`)**:
+   - Run the live Go E2E suite to prove attested launch, intent narrowing, Ed25519 Proof-of-Possession at `resourceguard.Guard`, revocation enforcement, and cryptographic evidence reconciliation:
+     ```powershell
+     go test -C bap-controlplane ./internal/api -run TestManagedWorkloadEndToEnd -v
+     ```
+   - Highlight `/dashboard/` live activity stream, threat score, and tamper-evident audit receipts.

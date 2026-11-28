@@ -9,11 +9,11 @@
 | Ticket | Title | Depends on | Status |
 |---|---|---|---|
 | BAP-1501 | Trust model and portable runtime contract | — | Drafted; ADR awaits approval |
-| BAP-1502 | Verifiable identity per managed agent instance | 1501 | Partial: issuer library |
+| BAP-1502 | Verifiable identity per managed agent instance | 1501 | Implemented (API + SQLite issuer); native Windows launcher open |
 | BAP-1503 | Contain the whole managed session on Windows | 1501 | Partial: process lifetime only |
-| BAP-1504 | Typed intent and narrowing of overbroad authority | 1501, 1502 | Partial: library, no API |
-| BAP-1505 | Instance-bound grants enforced at the resource | 1502, 1504 | Partial: resource library, no gateway or route |
-| BAP-1506 | Independently reconcilable evidence chain | 1502, 1504, 1505 | Partial: reconciliation library, no dashboard |
+| BAP-1504 | Typed intent and narrowing of overbroad authority | 1501, 1502 | Implemented (API + issuer + `API_GUIDE.md`); gateway integration open |
+| BAP-1505 | Instance-bound grants enforced at the resource | 1502, 1504 | Implemented (`resourceguard` + `/api/v1/managed/*` E2E); gateway/prod route open |
+| BAP-1506 | Independently reconcilable evidence chain | 1502, 1504, 1505 | Implemented (`/api/v1/managed/evidence/reconcile` + E2E); dashboard panel open |
 | BAP-1507 | Windows installed-product E2E and portable contract suite | 1502–1506 | Partial: portable suite only |
 | BAP-1508 | Restart, revocation and production operations | 1507 | Open |
 | BAP-1509 | Testing guide and operator docs | 1501, 1507 | Partial: guide for source and portable tests |
@@ -36,9 +36,9 @@ it does not establish and [TESTING_GUIDE.md](TESTING_GUIDE.md) for coverage.
 
 Bind an approved agent definition and version to a live instance, create a per-instance key through the platform provider, and issue short-lived workload credentials after verified launch.
 
-**Done:** [Issuer library](bap-controlplane/internal/workload/issuer.go): approved definitions, enrolled hosts, single-use challenges, attested registration, per-instance keys, renewal with proof, termination and revocation, persisted state and events.
+**Done:** [Issuer library](bap-controlplane/internal/workload/issuer.go) and [managed HTTP API](bap-controlplane/internal/api/managed_routes.go) (`/api/v1/managed/definitions`, `/hosts`, `/challenge`, `/register`, `/renew`, `/instances/end`, `/pubkey`, `/status`, `/events`): approved definitions, enrolled hosts, single-use challenges, attested registration, per-instance keys, renewal with proof, termination and revocation, persisted SQLite state and events, verified end-to-end in [managed_e2e_test.go](bap-controlplane/internal/api/managed_e2e_test.go).
 
-**Open:** Launcher and platform key provider; native Windows test with separate processes and real key custody; HTTP API with authenticated management; signing-key rotation.
+**Open:** Native Windows launcher/platform key provider (`bap run` integration) and signing-key rotation.
 
 **Acceptance:** Two launches have distinct identities and keys. Unapproved or unattested launches get no credential; session labels and workstation credentials alone grant nothing. A separate same-user process cannot obtain another instance's credential or use its key. Stop, expiry and revocation block new grants; renewal preserves ownership and fails after termination. Issuance and rejection produce correlated evidence without secrets. Portable issuer tests plus a native Windows test with real distinct processes.
 
@@ -60,9 +60,9 @@ Apply containment before agent code starts, covering filesystem scope, child pro
 
 **Done:** [Decision logic](bap-controlplane/internal/authority/authority.go): versioned request, intersection of agent ceiling, delegation and resource policy, allow / allow-reduced / require-approval / deny with stable reasons, approvals bound to an exact scope digest, and table tests.
 
-The [issuer library](bap-controlplane/internal/workload/issuer.go) persists requests, decisions and policy versions, mints grants and applies single-use approvals.
+The [issuer library](bap-controlplane/internal/workload/issuer.go) persists requests, decisions and policy versions, mints grants and applies single-use approvals; exposed via authenticated `/api/v1/managed/delegations`, `/policies`, `/authorize`, and `/approvals` in [managed_routes.go](bap-controlplane/internal/api/managed_routes.go) and documented in [API_GUIDE.md](API_GUIDE.md).
 
-**Open:** API endpoint; authentication of delegations and approvals; shared use by the gateway; runner profile generation that cannot widen scope; intent docs in `API_GUIDE.md`, `docs/CAPABILITY_MODEL.md`, `docs/PERMISSION_POLICY.md`, `ZSP_APPROVAL_FLOW.md`. The grant matching rules are not yet in `API_GUIDE.md`.
+**Open:** Shared use by `bap-gateway`; runner profile generation that cannot widen scope; intent docs in `docs/CAPABILITY_MODEL.md`, `docs/PERMISSION_POLICY.md`, `ZSP_APPROVAL_FLOW.md`.
 
 **Acceptance:** Explicit machine-readable decisions. A broad repository request can yield one operation on one issue. Missing intent, ambiguous identifiers, empty intersection, excess over approval and unknown schema are deterministic. Approval changes on instance, action, resource, lifetime or use limit require reevaluation. Runner profiles never exceed approved scope.
 
@@ -80,9 +80,9 @@ Bind grants to workload key, audience, canonical action and resource, lifetime a
 
 ### BAP-1506 — Reconcilable evidence chain (P0)
 
-**Done:** [Reconciliation library](bap-controlplane/internal/evidence/reconcile.go) over issuer and resource events: committed only with a verified receipt, unknown outcomes, gaps, conflicts, collector failures and deduplication.
+**Done:** [Reconciliation library](bap-controlplane/internal/evidence/reconcile.go) and `POST /api/v1/managed/evidence/reconcile` in [managed_routes.go](bap-controlplane/internal/api/managed_routes.go) over issuer and `resourceguard` events: committed only with a verified receipt, unknown outcomes, gaps, conflicts, collector failures and deduplication, verified in [managed_e2e_test.go](bap-controlplane/internal/api/managed_e2e_test.go).
 
-**Open:** Signed issuer events; approver and revocation links; durable collection; export command and dashboard; docs.
+**Open:** Signed issuer events; durable collection; export command and dashboard UI panel.
 
 **Acceptance:** One allowed and one denied operation can be reconstructed without raw prompts or credentials. Admission never appears as a committed result; missing receipts show unknown. Restart and interrupted delivery preserve and deduplicate receipts and surface gaps. Export includes correlation IDs, component identities, policy version, receipt status, scope and collector failures. Mutation and receipt commit together.
 

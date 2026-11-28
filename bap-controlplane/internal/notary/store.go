@@ -56,8 +56,15 @@ func NewStore(signingSecret string, kmsKeyARN string, auditStore *audit.Store) *
 	if kmsKeyARN == "" {
 		kmsKeyARN = "arn:aws:kms:us-east-1:771234567890:key/bap-audit-chain-notary"
 	}
+	key := []byte(signingSecret)
+	if signingSecret == "" {
+		key = make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			panic("notary: no random source for signing key: " + err.Error())
+		}
+	}
 	return &Store{
-		signingKey:   []byte(signingSecret),
+		signingKey:   key,
 		kmsKeyARN:    kmsKeyARN,
 		receipts:     make([]NotarizationReceipt, 0),
 		wormArchives: make([]WORMArchiveManifest, 0),

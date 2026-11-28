@@ -203,7 +203,7 @@ async def cockpit_inspector_poller(base_url, session, metrics, stop_event):
     while not stop_event.is_set():
         t0 = time.perf_counter()
         try:
-            async with session.get(f"{base_url}/api/v1/inspector/data", timeout=aiohttp.ClientTimeout(total=5)) as resp:
+            async with session.get(f"{base_url}/api/v1/inspector/data", headers={"X-BAP-Admin-Token": os.environ.get("BAP_ADMIN_TOKEN", "loadtest-admin-token")}, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                 lat = (time.perf_counter() - t0) * 1000.0
                 await metrics.record_inspector(lat, resp.status == 200)
         except Exception:
@@ -251,7 +251,7 @@ async def telemetry_monitor(cp_process, base_url, session, metrics, stop_event, 
         # Query active session count from control plane
         cp_sessions_count = -1
         try:
-            async with session.get(f"{base_url}/api/v1/inspector/data", timeout=aiohttp.ClientTimeout(total=3)) as resp:
+            async with session.get(f"{base_url}/api/v1/inspector/data", headers={"X-BAP-Admin-Token": os.environ.get("BAP_ADMIN_TOKEN", "loadtest-admin-token")}, timeout=aiohttp.ClientTimeout(total=3)) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     sessions = data.get("sessions", [])
@@ -284,6 +284,9 @@ async def run_load_test(args):
     auto_started_proc = None
 
     # Step 1: Detect or Start Control Plane
+    admin_token = os.environ.get("BAP_ADMIN_TOKEN", "loadtest-admin-token")
+    cp_env = os.environ.copy()
+    cp_env["BAP_ADMIN_TOKEN"] = admin_token
     if not target_url:
         if check_url_health("https://localhost:8443"):
             target_url = "https://localhost:8443"
@@ -295,6 +298,7 @@ async def run_load_test(args):
             print("[*] No active Control Plane detected. Starting bapcontrolplane on https://localhost:8443...")
             auto_started_proc = subprocess.Popen(
                 [cp_bin, "-port", "8443", "-https", "-trust-domain", "bap.internal", "-demo-mode=false"],
+                env=cp_env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL
             )
@@ -407,7 +411,8 @@ async def run_load_test(args):
         print(f"[!] Chain verify error: {e}")
 
     try:
-        with urllib.request.urlopen(f"{target_url}/api/v1/inspector/data", context=ctx, timeout=5) as resp:
+        req_insp = urllib.request.Request(f"{target_url}/api/v1/inspector/data", headers={"X-BAP-Admin-Token": admin_token})
+        with urllib.request.urlopen(req_insp, context=ctx, timeout=5) as resp:
             s_data = json.loads(resp.read().decode())
             final_active_count = len([s for s in s_data.get("sessions", []) if s.get("status") == "active"])
     except Exception as e:

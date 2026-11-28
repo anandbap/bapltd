@@ -63,7 +63,23 @@ func TestTokenRoutesRequireACredential(t *testing.T) {
 
 func TestTokensAreOnlyForTheCallersOwnSessions(t *testing.T) {
 	s, _ := newSettingsServer(t, t.TempDir())
-	token, _ := enroll(t, s, "claude-code", "workstation-a", "asset-a")
+	preW := settingsCall(s, http.MethodPost, "/api/v1/agents/pre-register", types.PreRegisterRequest{
+		AppID: "claude-code", OwnerEmail: "claude-code@company.internal", AgentName: "claude-code",
+		EnvProfile: types.ProfileProd, AllowedBinaryHashes: []string{"good-hash"},
+		PermittedScopes: []string{"repo:read", "crm:read"},
+	}, true)
+	var pre types.PreRegisterResponse
+	if err := json.Unmarshal(preW.Body.Bytes(), &pre); err != nil || pre.Code == "" {
+		t.Fatalf("pre-register failed: %d %s", preW.Code, preW.Body.String())
+	}
+	regW := settingsCall(s, http.MethodPost, "/api/v1/agents/register", types.RegisterEdgeRequest{
+		Code: pre.Code, BinaryHash: "good-hash", Hostname: "workstation-a", OS: "windows", Arch: "amd64", InstanceID: "workstation-a", AssetID: "asset-a",
+	}, false)
+	var reg types.RegisterEdgeResponse
+	if err := json.Unmarshal(regW.Body.Bytes(), &reg); err != nil || reg.SessionToken == "" {
+		t.Fatalf("register failed: %d %s", regW.Code, regW.Body.String())
+	}
+	token := reg.SessionToken
 	mine := map[string]string{"Authorization": "Bearer " + token}
 	startSessions(t, s, map[string]string{"sess-mine": "workstation-a", "sess-theirs": "workstation-b", "sess-closed": "workstation-a"})
 	if err := s.sessionStore.End("sess-closed", "done"); err != nil {

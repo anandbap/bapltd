@@ -1311,6 +1311,13 @@ func SyncWorkstationGrants(serverURL string, zspDir string) (int, error) {
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("control plane returned status %d", resp.StatusCode)
 	}
+	var syncRes struct {
+		Count    *int `json:"count"`
+		Rejected int  `json:"rejected"`
+	}
+	if json.NewDecoder(resp.Body).Decode(&syncRes) == nil && syncRes.Count != nil {
+		return *syncRes.Count, nil
+	}
 	return len(grants), nil
 }
 

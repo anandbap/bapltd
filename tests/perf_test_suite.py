@@ -189,9 +189,12 @@ def main():
     print("[SUITE 4/5] Control Plane Ingestion & Tamper-Evident Hash-Chain Stress Test")
     print("-" * 80)
     cp_port = get_free_port()
+    admin_token = "perf-suite-admin-token"
+    cp_env = os.environ.copy()
+    cp_env["BAP_ADMIN_TOKEN"] = admin_token
     cp_proc = subprocess.Popen(
         [bapcp_exe, "-port", str(cp_port), "-ttl", "30", "-trust-domain", "bap.internal"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        env=cp_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     time.sleep(0.8)
 
@@ -239,7 +242,8 @@ def main():
     print(f"  THROUGHPUT          : {events_per_sec} events/sec ingested & cryptographically chained")
 
     # Verify chain integrity
-    with urllib.request.urlopen(f"{base_url}/api/v1/audit/events") as resp:
+    ev_req = urllib.request.Request(f"{base_url}/api/v1/audit/events", headers={"X-BAP-Admin-Token": admin_token})
+    with urllib.request.urlopen(ev_req) as resp:
         events_resp = json.loads(resp.read().decode("utf-8"))
     assert events_resp.get("chain_status") == "valid", "Cryptographic hash-chain was corrupted under load!"
     print(f"  [+] Cryptographic verification: 100% VALID chain across {total_events} events (zero corruption)")
@@ -267,7 +271,8 @@ def main():
         pass
 
     # Verify session is closed
-    with urllib.request.urlopen(f"{base_url}/api/v1/sessions/{sess_id}") as resp:
+    sess_req = urllib.request.Request(f"{base_url}/api/v1/sessions/{sess_id}", headers={"X-BAP-Admin-Token": admin_token})
+    with urllib.request.urlopen(sess_req) as resp:
         dormant_sess = json.loads(resp.read().decode())
     assert dormant_sess["status"] == "closed"
 
