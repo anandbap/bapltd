@@ -107,10 +107,13 @@ type GrantClaims struct {
 	LineageTree     string   `json:"lineage_tree,omitempty"`
 	Caveats         []string `json:"caveats,omitempty"`
 	Depth           int      `json:"depth,omitempty"`
-	Iss             string   `json:"iss"`
-	Aud             string   `json:"aud"`
-	Iat             int64    `json:"iat"`
-	Exp             int64    `json:"exp"`
+
+	// UseBudgets holds each ancestor's use limit. A use of this grant also counts against them.
+	UseBudgets []UseBudget `json:"use_budgets,omitempty"`
+	Iss        string      `json:"iss"`
+	Aud        string      `json:"aud"`
+	Iat        int64       `json:"iat"`
+	Exp        int64       `json:"exp"`
 }
 
 // Mint maintains backward compatibility with legacy calls.
@@ -334,15 +337,9 @@ func (tm *TokenMinter) ConsumeWithDetails(tokenStr, action, resource, sessionID 
 	defer tm.mu.Unlock()
 
 	// 1. Stateful Grant Consumption (BAP-417)
-	// Default max uses = 1 (single-use burned grant) unless explicitly configured otherwise
-	maxUses := 1
-	if claims.Constraints != nil && claims.Constraints.MaxUses > 0 {
-		maxUses = claims.Constraints.MaxUses
-	}
-
-	usage := tm.consumedGrants[claims.GrantID]
-	if usage != nil && usage.usesCount >= maxUses {
-		return nil, fmt.Errorf("grant %s has exceeded maximum allowed uses (max: %d; replay blocked)", claims.GrantID, maxUses)
+	budgets := claims.useBudgets()
+	if spent, found := tm.spentBudgetLocked(budgets); found {
+		return nil, fmt.Errorf("grant %s has exceeded maximum allowed uses (max: %d; replay blocked)", spent.GrantID, spent.MaxUses)
 	}
 
 	// 2. Session ID validation (BAP-403 & BAP-412)
@@ -396,13 +393,12 @@ func (tm *TokenMinter) ConsumeWithDetails(tokenStr, action, resource, sessionID 
 	}
 
 	// 5. Atomic state recording
-	if usage == nil {
-		tm.consumedGrants[claims.GrantID] = &grantUsage{
-			consumedAt: time.Now(),
-			usesCount:  1,
+	for _, budget := range budgets {
+		if usage := tm.consumedGrants[budget.GrantID]; usage != nil {
+			usage.usesCount++
+		} else {
+			tm.consumedGrants[budget.GrantID] = &grantUsage{consumedAt: time.Now(), usesCount: 1}
 		}
-	} else {
-		usage.usesCount++
 	}
 
 	return claims, nil
@@ -553,6 +549,15 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: workstation identity is not a delegable grant")
 	}
 
+	// A child of a spent grant could never be used, so it is not issued.
+	parentBudgets := parentClaims.useBudgets()
+	tm.mu.Lock()
+	spent, found := tm.spentBudgetLocked(parentBudgets)
+	tm.mu.Unlock()
+	if found {
+		return "", time.Time{}, "", nil, fmt.Errorf("PrivilegeEscalationBlocked: grant %s has no uses left to delegate", spent.GrantID)
+	}
+
 	// Monotonic Attenuation check
 	childScopes := requestedScopes
 	if len(childScopes) == 0 {
@@ -678,6 +683,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		LineageTree:     lineageTree,
 		Caveats:         caveats,
 		Depth:           parentClaims.Depth + 1,
+		UseBudgets:      parentBudgets,
 		Iss:             "bap-controlplane",
 		Aud:             "bap-edge-broker",
 		Iat:             now.Unix(),

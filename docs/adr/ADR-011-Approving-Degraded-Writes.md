@@ -326,13 +326,20 @@ Reading every route the control plane registers found these. Fixed:
 - `/api/v1/endpoint/stepup/challenge` and `verify` need the administrator. The
   biometric signature is still not checked.
 
-Open:
+### Delegated uses
 
-- Delegation does not spend the parent's uses. Each child grant counts its own, and a
-  grant that is used up can still delegate, so the holder of a single-use grant can
-  mint further single-use grants for the same action until it expires. Sharing one use
-  budget across a grant and its children would close this, and would change how an
-  orchestrator hands work to several subagents.
+Each child grant counted only its own uses, and a spent grant could still delegate, so
+the holder of a single-use grant could mint further single-use grants until it expired.
+Fixed:
+
+- A grant and everything delegated from it share one use budget. A use counts against
+  the grant presented and every ancestor, and is refused if any of them has none left.
+- A grant with no uses left cannot delegate.
+- An orchestrator that hands work to several subagents needs a grant with enough uses
+  for all of them.
+
+The control plane counts uses when it consumes a grant. A gateway run with
+`--consume=false` checks grants itself and does not share this budget.
 
 ## Routes that disclose data
 
