@@ -2,9 +2,43 @@
 
 Date: November 27, 2026
 
-Status: **Implemented (Steps 1–6).** Approver OIDC sign-in, review UI (`/write-approvals`), organization setting enforcement (`enforce`), dashboard controls, and end-to-end tests are implemented.
+Status: **Implemented (Steps 1–6), enforcement off by default.** Approver OIDC sign-in,
+the review screen (`/write-approvals`), the `enforce` organization setting, its dashboard
+control and an end-to-end test exist. See [implementation](#implementation).
 Related: [ADR-010](ADR-010-Windows-Containment-Provider.md#proposed-degraded-mode),
 items 3 and 4.
+
+The sections from "What exists" to "Routes that disclose data" record what was found at
+the time. Where they differ from [implementation](#implementation), that section is
+current.
+
+## Implementation
+
+Updated November 28, 2026.
+
+| Part | Behavior |
+|---|---|
+| [Sign-in](../../bap-controlplane/internal/api/write_approval_routes.go) | Code flow with PKCE, bound to the browser that started it. The ID token's signature, issuer, audience, nonce, expiry and sign-in time are checked |
+| Who qualifies | Must hold `BAP_OIDC_APPROVER_ROLE`, without which nobody can approve; `amr` must contain `mfa` unless `BAP_OIDC_APPROVER_REQUIRE_MFA=false`; an unverified email or disallowed domain is refused |
+| `other_person` | The approver's email must differ from the requester's. A request naming no requester cannot be approved. An alias of the same person is not detected |
+| Matching | A grant without an instance is matched on its agent; one without a session holds only for that grant |
+| Enforcement | At grant consumption, when `enforce` or `BAP_ENFORCE_DEGRADED_WRITE_APPROVAL=true`. The Envoy route refuses degraded writes |
+| Grant consumption | Needs the administrator or `BAP_GATEWAY_TOKEN` |
+| Resources | A registration's resource restrictions bind its grants and their children |
+| Offline gateway | Accepts each grant once per process; cannot see revocation or budgets |
+| Revocation list | Answers without a credential, leaving out email addresses |
+
+Still open:
+
+- An approval is spent before the grant is consumed, so a refused consumption loses it.
+- Resources are limited only for registrations that name resource scopes.
+- A step-up request may supply the key for an agent that has none registered.
+- Any Google or GitHub account can sign in outside production mode when no allowed
+  domain is configured.
+- The audit notary, endpoint step-up and JWS signing keys are random for each run unless
+  `BAP_NOTARY_SIGNING_KEY`, `BAP_ENDPOINT_SIGNING_KEY` and `BAP_JWS_SIGNING_KEY` are set,
+  so earlier signatures do not verify after a restart.
+- The decisions below still need the owner.
 
 ## Question
 

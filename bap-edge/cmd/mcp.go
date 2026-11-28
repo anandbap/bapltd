@@ -89,6 +89,9 @@ func RunMCP(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if epCfg.Locked {
+		*modeFlag = epCfg.EnforcementMode // an administrator's lock is not a default
+	}
 
 	cfg := mcp.ServerConfig{
 		PolicyPath:       *policyPath,

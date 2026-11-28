@@ -7,7 +7,7 @@ param(
     [switch]$Archive = $true,
     [switch]$ForceRegenCerts = $false,
     [string]$Domain = "a.b.com",
-    [string]$Version = "v1.14.5",
+    [string]$Version = "v1.14.6",
     [string]$AllowDevOverrides = "false"  # distributions never include dev-override; pass "true" explicitly for a local developer build
 )
 

@@ -15,41 +15,9 @@ import (
 	"bap-edge/pkg/types"
 )
 
-// humanOnlyBAPCommand reports whether command invokes a BAP command that only a human operator may run:
-// trust, untrust, dev-override, and zsp policy-sign. This is the explicit agent gate (BAP-934); the
-// commands themselves only check BAP_IN_BROKER so a developer is never locked out.
+// humanOnlyBAPCommand reports whether command invokes a BAP command that only a human operator may run.
 func humanOnlyBAPCommand(command string) (string, bool) {
-	toks := strings.Fields(strings.ToLower(strings.NewReplacer("\"", " ", "'", " ").Replace(command)))
-	isBAP := func(t string) bool {
-		t = strings.ReplaceAll(t, "\\", "/")
-		base := t[strings.LastIndex(t, "/")+1:]
-		return base == "bap" || base == "bapedge" || base == "bap.exe" || base == "bapedge.exe" || base == "ltd-agent" || base == "ltd-agent.exe" || base == "bapmcp" || base == "bapmcp.exe" || base == "bap.cli"
-	}
-	for i := 0; i+1 < len(toks); i++ {
-		if !isBAP(toks[i]) {
-			continue
-		}
-		switch toks[i+1] {
-		case "trust", "untrust", "dev-override", "dev", "egress", "learn", "run", "recommend":
-			return toks[i+1], true
-		case "review":
-			if i+2 < len(toks) && toks[i+2] == "recommend" {
-				return "review recommend", true
-			}
-		case "zsp":
-			if i+2 == len(toks) || (i+2 < len(toks) && toks[i+2] == "inbox") {
-				return "zsp inbox", true
-			}
-			if i+2 < len(toks) && (toks[i+2] == "policy-sign" || toks[i+2] == "approve" || toks[i+2] == "deny") {
-				return "zsp " + toks[i+2], true
-			}
-			// Turning step-up auto-approve ON is a human decision (BAP-1100); off/status are harmless.
-			if i+3 < len(toks) && toks[i+2] == "autoapprove" && (toks[i+3] == "on" || toks[i+3] == "enable") {
-				return "zsp autoapprove on", true
-			}
-		}
-	}
-	return "", false
+	return authz.HumanOnlyBAPCommand(command)
 }
 
 const approvalPromptTimeout = 120 * time.Second

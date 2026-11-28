@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -73,6 +74,8 @@ type TokenClaims struct {
 	PolicyVersion string          `json:"policy_version,omitempty"`
 	Scopes        []string        `json:"scopes"`
 	Exp           int64           `json:"exp"`
+	// ResourceLimits are the registration's resource restrictions.
+	ResourceLimits []string `json:"resource_limits,omitempty"`
 	// Delegation Lineage & Attenuation (BAP-532)
 	ParentGrantID string   `json:"parent_grant_id,omitempty"`
 	RootGrantID   string   `json:"root_grant_id,omitempty"`
@@ -107,6 +110,10 @@ Common Flags for 'start' / 'serve':
   --controlplane <url> BAP Control Plane base URL (default: http://localhost:8080)
   --secret <key>       HMAC secret key for offline JWT verification
   --consume            Atomically consume single-use grants via control plane (default: true)
+                       With --consume=false each gateway process accepts a grant once
+
+Environment:
+  BAP_GATEWAY_TOKEN    Credential for grant consumption; set the same value on the control plane
 
 Examples:
   bapgateway start --port 9090
@@ -241,7 +248,11 @@ func runStart(args []string) {
 		Port:         *port,
 		ControlPlane: strings.TrimRight(*cpURL, "/"),
 		SecretKey:    *secret,
+		GatewayToken: strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")),
 		UseConsume:   *consume,
+	}
+	if cfg.UseConsume && cfg.GatewayToken == "" && strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")) == "" {
+		log.Print("[bap-gateway] WARNING: BAP_GATEWAY_TOKEN is not set; the control plane refuses every grant consumption without it")
 	}
 
 	mux := http.NewServeMux()
@@ -769,6 +780,9 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 	}()
 }
 
+// errOfflineReplay refuses a grant this gateway has already accepted without the control plane.
+var errOfflineReplay = errors.New("GrantAlreadyBurned")
+
 var (
 	offlineSeenMu     sync.Mutex
 	offlineSeenGrants = make(map[string]int64)
@@ -905,12 +919,14 @@ func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessio
 		return false, nil, err
 	}
 
-	// Offline mode (--consume=false) cannot check central revocation or shared delegation budgets;
-	// if a grant explicitly marks single-use offline replay protection, track it after validation.
-	if claims.TokenUse == "single_use" && claims.GrantID != "" {
-		if !markOfflineGrantUsed(claims.GrantID, claims.Exp) {
-			return false, nil, fmt.Errorf("grant %s already used locally (offline replay blocked; use --consume for central budget/revocation)", claims.GrantID)
-		}
+	// A grant without a use limit is single-use, and limited grants were refused above, so each grant
+	// is accepted here once. The record lasts as long as this process; offline mode still cannot see
+	// revocation, delegation budgets or other gateways.
+	if claims.GrantID == "" {
+		return false, nil, fmt.Errorf("grant has no ID, so its use cannot be recorded")
+	}
+	if !markOfflineGrantUsed(claims.GrantID, claims.Exp) {
+		return false, nil, fmt.Errorf("%w, grant %s was used at this gateway (offline replay blocked)", errOfflineReplay, claims.GrantID)
 	}
 
 	return true, &claims, nil
@@ -1068,7 +1084,11 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			if err != nil {
 				reason = err.Error()
 			}
-			deny(http.StatusForbidden, "BAP Grant verification failed: "+reason)
+			status := http.StatusForbidden
+			if errors.Is(err, errOfflineReplay) {
+				status = http.StatusUnauthorized
+			}
+			deny(status, "BAP Grant verification failed: "+reason)
 			return
 		}
 

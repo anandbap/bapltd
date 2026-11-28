@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -106,7 +107,7 @@ type Server struct {
 	recoveryRestores map[string]bool
 	serverEpoch      string
 	telemetryToken   string
-	// writeApprovals holds approvals of degraded writes. No route uses it yet (ADR-011).
+	// writeApprovals holds approvals of degraded writes (ADR-011).
 	writeApprovals *writeapproval.Store
 	workloadIssuer *workload.Issuer
 }
@@ -1370,6 +1371,7 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 // handleDevicePortal renders the free community & beta device authorization landing page with redirect support.
 func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
 	userCode := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("user_code")))
+	confirmToken := deviceConfirmToken(w, r)
 	htmlTmpl := `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1437,7 +1439,7 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
 
     function updateLinks() {
       const code = encodeURIComponent(codeInput.value.trim().toUpperCase());
-      const c = confirmBox.checked ? '&confirm=1' : '';
+      const c = confirmBox.checked ? '&confirm={{CONFIRM_TOKEN}}' : '';
       googleLink.href = '/api/v1/auth/oauth/start?provider=google&user_code=' + code + c;
       githubLink.href = '/api/v1/auth/oauth/start?provider=github&user_code=' + code + c;
     }
@@ -1456,12 +1458,13 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
   </script>
 </body>
 </html>`
-	html := strings.ReplaceAll(htmlTmpl, "{{USER_CODE}}", userCode)
-	html = strings.ReplaceAll(html, "100%%", "100%")
+	page := strings.ReplaceAll(htmlTmpl, "{{USER_CODE}}", html.EscapeString(userCode))
+	page = strings.ReplaceAll(page, "{{CONFIRM_TOKEN}}", confirmToken)
+	page = strings.ReplaceAll(page, "100%%", "100%")
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(html))
+	w.Write([]byte(page))
 }
 
 // handleOAuthStart initiates redirect to Google/GitHub OAuth or interactive prompt.
@@ -1473,8 +1476,8 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Prevent a forwarded sign-in link from silently enrolling another person's machine without
-	// showing the device confirmation page first.
-	if r.URL.Query().Get("confirm") != "1" {
+	// showing the device confirmation page first. Only that page, in this browser, knows the value.
+	if !deviceConfirmed(r) {
 		http.Redirect(w, r, fmt.Sprintf("/device?user_code=%s", url.QueryEscape(userCode)), http.StatusSeeOther)
 		return
 	}
@@ -3288,16 +3291,14 @@ func (s *Server) handleGetRevocations(w http.ResponseWriter, r *http.Request) {
 	}
 
 	restoredSessions, restoredAgents, fleetRestored := s.recoveryRestorations()
-	// Unauthenticated callers only see fleet-wide emergency flags; session, agent, machine and
-	// user IDs (including email-based revocations) require an enrolled workstation or admin.
+	// Hooks and edge clients withhold their credential where sending it is unsafe (remote HTTP,
+	// unverified TLS) and still have to enforce revocations, so this answers anyone, without email
+	// addresses. An empty list here would silently stop enforcement.
 	if _, enrolled := s.presentsWorkstationCredential(r); !enrolled && !s.isAdminViewer(r) {
-		restoredSessions = []string{}
-		restoredAgents = []string{}
-		revokedSessions = []string{}
-		revokedUsers = []string{}
-		deregisteredAgents = []string{}
-		quarantinedAgents = []string{}
-		revokedAgents = []string{}
+		for _, list := range []*[]string{&restoredSessions, &restoredAgents, &revokedSessions, &revokedUsers,
+			&deregisteredAgents, &quarantinedAgents, &revokedAgents} {
+			*list = withoutEmails(*list)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kill_switch":             bundle.KillSwitch,
@@ -5777,9 +5778,15 @@ func (s *Server) handleEndpointStepUpChallenge(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "agent_id and operation are required")
 		return
 	}
+	// A registered key is the one that must sign. A key in the request is used only for an agent
+	// that has none, and never replaces it.
 	pubKey := strings.TrimSpace(req.PublicKey)
-	if pubKey == "" && s.registry != nil {
+	if s.registry != nil {
 		if agent, err := s.registry.Get(req.AgentID); err == nil && agent.PublicKey != "" {
+			if pubKey != "" && pubKey != strings.TrimSpace(agent.PublicKey) {
+				writeError(w, http.StatusBadRequest, "public_key does not match the agent's registered key")
+				return
+			}
 			pubKey = agent.PublicKey
 		}
 	}
