@@ -19,6 +19,7 @@ var (
 	ErrSessionBindingViolation = errors.New("SaaSTokenSessionBindingViolation: token cannot be reused outside of attested session context")
 	ErrScopeNotPermitted       = errors.New("requested scope exceeds token's bound authority")
 	ErrGrantAlreadyBurned      = errors.New("GrantAlreadyBurned: single-use grant token has already been consumed")
+	ErrTokenExists             = errors.New("SaaS delegated token ID is already bound")
 )
 
 // SaaSTokenBinding represents a third-party or cloud OAuth token bound to an attested BAP session
@@ -112,6 +113,11 @@ func (m *SaaSTokenManager) BindToken(provider, customTokenID, sessionID, agentID
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
 		tokenID = fmt.Sprintf("saas-%s-%s", strings.ToLower(provider), hex.EncodeToString(b))
+	}
+
+	// Binding an ID again would replace its session and undo a revocation or a spent use.
+	if _, exists := m.tokens[tokenID]; exists {
+		return nil, ErrTokenExists
 	}
 
 	if ttl <= 0 {

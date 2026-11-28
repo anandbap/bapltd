@@ -5740,8 +5740,13 @@ func (s *Server) handleBindSaaSToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	caller, ok := s.adminOrWorkstation(w, r)
+	if !ok {
+		return
+	}
+
 	var req types.BindSaaSTokenRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
@@ -5756,11 +5761,27 @@ func (s *Server) handleBindSaaSToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ttl := 15 * time.Minute
+	if req.TTLSeconds > int(ttl/time.Second) {
+		writeError(w, http.StatusBadRequest, "ttl_seconds must be at most 900")
+		return
+	}
 	if req.TTLSeconds > 0 {
 		ttl = time.Duration(req.TTLSeconds) * time.Second
 	}
+	if _, usable := s.usableSession(caller, req.SessionID); !usable {
+		writeError(w, http.StatusForbidden, "The session is not one this caller may use")
+		return
+	}
+	// A workstation does not choose whose binding this is.
+	if caller != nil {
+		req.AgentID, req.UserEmail = caller.AgentID, caller.UserEmail
+	}
 
 	binding, err := s.saasTokenMgr.BindToken(req.Provider, req.TokenID, req.SessionID, req.AgentID, req.UserEmail, req.Scopes, ttl)
+	if errors.Is(err, authz.ErrTokenExists) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -5791,8 +5812,14 @@ func (s *Server) handleVerifySaaSToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Verification counts a use, so it is not open to anyone who learns a token ID.
+	caller, ok := s.adminOrWorkstation(w, r)
+	if !ok {
+		return
+	}
+
 	var req types.VerifySaaSTokenRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
@@ -5803,6 +5830,17 @@ func (s *Server) handleVerifySaaSToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.CallerSessionID) == "" {
 		writeError(w, http.StatusBadRequest, "caller_session_id is required")
+		return
+	}
+
+	// The administrator may check any session ID, a revoked one excepted; a workstation only its own.
+	_, usable := s.usableSession(caller, req.CallerSessionID)
+	if s.sessionStore.IsRevoked(req.CallerSessionID) || (caller != nil && !usable) {
+		writeJSON(w, http.StatusForbidden, types.VerifySaaSTokenResponse{
+			Allowed: false,
+			Status:  "SessionNotUsable",
+			Reason:  "The session is not one this caller may use",
+		})
 		return
 	}
 
@@ -5983,7 +6021,7 @@ func (s *Server) handleEscalationRequest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	claims, ok := s.escalationCaller(w, r)
+	claims, ok := s.adminOrWorkstation(w, r)
 	if !ok {
 		return
 	}
@@ -6131,7 +6169,7 @@ func (s *Server) handleGetEscalation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	claims, ok := s.escalationCaller(w, r)
+	claims, ok := s.adminOrWorkstation(w, r)
 	if !ok {
 		return
 	}

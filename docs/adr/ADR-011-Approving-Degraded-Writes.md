@@ -259,10 +259,30 @@ Open, found in the same reading:
 - Any Google or GitHub account can sign in if no allowed domain is configured.
 - A person who is sent a sign-in link for someone else's code and completes it
   enrolls that other machine under their own identity.
-- The [token service route](../../bap-controlplane/internal/api/sts.go)
-  (`POST /api/v1/sts/token`) needs no authentication and accepts a session ID or any
-  string with a session ID beside it.
-- Binding a SaaS token (`POST /api/v1/saas/tokens/bind`) needs no authentication.
+
+## Token service routes
+
+The [token service](../../bap-controlplane/internal/api/sts.go) (`/api/v1/sts/token`,
+`/api/v1/oauth/token`, `/oauth/token`) accepted a session ID, or any string with a
+session ID beside it, from anyone, and SaaS token binding and verification needed no
+authentication. Fixed:
+
+- All of them need the administrator or an enrolled workstation.
+- The session must be registered, neither revoked nor closed, and belong to the
+  calling workstation. Its user and application are recorded, whatever the request
+  says. The administrator may verify against any session that is not revoked, but
+  issues and binds only for registered ones.
+- A workstation's binding carries its own agent ID and email.
+- A SaaS token ID can be bound once, so a revoked or spent binding cannot be
+  replaced, and a binding lasts at most 15 minutes.
+
+Open:
+
+- A workstation may still obtain any scope the audience list allows, and bind a token
+  with any scope. Neither checks the agent's permitted scopes.
+- Found while reading nearby routes: `/api/v1/control/sweep` needs no authentication
+  and ends sessions idle longer than the caller says, and `/api/v1/intent/attest`
+  signs a task intent for anyone.
 
 Step 4 therefore needs a real sign-in for approvers: the authorization code flow
 with PKCE against the configured issuer, verification of the identity token's
