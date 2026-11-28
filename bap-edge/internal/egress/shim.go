@@ -3,10 +3,12 @@ package egress
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // ServeUnix serves the proxy on a unix socket (0600). The socket is the ONLY thing bind-mounted into a
@@ -30,35 +32,91 @@ func Relay(listenAddr, socket string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				u, err := net.Dial("unix", socket)
-				if err != nil {
-					c.Close()
-					return
-				}
-				go func() { defer u.Close(); defer c.Close(); _, _ = io.Copy(u, c) }()
-				defer u.Close()
-				defer c.Close()
-				_, _ = io.Copy(c, u)
-			}()
-		}
-	}()
+	go pipeTo(l, socket)
 	return l, nil
 }
 
-// RunShim is the in-sandbox entrypoint (`bap __shim -- cmd args`): start the relay on loopback, point the
-// proxy environment at it, run the real command, return its exit status.
-func RunShim(socket string, argv []string) (int, error) {
+// ForwardUnix listens on a new unix socket and pipes each connection to the socket at target. The runner
+// uses it so that a sandbox reaches a host service without being given access to the service's own
+// socket or its folder. It returns a stop function.
+func ForwardUnix(path, target string) (func(), error) {
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(path, 0o600)
+	go pipeTo(l, target)
+	return func() { _ = l.Close(); _ = os.Remove(path) }, nil
+}
+
+// pipeTo connects everything l accepts to the unix socket, until l is closed.
+func pipeTo(l net.Listener, socket string) {
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			u, err := net.Dial("unix", socket)
+			if err != nil {
+				c.Close()
+				return
+			}
+			go func() { defer u.Close(); defer c.Close(); _, _ = io.Copy(u, c) }()
+			defer u.Close()
+			defer c.Close()
+			_, _ = io.Copy(c, u)
+		}()
+	}
+}
+
+// modelPlaceholder is the credential a contained agent is given for a model gateway. It has no value
+// anywhere. bap-gateway/internal/fakemodel holds the same string.
+const modelPlaceholder = "bap-placeholder-not-a-credential"
+
+// ShimOptions are the sockets the sandbox was given.
+type ShimOptions struct {
+	Socket      string // egress proxy
+	ModelSocket string // optional model gateway (ADR-009)
+}
+
+// ParseShimArgs reads `--socket PATH [--model-socket PATH] [--] cmd args...`.
+func ParseShimArgs(args []string) (ShimOptions, []string) {
+	var o ShimOptions
+	for len(args) >= 2 && (args[0] == "--socket" || args[0] == "--model-socket") {
+		if args[0] == "--socket" {
+			o.Socket = args[1]
+		} else {
+			o.ModelSocket = args[1]
+		}
+		args = args[2:]
+	}
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	return o, args
+}
+
+// modelEnv points Claude Code at the model relay. Its configuration goes into configDir because the
+// user's own is not reachable from the sandbox. Loopback must bypass the egress proxy, which refuses it.
+func modelEnv(addr, configDir string) []string {
+	return []string{
+		"ANTHROPIC_BASE_URL=http://" + addr,
+		"ANTHROPIC_AUTH_TOKEN=" + modelPlaceholder,
+		"CLAUDE_CONFIG_DIR=" + configDir,
+		"NO_PROXY=127.0.0.1,localhost",
+		"no_proxy=127.0.0.1,localhost",
+	}
+}
+
+// RunShim is the in-sandbox entrypoint (`bap __shim -- cmd args`): start the relays on loopback, point
+// the environment at them, run the real command, return its exit status.
+func RunShim(o ShimOptions, argv []string) (int, error) {
 	if len(argv) == 0 {
 		return 2, fmt.Errorf("shim: no command")
 	}
-	l, err := Relay("127.0.0.1:0", socket)
+	l, err := Relay("127.0.0.1:0", o.Socket)
 	if err != nil {
 		return 2, err
 	}
@@ -67,8 +125,22 @@ func RunShim(socket string, argv []string) (int, error) {
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env = append(env, k+"=http://"+l.Addr().String())
 	}
+	if o.ModelSocket != "" {
+		model, err := Relay("127.0.0.1:0", o.ModelSocket)
+		if err != nil {
+			return 2, fmt.Errorf("shim: model relay: %w", err)
+		}
+		defer model.Close()
+		// Next to the socket: the one folder of this run that the sandbox may write.
+		configDir := filepath.Join(filepath.Dir(o.ModelSocket), "agent-config")
+		if err := os.MkdirAll(configDir, 0o700); err != nil {
+			return 2, fmt.Errorf("shim: agent configuration folder: %w", err)
+		}
+		defer reportFiles(os.Stderr, configDir)
+		env = append(env, modelEnv(model.Addr().String(), configDir)...)
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = env
+	cmd.Env = env // for a repeated name the last value wins, so these override anything passed through
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -77,4 +149,22 @@ func RunShim(socket string, argv []string) (int, error) {
 		return 127, err
 	}
 	return 0, nil
+}
+
+// reportFiles names what the agent left in its configuration folder, which is removed with the run.
+func reportFiles(w io.Writer, dir string) {
+	const limit = 40
+	var names []string
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if rel, rerr := filepath.Rel(dir, path); rerr == nil {
+				names = append(names, filepath.ToSlash(rel))
+			}
+		}
+		return nil
+	})
+	fmt.Fprintf(w, "bap shim: %d file(s) in the agent configuration folder\n", len(names))
+	for _, name := range names[:min(len(names), limit)] {
+		fmt.Fprintf(w, "bap shim: wrote %s\n", name)
+	}
 }

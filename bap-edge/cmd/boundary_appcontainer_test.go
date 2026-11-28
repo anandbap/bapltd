@@ -27,15 +27,11 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "__shim" {
-		sock, rest := "", os.Args[2:]
-		if len(rest) >= 2 && rest[0] == "--socket" {
-			sock, rest = rest[1], rest[2:]
-		}
-		if len(rest) > 0 && rest[0] == "--" {
-			rest = rest[1:]
-		}
-		code, _ := egress.RunShim(sock, rest)
+		code, _ := egress.RunShim(egress.ParseShimArgs(os.Args[2:]))
 		os.Exit(code)
+	}
+	if len(os.Args) > 3 && os.Args[1] == "-bapmodel" {
+		os.Exit(reportModelRoute(os.Args[2], os.Args[3]))
 	}
 	if len(os.Args) > 3 && os.Args[1] == "-bapclient" {
 		var out []string
@@ -75,6 +71,107 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func skipIfContainmentUnsupported(t *testing.T, err error) {
+	t.Helper()
+	for _, sign := range []string{"access permissions", "CreateAppContainerProfile", "DeriveAppContainerSid", "The parameter is incorrect"} {
+		if strings.Contains(err.Error(), sign) {
+			t.Skipf("appcontainer / unix socket unsupported in this environment: %v", err)
+		}
+	}
+}
+
+// reportModelRoute runs inside the sandbox. It calls the model gateway the way an agent would, using
+// only the environment the shim set, and also tries the gateway's own socket directly.
+func reportModelRoute(workspace, gatewaySocket string) int {
+	var out []string
+	for _, name := range []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "NO_PROXY", "CLAUDE_CONFIG_DIR"} {
+		out = append(out, name+"="+os.Getenv(name))
+	}
+	// Go never proxies loopback, so this does not show that another runtime honours NO_PROXY.
+	client := &http.Client{Timeout: 5 * time.Second}
+	req, err := http.NewRequest("GET", os.Getenv("ANTHROPIC_BASE_URL")+"/probe", nil)
+	if err == nil {
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("ANTHROPIC_AUTH_TOKEN"))
+		var resp *http.Response
+		if resp, err = client.Do(req); err == nil {
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			out = append(out, "reply="+string(b))
+		}
+	}
+	if err != nil {
+		out = append(out, "reply error: "+err.Error())
+	}
+	if c, err := net.DialTimeout("unix", gatewaySocket, time.Second); err == nil {
+		c.Close()
+		out = append(out, "gateway-socket=reachable")
+	} else {
+		out = append(out, "gateway-socket=blocked")
+	}
+	if err := os.WriteFile(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "settings.json"), []byte("{}"), 0o600); err != nil {
+		out = append(out, "config write error: "+err.Error())
+	} else {
+		out = append(out, "config=writable")
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "model.txt"), []byte(strings.Join(out, "\n")), 0o600); err != nil {
+		return 1
+	}
+	return 0
+}
+
+func TestBapRunAppContainerModelSocket(t *testing.T) {
+	hostDir, err := os.MkdirTemp("", "bapgw") // not granted to the sandbox
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(hostDir)
+	gateway := filepath.Join(hostDir, "m.sock")
+	listener, err := net.Listen("unix", gateway)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("gateway " + r.URL.Path + " " + r.Header.Get("Authorization")))
+	})}
+	go func() { _ = srv.Serve(listener) }()
+	defer srv.Close()
+
+	ws := t.TempDir()
+	self, _ := os.Executable()
+	err = runAppContainer(capability.New(ws), []string{self, "-bapmodel", ws, gateway}, 30*time.Second, gateway)
+	if err != nil {
+		skipIfContainmentUnsupported(t, err)
+		t.Fatalf("run: %v", err)
+	}
+	b, rerr := os.ReadFile(filepath.Join(ws, "model.txt"))
+	if rerr != nil {
+		t.Fatalf("sandboxed client left no result: %v", rerr)
+	}
+	res := string(b)
+	t.Logf("sandboxed process saw:\n%s", res)
+	for _, want := range []string{
+		"ANTHROPIC_BASE_URL=http://127.0.0.1:",
+		"ANTHROPIC_AUTH_TOKEN=bap-placeholder-not-a-credential",
+		"reply=gateway /probe Bearer bap-placeholder-not-a-credential",
+		"gateway-socket=blocked",
+		"config=writable",
+	} {
+		if !strings.Contains(res, want) {
+			t.Errorf("want %q in:\n%s", want, res)
+		}
+	}
+}
+
+func TestModelGatewaySocketIsChecked(t *testing.T) {
+	ws := t.TempDir()
+	if _, err := modelGatewaySocket(ws, filepath.Join(ws, "m.sock")); err == nil || !strings.Contains(err.Error(), "inside the workspace") {
+		t.Errorf("socket inside the workspace: %v", err)
+	}
+	if _, err := modelGatewaySocket(ws, filepath.Join(t.TempDir(), "absent.sock")); err == nil || !strings.Contains(err.Error(), "not reachable") {
+		t.Errorf("absent socket: %v", err)
+	}
+}
+
 func TestBapRunAppContainerEndToEnd(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("origin-ok")) }))
 	defer origin.Close()
@@ -90,11 +187,9 @@ func TestBapRunAppContainerEndToEnd(t *testing.T) {
 
 	self, _ := os.Executable()
 	err = runAppContainer(prof, []string{self, "-bapclient", ws, strings.TrimPrefix(origin.URL, "http://"),
-		origin.URL + "/,http://blocked.example/steal"}, 30*time.Second)
+		origin.URL + "/,http://blocked.example/steal"}, 30*time.Second, "")
 	if err != nil {
-		if strings.Contains(err.Error(), "access permissions") || strings.Contains(err.Error(), "CreateAppContainerProfile") || strings.Contains(err.Error(), "DeriveAppContainerSid") || strings.Contains(err.Error(), "The parameter is incorrect") {
-			t.Skipf("appcontainer / unix socket unsupported in this environment: %v", err)
-		}
+		skipIfContainmentUnsupported(t, err)
 		t.Fatalf("run: %v", err)
 	}
 	b, rerr := os.ReadFile(filepath.Join(ws, "client.txt"))

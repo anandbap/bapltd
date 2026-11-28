@@ -330,15 +330,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error granting trust: %v\n", err)
 			os.Exit(1)
 		}
-	case "__shim": // in-sandbox egress relay: __shim --socket PATH -- cmd args...
-		sock, rest := "", args
-		if len(rest) >= 2 && rest[0] == "--socket" {
-			sock, rest = rest[1], rest[2:]
-		}
-		if len(rest) > 0 && rest[0] == "--" {
-			rest = rest[1:]
-		}
-		code, err := egress.RunShim(sock, rest)
+	case "__shim": // in-sandbox relay: __shim --socket PATH [--model-socket PATH] -- cmd args...
+		code, err := egress.RunShim(egress.ParseShimArgs(args))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "bap shim: %v\n", err)
 		}

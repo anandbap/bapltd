@@ -48,11 +48,11 @@ Apply containment before agent code starts, covering filesystem scope, child pro
 
 **Acceptance:** Installed launcher applies the profile first, including to children. With synthetic resources, permitted workspace operations succeed, protected files and credentials stay inaccessible and network follows the approved route, also with hooks disabled. Provider or profile failure prevents launch. Termination, cancellation and launcher restart clean up. Qualification states exact OS builds, launch modes, identities and boundaries.
 
-**Spike (2026-11-27):** the Claude Code program runs inside the current AppContainer and an outside file is refused; no agent session has been run. See ADR-007.
+**Spikes (2026-11-27):** the Claude Code program runs inside the current AppContainer and an outside file is refused (ADR-007). One non-interactive turn against a fake model completed from inside the container with a placeholder credential ([ADR-009](docs/adr/ADR-009-Contained-Agent-Sign-In.md)). No tool use, interactive session or real provider has been run.
 
-**Done:** no implicit run time limit; optional `bap run --timeout`; the process tree shares a Job Object, with Windows tests for timeout and exit cleanup.
+**Done:** no implicit run time limit; optional `bap run --timeout`; the process tree shares a Job Object, with Windows tests for timeout and exit cleanup. Experimental: `bap run --model-socket` and `bapgateway fake-model`.
 
-**Known gaps in current code:** no way to supply sign-in credentials; AppContainer profile is per workspace, not per instance; cleanup on caller death is untested.
+**Known gaps in current code:** no sign-in gateway that holds a real credential (design proposed in ADR-009); AppContainer profile is per workspace, not per instance; cleanup on caller death is untested.
 
 ### BAP-1504 — Typed intent and narrowing (P0)
 

@@ -180,6 +180,7 @@ func RunRun(args []string) error {
 	image := fs.String("image", "", "container image (docker provider)")
 	network := fs.String("docker-network", "none", "docker network; use an --internal network shared with the egress proxy")
 	timeout := fs.Duration("timeout", 0, "terminate the run and its child processes after this long (appcontainer only; 0 means no limit)")
+	modelSocket := fs.String("model-socket", "", "experimental: unix socket of a model gateway; the contained agent is pointed at it with a placeholder credential (appcontainer only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -216,11 +217,14 @@ func RunRun(args []string) error {
 				Argv     []string           `json:"argv"`
 			}{prov, p, argv})
 		}
-		return runAppContainer(p, argv, *timeout)
+		return runAppContainer(p, argv, *timeout, *modelSocket)
 	}
 	if *timeout != 0 {
 		// Never accept a limit that would not be enforced.
 		return fmt.Errorf("--timeout is not supported by provider %q", prov)
+	}
+	if *modelSocket != "" {
+		return fmt.Errorf("--model-socket is not supported by provider %q", prov)
 	}
 	var bin string
 	var full []string
