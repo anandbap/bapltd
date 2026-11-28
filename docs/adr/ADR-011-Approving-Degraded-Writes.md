@@ -103,12 +103,21 @@ developer's processes cannot administer, not one running on their machine.
 
 ## Found while building step 2
 
-Read in source, not tested. Both must be fixed before step 5 can be relied on.
+Read in source. The open findings are untested and must be fixed before step 5 can
+be relied on.
 
-| Finding | Effect |
-|---|---|
-| The consume route does not authenticate its caller | Anyone holding a grant can consume it and report any digest. The recorded digest is only as trustworthy as that caller |
-| When the egress guard's first check fails, it [retries](../../bap-gateway/main.go) with no action and no resource | A grant bound to one action or resource is accepted for any egress target that passes the tenant check |
+| Finding | Effect | State |
+|---|---|---|
+| The consume route does not authenticate its caller | Anyone holding a grant can consume it and report any digest. The recorded digest is only as trustworthy as that caller | Open |
+| When the egress guard's first check failed, it retried with no action and no resource | A grant bound to one action or resource was accepted for any egress target that passed the tenant check | Fixed: the [guard](../../bap-gateway/main.go) checks once |
+| Client headers such as `X-GitHub-Org` and `X-Tenant-ID` override the tenant read from the [target path](../../bap-gateway/internal/egress/tenant.go) | A caller appears able to name an approved tenant while targeting another one | Open |
+| Offline verification compares only a grant's bound action and resource, not its scopes | A grant bound to neither is accepted for anything offline | Open |
+
+Since the egress fix, a grant consumed centrally must cover both the action
+`HTTP:<METHOD>` and the resource the gateway derives, for example
+`github://corp-org/repos/corp-org/repo/pulls`. A grant bound to neither needs
+scopes that cover both. A grant that names the target as a web address, or an S3
+bucket without the account suffix the gateway adds, is now refused.
 
 ## Decisions needed from the owner
 
