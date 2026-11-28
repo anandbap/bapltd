@@ -31,7 +31,15 @@ func setupTestServerForSTS(t *testing.T) (*Server, *session.Store) {
 	sessionStore := session.NewStore()
 
 	srv := NewServer(regStore, otcStore, minter, policyStore, auditStore, sessionStore)
+	srv.SetAdminSecurity("test-admin", true)
 	return srv, sessionStore
+}
+
+// serveSTSAsAdmin calls the token route with the administrator credential. Who else may call it is
+// covered by the token route tests.
+func serveSTSAsAdmin(srv *Server, w http.ResponseWriter, r *http.Request) {
+	r.Header.Set("Authorization", "Bearer test-admin")
+	srv.handleSTSToken(w, r)
 }
 
 func TestSTSTokenExchange_AuthorizedGitFlow(t *testing.T) {
@@ -65,7 +73,7 @@ func TestSTSTokenExchange_AuthorizedGitFlow(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
-	srv.handleSTSToken(w, req)
+	serveSTSAsAdmin(srv, w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("Expected status 200, got %d: %s", w.Code, w.Body.String())
@@ -104,9 +112,9 @@ func TestSTSTokenExchange_PrivilegeEscalationBlocked(t *testing.T) {
 
 	sessID := "sess-escalation-test"
 	_, _ = sStore.Start(session.SessionStartRequest{
-		SessionID:  sessID,
-		AppID:      "codex-cli",
-		UserEmail:  "developer@company.corp",
+		SessionID: sessID,
+		AppID:     "codex-cli",
+		UserEmail: "developer@company.corp",
 	})
 
 	// Attempt to request forbidden scopes: admin:org and delete_repo
@@ -124,7 +132,7 @@ func TestSTSTokenExchange_PrivilegeEscalationBlocked(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 
-		srv.handleSTSToken(w, req)
+		serveSTSAsAdmin(srv, w, req)
 
 		if w.Code != http.StatusForbidden {
 			t.Errorf("Expected status 403 Forbidden for escalation scope %s, got %d: %s",
@@ -157,7 +165,7 @@ func TestSTSTokenExchange_SessionBindingViolation(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sts/token", bytes.NewReader(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	srv.handleSTSToken(w, req)
+	serveSTSAsAdmin(srv, w, req)
 
 	var resp types.RFC8693TokenExchangeResponse
 	_ = json.NewDecoder(w.Body).Decode(&resp)
@@ -193,7 +201,7 @@ func TestSTSTokenExchange_SingleUseReplayProtection(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sts/token", bytes.NewReader(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	srv.handleSTSToken(w, req)
+	serveSTSAsAdmin(srv, w, req)
 
 	var resp types.RFC8693TokenExchangeResponse
 	_ = json.NewDecoder(w.Body).Decode(&resp)
@@ -234,7 +242,7 @@ func TestSTSTokenExchange_RevokedSessionDenied(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sts/token", bytes.NewReader(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	srv.handleSTSToken(w, req)
+	serveSTSAsAdmin(srv, w, req)
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("Expected 403 Forbidden for revoked session, got %d", w.Code)
@@ -260,7 +268,7 @@ func TestSTSTokenExchange_FormUrlEncoded(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sts/token", strings.NewReader(formData.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
-	srv.handleSTSToken(w, req)
+	serveSTSAsAdmin(srv, w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("Expected 200 OK for form-urlencoded request, got %d: %s", w.Code, w.Body.String())
@@ -292,7 +300,7 @@ func TestSTSInspector_ListExchanges(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sts/token", bytes.NewReader(bodyBytes))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	srv.handleSTSToken(w, req)
+	serveSTSAsAdmin(srv, w, req)
 
 	// Inspect
 	reqInsp := httptest.NewRequest(http.MethodGet, "/api/v1/sts/inspector", nil)

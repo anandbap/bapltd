@@ -11,9 +11,9 @@ import (
 // person.
 const resolvedWithAdminToken = "administrator-token"
 
-// escalationCaller authenticates a caller that creates or reads one escalation: the administrator,
-// for whom the claims are nil, or an enrolled workstation.
-func (s *Server) escalationCaller(w http.ResponseWriter, r *http.Request) (*authz.GrantClaims, bool) {
+// adminOrWorkstation authenticates a caller of the escalation and token service routes: the
+// administrator, for whom the claims are nil, or an enrolled workstation.
+func (s *Server) adminOrWorkstation(w http.ResponseWriter, r *http.Request) (*authz.GrantClaims, bool) {
 	if s.isAdminCaller(r) {
 		return nil, true
 	}

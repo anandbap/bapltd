@@ -297,10 +297,24 @@ class TestBAP539MultiHarness(unittest.TestCase):
             "ttl_seconds": 600,
         }
 
+        admin = {"Authorization": f"Bearer {TEST_ADMIN_TOKEN}"}
+
+        # A binding is for a registered session, and needs a credential.
+        status, body, _ = http_req(
+            f"{CP_URL}/api/v1/sessions/start",
+            method="POST",
+            data={"session_id": "sess-attested-salesforce-001", "app_id": "sf-crm-syncer"},
+            headers=admin,
+        )
+        self.assertIn(status, [200, 201], body)
+        status, body, _ = http_req(f"{CP_URL}/api/v1/saas/tokens/bind", method="POST", data=bind_payload)
+        self.assertEqual(status, 401)
+
         status, body, _ = http_req(
             f"{CP_URL}/api/v1/saas/tokens/bind",
             method="POST",
             data=bind_payload,
+            headers=admin,
         )
         self.assertEqual(status, 201)
         self.assertEqual(body.get("token_id"), "saas-token-crm-sf99")
@@ -317,6 +331,7 @@ class TestBAP539MultiHarness(unittest.TestCase):
             f"{CP_URL}/api/v1/saas/tokens/verify",
             method="POST",
             data=verify_valid_payload,
+            headers=admin,
         )
         self.assertEqual(status, 200)
         self.assertTrue(body.get("allowed"))
@@ -332,6 +347,7 @@ class TestBAP539MultiHarness(unittest.TestCase):
             f"{CP_URL}/api/v1/saas/tokens/verify",
             method="POST",
             data=verify_invalid_payload,
+            headers=admin,
         )
         self.assertEqual(status, 403)
         self.assertFalse(body.get("allowed"))
