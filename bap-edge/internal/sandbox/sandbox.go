@@ -46,6 +46,13 @@ func CleanCommandString(s string) string {
 	return s
 }
 
+// ParseProgram is ParseCommand for policy decisions: it reports the program that runs, not any
+// variables set in front of it. Building the command to execute still starts from the whole string.
+func ParseProgram(cmdStr string) (string, string) {
+	_, program := authz.SplitLeadingAssignments(CleanCommandString(cmdStr))
+	return ParseCommand(program)
+}
+
 // ParseCommand parses a raw command line string into an executable name and its arguments string.
 // It normalizes quoted paths, directory paths, file extensions (e.g., C:\...\pytest.exe -> pytest),
 // and recognizes Python module invocations (e.g., python -m pytest -> pytest).

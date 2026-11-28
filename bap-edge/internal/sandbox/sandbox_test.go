@@ -105,6 +105,19 @@ func TestParseCommandNormalization(t *testing.T) {
 	}
 }
 
+func TestParseProgramLooksPastAssignments(t *testing.T) {
+	for _, tc := range []struct{ input, exec, args string }{
+		{"GOOS=linux go vet ./x", "go", "vet ./x"},
+		{`A="b c" D=1 python -m pytest -q`, "pytest", "-m pytest -q"},
+		{"git status", "git", "status"},
+		{"FOO=bar", "write-output", ""},
+	} {
+		if exec, args := ParseProgram(tc.input); exec != tc.exec || args != tc.args {
+			t.Errorf("%q: %q %q", tc.input, exec, args)
+		}
+	}
+}
+
 func TestIsPowerShellCommand(t *testing.T) {
 	psCmds := []struct {
 		cmd  string
