@@ -225,6 +225,10 @@ protected write.
 
 Until items 2 to 4 exist, degraded sessions get **no protected writes**.
 
+Owner decision, November 27, 2026: do not enforce that yet; writes continue as
+today. The approval path for item 4 is designed in
+[ADR-011](ADR-011-Approving-Degraded-Writes.md).
+
 ## Decisions needed from the owner
 
 1. Which data, if any, may a degraded session read?

@@ -1,0 +1,90 @@
+# ADR-011: Approving writes from degraded sessions
+
+Date: November 27, 2026
+
+Status: **Proposed.** Design only; nothing here is implemented or enforced.
+Related: [ADR-010](ADR-010-Windows-Containment-Provider.md#proposed-degraded-mode),
+items 3 and 4.
+
+## Question
+
+A session the control plane cannot verify as contained (`containment: none`, today
+every session) should write to a protected resource only when a person approves
+that exact write. How is it approved so that software on the developer's machine
+cannot approve for them?
+
+Until this works, degraded writes stay allowed as they are today. Owner decision,
+November 27, 2026: do not refuse them yet.
+
+## What exists
+
+Read in source on this date, not tested.
+
+| Part | State |
+|---|---|
+| [Escalation routes](../../bap-controlplane/internal/api/handlers.go) | Creating a request and reading one by ID need no authentication. The read returns the grant created on approval |
+| Resolving an escalation | Needs the administrator token. The reviewer's email comes from the request body, so it is not verified |
+| [Escalation manager](../../bap-controlplane/internal/hitl/escalation.go) | Started with a built-in signing secret. Nothing was found that accepts the grant it creates. It throttles repeated requests |
+| Administrator authentication | One static bearer token, loopback only unless remote administration is enabled |
+| [Gateway](../../bap-gateway/main.go) | Derives action and resource from the method and path. With grant consumption on, the control plane decides each use |
+| [Authority library](../../bap-controlplane/internal/authority/authority.go) | Approvals bound to an exact scope digest. Not wired into the product |
+
+So the existing inbox cannot serve as the approval for protected writes.
+
+## Requirements
+
+1. The approver is a person signed in to the control plane. Their identity comes
+   from that sign-in, never from the request.
+2. Nothing stored on the developer's machine is enough to approve.
+3. The approver sees the action, resource, a digest of the request body, the
+   requesting person and session, and the expiry.
+4. One approval allows one write that matches all of those, for a short time.
+5. The check is made where the grant is consumed. A gateway verifying grants
+   offline cannot authorize a degraded write.
+6. Denial, expiry or an unreachable control plane refuses the write.
+7. Who asked, who approved and what ran are recorded.
+
+## Proposed flow
+
+1. The agent sends its write to the gateway with a grant, as today.
+2. The gateway asks the control plane to consume the grant, adding a digest of the
+   method, path and body. The gateway computes it, so the client cannot describe a
+   different operation.
+3. For a degraded session and a write with no matching approval, the control plane
+   records a pending request and answers "approval required" with its ID. **The
+   grant is not used up.**
+4. The approver signs in, reviews and approves or denies.
+5. The agent repeats the same request. The control plane matches the approval and
+   uses up approval and grant together.
+
+## Approver sign-in
+
+| Option | Verdict |
+|---|---|
+| Identity provider sign-in at the control plane, with a recent authentication time, multi-factor and an approver role | **Proposed** |
+| The existing administrator token | Rejected. It is a static value, and on a local control plane any process of the developer could use it |
+| Approval pushed to a second device | Possible later |
+
+A deployment that allows degraded writes therefore needs a control plane the
+developer's processes cannot administer, not one running on their machine.
+
+## Build order
+
+1. Fix the escalation inbox, which is worth doing whatever is decided here:
+   authenticate creating and reading, stop returning a grant to unauthenticated
+   readers, take the reviewer from the sign-in and require a configured secret.
+2. Send the operation digest from the gateway at consumption.
+3. Store pending requests and approvals so they survive a restart.
+4. Add approver sign-in and the review screen.
+5. Refuse unapproved degraded writes, behind an organization setting that is turned
+   on once steps 1 to 4 work.
+6. End-to-end test: an unapproved write is refused; an approved one runs once; a
+   changed body is refused; hooks disabled changes nothing.
+
+## Decisions needed from the owner
+
+1. May developers approve their own writes after a fresh sign-in, or must someone
+   else approve?
+2. Which identity provider, and how recent must the sign-in be?
+3. Will every deployment that allows degraded writes have a control plane off the
+   developer's machine?
