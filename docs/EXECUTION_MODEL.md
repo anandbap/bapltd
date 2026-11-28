@@ -33,7 +33,7 @@ Relevant source: [runner](../bap-edge/cmd/boundary.go), [capability providers](.
 
 The native path selects Windows AppContainer, Linux bubblewrap or macOS `sandbox-exec`. Missing selected providers cause refusal rather than an intentional unsandboxed fallback. Provider availability and host configuration still matter.
 
-Windows boundary tests exercise workspace writes, refusal of an outside file and network restrictions with proxy/relay access. That evidence does not establish every developer tool, complete credential isolation inside a writable workspace, or an entire agent session under containment. ACL changes on the workspace require lifecycle handling.
+On Windows the contained process and its descendants share a Job Object and are terminated when the first process exits, when an optional `--timeout` passes, or when the runner closes. Windows boundary tests exercise workspace writes, refusal of an outside file and network restrictions with proxy/relay access. That evidence does not establish every developer tool, complete credential isolation inside a writable workspace, or an entire agent session under containment. ACL changes on the workspace require lifecycle handling.
 
 Linux provider rendering and relay plumbing are implemented; native escape acceptance remains pending. Seatbelt (native execution unverified) profiles exist for macOS; rendering or cross-compilation is not a native execution result. Landlock (not implemented) is not a fallback on hardened Linux hosts.
 

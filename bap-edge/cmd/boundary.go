@@ -179,8 +179,12 @@ func RunRun(args []string) error {
 	printOnly := fs.Bool("print", false, "print the isolation spec instead of running")
 	image := fs.String("image", "", "container image (docker provider)")
 	network := fs.String("docker-network", "none", "docker network; use an --internal network shared with the egress proxy")
+	timeout := fs.Duration("timeout", 0, "terminate the run and its child processes after this long (appcontainer only; 0 means no limit)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *timeout < 0 {
+		return fmt.Errorf("--timeout cannot be negative")
 	}
 	argv := fs.Args()
 	if len(argv) == 0 {
@@ -212,7 +216,11 @@ func RunRun(args []string) error {
 				Argv     []string           `json:"argv"`
 			}{prov, p, argv})
 		}
-		return runAppContainer(p, argv)
+		return runAppContainer(p, argv, *timeout)
+	}
+	if *timeout != 0 {
+		// Never accept a limit that would not be enforced.
+		return fmt.Errorf("--timeout is not supported by provider %q", prov)
 	}
 	var bin string
 	var full []string
