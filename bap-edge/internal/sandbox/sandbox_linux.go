@@ -8,10 +8,6 @@ import (
 	"syscall"
 )
 
-func GetActiveProfile() string {
-	return "linux-namespaces"
-}
-
 // ConfigureSandbox configures Linux kernel namespaces:
 // syscall.CLONE_NEWUSER | syscall.CLONE_NEWPID | syscall.CLONE_NEWNS | syscall.CLONE_NEWNET
 // and maps the current UID and GID so the child process has file read permissions.
@@ -38,7 +34,7 @@ func ConfigureSandbox(cmd *exec.Cmd) func() {
 	return func() {}
 }
 
-// PostStartProcess is a no-op on Linux.
-func PostStartProcess(cmd *exec.Cmd) func() {
-	return func() {}
+// PostStartProcess has nothing to add on Linux: the process only starts if its namespaces were created.
+func PostStartProcess(cmd *exec.Cmd) (func(), string) {
+	return func() {}, "linux-namespaces"
 }

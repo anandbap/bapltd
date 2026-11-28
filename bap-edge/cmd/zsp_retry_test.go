@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/sandbox"
 	"bap-edge/pkg/types"
 	"bap-edge/pkg/version"
 )
@@ -253,12 +254,21 @@ func TestRetryAfterApproval_ExecBapshSpendsOneUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{"--shell", "bapsh", "--shell-hint", "bash", "rm victim.txt"}
-	f.approveOnlyRequest(t, f.broker(t, session, args...))
+	refused := f.broker(t, session, args...)
+	f.approveOnlyRequest(t, refused)
 	if _, err := os.Stat(victim); err != nil {
 		t.Fatalf("file must survive the unapproved attempt: %v", err)
 	}
-	f.assertRetryAccepted(t, f.broker(t, session, args...))
+	ran := f.broker(t, session, args...)
+	f.assertRetryAccepted(t, ran)
 	if _, err := os.Stat(victim); !os.IsNotExist(err) {
 		t.Fatalf("approved command did not run: %v", err)
+	}
+	// A refused command ran nothing, and bapsh applies no operating system restriction.
+	if refused.Receipt == nil || refused.Receipt.SandboxProfile != sandbox.ProfileNotExecuted {
+		t.Errorf("refused command receipt: %+v", refused.Receipt)
+	}
+	if ran.Receipt == nil || ran.Receipt.SandboxProfile != sandbox.ProfileNone {
+		t.Errorf("bapsh command receipt: %+v", ran.Receipt)
 	}
 }
