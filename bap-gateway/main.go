@@ -580,13 +580,18 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 
 		sessID := r.Header.Get("X-BAP-Session-ID")
 
+		// Logs and audit events name the target only as recorded, which leaves out what may be
+		// secret.
+		extraction := egress.ExtractTenant(targetURL, r.Method, r.Header)
+		recorded := recordedTarget(targetURL, extraction)
+
 		// 1. Rogue Detection: Missing or malformed Authorization header
 		if authHeader == "" || !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
 			durationMs := time.Since(start).Milliseconds()
 			log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED ROGUE] 401 Unauthorized | Target: %s | Source: %s | Reason: Missing BAP Grant",
-				targetURL, r.RemoteAddr)
+				recorded, r.RemoteAddr)
 
-			emitGatewayAuditWithTenant(cfg, sessID, "rogue-agent", "unknown", targetURL, r.Method, "deny", "BLOCKED ROGUE AGENT: Missing BAP Grant Bearer Token at Gateway Egress PEP (HTTP 401)", "", targetURL, durationMs, 401)
+			emitGatewayAuditWithTenant(cfg, sessID, "rogue-agent", "unknown", recorded, r.Method, "deny", "BLOCKED ROGUE AGENT: Missing BAP Grant Bearer Token at Gateway Egress PEP (HTTP 401)", "", recorded, durationMs, 401)
 
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"error":         "AccessDenied",
@@ -610,7 +615,6 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// 2. Multi-Tenant Egress Inspection (BAP-530 PromptArmor Defense)
-		extraction := egress.ExtractTenant(targetURL, r.Method, r.Header)
 		approvedList := egress.GetApprovedTenants()
 
 		// Refuse a target that cannot be judged, then, for a multi-tenant SaaS service, a tenant
@@ -630,10 +634,10 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			durationMs := time.Since(start).Milliseconds()
 
 			log.Printf("[BAP-GATEWAY-PEP] [BLOCKED MULTI-TENANT EXFILTRATION] 403 Forbidden | Target: %s | Service: %s | Tenant: %s | Reason: %s",
-				targetURL, extraction.Service, extraction.TenantID, reason)
+				recorded, extraction.Service, extraction.TenantID, reason)
 
-			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-egress", "promptarmor-defense", targetURL, r.Method, "deny",
-				"BLOCKED EXFILTRATION: "+blocked+" - "+reason+" (HTTP 403)", extraction.TenantID, extraction.CanonicalResource, durationMs, 403)
+			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-egress", "promptarmor-defense", recorded, r.Method, "deny",
+				"BLOCKED EXFILTRATION: "+blocked+" - "+reason+" (HTTP 403)", extraction.TenantID, recorded, durationMs, 403)
 
 			writeJSON(w, http.StatusForbidden, map[string]any{
 				"error":                 blocked,
@@ -675,10 +679,10 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			if err != nil {
 				reason = err.Error()
 			}
-			log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED FORBIDDEN] 403 Forbidden | Target: %s | Reason: %s", targetURL, reason)
+			log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED FORBIDDEN] 403 Forbidden | Target: %s | Reason: %s", recorded, recordedReason(reason))
 
-			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-agent", "unknown", targetURL, r.Method, "deny",
-				"BLOCKED FORBIDDEN: "+reason+" (HTTP 403)", extraction.TenantID, extraction.CanonicalResource, durationMs, 403)
+			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-agent", "unknown", recorded, r.Method, "deny",
+				"BLOCKED FORBIDDEN: "+recordedReason(reason)+" (HTTP 403)", extraction.TenantID, recorded, durationMs, 403)
 
 			writeJSON(w, http.StatusForbidden, map[string]any{
 				"error":         "Forbidden",
@@ -692,7 +696,7 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 
 		// 4. Permitted Governed Egress Request: Inject verified headers into request context
 		log.Printf("[BAP-GATEWAY-PEP] [PERMIT EGRESS] 200 OK | Target: %s | Service: %s | Tenant: %s | Workload: %s",
-			targetURL, extraction.Service, extraction.TenantID, claims.Sub)
+			recorded, extraction.Service, extraction.TenantID, claims.Sub)
 
 		// A tenant the client merely claimed is not reported as verified.
 		verifiedTenant := extraction.TenantID
@@ -700,9 +704,9 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			verifiedTenant = ""
 		}
 
-		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, targetURL, r.Method, "allow",
+		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, recorded, r.Method, "allow",
 			"GATEWAY PEP: Verified BAP Grant for "+claims.Sub+" to tenant "+verifiedTenant+" (HTTP 200)",
-			verifiedTenant, extraction.CanonicalResource, durationMs, 200)
+			verifiedTenant, recorded, durationMs, 200)
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
 		r.Header.Set("X-BAP-Verified-App", claims.AppID)
