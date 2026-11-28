@@ -62,6 +62,46 @@ func TestToolLoadingNeedsApprovalWhenReadsDo(t *testing.T) {
 	f.assertRetryAccepted(t, f.broker(t, "sess-strict", nativeCheck("ToolSearch", "toolu_2")...))
 }
 
+func TestWebFetchApprovalCoversOneFetchOfThatURL(t *testing.T) {
+	f := newRetryFixture(t)
+	const session, url = "sess-fetch", "https://docs.example.com/page"
+	fetch := func(id, target string) []string { return nativeCheck("WebFetch", id, "--target", target) }
+
+	f.approveOnlyRequest(t, f.broker(t, session, fetch("toolu_1", url)...))
+	list, err := authz.ListPendingApprovals(f.zsp)
+	if err != nil || len(list) != 1 || len(list[0].Resources) != 1 || list[0].Resources[0] != url {
+		t.Fatalf("the developer must see and approve the URL: %+v (%v)", list, err)
+	}
+	for id, other := range map[string]string{"toolu_2": url + "?leak=data", "toolu_3": "https://docs.example.com.attacker.test/page"} {
+		if resp := f.broker(t, session, fetch(id, other)...); resp.Allowed {
+			t.Fatalf("approval for %s covered %s", url, other)
+		}
+	}
+	if resp := f.broker(t, session, fetch("toolu_4", url)...); !resp.Allowed {
+		t.Fatalf("approved fetch refused: %q %q", resp.Reason, resp.Suggestion)
+	}
+	if resp := f.broker(t, session, fetch("toolu_5", url)...); resp.Allowed {
+		t.Fatal("one approval fetched twice")
+	}
+}
+
+func TestUnfetchableURLRaisesNoApprovalRequest(t *testing.T) {
+	for name, extra := range map[string][]string{
+		"no url":         nil,
+		"cloud metadata": {"--target", "http://169.254.169.254/latest/meta-data"},
+		"local file":     {"--target", "file:///C:/Windows/win.ini"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRetryFixture(t)
+			resp := f.broker(t, "sess-fetch-bad", nativeCheck("WebFetch", "toolu_1", extra...)...)
+			list, err := authz.ListPendingApprovals(f.zsp)
+			if resp.Allowed || err != nil || len(list) != 0 {
+				t.Fatalf("allowed=%v requests=%+v err=%v", resp.Allowed, list, err)
+			}
+		})
+	}
+}
+
 func TestWebSearchApprovalCoversExactlyOneSearch(t *testing.T) {
 	f := newRetryFixture(t)
 	const session = "sess-search"

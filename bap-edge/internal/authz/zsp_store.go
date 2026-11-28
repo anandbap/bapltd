@@ -1076,6 +1076,9 @@ func VerifyOrConsumeSessionZSPChecks(
 func ResolveZSPActionAndResource(fullCommand, executable, args, toolName, targetPath, workspaceRoot string) (string, string, bool) {
 	normTool := strings.ToLower(strings.TrimSpace(toolName))
 	if fullCommand == "" && normTool != "" {
+		if webFetchTools[normTool] && fetchableURL(targetPath) {
+			return "http:get", targetPath, false
+		}
 		canonRes := "workspace://current"
 		escapes := false
 		if targetPath != "" {
