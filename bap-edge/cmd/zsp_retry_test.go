@@ -141,6 +141,21 @@ func TestRetryAfterApproval_ExecUnrecognizedExecutable(t *testing.T) {
 	f.assertRetryAccepted(t, f.broker(t, session, "--decision-only", command))
 }
 
+// A variable in front of a command used to turn it into a harmless read that needed no grant.
+// Decision-only so nothing is executed.
+func TestExecAssignmentPrefixStillNeedsApproval(t *testing.T) {
+	for _, command := range []string{
+		"GOOS=linux go vet ./x", "X=1 git push origin main", "X=1 python script.py", "X=1 rm victim.txt",
+	} {
+		f := newRetryFixture(t)
+		resp := f.broker(t, "sess-prefix", "--shell", "bash", "--decision-only", command)
+		list, err := authz.ListPendingApprovals(f.zsp)
+		if err != nil || resp.Allowed {
+			t.Errorf("%q: allowed=%v requests=%+v reason=%q err=%v", command, resp.Allowed, list, resp.Reason, err)
+		}
+	}
+}
+
 // Same defect in the opposite direction on the broker's native-tool path: the request
 // names file://<target> while verification asks for workspace://current.
 func TestRetryAfterApproval_ExecNativeToolInsideWorkspace(t *testing.T) {

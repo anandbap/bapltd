@@ -99,6 +99,19 @@ continue to apply; automation does not convert `approve` or `deny` into `allow`.
   ask is refused as a whole.
 * `..` anywhere in a resource is never considered in-boundary.
 
+### Variables in front of a command
+
+`NAME=value program args` is judged as `program args`: it needs the same actions and approval as the
+command without the prefix. `$(...)` inside a value is judged as a command of its own, and a value
+naming a credential file is refused. A statement that only sets variables is a read. A path that
+contains `=`, such as `./a=b.sh`, is a program.
+
+Known limits: the variables themselves are not judged. One such as `PATH`, `LD_PRELOAD` or
+`GIT_EXTERNAL_DIFF` can change what an allowed program runs, and needs no extra approval.
+
+Tests: `go test -C bap-edge ./internal/authz -run Assignment` and
+`go test -C bap-edge ./cmd -run TestExecAssignmentPrefix`.
+
 ## Overriding the policy (human operator only)
 
 ```bash
