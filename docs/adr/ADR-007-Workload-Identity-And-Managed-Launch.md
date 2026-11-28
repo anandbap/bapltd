@@ -96,6 +96,11 @@ Managed launch will be a new, explicit path. Adding it must not change what the 
 4. Can the first agent run a session inside an AppContainer? Partly answered, see
    below.
 
+Owner direction on November 27, 2026: assume no administrator rights, so the
+answer to question 1 is no on those machines. Bash is also required, which the
+current container cannot run. See
+[ADR-010](ADR-010-Windows-Containment-Provider.md#owner-direction-november-27-2026).
+
 ## Containment spike
 
 Run on November 27, 2026, Windows build 26300, with
