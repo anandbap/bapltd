@@ -50,6 +50,16 @@ func lifecyclePath(path string) bool {
 
 func localHost(host string) bool { return host == "localhost" || host == "127.0.0.1" || host == "::1" }
 
+// identityWhereSafe covers the revocation list, which answers anyone and says more to an enrolled
+// workstation. The credential goes along only where sending it cannot make the read fail, because
+// a workstation must not lose sight of revocations.
+func identityWhereSafe(u *url.URL) bool {
+	if u.Path != "/api/v1/control/revocations" {
+		return false
+	}
+	return localHost(u.Hostname()) || (u.Scheme == "https" && os.Getenv("BAP_INSECURE_SKIP_VERIFY") != "1")
+}
+
 func identityRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return fmt.Errorf("too many redirects")
@@ -84,7 +94,7 @@ func (t *identityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if privacyErr != nil {
 		return nil, privacyErr
 	}
-	if lifecyclePath(req.URL.Path) && req.Header.Get("Authorization") == "" {
+	if req.Header.Get("Authorization") == "" && (lifecyclePath(req.URL.Path) || identityWhereSafe(req.URL)) {
 		creds := currentCredential()
 		base, err := url.Parse(creds.ServerURL)
 		if err == nil && creds.Token != "" && base.Scheme == req.URL.Scheme && base.Host == req.URL.Host && strings.TrimRight(base.Path, "/") == "" {

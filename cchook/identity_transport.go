@@ -59,6 +59,18 @@ func (t *hookIdentityTransport) RoundTrip(req *http.Request) (*http.Response, er
 			req.Header.Set("Authorization", "Bearer "+credential.Token)
 		}
 	}
+	// The revocation list answers anyone and says more to an enrolled workstation. The credential
+	// goes along only where that is safe, and the read never fails for want of it.
+	if req.URL.Path == "/api/v1/control/revocations" && req.Header.Get("Authorization") == "" {
+		credential := hookEnrollment()
+		origin, err := url.Parse(credential.ServerURL)
+		local := req.URL.Hostname() == "localhost" || req.URL.Hostname() == "127.0.0.1" || req.URL.Hostname() == "::1"
+		safe := local || (req.URL.Scheme == "https" && os.Getenv("BAP_INSECURE_SKIP_VERIFY") != "1")
+		if safe && err == nil && credential.Token != "" && origin.Scheme == req.URL.Scheme && origin.Host == req.URL.Host && strings.TrimRight(origin.Path, "/") == "" {
+			req = req.Clone(req.Context())
+			req.Header.Set("Authorization", "Bearer "+credential.Token)
+		}
+	}
 	return t.next.RoundTrip(req)
 }
 

@@ -69,9 +69,8 @@ func TestPromptRedactionAcrossReadRoutes(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			s.Handler().ServeHTTP(w, r)
-			// Telemetry list routes now reject unauthenticated callers outright; the per-session
-			// route still answers them with a redacted view.
-			if !authenticated && path != "/api/v1/sessions/private-session" {
+			// Telemetry read routes reject unauthenticated callers outright.
+			if !authenticated {
 				if w.Code != http.StatusUnauthorized {
 					t.Fatalf("%s unauthenticated: %d, want 401", path, w.Code)
 				}

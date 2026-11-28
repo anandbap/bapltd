@@ -42,7 +42,7 @@ GW_URL = f"http://127.0.0.1:{GW_PORT}"
 def http_req(url, method="GET", data=None, headers=None):
     """Helper to perform HTTP requests and return (status, body_dict, raw_bytes)."""
     hdrs = dict(headers or {})
-    if method == "POST" and url.startswith(CP_URL + "/api/v1/sessions/"):
+    if url.startswith(CP_URL + "/api/v1/sessions/"):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     body_bytes = None
     if data is not None:

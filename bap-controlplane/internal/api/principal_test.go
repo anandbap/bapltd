@@ -79,7 +79,7 @@ func TestBAP911_ExplicitAgentPrincipalAndIdentityBinding(t *testing.T) {
 	// 2. Auditor inspects Session 1 principal endpoint
 	reqS1Principal := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-claude-worker-1/principal", nil)
 	wS1Principal := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wS1Principal, reqS1Principal)
+	serveAsAdmin(srv, wS1Principal, reqS1Principal)
 
 	if wS1Principal.Code != http.StatusOK {
 		t.Fatalf("Expected HTTP 200 from session 1 principal, got %d", wS1Principal.Code)
@@ -101,7 +101,7 @@ func TestBAP911_ExplicitAgentPrincipalAndIdentityBinding(t *testing.T) {
 	// 3. Auditor inspects Session 2 principal endpoint
 	reqS2Principal := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-claude-worker-2/principal", nil)
 	wS2Principal := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wS2Principal, reqS2Principal)
+	serveAsAdmin(srv, wS2Principal, reqS2Principal)
 
 	if wS2Principal.Code != http.StatusOK {
 		t.Fatalf("Expected HTTP 200 from session 2 principal, got %d", wS2Principal.Code)

@@ -53,7 +53,7 @@ func TestZSPGrants_API_SyncAndQuery(t *testing.T) {
 	// 2. Query grant list
 	reqList := httptest.NewRequest(http.MethodGet, "/api/v1/zsp/grants?session_id=sess-test-sync", nil)
 	wList := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wList, reqList)
+	serveAsAdmin(srv, wList, reqList)
 
 	if wList.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for /api/v1/zsp/grants, got: %d: %s", wList.Code, wList.Body.String())
@@ -77,7 +77,7 @@ func TestZSPGrants_API_SyncAndQuery(t *testing.T) {
 	// 3. Query single grant by ID
 	reqSingle := httptest.NewRequest(http.MethodGet, "/api/v1/zsp/grants/"+testGrant.GrantID, nil)
 	wSingle := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wSingle, reqSingle)
+	serveAsAdmin(srv, wSingle, reqSingle)
 
 	if wSingle.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for /api/v1/zsp/grants/:id, got: %d", wSingle.Code)
