@@ -44,7 +44,7 @@ func TestZSPGrants_API_SyncAndQuery(t *testing.T) {
 	reqSync := httptest.NewRequest(http.MethodPost, "/api/v1/zsp/grants/sync", bytes.NewReader(bodyBytes))
 	reqSync.Header.Set("Content-Type", "application/json")
 	wSync := httptest.NewRecorder()
-	srv.mux.ServeHTTP(wSync, reqSync)
+	serveAsAdmin(srv, wSync, reqSync)
 
 	if wSync.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for /api/v1/zsp/grants/sync, got: %d: %s", wSync.Code, wSync.Body.String())
