@@ -760,6 +760,9 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		resp.TimingsMS["pre_execution"] = *ec.preExecutionMS
 	}
 	resp.ExitCode = code
+	if !resp.Allowed {
+		ec.shadowDenied = false // refused after all: record the denial, not a shadow permit
+	}
 
 	result := "ALLOWED_EXECUTED"
 	if ec.stepUpDecision != "" && resp.Allowed {
@@ -872,8 +875,12 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	if ec.reportingLayer != "" {
 		entry.ReportingLayer = ec.reportingLayer
 	}
-	if ec.shadowDenied && entry.Reason == "" {
+	if ec.shadowDenied {
+		// The would-be refusal is what is evaluated later; a failed command must not replace it.
 		entry.Reason = fmt.Sprintf("[AUDIT MODE VIOLATION] %s", ec.shadowReason)
+		if resp.Reason != "" && resp.Reason != ec.shadowReason {
+			entry.Reason += "; " + resp.Reason
+		}
 	} else if !resp.Allowed && entry.Reason == "" {
 		entry.Reason = "Blocked by security policy"
 	}
@@ -1020,6 +1027,9 @@ func RunExec(args []string) {
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(os.Stderr, "Error parsing arguments: %v\n", err)
 		os.Exit(1)
+	}
+	if epCfg.Locked {
+		*modeFlag = epCfg.EnforcementMode // an administrator's lock is not a default
 	}
 	if *reportingLayer != "broker" && *reportingLayer != "hook" && *reportingLayer != "shim" {
 		fmt.Fprintln(os.Stderr, "Invalid reporting layer")
@@ -1218,6 +1228,14 @@ func RunExec(args []string) {
 				return
 			}
 
+			if ec.shadow() {
+				overridden, _ := devOverrideActive()
+				if why, blocked := authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden); blocked {
+					ec.exit(shadowFloorRefusal(why, ec.enforcementMode), 1)
+					return
+				}
+			}
+
 			if isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsWorkspaceReadOnlyToolCall(*toolNameFlag, *targetFlag, wsRoot) &&
 				!authz.IsApprovedToolCall(*toolNameFlag, *targetFlag, wsRoot) && !authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) {
 				var svid *types.CryptographicAgentSVID
@@ -1234,7 +1252,7 @@ func RunExec(args []string) {
 					ec.zspPrincipal = svid.Subject
 				}
 				if zspErr != nil {
-					if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
+					if ec.shadow() {
 						ec.shadowDenied = true
 						ec.shadowReason = zspErr.Error()
 					} else {
@@ -1313,15 +1331,25 @@ func RunExec(args []string) {
 		return
 	}
 
+	// Only a person chooses shadow mode, in either mode.
+	if isAgentEnvironment(ec.source) && authz.SwitchesEnforcementMode(fullCommand) {
+		ec.exit(types.ExecResponse{Allowed: false, Reason: "Security Invariant Violation: switching the enforcement mode is a human-operator action", Suggestion: "AGENT: stop and ask the developer. Do not retry or work around this.", Mode: ec.enforcementMode}, 1)
+		return
+	}
+	if ec.shadow() {
+		overridden, _ := devOverrideActive()
+		cwd, _ := os.Getwd()
+		if why, blocked := authz.ShadowFloor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden); blocked {
+			ec.exit(shadowFloorRefusal(why, ec.enforcementMode), 1)
+			return
+		}
+	}
+
 	// Pre-flight anti-tampering check:
 	// Verify if the agent attempts to modify, rename, delete, or overwrite BAP hooks, policies, or binaries
 	if isTamper, tamperReason := isTamperingAttempt(fullCommand); isTamper {
 		if active, banner := devOverrideActive(); active {
 			fmt.Fprintln(os.Stderr, banner)
-		} else if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
-			ec.shadowDenied = true
-			ec.shadowReason = tamperReason
-			fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n", tamperReason)
 		} else {
 			resp := types.ExecResponse{
 				Allowed: false,
@@ -1493,6 +1521,12 @@ func RunExec(args []string) {
 		if review {
 			reviewErr = bapsh.Preflight(script, bapsh.Options{Mode: mode, WorkspaceRoot: workspaceRoot})
 		}
+		var unverified *bapsh.ManualRunError
+		if ec.shadow() && errors.As(reviewErr, &unverified) {
+			ec.shadowDenied = true
+			ec.shadowReason = "BAP MANUAL RUN REQUIRED: " + unverified.Reason
+			reviewErr = nil
+		}
 		if reviewErr != nil {
 			var manual *bapsh.ManualRunError
 			suggestion := "Approval never covers this target. Do not retry it another way."
@@ -1585,7 +1619,8 @@ func RunExec(args []string) {
 	}
 
 	stepUpResult := ""
-	if !allowed {
+	// Shadow mode asks nobody.
+	if !allowed && !ec.shadow() {
 		stepUpResult = promptHumanStepUpApproval(ec, fullCommand, executable, reason)
 		if stepUpResult == "approve_once" || stepUpResult == "session_trust" || stepUpResult == "project_trust" || stepUpResult == "global_trust" {
 			allowed = true
@@ -1615,9 +1650,9 @@ func RunExec(args []string) {
 			suggestion = GenerateSuggestion(fullCommand, executable, reason)
 		}
 
-		if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
-			ec.shadowDenied = true
-			ec.shadowReason = reason
+		// A search or change reaching the filesystem root would reach credential stores.
+		if ec.shadow() && !strings.Contains(strings.ToLower(reason), "filesystem root") {
+			ec.recordShadow(reason)
 			fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n", reason)
 		} else {
 			resp := types.ExecResponse{
@@ -1700,6 +1735,10 @@ func RunExec(args []string) {
 			Timeout:       *timeoutFlag,
 			Authorization: executionAuthorization,
 		}
+		if ec.shadow() {
+			overridden, _ := devOverrideActive()
+			shOpts.Shadow = &bapsh.ShadowMode{Record: ec.recordShadow, ProtectedAllowed: overridden}
+		}
 		runErr := bapsh.Run(execCtx, fullCommand, shOpts)
 		exitCode := 0
 		if runErr != nil {
@@ -1749,6 +1788,10 @@ func RunExec(args []string) {
 	}
 	if execErr != nil {
 		resp.Reason = fmt.Sprintf("Command execution failed: %v", execErr)
+		// What shadow mode refused did not run, so it is recorded as denied.
+		if ec.shadow() && isBAPRefusal(execErr) {
+			resp.Allowed, resp.Reason = false, execErr.Error()
+		}
 		ec.exit(resp, exitCode)
 		return
 	}
@@ -1952,17 +1995,9 @@ func syncRevocationsFast(serverURL, policyPath string) {
 	lastRevocationSyncMux.Unlock()
 
 	client := httptransport.New(1 * time.Second)
-	req, reqErr := http.NewRequest(http.MethodGet, serverURL+"/api/v1/control/revocations", nil)
-	if reqErr != nil {
-		return
-	}
-	if credsData, err := os.ReadFile(state.CredentialsPath()); err == nil {
-		var creds StoredCredentials
-		if json.Unmarshal(credsData, &creds) == nil && creds.SessionToken != "" {
-			req.Header.Set("Authorization", "Bearer "+creds.SessionToken)
-		}
-	}
-	resp, err := client.Do(req)
+	// The transport adds the workstation credential only where that is safe and the server is the
+	// enrolled one. Setting it here would leak it elsewhere, or make the read fail.
+	resp, err := client.Get(serverURL + "/api/v1/control/revocations")
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return
 	}

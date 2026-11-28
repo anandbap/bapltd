@@ -15,6 +15,9 @@ services:
         generateValue: true
       - key: BAP_SECRET_KEY
         generateValue: true
+      # Gateways present this to consume grants; give each the same value.
+      - key: BAP_GATEWAY_TOKEN
+        sync: false
       - key: BAP_DB_PATH
         value: /app/bap-controlplane.db
       - key: BAP_OIDC_PROVIDER

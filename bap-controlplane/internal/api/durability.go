@@ -226,7 +226,9 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	d := s.durable
 	// Streaming reads cannot hold the authority lock for their lifetime. They never issue grants
 	// or acknowledge mutations. Every ordinary API read is serialized with writes.
-	if strings.HasSuffix(r.URL.Path, "/activity/stream") {
+	// Approver sign-in calls the identity provider and changes nothing durable. Holding the lock
+	// there would let anyone stall the control plane.
+	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}

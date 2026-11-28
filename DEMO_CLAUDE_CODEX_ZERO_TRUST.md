@@ -198,6 +198,7 @@ When demonstrating BAP Zero-Trust end-to-end in 5 minutes (without running the f
    - In your own external PowerShell window, run `bapedge zsp approvals` then `bapedge zsp approve req-xxxx` (demonstrating process-lineage separation: an agent terminal cannot self-approve).
 2. **Minute 3 — Degraded-Write OIDC Approval (`/write-approvals`)**:
    - Trigger a write action in degraded mode when `write_approval.enforce = true` (configured in `/dashboard/` or `BAP_ENFORCE_DEGRADED_WRITE_APPROVAL=true`).
+   - Beforehand, set `BAP_OIDC_APPROVER_ROLE` on the control plane to a role the approver holds, and `BAP_GATEWAY_TOKEN` on the control plane and gateway. The sign-in must report MFA (see `API_GUIDE.md` section 5.3).
    - Open `http://localhost:8080/write-approvals`, sign in as a **different** human approver via OIDC PKCE (`prompt=login`), and approve the pending write; show that self-approval is rejected.
 3. **Minute 4–5 — Managed Workload Identity, PoP & Evidence Reconciliation (`/api/v1/managed/*`)**:
    - Run the live Go E2E suite to prove attested launch, intent narrowing, Ed25519 Proof-of-Possession at `resourceguard.Guard`, revocation enforcement, and cryptographic evidence reconciliation:
