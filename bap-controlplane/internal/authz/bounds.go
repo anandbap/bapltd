@@ -86,8 +86,8 @@ func checkActionPermitted(scopes []string, action string) error {
 }
 
 // attenuateConstraints keeps a delegated grant within its parent's limits. A
-// grant without an explicit use limit is single-use. It does not make parent
-// and child share one use budget.
+// grant without an explicit use limit is single-use. Consumption separately holds
+// parent and children to one shared use budget (see UseBudget).
 func attenuateConstraints(parent, child *types.GrantConstraints) (*types.GrantConstraints, error) {
 	parentUses, parentAmount := 1, 0
 	if parent != nil {
