@@ -70,10 +70,14 @@ func claudeZSPHookResponse(event, sessionID string) UniversalHookResponse {
 		"BAP Zero Standing Privileges (ZSP) is enforced for session %q. Before invoking shell commands or inspection tools (or when asked to declare intent), first run a standalone intent authorization command (without chaining &&, ;, or |) and wait for it to finish BEFORE dispatching dependent tool calls (including parallel batches): bapedge zsp authorize --session-id %q --mission TASK_EXECUTION --goal \"<goal>\" --actions \"<canonical:actions>\" --resources workspace://current --max-uses <N>. Use canonical colon-delimited actions without spaces (e.g. \"git:status,git:log,git:branch,git:diff,fs:read\"), and set --max-uses <N> to cover all planned sequential or parallel commands. Running bapedge zsp authorize submits your envelope to the BAP Policy Enforcement Point for Cedar evaluation (it does not self-approve outside policy); run it directly yourself rather than asking the user.",
 		sessionID, sessionID,
 	)
-	if os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" {
+	if isShadowMode() {
+		ctx = fmt.Sprintf(shadowSessionContext, sessionID)
+	} else if os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" {
 		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is enforced for session %q. Submit routine command batches normally: BAP checks every operation and can automatically issue a short-lived, exact-batch grant when policy permits every effect. A batch containing push, publishing, destructive operations, credential access, unknown syntax or an unapproved effect is not automatically granted. Autonomous agents do NOT run 'bapedge zsp authorize': the broker evaluates policy and registers pending approval requests automatically. If BAP refuses a command without raising a request, stop and tell the developer.", sessionID)
 	}
-	ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it. If BAP raises a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself."
+	if !isShadowMode() {
+		ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it. If BAP raises a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself."
+	}
 	return UniversalHookResponse{
 		Status:   "ok",
 		Continue: true,
@@ -1295,38 +1299,58 @@ func resolveServerURL() string {
 	return "http://localhost:8080"
 }
 
+// resolveEnforcementMode follows bapedge's order (bap-edge/internal/config), so that the hook and
+// the broker agree: a locked managed config alone, else the environment, else the first
+// configuration file that can be read.
 func resolveEnforcementMode() string {
-	if m := os.Getenv("BAP_ENFORCEMENT_MODE"); m != "" {
-		return strings.ToLower(strings.TrimSpace(m))
+	normalize := func(m string) string {
+		if m = strings.ToLower(strings.TrimSpace(m)); m != "" {
+			return m
+		}
+		return "enforce"
 	}
-	if m := os.Getenv("BAP_MODE"); m != "" {
-		return strings.ToLower(strings.TrimSpace(m))
+	if mode, locked := managedHookMode(); locked {
+		return normalize(mode)
 	}
-	var cfgCandidates []string
-	cfgCandidates = append(cfgCandidates,
-		filepath.Join(".bap", "bap-config.json"),
-		filepath.Join(".bap", "config.json"),
-		"bap-config.json",
-		"../bap-config.json",
-	)
-	home, _ := os.UserHomeDir()
-	if home != "" {
-		cfgCandidates = append(cfgCandidates,
-			filepath.Join(home, "bin", ".bapstate", "config.json"),
-			filepath.Join(home, "bin", "bap-config.json"),
-			filepath.Join(home, ".bapstate", "config.json"),
-			filepath.Join(home, ".bap", "config.json"),
-			filepath.Join(home, ".bap", "bap-config.json"),
-		)
+	for _, key := range []string{"BAP_ENFORCEMENT_MODE", "BAP_MODE"} {
+		if m := strings.TrimSpace(os.Getenv(key)); m != "" {
+			return normalize(m)
+		}
 	}
-	for _, cfgPath := range cfgCandidates {
-		if cfgData, err := os.ReadFile(cfgPath); err == nil {
-			var cfg struct {
-				EnforcementMode string `json:"enforcement_mode"`
+	var candidates []string
+	if dir, err := os.Getwd(); err == nil {
+		for i := 0; i < 4; i++ {
+			candidates = append(candidates, filepath.Join(dir, ".bap", "bap-config.json"),
+				filepath.Join(dir, ".bap", "config.json"), filepath.Join(dir, "bap-config.json"))
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
 			}
-			if json.Unmarshal(cfgData, &cfg) == nil && cfg.EnforcementMode != "" {
-				return strings.ToLower(strings.TrimSpace(cfg.EnforcementMode))
-			}
+			dir = parent
+		}
+	}
+	candidates = append(candidates, filepath.Join(hookStateDir(), "config.json"))
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		candidates = append(candidates, filepath.Join(dir, "bap-config.json"), filepath.Join(dir, "..", "bap-config.json"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, "bin", "bap-config.json"), filepath.Join(home, ".bap", "config.json"),
+			filepath.Join(home, ".bap", "bap-config.json"), filepath.Join(home, ".ltd", "config.json"))
+	}
+	if dir := hookManagedDir(); dir != "" {
+		candidates = append(candidates, filepath.Join(dir, "config.json"), filepath.Join(dir, "bap-config.json"))
+	}
+	for _, path := range candidates {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var cfg struct {
+			EnforcementMode string `json:"enforcement_mode"`
+		}
+		if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &cfg) == nil {
+			return normalize(cfg.EnforcementMode)
 		}
 	}
 	return "enforce"
@@ -3485,8 +3509,9 @@ func main() {
 			return
 		}
 
-		// Mutating tools (Edit, Write) outside workspace are strictly forbidden unless step-up approved
-		if (payload.ToolName == "Edit" || payload.ToolName == "Write") && isPathOutsideWorkspace(workspaceRoot, targetFile) {
+		// Mutating tools (Edit, Write) outside workspace are strictly forbidden unless step-up approved.
+		// Shadow mode asks nobody: the broker below records the write and applies its floor.
+		if (payload.ToolName == "Edit" || payload.ToolName == "Write") && !isShadowMode() && isPathOutsideWorkspace(workspaceRoot, targetFile) {
 			stepUpDec := headlessStepUpDecision()
 			if stepUpDec == "approve" || stepUpDec == "once" || stepUpDec == "allow" || isSessionTrustGranted(sessionID, targetFile, payload.ToolName) {
 				outputDecision("allow", "", fmt.Sprintf("[STEP-UP AUTHORIZED] Human operator authorized modifying file outside workspace: %s", targetFile))
@@ -3655,7 +3680,17 @@ func main() {
 		}
 	}
 
+	if switchesEnforcementMode(command) {
+		outputDecision("deny", "Security Invariant Violation: switching the enforcement mode is a human-operator action", "AGENT: stop and ask the developer. Do not retry or work around this.")
+		return
+	}
+
 	broker, unwrapErr := parseBrokerCommand(command, sessionID)
+	if unwrapErr != nil && isShadowMode() {
+		// Record it and carry on: the checks below and the broker see the whole command.
+		hookLog("AUDIT MODE allowed unreadable broker wrapper (session %s): %v", sessionID, unwrapErr)
+		broker, unwrapErr = brokerCommand{Command: command}, nil
+	}
 	if unwrapErr != nil {
 		outputDecision("deny", unwrapErr.Error(), `Use 'bapedge exec --shell <shell> "<command>"' with the whole command inside one pair of quotes (only --shell and --shell-hint are accepted). Run BAPEdge control commands (such as bapedge zsp status) standalone without chaining operators (&&, ;, |).`)
 		return
@@ -3681,7 +3716,10 @@ func main() {
 
 	// Invariant 4: Block raw network exfiltration utilities
 	for _, rawExfil := range []string{"nc ", "netcat ", "socat "} {
-		if strings.HasPrefix(lowerCmd, rawExfil) || strings.Contains(lowerCmd, " "+rawExfil) || strings.Contains(lowerCmd, "|"+rawExfil) || strings.Contains(lowerCmd, ";"+rawExfil) || strings.Contains(lowerCmd, "&"+rawExfil) {
+		if isShadowMode() {
+			break // evaluated and recorded by the broker
+		}
+		if strings.HasPrefix(lowerCmd, rawExfil) ||strings.Contains(lowerCmd, " "+rawExfil) || strings.Contains(lowerCmd, "|"+rawExfil) || strings.Contains(lowerCmd, ";"+rawExfil) || strings.Contains(lowerCmd, "&"+rawExfil) {
 			outputDecision("deny", fmt.Sprintf("Security Invariant Violation: Raw socket/network exfiltration utility %q is strictly forbidden", strings.TrimSpace(rawExfil)), "Raw network exfiltration blocked by BAP invariant policy")
 			return
 		}
@@ -3690,11 +3728,8 @@ func main() {
 	// The decoded payload—not the wrapper text—is subject to the same local
 	// invariants and Cedar decision as an original agent command.
 	if isTamper, tamperReason := isTamperingCommand(command); isTamper {
-		mode := resolveEnforcementMode()
-		if mode == "audit" || mode == "shadow" {
-			hookLog("AUDIT MODE allowed tamper-guarded command (session %s): %s", sessionID, tamperReason)
-			fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n", tamperReason)
-		} else if active, banner := devOverrideActive(); active {
+		// Refused in every mode: shadow mode does not let an agent change BAP.
+		if active, banner := devOverrideActive(); active {
 			hookLog("DEV OVERRIDE allowed tamper-guarded command (session %s): %s", sessionID, tamperReason)
 			fmt.Fprintln(os.Stderr, banner)
 		} else {
@@ -3702,7 +3737,7 @@ func main() {
 			return
 		}
 	}
-	if checkCommandWorkspaceEscape(workspaceRoot, command) {
+	if !isShadowMode() && checkCommandWorkspaceEscape(workspaceRoot, command) {
 		isMutating := isMutatingShellCommand(command)
 		target := extractCommandTarget(command)
 		if isMutating && target != "" {
@@ -3728,14 +3763,8 @@ func main() {
 						return
 					}
 				} else {
-					mode := resolveEnforcementMode()
-					if mode == "audit" || mode == "shadow" {
-						hookLog("AUDIT MODE allowed workspace traversal (session %s): %s", sessionID, target)
-						fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Directory traversal outside workspace detected: %s. Execution permitted in audit mode.\n", target)
-					} else {
-						outputDecision("deny", fmt.Sprintf("Directory traversal outside workspace is forbidden in command: %s. To authorize this path, run: ! bapedge trust %q --project", command, target), fmt.Sprintf("Commands modifying files outside workspace require authorization. To authorize this path, run: ! bapedge trust %q --project (or --session / --global).", target))
-						return
-					}
+					outputDecision("deny", fmt.Sprintf("Directory traversal outside workspace is forbidden in command: %s. To authorize this path, run: ! bapedge trust %q --project", command, target), fmt.Sprintf("Commands modifying files outside workspace require authorization. To authorize this path, run: ! bapedge trust %q --project (or --session / --global).", target))
+					return
 				}
 			}
 		}
@@ -3828,8 +3857,9 @@ func main() {
 	// so Claude Code natively spawns bapedge exec. BAPEdge is the sole executor inside the sandbox boundary.
 	// Passing the command via --cmd-b64 completely prevents quote stripping and shell injection.
 	if execResp.Allowed {
-		mode := resolveEnforcementMode()
-		if mode == "audit" || mode == "shadow" {
+		// A `bapedge exec` the agent wrote is still rewritten below, so that the shadow record
+		// names the right agent and session.
+		if isShadowMode() && !broker.Direct {
 			outputDecision("allow", "", "Command authorized in audit mode")
 			return
 		}
@@ -3873,9 +3903,13 @@ func main() {
 		}
 		outputDecisionWithUpdatedInput("allow", "", "Command authorized by BAP Cedar policy - routed to BAP broker sandbox", &ToolInput{Command: rewritten})
 	} else {
-		mode := resolveEnforcementMode()
-		if mode == "audit" || mode == "shadow" {
-			outputDecision("allow", "", fmt.Sprintf("[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.", execResp.Reason))
+		// In shadow mode bapedge allows whatever it only records, so what it refuses stays refused.
+		if isShadowMode() {
+			reason := execResp.Reason
+			if reason == "" {
+				reason = "Command refused by bapedge"
+			}
+			outputDecision("deny", reason, execResp.Suggestion)
 			return
 		}
 

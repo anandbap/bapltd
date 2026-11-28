@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"bap-edge/internal/authz"
 	"bap-edge/internal/config"
 	"bap-edge/internal/state"
 )
@@ -54,8 +55,8 @@ func RunConfig(args []string) error {
 		}
 		if *mode != "" {
 			m := strings.ToLower(strings.TrimSpace(*mode))
-			if m != "audit" && m != "enforce" {
-				return fmt.Errorf("invalid --mode %q: use 'audit' or 'enforce'", *mode)
+			if m != "enforce" && !authz.IsShadowMode(m) {
+				return fmt.Errorf("invalid --mode %q: use 'audit' (or 'shadow') or 'enforce'", *mode)
 			}
 			cfg.EnforcementMode = m
 		}
@@ -88,8 +89,8 @@ func RunConfig(args []string) error {
 					i++
 				case "mode", "enforcement_mode":
 					m := strings.ToLower(strings.TrimSpace(val))
-					if m != "audit" && m != "enforce" {
-						return fmt.Errorf("invalid mode %q: use 'audit' or 'enforce'", val)
+					if m != "enforce" && !authz.IsShadowMode(m) {
+						return fmt.Errorf("invalid mode %q: use 'audit' (or 'shadow') or 'enforce'", val)
 					}
 					cfg.EnforcementMode = m
 					i++

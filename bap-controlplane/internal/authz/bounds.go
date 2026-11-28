@@ -94,6 +94,39 @@ func isResourceScope(scope string) bool {
 	return strings.Contains(s, "://") || strings.HasPrefix(s, "/") || strings.HasPrefix(strings.ToLower(s), "resource:")
 }
 
+// resourceLimits returns the resources a set of scopes restricts its holder to, or nil if it
+// restricts none.
+func resourceLimits(scopes []string) []string {
+	var limits []string
+	for _, s := range scopes {
+		if s == "*" {
+			return nil
+		}
+		if isResourceScope(s) {
+			limits = append(limits, strings.TrimPrefix(s, "resource:"))
+		}
+	}
+	return limits
+}
+
+// checkWithinLimits refuses a named resource that falls outside every limit.
+func checkWithinLimits(limits []string, resource string) error {
+	res := strings.TrimSpace(resource)
+	if res == "" || len(limits) == 0 {
+		return nil
+	}
+	for _, limit := range limits {
+		if resourceWithin(limit, res) {
+			return nil
+		}
+	}
+	return fmt.Errorf("resource %q is outside the permitted resource scopes", resource)
+}
+
+func isCredentialResource(resource string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(resource)), "credential://")
+}
+
 // checkResourcePermitted refuses a bounded resource when the registration restricts resources
 // or when a credential:// resource is requested without an explicit credential:// or * scope.
 func checkResourcePermitted(scopes []string, resource string) error {
@@ -101,32 +134,16 @@ func checkResourcePermitted(scopes []string, resource string) error {
 	if res == "" {
 		return nil
 	}
-	var resourceScopes []string
 	for _, s := range scopes {
 		if s == "*" {
 			return nil
 		}
-		if isResourceScope(s) {
-			resourceScopes = append(resourceScopes, strings.TrimPrefix(s, "resource:"))
-		}
 	}
-	if strings.HasPrefix(strings.ToLower(res), "credential://") {
-		for _, rs := range resourceScopes {
-			if resourceWithin(rs, res) {
-				return nil
-			}
-		}
+	limits := resourceLimits(scopes)
+	if isCredentialResource(res) && len(limits) == 0 {
 		return fmt.Errorf("resource %q is outside the permitted credential scopes", resource)
 	}
-	if len(resourceScopes) > 0 {
-		for _, rs := range resourceScopes {
-			if resourceWithin(rs, res) {
-				return nil
-			}
-		}
-		return fmt.Errorf("resource %q is outside the permitted resource scopes", resource)
-	}
-	return nil
+	return checkWithinLimits(limits, res)
 }
 
 // attenuateConstraints keeps a delegated grant within its parent's limits. A

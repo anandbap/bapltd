@@ -439,7 +439,13 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 		_ = os.Setenv("BAP_OP_ID", opID)
 	}
 
-	isAudit := strings.EqualFold(cfg.EnforcementMode, "audit") || strings.EqualFold(cfg.EnforcementMode, "shadow")
+	isAudit := authz.IsShadowMode(cfg.EnforcementMode)
+	if isAudit {
+		cwd, _ := os.Getwd()
+		if why, blocked := authz.ShadowFloor(cleaned, cwd, authz.GetWorkspaceRoot(), false); blocked {
+			allowed, reason, isAudit = false, "BAP POLICY DENIAL: shadow mode still refuses "+why, false
+		}
+	}
 
 	needsBroker := false
 	if allowed && cfg.grantsEnforced() {
