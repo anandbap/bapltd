@@ -20,7 +20,7 @@ func TestAPIDelegateGrant_SuccessAndPrivilegeEscalationBlocked(t *testing.T) {
 		AgentID:         "root-orchestrator",
 		AppID:           "claude-code",
 		AgentName:       "root-orchestrator",
-		PermittedScopes: []string{"fs:read", "fs:write", "api:read"},
+		PermittedScopes: []string{"fs:read", "fs:write", "api:read", "exec"},
 	}
 	parentToken, _, parentGrantID, err := srv.minter.MintWithDetails(
 		rootAgent,
@@ -102,7 +102,7 @@ func TestAPIRootRevocation_CascadesToDescendants(t *testing.T) {
 		AgentID:         "root-orchestrator",
 		AppID:           "claude-code",
 		AgentName:       "root-orchestrator",
-		PermittedScopes: []string{"fs:read", "fs:write"},
+		PermittedScopes: []string{"fs:read", "fs:write", "exec"},
 	}
 	srv.registry.EnsureSessionAgent("claude-code", "root-orchestrator", "", "", "", "root-orchestrator")
 	parentToken, _, parentGrantID, _ := srv.minter.MintWithDetails(
@@ -175,7 +175,7 @@ func TestAPIRootRevocation_CascadesToDescendants(t *testing.T) {
 	rHB := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/heartbeat", bytes.NewReader(hbBody))
 	// This test exercises administrative cascade inspection; heartbeat spoofing
 	// and workstation ownership are covered separately.
-	rHB.Header.Set("X-BAP-Admin-Token","test-admin")
+	rHB.Header.Set("X-BAP-Admin-Token", "test-admin")
 	wHB := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(wHB, rHB)
 
@@ -202,7 +202,7 @@ func TestAPILineageAndTopology(t *testing.T) {
 		AgentID:         "root-orchestrator",
 		AppID:           "claude-code",
 		AgentName:       "root-orchestrator",
-		PermittedScopes: []string{"fs:read", "fs:write"},
+		PermittedScopes: []string{"fs:read", "fs:write", "exec"},
 	}
 	parentToken, _, _, _ := srv.minter.MintWithDetails(
 		rootAgent,
