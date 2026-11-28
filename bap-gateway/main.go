@@ -93,7 +93,7 @@ Available Commands:
   restart   Restart the running BAP Gateway instance
   enable    Validate configuration and connectivity to central control plane
   serve     Run server in foreground (alias for 'start')
-  fake-model --socket PATH --log FILE
+  fake-model --socket PATH --log FILE [--script FILE]
             Stand-in model gateway on a unix socket: canned replies, no credential (ADR-009)
   version   Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
   help      Display help and usage information

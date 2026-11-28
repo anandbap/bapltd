@@ -1,6 +1,8 @@
 // Package fakemodel is a stand-in for a model gateway (ADR-009). It answers with canned replies, holds
 // no credential and forwards nothing. Its purpose is to record what a contained agent sends: paths,
-// header names and a few non-secret fields. Prompt text and credential values are never recorded.
+// header names, tool names and a few non-secret fields. Prompt text and credential values are never
+// recorded. The one piece of conversation content it keeps, when given a script, is the shortened
+// result of each tool call that the script itself asked for.
 package fakemodel
 
 import (
@@ -9,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,30 +52,44 @@ type Record struct {
 	Stream        bool     `json:"stream,omitempty"`
 	Messages      int      `json:"messages,omitempty"`
 	Tools         int      `json:"tools,omitempty"`
-	Status        int      `json:"status"`
+	ToolNames     []string `json:"tool_names,omitempty"`
+
+	// Asked is the script step this reply asks for; Results are results not recorded before.
+	Asked   int          `json:"asked_step,omitempty"`
+	Results []ToolResult `json:"tool_results,omitempty"`
+	Status  int          `json:"status"`
 }
 
 // Handler serves canned replies and writes one JSON line per request to log.
 type Handler struct {
-	mu    sync.Mutex
-	log   io.Writer
-	count int
+	script []Step
+
+	mu       sync.Mutex
+	log      io.Writer
+	count    int
+	recorded map[int]bool // script steps whose result is already in the log
 }
 
-// New returns a handler that records to log.
-func New(log io.Writer) *Handler { return &Handler{log: log} }
+// New returns a handler that records to log. With a script, it asks for those tool calls in order,
+// skipping tools the agent does not declare, before giving its text reply.
+func New(log io.Writer, script ...Step) *Handler {
+	return &Handler{log: log, script: script, recorded: map[int]bool{}}
+}
 
 type request struct {
 	Model    string            `json:"model"`
 	Stream   bool              `json:"stream"`
 	Messages []json.RawMessage `json:"messages"`
-	Tools    []json.RawMessage `json:"tools"`
+	Tools    []struct {
+		Name string `json:"name"`
+	} `json:"tools"`
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	h.count++
-	over := h.count > maxRequests
+	number := h.count
+	over := number > maxRequests
 	h.mu.Unlock()
 	if over {
 		writeError(w, http.StatusTooManyRequests, "rate_limit_error", "fake model: request limit reached")
@@ -104,6 +121,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		rec.Status = http.StatusOK
 	}
+	// The reply is the canned text, unless a script step is still to be asked for.
+	content, stopReason := textBlock(Reply), "end_turn"
+	if isMessages && parsed && len(h.script) > 0 {
+		declared := make([]string, len(req.Tools))
+		for i, tool := range req.Tools {
+			declared[i] = tool.Name
+		}
+		results := h.toolResults(req.Messages)
+		if rec.Asked = h.nextCall(declared, results); rec.Asked > 0 {
+			step := h.script[rec.Asked-1]
+			content = map[string]any{"type": "tool_use", "id": callPrefix + strconv.Itoa(rec.Asked), "name": step.Tool, "input": step.Input}
+			stopReason = "tool_use"
+		}
+		rec.Results = h.unrecorded(results)
+	}
+	if parsed {
+		var names []string
+		for _, tool := range req.Tools {
+			names = append(names, tool.Name)
+		}
+		rec.ToolNames = boundNames(names)
+	}
 	// Recorded before answering, so the line exists as soon as the caller has the reply.
 	h.record(rec)
 
@@ -115,10 +154,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case isCount:
 		writeJSON(w, http.StatusOK, map[string]any{"input_tokens": 1})
 	case req.Stream:
-		writeStream(w, req.Model)
+		writeStream(w, messageID(number), req.Model, content, stopReason)
 	default:
-		writeJSON(w, http.StatusOK, message(req.Model, []any{textBlock(Reply)}, "end_turn"))
+		writeJSON(w, http.StatusOK, message(messageID(number), req.Model, []any{content}, stopReason))
 	}
+}
+
+// unrecorded drops results already in the log; every request repeats the whole conversation.
+func (h *Handler) unrecorded(results []ToolResult) []ToolResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var fresh []ToolResult
+	for _, r := range results {
+		if !h.recorded[r.Step] {
+			h.recorded[r.Step] = true
+			fresh = append(fresh, r)
+		}
+	}
+	return fresh
 }
 
 func (h *Handler) record(rec Record) {
@@ -190,24 +243,37 @@ func boundNames(names []string) []string {
 
 func textBlock(text string) map[string]any { return map[string]any{"type": "text", "text": text} }
 
-func message(model string, content []any, stopReason any) map[string]any {
+func messageID(number int) string { return "msg_bap_fake_" + strconv.Itoa(number) }
+
+func message(id, model string, content []any, stopReason any) map[string]any {
 	return map[string]any{
-		"id": "msg_bap_fake", "type": "message", "role": "assistant", "model": model,
+		"id": id, "type": "message", "role": "assistant", "model": model,
 		"content": content, "stop_reason": stopReason, "stop_sequence": nil,
 		"usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
 	}
 }
 
-func writeStream(w http.ResponseWriter, model string) {
+// writeStream sends one content block, a text or a tool call, as server-sent events. The block starts
+// empty and its text or input follows in a delta.
+func writeStream(w http.ResponseWriter, id, model string, block map[string]any, stopReason string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	flusher, _ := w.(http.Flusher)
+	start, delta := textBlock(""), map[string]any{"type": "text_delta", "text": block["text"]}
+	if block["type"] == "tool_use" {
+		input, err := json.Marshal(block["input"])
+		if err != nil {
+			return
+		}
+		start = map[string]any{"type": "tool_use", "id": block["id"], "name": block["name"], "input": map[string]any{}}
+		delta = map[string]any{"type": "input_json_delta", "partial_json": string(input)}
+	}
 	events := []map[string]any{
-		{"type": "message_start", "message": message(model, []any{}, nil)},
-		{"type": "content_block_start", "index": 0, "content_block": textBlock("")},
-		{"type": "content_block_delta", "index": 0, "delta": map[string]any{"type": "text_delta", "text": Reply}},
+		{"type": "message_start", "message": message(id, model, []any{}, nil)},
+		{"type": "content_block_start", "index": 0, "content_block": start},
+		{"type": "content_block_delta", "index": 0, "delta": delta},
 		{"type": "content_block_stop", "index": 0},
-		{"type": "message_delta", "delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 1}},
+		{"type": "message_delta", "delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 1}},
 		{"type": "message_stop"},
 	}
 	for _, event := range events {

@@ -111,7 +111,9 @@ a temporary folder.
 | `git --version` and PowerShell, started by the contained shell | Ran |
 
 A [later spike](ADR-009-Contained-Agent-Sign-In.md#spike-stand-in-gateway) ran
-one non-interactive turn against a fake model.
+non-interactive turns against a fake model. It found that Git Bash cannot start
+in this container and that the agent refused to write a workspace file, so open
+question 4 is not answered yes.
 
 **Not shown by this spike:** an agent session. Sign-in, network use, writing agent settings,
 interactive input, tool use by the agent and runs longer than 30 seconds were not

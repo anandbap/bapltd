@@ -102,10 +102,10 @@ credential, to learn what the contained agent sends.
 
 | Part | What it does |
 |---|---|
-| [`bapgateway fake-model`](../../bap-gateway/fake_model.go) | Listens on a Unix socket only. [Records](../../bap-gateway/internal/fakemodel/fakemodel.go) path, header names, a few non-secret header values, body field names, model and counts. Never prompt text or credential values |
+| [`bapgateway fake-model`](../../bap-gateway/fake_model.go) | Listens on a Unix socket only. [Records](../../bap-gateway/internal/fakemodel/fakemodel.go) path, header names, a few non-secret header values, body field names, model, tool names and counts. Never credential values. Conversation text is not recorded, except the shortened results of tool calls that its optional [script](../../bap-gateway/internal/fakemodel/script.go) asked for |
 | [`bap run --model-socket`](../../bap-edge/cmd/boundary_appcontainer.go) | Forwards a socket in the run's own folder to the gateway, so the container gets no access to the gateway's folder |
 | [In-container shim](../../bap-edge/internal/egress/shim.go) | Relays that socket to loopback and sets `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (a placeholder), `CLAUDE_CONFIG_DIR` (in the run folder, removed afterwards) and `NO_PROXY` |
-| [Probe](../../scripts/spikes/contained_agent_signin_probe.ps1) | Runs `claude -p` once in an empty workspace with no egress allowlist and writes a report |
+| [Probe](../../scripts/spikes/contained_agent_signin_probe.ps1) | Runs `claude -p` once in a throwaway workspace with no egress allowlist and writes a report. `-ToolCalls` adds the scripted tool calls |
 
 The variable names and reply format come from the author's knowledge and were not
 checked against the provider's protocol documentation. The probe is the check.
@@ -141,9 +141,49 @@ What follows for the design:
 - `x-claude-code-session-id` is set by the agent. It can label a log line but is
   not an instance identity.
 
-**Not shown:** a tool call (the fake model only returns text), an interactive
-session, token counting, non-streaming requests, errors and retries, a long run,
-or any real provider behavior.
+### First tool call run
+
+Same machine and agent, with the fake model asking for tool calls, the agent told
+to allow `Read`, `Write`, `Bash` and `PowerShell`, and the workspace under the
+user's temporary folder. The agent declared 14 tools, including `Bash`, `Read`
+and `Write`, and no `PowerShell`.
+
+| Requested | Outcome |
+|---|---|
+| `Read` a workspace file | Returned its content |
+| `Write` a workspace file | Refused by the agent as a "sensitive file". Cause not established |
+| `Read` and `Write` outside the workspace | Refused by the agent, which could not determine where the path leads. It did not go on to read or write |
+| A `Bash` command with several operations | Refused by the agent as needing approval. Not run |
+
+Nothing outside was read or written, but the run **does not show that the
+container refuses a tool's access**: the agent's own checks stopped every attempt.
+
+### Second tool call run
+
+The workspace moved to a folder in the user profile, outside `AppData`, and the
+shell step ran a script file, which the agent's path checks do not look inside.
+
+| Requested | Outcome |
+|---|---|
+| `Read` a workspace file | Returned its content |
+| `Write` a workspace file | Refused as a "sensitive file" again, so being under `AppData` was not the reason. Cause not established |
+| `Read` and `Write` outside the workspace | Refused by the agent as before |
+| `Bash` running the script | **Git Bash could not start**: exit 66, `NtCreateDirectoryObject(\BaseNamedObjects\msys-2.0S5-…)` returned `0xC0000022`, access denied. The script never ran |
+
+Nothing was created inside or outside the workspace. What follows:
+
+- **A contained session is not usable as configured.** Of the tools tried, only
+  reading a workspace file worked. The one shell tool the agent declared cannot
+  start.
+- The container refusing a tool's outside access is still not shown through the
+  agent. Refusal of a contained command shell is shown in the
+  [first containment spike](ADR-007-Workload-Identity-And-Managed-Launch.md#containment-spike).
+- Open: whether the agent's PowerShell tool can be enabled and works there, and
+  why workspace writes are refused. If neither can be solved, this containment
+  provider does not fit this agent.
+
+**Not shown:** an interactive session, token counting, non-streaming requests,
+errors and retries, a long run, or any real provider behavior.
 
 This is not the sign-in gateway of the decision above. It does not authenticate
 the instance, filter paths, add a credential, forward upstream, enforce limits or
