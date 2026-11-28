@@ -18,7 +18,7 @@ November 27, 2026: do not refuse them yet.
 
 ## What exists
 
-Read in source on this date, not tested.
+Read in source on this date, not tested, before build step 1 changed the inbox.
 
 | Part | State |
 |---|---|
@@ -70,9 +70,18 @@ developer's processes cannot administer, not one running on their machine.
 
 ## Build order
 
-1. Fix the escalation inbox, which is worth doing whatever is decided here:
-   authenticate creating and reading, stop returning a grant to unauthenticated
-   readers, take the reviewer from the sign-in and require a configured secret.
+1. Fix the escalation inbox, which is worth doing whatever is decided here.
+   Done:
+   - Creating and reading need the administrator token or an enrolled workstation
+     credential. A workstation reads only its own requests, so only it and the
+     administrator receive a grant.
+   - The requester's workstation, application, email and agent ID come from its
+     credential, and a session it names must be registered to it.
+   - The decision records that the administrator token was used. That token names
+     no person, so the reviewer's email stays unverified until step 4, and is
+     labeled that way.
+   - The built-in signing secret is replaced by a random key made at each start,
+     which needs no configuration.
 2. Send the operation digest from the gateway at consumption.
 3. Store pending requests and approvals so they survive a restart.
 4. Add approver sign-in and the review screen.
