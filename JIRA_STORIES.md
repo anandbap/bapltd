@@ -52,6 +52,8 @@ Apply containment before agent code starts, covering filesystem scope, child pro
 
 **Done:** no implicit run time limit; optional `bap run --timeout`; the process tree shares a Job Object, with Windows tests for timeout and exit cleanup. Experimental: `bap run --model-socket` and `bapgateway fake-model`.
 
+**Direction (2026-11-27):** assume no administrator rights, Docker or WSL, and require PowerShell and bash. No examined option contains the session under those conditions, so this ticket is not met there. A degraded mode with narrower authority is proposed in [ADR-010](docs/adr/ADR-010-Windows-Containment-Provider.md#proposed-degraded-mode).
+
 **Known gaps in current code:** no sign-in gateway that holds a real credential (design proposed in ADR-009); AppContainer profile is per workspace, not per instance; cleanup on caller death is untested.
 
 ### BAP-1504 — Typed intent and narrowing (P0)

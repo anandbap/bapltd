@@ -2,8 +2,8 @@
 
 Date: November 27, 2026
 
-Status: **Proposed.** Options for an owner decision. Nothing here is
-implemented. Ticket: BAP-1503. Related:
+Status: **Proposed.** Options, and a degraded mode for machines where none
+contains the session. The mode is not implemented. Ticket: BAP-1503. Related:
 [ADR-007](ADR-007-Workload-Identity-And-Managed-Launch.md),
 [ADR-009](ADR-009-Contained-Agent-Sign-In.md).
 
@@ -23,10 +23,11 @@ does not currently work inside the AppContainer that `bap run` creates?
 | Let permitted workspace operations succeed | BAP-1503 acceptance |
 | Run natively without administrator rights, Docker or WSL | Stated user constraint, [JIRA_STORIES.md](../../JIRA_STORIES.md) (ADR-001, BAP-1011) |
 | Support identifying one running instance | [ADR-007](ADR-007-Workload-Identity-And-Managed-Launch.md) decision 3, written for AppContainer |
+| Support both PowerShell and bash | [Owner direction](#owner-direction-november-27-2026) |
 
-ADR-007 decision 2 already proposes a key service installed with administrator
-rights, and asks the owner whether that is acceptable. The answer affects which
-options below are open.
+ADR-007 decision 2 proposes a key service installed with administrator rights. The
+[owner direction](#owner-direction-november-27-2026) below rules that out for the
+machines considered here.
 
 ## What was observed
 
@@ -126,25 +127,102 @@ November 27, 2026 (the page was cut off after about a third):
   file tools, MCP servers and hooks are then outside the boundary, which is what
   BAP-1503 set out to close. The agent's built-in sandbox has this shape.
 
-## Recommendation
+## Owner direction, November 27, 2026
 
-1. **Give option A one time-boxed attempt with a fixed exit test**, because it is
-   the only option examined that meets the stated constraint and enforces both
-   boundaries. In one probe run, contained: create and overwrite a workspace file,
-   run a PowerShell script that succeeds inside, and have the container refuse that
-   script's outside read and write.
-2. **Fail the attempt** if it needs content or write access outside the workspace,
-   or an administrator, or if Git Bash is a requirement.
-3. **Decide now whether an administrator install is acceptable.** If it is, option
-   C is the next to try if A fails. If it is not, and A fails, no examined option
-   meets BAP-1503 on Windows, and either the ticket or the constraint has to change.
+- Assume administrator rights, Docker and WSL are **not available**.
+- **Both PowerShell and bash** are required.
+- BAP must **still work**, in a degraded mode.
+
+What follows:
+
+- Options C, D and E are unavailable. A does not meet the shell requirement,
+  because Git Bash could not start in the AppContainer. No other bash was tried.
+- On such a Windows machine no examined option contains the session. The managed
+  path stays unavailable, as BAP-1501 requires when a capability is missing, and
+  the key service of ADR-007 decision 2 cannot be installed. **BAP-1503 is not met
+  there.**
+
+## Proposed: degraded mode
+
+**Principle: where BAP cannot enforce on the machine, it allows less from that
+machine and relies on checks the machine cannot override, at the control plane and
+the resource.** It is a separate path with its own limits, not a weaker version of
+the managed one.
+
+"Degraded" already means three things in this repository: a daemon without
+administrator rights, an offline broker using cached policy, and a session with
+silent hooks. So this proposes its own field, `containment: session | none`, shown
+to people as "degraded: not contained".
+
+### Entering the mode
+
+- **Chosen, never a fallback.** Organization policy allows it for a team or
+  workspace. A failed `bap run` keeps failing; it does not continue uncontained.
+- **Visible.** The developer is told at session start, and every grant and receipt
+  carries the value.
+- **Decided by the control plane.** A session is `none` unless the control plane
+  verifies an attestation. A client's own report can lower this, never raise it.
+
+### What runs on the machine
+
+| Concern | In degraded mode | Limit | State |
+|---|---|---|---|
+| Agent with its bash and PowerShell tools | Runs as the developer | Nothing confines it | Both worked uncontained in the comparison run |
+| Agent file tools | BAP hooks check each call | Only while the agent runs the hooks | Exists |
+| Commands through `bapedge exec` | Policy tiers, approvals, restricted token, Job Object | Command text policy is advisory (ADR-001); the token only removes privileges | Exists; see item 1 below |
+| Environment of brokered commands | Credential-looking variables removed | Files with credentials stay readable | Exists |
+| Files outside the workspace | Refused to the agent's file tools | A program or script can read and write them | Not a boundary |
+| Network | Proxy variables point at the BAP egress proxy | A program can ignore them | The broker does not set them today |
+| Records | Receipts, session coverage, resource records | Local records are self-reported | Partial |
+
+### What a degraded session may do
+
+| Operation | Rule |
+|---|---|
+| Read, edit, build and test in the workspace, in bash or PowerShell | Allowed under current policy |
+| Read a protected resource | Short-lived grant, only for data the owner has marked as acceptable on an uncontained machine. Default: none |
+| Write to a protected resource | A person approves each operation at the control plane, with a fresh sign-in or second device. Single use, bound to that exact operation |
+| Deploy, change administration, retrieve secrets | Refused |
+
+The reason: any process of the developer can use what an uncontained session holds.
+The local `bapedge zsp approve` command checks that an agent is not running it,
+but on such a machine that check is not a boundary, so it must not authorize a
+protected write.
+
+### What BAP may claim
+
+| May say | May not say |
+|---|---|
+| Actions routed through BAP are checked and recorded | The agent is contained |
+| Protected resources require a grant, and writes a person's approval, once items 2 to 4 are built | Files, credentials or the network are isolated |
+| | A particular agent instance performed an action |
+| | Hooks cannot be disabled |
+
+### To build, in order
+
+1. **Report what was applied.** The receipt's sandbox profile is a
+   [constant](../../bap-edge/cmd/exec.go), and the Windows
+   [sandbox](../../bap-edge/internal/sandbox/sandbox_windows.go) continues without
+   saying so if creating the restricted token or assigning the Job Object fails. A
+   receipt can therefore name protection that was not there.
+2. Carry `containment` in sessions, grants and receipts; the control plane sets it.
+3. Issue and enforce grants by that value. The
+   [issuer library](../../bap-controlplane/internal/workload/issuer.go) is not part
+   of the product yet.
+4. A control-plane approval for degraded writes. The current inbox covers
+   control-plane escalation requests only.
+5. Point the agent and brokered commands at the egress proxy.
+6. An end-to-end test: bash and PowerShell work; an unapproved protected write is
+   refused; with hooks disabled the resource still refuses it.
+
+Until items 2 to 4 exist, degraded sessions get **no protected writes**.
 
 ## Decisions needed from the owner
 
-1. May installation require an administrator once? (Also ADR-007 question 1.)
-2. Is Git Bash required, or is PowerShell enough as the only shell?
-3. How much time may the AppContainer attempt take?
-4. Does "no administrator, Docker or WSL" still hold for the managed path?
+1. Which data, if any, may a degraded session read?
+2. May it write to protected resources with per-operation approval, or not at all
+   in the first release?
+3. Who may approve, and with what sign-in?
 
 ## Not checked
 
