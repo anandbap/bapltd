@@ -37,6 +37,7 @@ import (
 	"bap-controlplane/internal/registry"
 	"bap-controlplane/internal/sandbox"
 	"bap-controlplane/internal/session"
+	"bap-controlplane/internal/writeapproval"
 	"bap-controlplane/pkg/types"
 	"bap-controlplane/pkg/version"
 )
@@ -104,6 +105,8 @@ type Server struct {
 	recoveryRestores map[string]bool
 	serverEpoch      string
 	telemetryToken   string
+	// writeApprovals holds approvals of degraded writes. No route uses it yet (ADR-011).
+	writeApprovals *writeapproval.Store
 }
 
 type deviceAuthSession struct {
@@ -170,6 +173,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		saasTokenMgr:    authz.NewSaaSTokenManager(),
 		intentMgr:       intent.NewIntentManager(""),
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
+		writeApprovals:  writeapproval.NewStore(),
 		jwsTrustStore:   notary.NewJWSTrustStore("https://controlplane.bap.internal", "https://gateway.bap.internal", "bap-default-jws-enterprise-signing-secret"),
 		siemExporter:    audit.NewSIEMExporter(""),
 		envMode:         "dev",

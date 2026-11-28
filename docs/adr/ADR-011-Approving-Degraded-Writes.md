@@ -94,7 +94,17 @@ developer's processes cannot administer, not one running on their machine.
    - Not covered: the Envoy authorization route, gateways verifying grants offline
      and the token exchange route send no digest, so step 5 must refuse degraded
      writes on them.
-3. Store pending requests and approvals so they survive a restart.
+3. Store pending requests and approvals so they survive a restart. Done:
+   - The [store](../../bap-controlplane/internal/writeapproval/store.go) matches a
+     write on subject, workstation, session, user, action, resource and request
+     digest. An approval is used once, within at most 15 minutes. Asking again
+     returns the same request, and a denial stands for 15 minutes. At most 20
+     requests may wait per workstation.
+   - It is part of the [durable checkpoint](../../bap-controlplane/internal/api/durability.go);
+     an older checkpoint without it still loads. Without durability enabled it
+     lasts as long as the process.
+   - No route uses it yet. Steps 4 and 5 must authenticate who asks and who
+     approves, remove secrets from the resource and write the audit records.
 4. Add approver sign-in and the review screen.
 5. Refuse unapproved degraded writes, behind an organization setting that is turned
    on once steps 1 to 4 work.

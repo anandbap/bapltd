@@ -19,3 +19,9 @@ services:
         value: /app/bap-controlplane.db
       - key: BAP_OIDC_PROVIDER
         value: google
+      - key: BAP_POLICY_MAX_AGE
+        value: 24h
+      - key: BAP_POLICY_SIGNING_SEED
+        sync: false
+      - key: BAP_EPHEMERAL_AUTHORITY
+        value: acknowledged
