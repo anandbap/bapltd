@@ -60,13 +60,18 @@ type tokenMandatoryLabel struct {
 	label sidAndAttributes
 }
 
-var (
-	restrictedTokenOnce sync.Once
-	restrictedTokenOk   bool
-)
-
-func GetActiveProfile() string {
-	return "windows-restricted-token"
+// appliedProfile names the protections that are in place on a started process. Both are attempted for
+// every command; a failure of either does not stop the command, so the name must say what is missing.
+func appliedProfile(token, job bool) string {
+	switch {
+	case token && job:
+		return "windows-restricted-token"
+	case token:
+		return "windows-restricted-token-no-job"
+	case job:
+		return "windows-job-only"
+	}
+	return ProfileNone
 }
 
 // createRestrictedProcessToken creates a restricted primary token where all
@@ -229,7 +234,6 @@ func ConfigureSandbox(cmd *exec.Cmd) func() {
 	token, err := createRestrictedProcessToken()
 	if err == nil {
 		cmd.SysProcAttr.Token = token
-		restrictedTokenOk = true
 	}
 
 	// If cmd is invoking cmd.exe /c, pass the raw command string via CmdLine
@@ -253,18 +257,20 @@ func ConfigureSandbox(cmd *exec.Cmd) func() {
 	}
 }
 
-// PostStartProcess assigns the started process to a Windows Job Object.
-func PostStartProcess(cmd *exec.Cmd) func() {
+// PostStartProcess assigns the started process to a Windows Job Object. It returns the cleanup and the
+// name of what was actually applied to this process.
+func PostStartProcess(cmd *exec.Cmd) (func(), string) {
+	token := cmd.SysProcAttr != nil && cmd.SysProcAttr.Token != 0
 	if cmd.Process == nil || cmd.Process.Pid <= 0 {
-		return func() {}
+		return func() {}, appliedProfile(token, false)
 	}
 	hJob, err := CreateRestrictedJob()
 	if err != nil {
-		return func() {}
+		return func() {}, appliedProfile(token, false)
 	}
-	_ = AssignProcessToJob(hJob, cmd.Process.Pid)
+	assigned := AssignProcessToJob(hJob, cmd.Process.Pid) == nil
 	var once sync.Once
 	return func() {
 		once.Do(func() { syscall.CloseHandle(hJob) })
-	}
+	}, appliedProfile(token, assigned)
 }

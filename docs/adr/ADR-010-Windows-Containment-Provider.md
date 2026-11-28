@@ -169,7 +169,7 @@ to people as "degraded: not contained".
 |---|---|---|---|
 | Agent with its bash and PowerShell tools | Runs as the developer | Nothing confines it | Both worked uncontained in the comparison run |
 | Agent file tools | BAP hooks check each call | Only while the agent runs the hooks | Exists |
-| Commands through `bapedge exec` | Policy tiers, approvals, restricted token, Job Object | Command text policy is advisory (ADR-001); the token only removes privileges | Exists; see item 1 below |
+| Commands through `bapedge exec` | Policy tiers, approvals; restricted token and Job Object except under `bapsh` | Command text policy is advisory (ADR-001); the token only removes privileges | Exists |
 | Environment of brokered commands | Credential-looking variables removed | Files with credentials stay readable | Exists |
 | Files outside the workspace | Refused to the agent's file tools | A program or script can read and write them | Not a boundary |
 | Network | Proxy variables point at the BAP egress proxy | A program can ignore them | The broker does not set them today |
@@ -200,11 +200,14 @@ protected write.
 
 ### To build, in order
 
-1. **Report what was applied.** The receipt's sandbox profile is a
-   [constant](../../bap-edge/cmd/exec.go), and the Windows
-   [sandbox](../../bap-edge/internal/sandbox/sandbox_windows.go) continues without
-   saying so if creating the restricted token or assigning the Job Object fails. A
-   receipt can therefore name protection that was not there.
+1. **Report what was applied.** Done for
+   [`bapedge exec` receipts](../../bap-edge/cmd/exec.go): `sandbox_profile` was a
+   constant naming the restricted token, including for refused commands, for the
+   `bapsh` shell, which applies none, and when the token or Job Object failed. It
+   now says `not-executed`, `none`, `windows-restricted-token-no-job`,
+   `windows-job-only` or `windows-restricted-token`. The command still runs when
+   either protection fails; whether it should is open. `bapsh` commands remain
+   without a restricted token or Job Object.
 2. Carry `containment` in sessions, grants and receipts; the control plane sets it.
 3. Issue and enforce grants by that value. The
    [issuer library](../../bap-controlplane/internal/workload/issuer.go) is not part
