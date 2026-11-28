@@ -1,8 +1,11 @@
 package endpoint
 
 import (
+	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -60,14 +63,15 @@ type EndpointReport struct {
 
 // StepUpChallenge represents an interactive biometric / FIDO2 elevation challenge.
 type StepUpChallenge struct {
-	ChallengeID   string    `json:"challenge_id"`
-	AgentID       string    `json:"agent_id"`
-	Operation     string    `json:"operation"`
-	RiskScore     float64   `json:"risk_score"`
-	RequiredAuth  string    `json:"required_auth"` // "WINDOWS_HELLO", "TOUCH_ID", "FIDO2"
-	Nonce         string    `json:"nonce"`
-	ExpiresAt     time.Time `json:"expires_at"`
-	Status        string    `json:"status"` // "PENDING", "VERIFIED", "EXPIRED", "DENIED"
+	ChallengeID  string    `json:"challenge_id"`
+	AgentID      string    `json:"agent_id"`
+	Operation    string    `json:"operation"`
+	RiskScore    float64   `json:"risk_score"`
+	RequiredAuth string    `json:"required_auth"` // "WINDOWS_HELLO", "TOUCH_ID", "FIDO2"
+	Nonce        string    `json:"nonce"`
+	PublicKey    string    `json:"public_key,omitempty"`
+	ExpiresAt    time.Time `json:"expires_at"`
+	Status       string    `json:"status"` // "PENDING", "VERIFIED", "EXPIRED", "DENIED"
 }
 
 // StepUpToken is a short-lived single-use grant minted upon successful biometric authentication.
@@ -110,11 +114,15 @@ type Manager struct {
 
 // NewManager creates an initialized Endpoint Manager.
 func NewManager(signingKey string) *Manager {
+	key := []byte(signingKey)
 	if signingKey == "" {
-		signingKey = "bap-default-endpoint-signing-key-32b!"
+		key = make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			panic("endpoint: no random source for signing key: " + err.Error())
+		}
 	}
 	return &Manager{
-		signingKey: []byte(signingKey),
+		signingKey: key,
 		challenges: make(map[string]*StepUpChallenge),
 		endpoints:  make(map[string]EndpointReport),
 	}
@@ -313,7 +321,8 @@ func (m *Manager) GenerateMDMProfile(platform string) map[string]any {
 }
 
 // RequestStepUp creates a pending elevation challenge for high-risk operations.
-func (m *Manager) RequestStepUp(agentID, operation string, riskScore float64) *StepUpChallenge {
+// An optional Ed25519 public key (hex or base64) binds the hardware/biometric key to the challenge.
+func (m *Manager) RequestStepUp(agentID, operation string, riskScore float64, publicKey ...string) *StepUpChallenge {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -326,6 +335,11 @@ func (m *Manager) RequestStepUp(agentID, operation string, riskScore float64) *S
 		reqAuth = "FIDO2_HARDWARE_KEY"
 	}
 
+	var pubKey string
+	if len(publicKey) > 0 {
+		pubKey = strings.TrimSpace(publicKey[0])
+	}
+
 	challenge := &StepUpChallenge{
 		ChallengeID:  challengeID,
 		AgentID:      agentID,
@@ -333,6 +347,7 @@ func (m *Manager) RequestStepUp(agentID, operation string, riskScore float64) *S
 		RiskScore:    riskScore,
 		RequiredAuth: reqAuth,
 		Nonce:        nonce,
+		PublicKey:    pubKey,
 		ExpiresAt:    time.Now().UTC().Add(3 * time.Minute),
 		Status:       "PENDING",
 	}
@@ -341,7 +356,39 @@ func (m *Manager) RequestStepUp(agentID, operation string, riskScore float64) *S
 	return challenge
 }
 
-// VerifyStepUp validates biometric authentication and mints a single-use StepUpToken.
+func decodeEd25519Key(raw string) (ed25519.PublicKey, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, fmt.Errorf("missing step-up public key")
+	}
+	if b, err := hex.DecodeString(raw); err == nil && len(b) == ed25519.PublicKeySize {
+		return ed25519.PublicKey(b), nil
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(raw); err == nil && len(b) == ed25519.PublicKeySize {
+			return ed25519.PublicKey(b), nil
+		}
+	}
+	return nil, fmt.Errorf("invalid Ed25519 public key")
+}
+
+func decodeEd25519Sig(raw string) ([]byte, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, fmt.Errorf("missing biometric signature")
+	}
+	if b, err := hex.DecodeString(raw); err == nil && len(b) == ed25519.SignatureSize {
+		return b, nil
+	}
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(raw); err == nil && len(b) == ed25519.SignatureSize {
+			return b, nil
+		}
+	}
+	return nil, fmt.Errorf("invalid biometric signature encoding")
+}
+
+// VerifyStepUp validates biometric Ed25519 attestation over challengeID:nonce:method and mints a single-use StepUpToken.
 func (m *Manager) VerifyStepUp(challengeID, method, biometricSignature string) (*StepUpToken, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -356,6 +403,21 @@ func (m *Manager) VerifyStepUp(challengeID, method, biometricSignature string) (
 	}
 	if ch.Status != "PENDING" {
 		return nil, fmt.Errorf("challenge %q is already %s", challengeID, ch.Status)
+	}
+	if strings.TrimSpace(method) == "" {
+		return nil, fmt.Errorf("verification method is required")
+	}
+	pubKey, err := decodeEd25519Key(ch.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("step-up verification rejected: %w", err)
+	}
+	sigBytes, err := decodeEd25519Sig(biometricSignature)
+	if err != nil {
+		return nil, fmt.Errorf("step-up verification rejected: %w", err)
+	}
+	signedMsg := []byte(ch.ChallengeID + ":" + ch.Nonce + ":" + method)
+	if !ed25519.Verify(pubKey, signedMsg, sigBytes) {
+		return nil, fmt.Errorf("biometric signature verification failed")
 	}
 
 	// Validate method

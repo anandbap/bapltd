@@ -207,6 +207,9 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	if err := checkActionPermitted(registered, action); err != nil {
 		return "", time.Time{}, "", err
 	}
+	if err := checkResourcePermitted(scopes, resource); err != nil {
+		return "", time.Time{}, "", err
+	}
 
 	idBytes := make([]byte, 8)
 	if _, err := rand.Read(idBytes); err != nil {
@@ -224,6 +227,11 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	sub := agent.AgentID
 	if agent.SPIFFEID != "" {
 		sub = agent.SPIFFEID
+	}
+
+	userEmail := agent.UserEmail
+	if userEmail == "" {
+		userEmail = agent.OwnerEmail
 	}
 
 	claims := GrantClaims{
@@ -244,7 +252,7 @@ func (tm *TokenMinter) mintWithCustomTTL(
 		Constraints:    constraints,
 		PolicyVersion:  policyVersion,
 		Scopes:         scopes,
-		UserEmail:      agent.UserEmail,
+		UserEmail:      userEmail,
 		Department:     agent.Department,
 		Groups:         agent.Groups,
 		AuthMode:       agent.AuthMode,

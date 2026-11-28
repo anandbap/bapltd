@@ -77,11 +77,13 @@ class TestEndpointLayeredEnforcement(unittest.TestCase):
 
         env = os.environ.copy()
         env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
+        env["BAP_MODE"] = "dev"
 
         cls.cp_proc = subprocess.Popen(
             [
                 CONTROL_PLANE_BIN,
                 "-port", str(CP_PORT),
+                "-mode", "dev",
                 "-admin-token", TEST_ADMIN_TOKEN,
                 "-allow-remote-admin",
                 "-db", cls.db_path,
@@ -210,12 +212,22 @@ class TestEndpointLayeredEnforcement(unittest.TestCase):
         self.assertTrue(profile_m["settings"]["system_extension"]["full_disk_access"])
 
     def test_06_biometric_step_up_challenge_and_verification(self):
-        """BAP-462: Initiates elevation challenge and verifies biometric signature, minting signed StepUpToken."""
-        # 1. Initiate challenge
+        """BAP-462: Initiates elevation challenge and verifies Ed25519 biometric signature, minting signed StepUpToken."""
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        from cryptography.hazmat.primitives import serialization
+
+        priv_key = ed25519.Ed25519PrivateKey.generate()
+        pub_hex = priv_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        ).hex()
+
+        # 1. Initiate challenge with device public key
         chal_payload = {
             "agent_id": "agent-lead-dev",
             "operation": "database.schema_migration",
             "risk_score": 0.85,
+            "public_key": pub_hex,
         }
         status1, challenge, _ = http_req(f"{CP_URL}/api/v1/endpoint/stepup/challenge", method="POST", data=chal_payload)
         self.assertEqual(status1, 200)
@@ -224,11 +236,21 @@ class TestEndpointLayeredEnforcement(unittest.TestCase):
         self.assertEqual(challenge["required_auth"], "WINDOWS_HELLO")
         cid = challenge["challenge_id"]
 
-        # 2. Verify with biometric signature
-        verify_payload = {
+        # 1b. Forged/mock signature must be rejected without consuming the challenge
+        forged_payload = {
             "challenge_id": cid,
             "method": "WINDOWS_HELLO",
             "biometric_signature": "sig-windows-hello-fingerprint-valid",
+        }
+        status_forged, _, _ = http_req(f"{CP_URL}/api/v1/endpoint/stepup/verify", method="POST", data=forged_payload)
+        self.assertEqual(status_forged, 401)
+
+        # 2. Verify with real Ed25519 biometric signature over challenge_id:nonce:method
+        sig_hex = priv_key.sign(f"{cid}:{challenge['nonce']}:WINDOWS_HELLO".encode("utf-8")).hex()
+        verify_payload = {
+            "challenge_id": cid,
+            "method": "WINDOWS_HELLO",
+            "biometric_signature": sig_hex,
         }
         status2, token_resp, _ = http_req(f"{CP_URL}/api/v1/endpoint/stepup/verify", method="POST", data=verify_payload)
         self.assertEqual(status2, 200)

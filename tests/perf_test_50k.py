@@ -15,8 +15,12 @@ def run_50k_benchmark():
     print(f"===============================================================")
     print(f"[*] Starting bapcontrolplane on port {port}...")
     
+    admin_token = "perf-50k-admin-token"
+    env = os.environ.copy()
+    env["BAP_ADMIN_TOKEN"] = admin_token
     proc = subprocess.Popen(
         [server_bin, "-port", str(port)],
+        env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL
     )
@@ -98,14 +102,16 @@ def run_50k_benchmark():
         # 4. Verify Cryptographic SHA-256 Hash Chain Integrity across all 50K
         print(f"[*] Verifying SHA-256 hash chain over 50,000 sequential events...")
         t_chain0 = time.perf_counter()
-        with urllib.request.urlopen(f"{base_url}/api/v1/audit/events") as resp:
+        ev_req = urllib.request.Request(f"{base_url}/api/v1/audit/events", headers={"X-BAP-Admin-Token": admin_token})
+        with urllib.request.urlopen(ev_req) as resp:
             ev_data = json.loads(resp.read().decode("utf-8"))
             chain_status = ev_data.get("chain_status")
         t_chain = (time.perf_counter() - t_chain0) * 1000
         print(f"[+] SHA-256 Chain Status : {chain_status.upper()} (Verified in {t_chain:.1f}ms)")
         
         # 5. Verify Session Aggregates
-        with urllib.request.urlopen(f"{base_url}/api/v1/sessions/sess-loadtest-50k") as resp:
+        sess_req = urllib.request.Request(f"{base_url}/api/v1/sessions/sess-loadtest-50k", headers={"X-BAP-Admin-Token": admin_token})
+        with urllib.request.urlopen(sess_req) as resp:
             sess_data = json.loads(resp.read().decode("utf-8"))
         print(f"[+] Session Total Events : {sess_data.get('total_events'):,}")
         print(f"[+] Session Allowed Count: {sess_data.get('allowed_count'):,}")

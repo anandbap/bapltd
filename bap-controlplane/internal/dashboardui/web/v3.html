@@ -466,6 +466,22 @@
             <button class="btn" id="promptSave">Save prompt reporting</button>
             <p id="promptStatus" role="status" aria-live="polite">Not loaded.</p>
           </section>
+          <section class="panel" aria-labelledby="writeApprovalHeading">
+            <h2 id="writeApprovalHeading">Degraded-write approval (ADR-011)</h2>
+            <p>Controls who may approve writes from uncontained sessions and whether unapproved degraded writes are refused. <a href="/write-approvals" target="_blank">Open review screen</a>.</p>
+            <label style="display:block;margin:6px 0">Approver policy
+              <select id="waApprover">
+                <option value="other_person">Other person (default)</option>
+                <option value="requester_after_sign_in">Requester after sign-in</option>
+              </select>
+            </label>
+            <label style="display:block;margin:6px 0">Sign-in max age (seconds, 60–3600)
+              <input id="waMaxAge" type="number" min="60" max="3600" value="300" style="width:90px">
+            </label>
+            <label style="display:block;margin:6px 0"><input id="waEnforce" type="checkbox"> Refuse unapproved degraded writes</label>
+            <button class="btn" id="waSave">Save write approval</button>
+            <p id="waStatus" role="status" aria-live="polite">Not loaded.</p>
+          </section>
           <section class="panel" aria-labelledby="approvalsHeading">
             <h2 id="approvalsHeading">HITL approval inbox</h2>
             <p>Control-plane step-up requests. Workstation-local ZSP requests are not synchronized to this inbox yet.</p>

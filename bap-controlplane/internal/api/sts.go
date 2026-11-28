@@ -166,6 +166,18 @@ func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 		requestedScopes = []string{"repo:read"}
 	}
 
+	// Enforce caller workstation's permitted scopes (Gap #5)
+	if caller != nil {
+		for _, reqScope := range requestedScopes {
+			if !workstationScopePermitted(caller.Scopes, reqScope) {
+				reason := fmt.Sprintf("Scope escalation denied: scope %q is not in workstation permitted scopes", reqScope)
+				s.recordSTSRejection(req, sessionID, userEmail, "invalid_scope", reason)
+				writeOAuthError(w, http.StatusForbidden, "invalid_scope", reason)
+				return
+			}
+		}
+	}
+
 	// Check for forbidden privilege escalation
 	if forbidden, exists := forbiddenAudienceScopes[audience]; exists {
 		for _, reqScope := range requestedScopes {
@@ -492,6 +504,15 @@ func (s *Server) handleSTSInspector(w http.ResponseWriter, r *http.Request) {
 		"total_count":   len(exchanges),
 		"zsp_grants":    zspGrants,
 	})
+}
+
+func workstationScopePermitted(permitted []string, requested string) bool {
+	for _, p := range permitted {
+		if p == "*" || strings.EqualFold(p, requested) || (strings.HasSuffix(p, "*") && strings.HasPrefix(strings.ToLower(requested), strings.ToLower(strings.TrimSuffix(p, "*")))) {
+			return true
+		}
+	}
+	return false
 }
 
 // writeOAuthError writes standard RFC 6749 / RFC 8693 OAuth 2.0 error responses

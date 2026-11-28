@@ -2,7 +2,7 @@
 
 Date: November 27, 2026
 
-Status: **Proposed.** Design only; nothing here is implemented or enforced.
+Status: **Implemented (Steps 1–6).** Approver OIDC sign-in, review UI (`/write-approvals`), organization setting enforcement (`enforce`), dashboard controls, and end-to-end tests are implemented.
 Related: [ADR-010](ADR-010-Windows-Containment-Provider.md#proposed-degraded-mode),
 items 3 and 4.
 

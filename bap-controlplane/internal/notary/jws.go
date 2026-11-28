@@ -80,8 +80,14 @@ func NewJWSTrustStore(issuer, defaultAudience, initialSecret string) *JWSTrustSt
 	if defaultAudience == "" {
 		defaultAudience = "https://gateway.bap.internal"
 	}
+	var secret []byte
 	if initialSecret == "" {
-		initialSecret = "bap-default-jws-enterprise-signing-secret"
+		secret = make([]byte, 32)
+		if _, err := rand.Read(secret); err != nil {
+			panic("notary: no random source for JWS signing key: " + err.Error())
+		}
+	} else {
+		secret = []byte(initialSecret)
 	}
 
 	kid := "bap-key-2026-v1"
@@ -92,7 +98,7 @@ func NewJWSTrustStore(issuer, defaultAudience, initialSecret string) *JWSTrustSt
 		expectedAud:  defaultAudience,
 		maxClockSkew: 30 * time.Second,
 	}
-	store.keys[kid] = []byte(initialSecret)
+	store.keys[kid] = secret
 	return store
 }
 

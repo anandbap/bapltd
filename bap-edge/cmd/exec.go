@@ -1952,7 +1952,17 @@ func syncRevocationsFast(serverURL, policyPath string) {
 	lastRevocationSyncMux.Unlock()
 
 	client := httptransport.New(1 * time.Second)
-	resp, err := client.Get(serverURL + "/api/v1/control/revocations")
+	req, reqErr := http.NewRequest(http.MethodGet, serverURL+"/api/v1/control/revocations", nil)
+	if reqErr != nil {
+		return
+	}
+	if credsData, err := os.ReadFile(state.CredentialsPath()); err == nil {
+		var creds StoredCredentials
+		if json.Unmarshal(credsData, &creds) == nil && creds.SessionToken != "" {
+			req.Header.Set("Authorization", "Bearer "+creds.SessionToken)
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		return
 	}
