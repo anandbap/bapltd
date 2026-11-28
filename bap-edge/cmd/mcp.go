@@ -23,7 +23,7 @@ Available Commands:
   help            Display MCP configuration and onboarding instructions
 
 Exposed Zero-Trust MCP Tools:
-  • bap_execute         Evaluate and execute command within sandboxed kernel isolation
+  • bap_execute         Run a command that only inspects the workspace (use bapedge exec for others)
   • bap_explain_policy  Simulate and explain Cedar policy decisions without executing
   • bap_status          Inspect local daemon health, active sessions, and policy cache
 
@@ -97,6 +97,7 @@ func RunMCP(args []string) error {
 		AuditLogPath:     *auditLogFlag,
 		EnforcementMode:  strings.ToLower(strings.TrimSpace(*modeFlag)),
 		IdentityResolver: resolveLocalIdentity,
+		GrantsEnforced:   taskGrantsEnforced,
 	}
 
 	return mcp.StartServer(cfg)
@@ -122,7 +123,7 @@ func runMCPStatus(args []string) error {
 	}
 	fmt.Printf("  Cedar Policy:     %s\n", foundPolicy)
 	fmt.Println("\n  EXPOSED ZERO-TRUST TOOLS:")
-	fmt.Println("    • bap_execute:         Sandboxed command execution governed by Cedar")
+	fmt.Println("    • bap_execute:         Workspace inspection commands, governed by Cedar")
 	fmt.Println("    • bap_explain_policy:  Zero-trust decision explanation & invariant query")
 	fmt.Println("    • bap_status:          Local agent lifecycle and policy telemetry")
 	fmt.Println("================================================================================")

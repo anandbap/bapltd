@@ -1513,9 +1513,9 @@ func RunExec(args []string) {
 	var executionAuthorization *authz.ExecutionAuthorization
 	if allowed && isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsZSPControlCommand(fullCommand) &&
 		(authz.IsAutomaticBatchCandidate(fullCommand, workspaceRoot, ec.shell) ||
-			(!authz.IsLocalReadOnlyCommand(fullCommand, executable, cmdArguments, workspaceRoot) &&
-				!authz.IsApprovedLocalCommand(fullCommand, executable, cmdArguments, workspaceRoot))) {
-		zspChecks := authz.ResolveZSPCommandChecks(fullCommand, executable, cmdArguments, "", "", workspaceRoot)
+			(!authz.IsLocalReadOnlyCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell) &&
+				!authz.IsApprovedLocalCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell))) {
+		zspChecks := authz.ResolveZSPCommandChecks(fullCommand, executable, cmdArguments, "", "", workspaceRoot, ec.shell)
 		svid, grant, _, zspErr := authz.AuthorizeSessionCommandBatch(
 			authz.ResolveZSPDir(),
 			ec.sessionID,

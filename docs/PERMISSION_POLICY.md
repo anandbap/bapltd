@@ -110,15 +110,33 @@ A quoted program name (`"python" x.py`) is judged as the program. Quoted text co
 when it stands alone or cannot name a program, so a PowerShell expression such as `"a" + "b"` asks
 for approval.
 
+A program named by a variable or substitution needs `cli:variable-program:exec`, which a developer
+approves. This applies when the shell is `bash`, `sh` or `zsh` (or `auto` outside Windows) to any
+statement beginning with `$` or a backtick, and in every shell to `& $x`, `& (...)` and `. $x`.
+Approval is needed even for a harmless one such as `& $git status`. `bapsh` checks the program after
+expanding the variable instead.
+
 Known limits:
 
 * The variables themselves are not judged. One such as `PATH`, `LD_PRELOAD` or `GIT_EXTERNAL_DIFF`
   can change what an allowed program runs, and needs no extra approval.
-* A program named by a variable (`$CMD x`, `"$CMD" x`, `$'rm' x`) is read as a PowerShell expression,
-  although a POSIX shell would run it.
+* The shell has to be known. A POSIX command sent as `auto` on Windows, or by a caller that declares
+  no shell, is not covered unless it uses `&` or `.`.
 
-Tests: `go test -C bap-edge ./internal/authz -run "Assignment|Quoted"` and
+Tests: `go test -C bap-edge ./internal/authz -run "Assignment|Quoted|Variable"` and
 `go test -C bap-edge ./cmd -run TestExecAssignmentPrefix`.
+
+### MCP tools
+
+`bap_execute` spends no task grant, so it runs only commands that inspect the workspace and refuses
+the rest with the `bapedge exec` route to use. Like the broker, it does not refuse them in audit mode
+or under a developer override. `bap_write_file` and `bap_edit_file` refuse BAP's protected assets as
+well as credential files and paths outside the workspace; they do not consume a grant either.
+
+With the standalone `interceptor` hook, an allowed `bap_execute` command appears to be rewritten into
+a `bapedge exec` call, which this rule then refuses, including for inspection. Not tested.
+
+Tests: `go test -C bap-edge ./internal/mcp -run "Inspection|Protected"`.
 
 ## Overriding the policy (human operator only)
 
