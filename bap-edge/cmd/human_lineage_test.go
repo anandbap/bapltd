@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/state"
 )
 
 // The suite itself runs under an agent, so by default the lineage probe reports "no agent ancestor".
@@ -106,6 +107,11 @@ func TestLiveAgentMarkerRequiresMatchingLiveBirth(t *testing.T) {
 	if birth == "" {
 		t.Skip("process birth is unavailable on this platform")
 	}
+	// Without an explicit state directory, resolving it copies ./.bap/sessions into the shared one, and
+	// that copy of the live marker would then answer every later lookup in this test.
+	t.Cleanup(state.ResetForTesting)
+	t.Setenv("BAP_STATE_DIR", t.TempDir())
+	state.ResetForTesting()
 	dir := t.TempDir()
 	t.Chdir(dir)
 	markerDir := filepath.Join(".bap", "sessions")
