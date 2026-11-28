@@ -2253,9 +2253,15 @@ func (s *Server) handleConsumeGrant(w http.ResponseWriter, r *http.Request) {
 		Action    string `json:"action,omitempty"`
 		Resource  string `json:"resource,omitempty"`
 		SessionID string `json:"session_id,omitempty"`
+		// RequestDigest identifies the exact request being authorized. The gateway computes it.
+		RequestDigest string `json:"request_digest,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
 		writeError(w, http.StatusBadRequest, "token is required")
+		return
+	}
+	if req.RequestDigest != "" && !requestDigestPattern.MatchString(req.RequestDigest) {
+		writeError(w, http.StatusBadRequest, "request_digest must be sha256: followed by 64 lowercase hex digits")
 		return
 	}
 
@@ -2263,6 +2269,9 @@ func (s *Server) handleConsumeGrant(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusForbidden, "Grant consumption failed: "+err.Error())
 		return
+	}
+	if req.RequestDigest != "" {
+		s.recordConsumedRequest(claims, req.Action, req.Resource, req.RequestDigest)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
