@@ -343,26 +343,28 @@ The control plane counts uses when it consumes a grant. A gateway run with
 
 ## Routes that disclose data
 
-Open, found in the same reading. None of these is reproduced by a test, and none needs
-a credential unless it says so.
+Found in the same reading, these answered anyone. Fixed:
 
-- `/api/v1/sessions/transcript` returns command lines, decision reasons and grant
-  users. Only prompt and response text is masked. The SIEM export, which carries the
-  same command lines, needs the administrator.
-- `/api/v1/zsp/grants` and `/api/v1/zsp/grants/{id}` return grant owners and consumed
-  commands.
-- `/api/v1/sessions/{id}/principal` returns the owner's email and identity, and creates
-  a record when none exists. `/api/v1/sessions/{id}` answers anyone, with identity
-  fields redacted when an administrator token is configured.
-- `/api/v1/control/quarantine` (GET) returns the full records of quarantined agents.
-- `/api/v1/control/revocations` lists revoked sessions, users and agents.
-- `/api/v1/agents/verify` and `/api/v1/control/verify` return an agent's email, host
-  and instance ID for its agent ID.
+- The session transcript, a session and its principal, and the grant records need the
+  administrator or the workstation that owns the session. A workstation lists only its
+  own grant records.
+- The list of quarantined agents needs the administrator.
+- `/api/v1/agents/verify` and `/api/v1/control/verify` still say whether an enrollment
+  is good. The agent's name, email, host, sign-in mode and instance ID are shown only
+  to its own workstation and the administrator.
+- `/api/v1/control/revocations` still answers anyone, without email addresses, so that
+  installed hooks and edge clients keep seeing revocations and the fleet freeze. An
+  enrolled workstation, blocked or not, and the administrator get the full lists.
+  Updated clients send their credential where it is safe to.
 
-`bapedge` reads the revocation and verify routes without a credential, so closing them
-needs an edge change first.
+Open:
 
-Also open: `/api/v1/grants/consume` accepts anyone who holds the grant token.
+- Without a credential the revocation list still names session, agent and instance
+  IDs, and revoked users that are not email addresses.
+- A client that is not updated misses revocations of users named by email address.
+- `/api/v1/grants/consume` accepts anyone who holds the grant token.
+- Audit notarization and endpoint step-up tokens are signed with keys built into the
+  source.
 
 Open and low in value: health and signing keys, the policy bundle and current Cedar
 policy, policy sync outside production, Cedar validation, prompt analysis, audit chain

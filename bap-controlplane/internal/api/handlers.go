@@ -830,8 +830,21 @@ func (s *Server) handleVerifyAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The person and machine behind an agent are shown only to its own workstation and to the
+	// administrator. Anyone else learns whether the enrollment is good.
+	detailed := s.isAdminViewer(r) || (tokenClaims != nil && authz.IsWorkstationCredential(tokenClaims) &&
+		(tokenClaims.AgentID == agent.AgentID || (agent.InstanceID != "" && tokenClaims.InstanceID == agent.InstanceID)))
+	reply := func(body map[string]any) {
+		if !detailed {
+			for _, key := range []string{"agent_name", "hostname", "auth_mode", "user_email", "instance_id"} {
+				delete(body, key)
+			}
+		}
+		writeJSON(w, http.StatusOK, body)
+	}
+
 	if agent.Status == types.StatusRevoked || agent.Status == types.StatusDeregistered {
-		writeJSON(w, http.StatusOK, map[string]any{
+		reply(map[string]any{
 			"valid":      false,
 			"status":     string(agent.Status),
 			"agent_id":   agent.AgentID,
@@ -845,7 +858,7 @@ func (s *Server) handleVerifyAgent(w http.ResponseWriter, r *http.Request) {
 
 	isQuarantined := (agent.Status == types.StatusQuarantined) || s.registry.WorkstationBlocked(agent.InstanceID, agent.AppID, false)
 	if isQuarantined {
-		writeJSON(w, http.StatusOK, map[string]any{
+		reply(map[string]any{
 			"valid":      false,
 			"status":     "quarantined",
 			"agent_id":   agent.AgentID,
@@ -857,7 +870,7 @@ func (s *Server) handleVerifyAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	reply(map[string]any{
 		"valid":          true,
 		"status":         string(agent.Status),
 		"agent_id":       agent.AgentID,
@@ -3229,6 +3242,14 @@ func (s *Server) handleGetRevocations(w http.ResponseWriter, r *http.Request) {
 	}
 
 	restoredSessions, restoredAgents, fleetRestored := s.recoveryRestorations()
+	// Hooks and older clients read this without a credential to enforce revocations and the fleet
+	// freeze, so it answers anyone, without email addresses.
+	if _, enrolled := s.presentsWorkstationCredential(r); !enrolled && !s.isAdminViewer(r) {
+		for _, list := range []*[]string{&restoredSessions, &restoredAgents, &revokedSessions, &revokedUsers,
+			&deregisteredAgents, &quarantinedAgents, &revokedAgents} {
+			*list = withoutEmails(*list)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kill_switch":             bundle.KillSwitch,
 		"recovery_protocol":       1,
@@ -3780,6 +3801,9 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "session_id is required")
 		return
 	}
+	if !s.mayReadSession(w, r, sessionID) {
+		return
+	}
 	if s.auditStore == nil {
 		writeError(w, http.StatusServiceUnavailable, "Audit store unavailable")
 		return
@@ -4064,7 +4088,15 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "session_id is required in path")
 		return
 	}
-	if strings.HasSuffix(sessionID, "/principal") {
+	// handleSessionPrincipal reads the first path segment, so that is what the caller must be allowed.
+	principal, readID := strings.HasSuffix(sessionID, "/principal"), sessionID
+	if principal {
+		readID, _, _ = strings.Cut(sessionID, "/")
+	}
+	if !s.mayReadSession(w, r, readID) {
+		return
+	}
+	if principal {
 		s.handleSessionPrincipal(w, r)
 		return
 	}
@@ -5712,6 +5744,9 @@ func (s *Server) handleEndpointOfflineClassify(w http.ResponseWriter, r *http.Re
 // BAP-537: handleControlQuarantine allows administrators to inspect and manage endpoint quarantine states
 func (s *Server) handleControlQuarantine(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
+		if !admitted(s.requireAdminViewer, w, r) {
+			return
+		}
 		quarantined := make([]*types.RegisteredAgent, 0)
 		if s.registry != nil {
 			for _, a := range s.registry.List() {
