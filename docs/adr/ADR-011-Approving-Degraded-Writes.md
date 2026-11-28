@@ -301,32 +301,43 @@ anyone, with a key built into the source, and let a later call replace it. Fixed
 - A workstation can read and verify only the intents of its own sessions.
 - The signing key is random for each run.
 
-Session ownership, which these routes and the token service routes rely on, can still
-be taken over through grant delegation (below).
+Session ownership, which these routes and the token service routes rely on, could be
+taken over through grant delegation (below).
 
-## Routes still open
+## Routes that change state
 
-Found by reading every route the control plane registers. None of these is reproduced
-by a test. None needs a credential unless it says so.
+Reading every route the control plane registers found these. Fixed:
 
-They change state:
+- `/api/v1/grants/delegate` let a grant holder name any registered agent as the child,
+  and rewrote any existing session that was not revoked. The child must now be an
+  active agent of the parent's workstation, or an unregistered name placed on it. The
+  session must be new or a live session of that workstation, an existing session keeps
+  its record, and a blocked agent cannot delegate.
+- `/api/v1/zsp/grants/sync` needs the administrator or a workstation. A workstation
+  writes records only for its own sessions, under its own user, and cannot move a
+  record to another session. The rest are counted as rejected, which includes records
+  of sessions the control plane does not know.
+- Governance proposals: submitting needs the administrator or a workstation, which
+  proposes as its own agent and user. Approval, transition, remediation and all reads
+  need the administrator. The approver and actor names still come from the request,
+  now only from the administrator.
+- `/api/v1/endpoint/compliance` needs a credential, and a workstation reports only for
+  its own agent.
+- `/api/v1/endpoint/stepup/challenge` and `verify` need the administrator. The
+  biometric signature is still not checked.
 
-- `/api/v1/grants/delegate` needs a task grant, but the caller names the child agent
-  and the session ID. The child grant carries a registered agent's identity if one is
-  named, and the delegation rewrites an existing session that is not revoked: its
-  owning workstation changes, and a closed session becomes active.
-- `/api/v1/governance/proposals`, with its `transition`, `approve` and `remediate`
-  actions: anyone can submit, move and approve a proposal. The actor, approver and
-  operator names come from the request and go into the audit log, and the
-  self-approval check compares those names. Grant acquisition does not consult
-  proposals.
-- `/api/v1/zsp/grants/sync`: anyone can add grant records, and change the remaining
-  uses and burned state of existing ones. `bapedge` already sends its credential.
-- `/api/v1/endpoint/compliance` stores whatever is posted for a host and agent.
-- `/api/v1/endpoint/stepup/verify` never checks the biometric signature, and returns a
-  signed step-up token for any agent. Nothing found accepts that token.
+Open:
 
-They disclose data:
+- Delegation does not spend the parent's uses. Each child grant counts its own, and a
+  grant that is used up can still delegate, so the holder of a single-use grant can
+  mint further single-use grants for the same action until it expires. Sharing one use
+  budget across a grant and its children would close this, and would change how an
+  orchestrator hands work to several subagents.
+
+## Routes that disclose data
+
+Open, found in the same reading. None of these is reproduced by a test, and none needs
+a credential unless it says so.
 
 - `/api/v1/sessions/transcript` returns command lines, decision reasons and grant
   users. Only prompt and response text is masked. The SIEM export, which carries the
@@ -340,8 +351,6 @@ They disclose data:
 - `/api/v1/control/revocations` lists revoked sessions, users and agents.
 - `/api/v1/agents/verify` and `/api/v1/control/verify` return an agent's email, host
   and instance ID for its agent ID.
-- `/api/v1/governance/proposals` and `/api/v1/governance/timeline/{id}` return
-  proposals and their history.
 
 `bapedge` reads the revocation and verify routes without a credential, so closing them
 needs an edge change first.

@@ -45,6 +45,7 @@ CP_URL = f"http://127.0.0.1:{CP_PORT}"
 ADMIN_ONLY_PATHS = (
     "/api/v1/spiffe/", "/api/v1/attestation/", "/api/v1/sandbox/",
     "/api/v1/audit/notarizations", "/api/v1/audit/worm/manifests", "/api/v1/audit/export/siem",
+    "/api/v1/governance/proposals", "/api/v1/governance/timeline/",
 )
 
 
