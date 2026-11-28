@@ -424,6 +424,14 @@ func actionMatchesGrant(allowed, attempted string) bool {
 }
 
 func resourceMatchesGrant(allowedRes, targetResource string) bool {
+	// A URL matches exactly, case included, unless the grant ends in "*". A raw prefix would let
+	// "https://host" cover "https://host.attacker.test/".
+	if allowed, attempted := strings.TrimSpace(allowedRes), strings.TrimSpace(targetResource); isURLResource(allowed) {
+		if prefix, wildcard := strings.CutSuffix(allowed, "*"); wildcard {
+			return strings.HasPrefix(attempted, prefix)
+		}
+		return allowed == attempted
+	}
 	a := strings.ToLower(strings.TrimSpace(allowedRes))
 	t := strings.ToLower(strings.TrimSpace(targetResource))
 	if a == "" || t == "" {
