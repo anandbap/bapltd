@@ -293,6 +293,28 @@ func (a *Authorizer) EvaluateWithWorkspace(executable, fullCommand, args, worksp
 			}
 		}
 
+		// Assignments in front of the program get the same secret and policy checks as other text.
+		if len(n.Assignments) > 0 {
+			for _, assignment := range n.Assignments {
+				_, value, _ := strings.Cut(assignment, "=")
+				if value == "" {
+					continue
+				}
+				if isForbidden, secretReason := IsForbiddenSecretPath(ResolveCanonicalPath(value, currentDir)); isForbidden {
+					return false, fmt.Sprintf("Denial on '%s': %s", assignment, secretReason), nil
+				}
+			}
+			// Quotes are gone from these words, so they are not parsed again: they are judged as text.
+			text := strings.Join(n.Assignments, " ")
+			allowed, reason, err := a.evaluateAtomicNode("write-output", text, "", workspaceRoot, "", nodeEscapes)
+			if err != nil {
+				return false, "", err
+			}
+			if !allowed {
+				return false, fmt.Sprintf("Denial on '%s': %s", text, reason), nil
+			}
+		}
+
 		// 2. Evaluate Redirections
 		for _, r := range n.Redirections {
 			if r.Target == "" || IsStandardDevicePath(r.Target) {

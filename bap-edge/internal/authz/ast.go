@@ -13,9 +13,12 @@ type Redirection struct {
 
 // ASTNode represents an atomic command in a command pipeline or tree.
 type ASTNode struct {
-	Executable   string
-	FullCommand  string
-	Args         []string
+	Executable  string
+	FullCommand string
+	Args        []string
+	// Assignments are the NAME=value words in front of the program. Executable, FullCommand and Args
+	// describe the program without them. A statement that only assigns keeps its words in Args.
+	Assignments  []string
 	Redirections []Redirection
 	SubCommands  []*ASTNode
 	Operator     string // Chaining operator connecting to next node: "&&", "||", ";", "|", "&", ""
@@ -68,14 +71,22 @@ func ParseAST(fullCommand string) (*ASTPipeline, error) {
 			args = append(args, t.value)
 		}
 
+		var assignments []string
+		prefix := 0
+		for prefix < len(args) && !currentTokens[prefix].isQuoted && isAssignmentWord(args[prefix]) {
+			prefix++
+		}
+		if prefix > 0 && prefix < len(args) {
+			assignments, args = args[:prefix], args[prefix:]
+		} else {
+			prefix = 0
+		}
+
 		exec := ""
 		fullCmd := ""
 		if len(args) > 0 {
 			fullCmd = strings.Join(args, " ")
-			isQuoted := false
-			if len(currentTokens) > 0 {
-				isQuoted = currentTokens[0].isQuoted
-			}
+			isQuoted := currentTokens[prefix].isQuoted
 			classification := ClassifyCommand(args[0], args, fullCmd, isQuoted)
 			exec = classification.CanonicalExec
 			// Re-join with quoting preserved so a quoted argument (a commit message) stays ONE argument for
@@ -108,12 +119,13 @@ func ParseAST(fullCommand string) (*ASTPipeline, error) {
 			Executable:   exec,
 			FullCommand:  fullCmd,
 			Args:         args,
+			Assignments:  assignments,
 			Redirections: currentRedirs,
 			Operator:     op,
 		}
 
 		// Recursively extract subshell substitutions from full command and arguments
-		subCmds := extractSubshells(fullCmd)
+		subCmds := append(extractSubshells(strings.Join(assignments, " ")), extractSubshells(fullCmd)...)
 		if IsControlKeyword(exec) || (len(args) > 0 && IsControlKeyword(args[0])) {
 			subCmds = append(subCmds, extractScriptBlocks(fullCmd)...)
 		}

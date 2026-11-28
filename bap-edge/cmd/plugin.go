@@ -2047,7 +2047,7 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 		!(command == "" && authz.IsApprovedToolCall(toolName, filePath, wsRoot)) &&
 		!(command == "" && authz.IsToolDiscoveryCall(toolName, filePath)) &&
 		!(command != "" && func() bool {
-			en, ea := sandbox.ParseCommand(command)
+			en, ea := sandbox.ParseProgram(command)
 			return authz.IsLocalReadOnlyCommand(command, en, ea, wsRoot) ||
 				authz.IsApprovedLocalCommand(command, en, ea, wsRoot)
 		}()) {
@@ -2059,7 +2059,7 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 				Suggestion: "Provide a valid PreToolUse tool invocation with an active TaskGrant.",
 			}
 		}
-		execName, execArgs := sandbox.ParseCommand(command)
+		execName, execArgs := sandbox.ParseProgram(command)
 		zspChecks := authz.ResolveZSPCommandChecks(command, execName, execArgs, toolName, filePath, wsRoot)
 
 		// Avoid double-burning a single-use grant if standalone settings.json hook

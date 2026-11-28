@@ -1450,7 +1450,7 @@ func RunExec(args []string) {
 	authorizer.SetSessionID(ec.sessionID)
 
 	// 2. Parse command for Cedar context
-	executable, cmdArguments := sandbox.ParseCommand(fullCommand)
+	executable, cmdArguments := sandbox.ParseProgram(fullCommand)
 	ec.executable = executable
 	ec.cmdArguments = cmdArguments
 

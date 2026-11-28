@@ -387,7 +387,7 @@ func handleRequest(w *bufio.Writer, req JSONRPCRequest, authorizer *authz.Author
 func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg ServerConfig) CallToolResult {
 	startTime := time.Now().UTC()
 	cleaned := sandbox.CleanCommandString(fullCommand)
-	executable, cmdArguments := sandbox.ParseCommand(cleaned)
+	executable, cmdArguments := sandbox.ParseProgram(cleaned)
 
 	allowed, reason, err := authorizer.Evaluate(executable, cleaned, cmdArguments)
 	if err != nil {
@@ -519,7 +519,7 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 
 func explainPolicy(fullCommand string, authorizer *authz.Authorizer) CallToolResult {
 	cleaned := sandbox.CleanCommandString(fullCommand)
-	executable, cmdArguments := sandbox.ParseCommand(cleaned)
+	executable, cmdArguments := sandbox.ParseProgram(cleaned)
 
 	allowed, reason, err := authorizer.Evaluate(executable, cleaned, cmdArguments)
 	if err != nil {

@@ -15,6 +15,13 @@ type DecomposedAction struct {
 
 // Decompose deterministically parses executable, command, and arguments into canonical action and resource.
 func Decompose(executable, fullCommand, args string) DecomposedAction {
+	// The words below are read by position, so the program has to come first.
+	if _, rest := SplitLeadingAssignments(fullCommand); rest != fullCommand {
+		fullCommand = rest
+		if words := strings.Fields(rest); isAssignmentWord(executable) {
+			executable, args = words[0], strings.Join(words[1:], " ")
+		}
+	}
 	classification := ClassifyCommand(executable, strings.Fields(args), fullCommand, false)
 	exec := strings.ToLower(classification.CanonicalExec)
 

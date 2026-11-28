@@ -147,9 +147,19 @@ func classifyCommandRaw(rawExec string, args []string, fullCmd string, isQuoted 
 	// PowerShell variables: $p, $env:PATH, $global:X, $script:X, $local:X, $_, $?, $$, $^
 	// Bash/CMD assignments: VAR=value, export VAR=val, local VAR=val, readonly VAR=val, set VAR=val
 	isVariable := strings.HasPrefix(clean, "$")
-	isAssignment := false
-	if !strings.HasPrefix(clean, "-") && !strings.HasPrefix(clean, "/") && strings.Contains(clean, "=") {
-		isAssignment = true
+	// Only a variable name before "=" makes an assignment; a path such as ./a=b.sh is a program.
+	isAssignment := isAssignmentWord(clean)
+	if isAssignment {
+		// `VAR=value program` runs the program, so that is what gets classified.
+		if _, rest := SplitLeadingAssignments(fullCmd); rest != fullCmd {
+			if words := tokenizeShell(rest); len(words) > 0 {
+				values := make([]string, len(words))
+				for i, word := range words {
+					values[i] = word.value
+				}
+				return ClassifyCommand(values[0], values, rest, words[0].isQuoted)
+			}
+		}
 	}
 	if strings.EqualFold(clean, "export") || strings.EqualFold(clean, "local") ||
 		strings.EqualFold(clean, "readonly") || strings.EqualFold(clean, "set") {
