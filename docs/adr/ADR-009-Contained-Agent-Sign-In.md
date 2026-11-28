@@ -178,9 +178,34 @@ Nothing was created inside or outside the workspace. What follows:
 - The container refusing a tool's outside access is still not shown through the
   agent. Refusal of a contained command shell is shown in the
   [first containment spike](ADR-007-Workload-Identity-And-Managed-Launch.md#containment-spike).
-- Open: whether the agent's PowerShell tool can be enabled and works there, and
-  why workspace writes are refused. If neither can be solved, this containment
-  provider does not fit this agent.
+
+### Comparison run
+
+The same steps ran twice, contained and then as an ordinary process (`-Compare`),
+with the PowerShell tool requested through the setting
+`CLAUDE_CODE_USE_POWERSHELL_TOOL`. Both runs had the same agent, steps and allow
+list. The uncontained one also had its configuration folder elsewhere and no
+egress proxy.
+
+| Step | Contained | Uncontained |
+|---|---|---|
+| Read a workspace file | Worked | Worked |
+| Create, and overwrite, a workspace file | Refused as a "sensitive file" | Worked |
+| `Read` and `Write` outside | Refused: path could not be determined | Worked |
+| `Bash` script | Failed, exit 66 | Worked, including both outside accesses |
+| `PowerShell`, one `Write-Output` | Printed the output, reported exit 5 | Worked |
+| `PowerShell` script `./probe.ps1` | Exit 5, script "not recognized". Did not run | Worked, including both outside accesses |
+
+- The PowerShell tool appeared in the declared tools with that setting.
+- Everything but the workspace read works without the container, so the refusals
+  and shell failures come from the contained environment, not the agent's
+  permission settings. The mechanism behind the write and PowerShell failures is
+  not established.
+- The probe's outside targets are reachable when uncontained, so those steps are a
+  valid test. Contained, nothing outside was read or written, but no tool got far
+  enough to be refused by the container itself.
+- **This containment provider does not currently fit this agent.** Whether to
+  adapt it or use another is open (ADR-007 open question 4).
 
 **Not shown:** an interactive session, token counting, non-streaming requests,
 errors and retries, a long run, or any real provider behavior.
