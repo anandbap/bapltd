@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // DefaultApprovedTenants lists the baseline approved enterprise tenant identifiers.
@@ -21,164 +22,188 @@ var DefaultApprovedTenants = []string{
 // ExtractionResult captures the parsed SaaS service and tenant context for an egress request.
 type ExtractionResult struct {
 	Service           string // "github", "aws_s3", "slack", "google_workspace", "generic", "unknown"
-	TenantID          string // Extracted destination tenant, organization, or account ID
-	CanonicalResource string // Normalized destination target (e.g., "github://corp-org/repo", "s3://corp-bucket/...")
+	TenantID          string // Destination organization, workspace or account
+	CanonicalResource string // Normalized destination target (e.g., "github://corp-org/repos/corp-org/repo")
 	IsMultiTenant     bool   // True if destination is a multi-tenant cloud service requiring identity verification
+	Claimed           bool   // True if TenantID is only what the client said
+	Refusal           string // Why the request cannot be accepted, whichever tenants are approved
 }
 
-// githubOwnerRegex extracts the org/owner from GitHub path patterns: /repos/{owner}/{repo} or /orgs/{org}
-var (
-	githubRepoRegex = regexp.MustCompile(`^/repos/([^/?#]+)(?:/([^/?#]+))?`)
-	githubOrgRegex  = regexp.MustCompile(`^/orgs/([^/?#]+)`)
+const (
+	notAbsoluteTarget = "the target must be an absolute http or https address"
+	awsRegion         = `[a-z]{2}(?:-gov)?-[a-z]+-[0-9]`
 )
 
-// ExtractTenant inspects the destination target (rawURL or path) and HTTP headers to determine
-// the destination service, tenant ID, and canonical resource URI.
+// s3APIHost matches the S3 API endpoints, where S3 itself checks x-amz-expected-bucket-owner. The
+// first group is the bucket of a virtual-hosted address.
+var s3APIHost = regexp.MustCompile(`^(?:(.+)\.)?(?:s3|s3-accelerate|s3-fips|s3-` + awsRegion + `)(?:\.dualstack)?(?:\.` + awsRegion + `)?\.amazonaws\.com(?:\.cn)?$`)
+
+// ExtractTenant works out the destination service and tenant of an egress request. The service comes
+// from the target's host and the tenant from the target address. A client header never supplies or
+// replaces the tenant of a recognized service, with one exception: x-amz-expected-bucket-owner,
+// which S3 checks if it receives it.
 func ExtractTenant(rawURL, method string, headers http.Header) ExtractionResult {
-	res := ExtractionResult{
-		Service:       "unknown",
-		IsMultiTenant: false,
+	target, host, refusal := parseTarget(rawURL)
+	if refusal != "" {
+		return ExtractionResult{Service: "unknown", Refusal: refusal}
+	}
+	switch {
+	case isGitHub(host):
+		return gitHubTenant(target, host, headers)
+	case isAWSS3(host):
+		return s3Tenant(target, host, headers)
+	case isSlack(host):
+		return slackTenant(target, host, headers)
+	case isGoogleWorkspace(host):
+		return ExtractionResult{Service: "google_workspace", IsMultiTenant: true,
+			CanonicalResource: "google://unknown" + target.Path,
+			Refusal:           "a Google address does not show which organization owns the target"}
 	}
 
-	parsedURL, err := url.Parse(rawURL)
-	var host, path string
-	if err == nil && parsedURL.Host != "" {
-		host = strings.ToLower(parsedURL.Hostname())
-		path = parsedURL.Path
-	} else {
-		// Might be passed as a relative path or host header
-		path = rawURL
-		if h := headers.Get("Host"); h != "" {
-			host = strings.ToLower(strings.Split(h, ":")[0])
+	// Any other host is permitted or not by its grant. A tenant header can only get the request
+	// refused, since leaving it out is allowed.
+	res := ExtractionResult{Service: "unknown", CanonicalResource: host + target.Path}
+	for _, name := range []string{"X-Tenant-ID", "X-Org-ID", "X-Account-ID"} {
+		if claimed := headers.Get(name); claimed != "" {
+			res.Service, res.TenantID, res.IsMultiTenant, res.Claimed = "generic", claimed, true, true
+			break
 		}
 	}
+	return res
+}
 
-	// 1. GitHub (api.github.com, github.com)
-	if isGitHub(host, headers) {
-		res.Service = "github"
-		res.IsMultiTenant = true
-
-		// Check explicit headers first
-		if org := headers.Get("X-GitHub-Org"); org != "" {
-			res.TenantID = org
-		} else if org := headers.Get("X-Tenant-ID"); org != "" {
-			res.TenantID = org
+// parseTarget accepts only targets whose host and path mean one thing.
+func parseTarget(rawURL string) (*url.URL, string, string) {
+	target, err := url.Parse(rawURL)
+	if err != nil || strings.Contains(rawURL, `\`) || (target.Scheme != "http" && target.Scheme != "https") {
+		return nil, "", notAbsoluteTarget
+	}
+	name := target.Hostname()
+	// Checked before lowering the case, which turns some other characters into ASCII letters.
+	if strings.IndexFunc(name, func(r rune) bool { return r > unicode.MaxASCII }) >= 0 {
+		return nil, "", "the target host must be plain ASCII"
+	}
+	host := strings.TrimRight(strings.ToLower(name), ".")
+	if host == "" {
+		return nil, "", notAbsoluteTarget
+	}
+	for _, segment := range strings.FieldsFunc(target.Path, isPathSeparator) {
+		if segment == "." || segment == ".." {
+			return nil, "", "the target path must not contain . or .. segments"
 		}
+	}
+	return target, host, ""
+}
 
-		// Fallback to URL path inspection (/repos/{org}/{repo} or /orgs/{org})
-		if res.TenantID == "" {
-			if m := githubRepoRegex.FindStringSubmatch(path); len(m) > 1 {
-				res.TenantID = m[1]
-			} else if m := githubOrgRegex.FindStringSubmatch(path); len(m) > 1 {
-				res.TenantID = m[1]
+func isPathSeparator(r rune) bool { return r == '/' || r == '\\' }
+
+// pathSegments splits the path as it was sent, so an encoded slash stays inside its segment.
+func pathSegments(target *url.URL) []string {
+	return strings.Split(strings.TrimPrefix(target.EscapedPath(), "/"), "/")
+}
+
+// namedSegment decodes one segment, and returns nothing if it is missing or hides a separator.
+func namedSegment(segments []string, at int) string {
+	if at >= len(segments) {
+		return ""
+	}
+	name, err := url.PathUnescape(segments[at])
+	if err != nil || strings.IndexFunc(name, isPathSeparator) >= 0 {
+		return ""
+	}
+	return name
+}
+
+// contradicting reports whether any of the values names a tenant other than the one established.
+func contradicting(tenant string, values ...[]string) bool {
+	for _, group := range values {
+		for _, value := range group {
+			if !strings.EqualFold(strings.TrimSpace(value), tenant) {
+				return true
 			}
 		}
+	}
+	return false
+}
 
-		if res.TenantID != "" {
-			res.CanonicalResource = "github://" + res.TenantID + path
+const contradiction = "a request header or parameter names a different tenant than the target"
+
+func gitHubTenant(target *url.URL, host string, headers http.Header) ExtractionResult {
+	segments := pathSegments(target)
+	var owner string
+	switch host {
+	case "api.github.com", "uploads.github.com":
+		if segments[0] == "repos" || segments[0] == "orgs" {
+			owner = namedSegment(segments, 1)
+		}
+	case "github.com", "www.github.com":
+		if segments[0] == "orgs" {
+			owner = namedSegment(segments, 1)
 		} else {
-			res.CanonicalResource = "github://unknown" + path
+			owner = namedSegment(segments, 0)
 		}
+	}
+	res := ExtractionResult{Service: "github", IsMultiTenant: true, TenantID: owner}
+	if owner == "" {
+		res.CanonicalResource = "github://unknown" + target.Path
+		res.Refusal = "the GitHub address does not name an organization or owner"
 		return res
 	}
+	res.CanonicalResource = "github://" + owner + target.Path
+	if contradicting(owner, headers.Values("X-GitHub-Org"), headers.Values("X-Tenant-ID")) {
+		res.Refusal = contradiction
+	}
+	return res
+}
 
-	// 2. AWS S3 (s3.amazonaws.com, *.s3.amazonaws.com, *.s3.<region>.amazonaws.com)
-	if isAWSS3(host, headers) {
-		res.Service = "aws_s3"
-		res.IsMultiTenant = true
-
-		// Standard S3 expected bucket owner header (AWS 12-digit account ID)
-		if owner := headers.Get("x-amz-expected-bucket-owner"); owner != "" {
-			res.TenantID = owner
-		} else if acct := headers.Get("x-amz-account-id"); acct != "" {
-			res.TenantID = acct
-		} else if owner := headers.Get("x-amz-bucket-owner"); owner != "" {
-			res.TenantID = owner
-		} else if t := headers.Get("X-Tenant-ID"); t != "" {
-			res.TenantID = t
-		}
-
-		bucket := extractS3Bucket(host, path)
-		if res.TenantID != "" {
-			res.CanonicalResource = "s3://" + bucket + " (account:" + res.TenantID + ")"
-		} else {
-			res.CanonicalResource = "s3://" + bucket
-		}
+func s3Tenant(target *url.URL, host string, headers http.Header) ExtractionResult {
+	res := ExtractionResult{Service: "aws_s3", IsMultiTenant: true}
+	match := s3APIHost.FindStringSubmatch(host)
+	if match == nil {
+		res.CanonicalResource = host + target.Path
+		res.Refusal = "this S3 endpoint is not one where the bucket owner is checked"
 		return res
 	}
-
-	// 3. Slack (api.slack.com, slack.com)
-	if isSlack(host, headers) {
-		res.Service = "slack"
-		res.IsMultiTenant = true
-
-		if team := headers.Get("X-Slack-Team-Id"); team != "" {
-			res.TenantID = team
-		} else if team := headers.Get("X-Slack-Workspace"); team != "" {
-			res.TenantID = team
-		} else if t := headers.Get("X-Tenant-ID"); t != "" {
-			res.TenantID = t
-		}
-
-		// Also check query parameter team_id
-		if res.TenantID == "" && parsedURL != nil {
-			if team := parsedURL.Query().Get("team_id"); team != "" {
-				res.TenantID = team
-			}
-		}
-
-		if res.TenantID != "" {
-			res.CanonicalResource = "slack://" + res.TenantID + path
-		} else {
-			res.CanonicalResource = "slack://unknown" + path
-		}
+	bucket := match[1]
+	if bucket == "" {
+		bucket = namedSegment(pathSegments(target), 0)
+	}
+	if bucket == "" {
+		bucket = "unknown-bucket"
+	}
+	res.CanonicalResource = "s3://" + bucket
+	owners := headers.Values("x-amz-expected-bucket-owner")
+	if len(owners) != 1 || owners[0] == "" {
+		res.Refusal = "S3 egress needs exactly one x-amz-expected-bucket-owner header"
 		return res
 	}
+	res.TenantID = owners[0]
+	res.CanonicalResource += " (account:" + res.TenantID + ")"
+	if contradicting(res.TenantID, headers.Values("x-amz-account-id"), headers.Values("x-amz-bucket-owner"), headers.Values("X-Tenant-ID")) {
+		res.Refusal = contradiction
+	}
+	return res
+}
 
-	// 4. Google Workspace / Drive (googleapis.com, drive.google.com, docs.google.com)
-	if isGoogleWorkspace(host, headers) {
-		res.Service = "google_workspace"
-		res.IsMultiTenant = true
-
-		if domain := headers.Get("X-Goog-Allowed-Domains"); domain != "" {
-			res.TenantID = domain
-		} else if proj := headers.Get("X-Goog-User-Project"); proj != "" {
-			res.TenantID = proj
-		} else if t := headers.Get("X-Tenant-ID"); t != "" {
-			res.TenantID = t
-		}
-
-		if res.TenantID != "" {
-			res.CanonicalResource = "google://" + res.TenantID + path
-		} else {
-			res.CanonicalResource = "google://unknown" + path
-		}
+// slackTenant knows one address that names its workspace: an incoming webhook,
+// hooks.slack.com/services/{workspace}/{app}/{secret}. The secret is left out of the resource.
+func slackTenant(target *url.URL, host string, headers http.Header) ExtractionResult {
+	res := ExtractionResult{Service: "slack", IsMultiTenant: true}
+	segments := pathSegments(target)
+	var team, app string
+	if host == "hooks.slack.com" && segments[0] == "services" {
+		team, app = namedSegment(segments, 1), namedSegment(segments, 2)
+	}
+	if team == "" || app == "" {
+		res.CanonicalResource = "slack://unknown" + target.Path
+		res.Refusal = "the Slack address does not name the workspace; only incoming webhooks do"
 		return res
 	}
-
-	// 5. Generic Multi-Tenant Headers (X-Tenant-ID, X-Org-ID, X-Account-ID)
-	if t := headers.Get("X-Tenant-ID"); t != "" {
-		res.Service = "generic"
-		res.TenantID = t
-		res.CanonicalResource = host + path
-		res.IsMultiTenant = true
-		return res
-	} else if org := headers.Get("X-Org-ID"); org != "" {
-		res.Service = "generic"
-		res.TenantID = org
-		res.CanonicalResource = host + path
-		res.IsMultiTenant = true
-		return res
-	} else if acct := headers.Get("X-Account-ID"); acct != "" {
-		res.Service = "generic"
-		res.TenantID = acct
-		res.CanonicalResource = host + path
-		res.IsMultiTenant = true
-		return res
+	res.TenantID = team
+	res.CanonicalResource = "slack://" + team + "/services/" + team + "/" + app
+	if contradicting(team, headers.Values("X-Slack-Team-Id"), headers.Values("X-Slack-Workspace"), headers.Values("X-Tenant-ID"), target.Query()["team_id"]) {
+		res.Refusal = contradiction
 	}
-
-	// Non-multi-tenant or standard internal endpoint
-	res.CanonicalResource = host + path
 	return res
 }
 
@@ -213,58 +238,28 @@ func IsTenantApproved(tenantID string, approvedList []string) bool {
 	return false
 }
 
-func isGitHub(host string, headers http.Header) bool {
-	if host == "api.github.com" || host == "github.com" || strings.HasSuffix(host, ".github.com") {
-		return true
-	}
-	if headers.Get("X-GitHub-Org") != "" || headers.Get("X-GitHub-Target") != "" {
-		return true
-	}
-	return false
+func isGitHub(host string) bool {
+	return host == "github.com" || strings.HasSuffix(host, ".github.com")
 }
 
-func isAWSS3(host string, headers http.Header) bool {
-	if host == "s3.amazonaws.com" || strings.HasSuffix(host, ".s3.amazonaws.com") || strings.Contains(host, ".s3.") {
-		return true
+// isAWSS3 reports any S3 endpoint under the AWS domain. Which of them can be accepted is decided by
+// s3APIHost.
+func isAWSS3(host string) bool {
+	if !strings.HasSuffix(host, ".amazonaws.com") && !strings.HasSuffix(host, ".amazonaws.com.cn") {
+		return false
 	}
-	if headers.Get("x-amz-expected-bucket-owner") != "" || headers.Get("x-amz-account-id") != "" || headers.Get("x-amz-bucket-owner") != "" {
-		return true
-	}
-	return false
-}
-
-func isSlack(host string, headers http.Header) bool {
-	if host == "slack.com" || host == "api.slack.com" || strings.HasSuffix(host, ".slack.com") {
-		return true
-	}
-	if headers.Get("X-Slack-Team-Id") != "" || headers.Get("X-Slack-Workspace") != "" {
-		return true
-	}
-	return false
-}
-
-func isGoogleWorkspace(host string, headers http.Header) bool {
-	if host == "googleapis.com" || strings.HasSuffix(host, ".googleapis.com") || host == "drive.google.com" || host == "docs.google.com" {
-		return true
-	}
-	if headers.Get("X-Goog-Allowed-Domains") != "" {
-		return true
-	}
-	return false
-}
-
-func extractS3Bucket(host, path string) string {
-	// Virtual-hosted style: <bucket>.s3.<region>.amazonaws.com or <bucket>.s3.amazonaws.com
-	if strings.Contains(host, ".s3") {
-		parts := strings.Split(host, ".s3")
-		if parts[0] != "" && parts[0] != "s3" {
-			return parts[0]
+	for _, label := range strings.Split(host, ".") {
+		if label == "s3" || strings.HasPrefix(label, "s3-") {
+			return true
 		}
 	}
-	// Path style: s3.amazonaws.com/<bucket>/<key>
-	clean := strings.TrimPrefix(path, "/")
-	if clean != "" {
-		return strings.Split(clean, "/")[0]
-	}
-	return "unknown-bucket"
+	return false
+}
+
+func isSlack(host string) bool {
+	return host == "slack.com" || strings.HasSuffix(host, ".slack.com")
+}
+
+func isGoogleWorkspace(host string) bool {
+	return host == "googleapis.com" || strings.HasSuffix(host, ".googleapis.com") || host == "drive.google.com" || host == "docs.google.com"
 }

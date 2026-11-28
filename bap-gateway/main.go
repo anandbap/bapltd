@@ -451,6 +451,7 @@ func deriveOperation(method, path string) (action, resource string) {
 func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		dropVerifiedHeaders(r.Header)
 		authHeader := r.Header.Get("Authorization")
 
 		// 1. Rogue Detection: Missing or malformed Authorization header
@@ -550,11 +551,22 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// dropVerifiedHeaders removes the headers only a guard may set, so that a client cannot pass one
+// through to the service behind it.
+func dropVerifiedHeaders(h http.Header) {
+	for name := range h {
+		if strings.HasPrefix(strings.ToLower(name), "x-bap-verified-") {
+			delete(h, name)
+		}
+	}
+}
+
 // pepEgressGuard enforces identity-aware egress control and multi-tenant exfiltration defense (BAP-530).
 // It verifies destination tenant identifiers against approved enterprise tenants (e.g. corp-org, corp-internal).
 func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		dropVerifiedHeaders(r.Header)
 		authHeader := r.Header.Get("Authorization")
 
 		// Determine target destination URL/host
@@ -601,33 +613,41 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		extraction := egress.ExtractTenant(targetURL, r.Method, r.Header)
 		approvedList := egress.GetApprovedTenants()
 
-		// If destination is a multi-tenant SaaS service, enforce tenant authorization
-		if extraction.IsMultiTenant {
-			if extraction.TenantID == "" || !egress.IsTenantApproved(extraction.TenantID, approvedList) {
-				durationMs := time.Since(start).Milliseconds()
-				reason := fmt.Sprintf("Tenant mismatch: Destination tenant '%s' for service '%s' is not in approved enterprise tenant list %v",
-					extraction.TenantID, extraction.Service, approvedList)
+		// Refuse a target that cannot be judged, then, for a multi-tenant SaaS service, a tenant
+		// that is not approved.
+		var blocked, reason, message string
+		switch {
+		case extraction.Refusal != "":
+			blocked, reason = "EgressTargetRefused", extraction.Refusal
+			message = "Blocked by Multi-Tenant Exfiltration Defense: " + extraction.Refusal + "."
+		case extraction.IsMultiTenant && !egress.IsTenantApproved(extraction.TenantID, approvedList):
+			blocked = "TenantMismatchBlocked"
+			reason = fmt.Sprintf("Tenant mismatch: Destination tenant '%s' for service '%s' is not in approved enterprise tenant list %v",
+				extraction.TenantID, extraction.Service, approvedList)
+			message = "Blocked by Multi-Tenant Exfiltration Defense: Destination tenant identity is not approved."
+		}
+		if blocked != "" {
+			durationMs := time.Since(start).Milliseconds()
 
-				log.Printf("[BAP-GATEWAY-PEP] [BLOCKED MULTI-TENANT EXFILTRATION] 403 Forbidden | Target: %s | Service: %s | Tenant: %s | Reason: %s",
-					targetURL, extraction.Service, extraction.TenantID, reason)
+			log.Printf("[BAP-GATEWAY-PEP] [BLOCKED MULTI-TENANT EXFILTRATION] 403 Forbidden | Target: %s | Service: %s | Tenant: %s | Reason: %s",
+				targetURL, extraction.Service, extraction.TenantID, reason)
 
-				emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-egress", "promptarmor-defense", targetURL, r.Method, "deny",
-					"BLOCKED EXFILTRATION: TenantMismatchBlocked - "+reason+" (HTTP 403)", extraction.TenantID, extraction.CanonicalResource, durationMs, 403)
+			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-egress", "promptarmor-defense", targetURL, r.Method, "deny",
+				"BLOCKED EXFILTRATION: "+blocked+" - "+reason+" (HTTP 403)", extraction.TenantID, extraction.CanonicalResource, durationMs, 403)
 
-				writeJSON(w, http.StatusForbidden, map[string]any{
-					"error":                 "TenantMismatchBlocked",
-					"gateway":               "bap-gateway-pep",
-					"pep_decision":          "DENY",
-					"http_status":           403,
-					"message":               "Blocked by Multi-Tenant Exfiltration Defense: Destination tenant identity is not approved.",
-					"destination_service":   extraction.Service,
-					"destination_tenant_id": extraction.TenantID,
-					"canonical_resource":    extraction.CanonicalResource,
-					"security_rule":         "PromptArmor Defense: Same-domain multi-tenant egress to unauthorized tenants is forbidden.",
-					"approved_tenants":      approvedList,
-				})
-				return
-			}
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error":                 blocked,
+				"gateway":               "bap-gateway-pep",
+				"pep_decision":          "DENY",
+				"http_status":           403,
+				"message":               message,
+				"destination_service":   extraction.Service,
+				"destination_tenant_id": extraction.TenantID,
+				"canonical_resource":    extraction.CanonicalResource,
+				"security_rule":         "PromptArmor Defense: Same-domain multi-tenant egress to unauthorized tenants is forbidden.",
+				"approved_tenants":      approvedList,
+			})
+			return
 		}
 
 		// 3. Grant Validation & Atomic Consumption. The grant must cover this action and this
@@ -674,15 +694,21 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		log.Printf("[BAP-GATEWAY-PEP] [PERMIT EGRESS] 200 OK | Target: %s | Service: %s | Tenant: %s | Workload: %s",
 			targetURL, extraction.Service, extraction.TenantID, claims.Sub)
 
+		// A tenant the client merely claimed is not reported as verified.
+		verifiedTenant := extraction.TenantID
+		if extraction.Claimed {
+			verifiedTenant = ""
+		}
+
 		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, targetURL, r.Method, "allow",
-			"GATEWAY PEP: Verified BAP Grant for "+claims.Sub+" to tenant "+extraction.TenantID+" (HTTP 200)",
-			extraction.TenantID, extraction.CanonicalResource, durationMs, 200)
+			"GATEWAY PEP: Verified BAP Grant for "+claims.Sub+" to tenant "+verifiedTenant+" (HTTP 200)",
+			verifiedTenant, extraction.CanonicalResource, durationMs, 200)
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
 		r.Header.Set("X-BAP-Verified-App", claims.AppID)
 		r.Header.Set("X-BAP-Verified-Grant", claims.GrantID)
-		if extraction.TenantID != "" {
-			r.Header.Set("X-BAP-Verified-Tenant", extraction.TenantID)
+		if verifiedTenant != "" {
+			r.Header.Set("X-BAP-Verified-Tenant", verifiedTenant)
 		}
 		if extraction.Service != "" {
 			r.Header.Set("X-BAP-Verified-Service", extraction.Service)
