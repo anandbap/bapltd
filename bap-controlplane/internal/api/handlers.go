@@ -2267,6 +2267,7 @@ func (s *Server) handleConsumeGrant(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"consumed":        true,
+		"containment":     claims.Containment,
 		"grant_id":        claims.GrantID,
 		"agent_id":        claims.Sub,
 		"app_id":          claims.AppID,
@@ -2315,6 +2316,7 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-BAP-Decision", "ALLOW")
 	w.Header().Set("X-BAP-Verified-Workload", claims.Sub)
 	w.Header().Set("X-BAP-Verified-App", claims.AppID)
+	w.Header().Set("X-BAP-Containment", string(claims.Containment.Effective()))
 	if claims.LineageTree != "" {
 		w.Header().Set("X-BAP-Verified-Lineage", claims.LineageTree)
 	}
@@ -2323,6 +2325,7 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          "authorized",
+		"containment":     claims.Containment,
 		"workload":        claims.Sub,
 		"app_id":          claims.AppID,
 		"grant_id":        claims.GrantID,
