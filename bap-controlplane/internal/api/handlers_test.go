@@ -125,14 +125,21 @@ func TestAPIFullLifecycle(t *testing.T) {
 	var grantAcqResp types.AcquireGrantResponse
 	_ = json.NewDecoder(resp.Body).Decode(&grantAcqResp)
 
-	// 6b. Consume Grant (Single-use) -> Expect 200 OK
+	// 6b. Consume Grant (Single-use) -> Expect 200 OK (authenticated as gateway/admin)
+	t.Setenv("BAP_GATEWAY_TOKEN", "test-gateway-token")
 	consumeReq := map[string]string{"token": grantAcqResp.Token, "resource": "cli:exec"}
 	cBody, _ := json.Marshal(consumeReq)
-	resp, err = client.Post(ts.URL+"/api/v1/grants/consume", "application/json", bytes.NewReader(cBody))
+	cReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/grants/consume", bytes.NewReader(cBody))
+	cReq.Header.Set("Content-Type", "application/json")
+	cReq.Header.Set("X-BAP-Gateway-Token", "test-gateway-token")
+	resp, err = client.Do(cReq)
 	assertStatus(t, resp, err, http.StatusOK, "grant consumption")
 
 	// 6c. Consume again (Replay attack on grant) -> Expect 403 Forbidden
-	resp, err = client.Post(ts.URL+"/api/v1/grants/consume", "application/json", bytes.NewReader(cBody))
+	cReq2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/grants/consume", bytes.NewReader(cBody))
+	cReq2.Header.Set("Content-Type", "application/json")
+	cReq2.Header.Set("X-BAP-Gateway-Token", "test-gateway-token")
+	resp, err = client.Do(cReq2)
 	assertStatus(t, resp, err, http.StatusForbidden, "grant replay")
 
 	// 7. Policy Bundle and Sync

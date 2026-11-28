@@ -112,15 +112,16 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         env = os.environ.copy()
         env["BAP_SECRET_KEY"] = TEST_SECRET
         env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
+        env["BAP_MODE"] = "dev"
 
         cls.cp_proc = subprocess.Popen(
             [
                 CONTROL_PLANE_BIN,
                 "-port", str(CP_PORT),
+                "-mode", "dev",
                 "-secret", TEST_SECRET,
                 "-admin-token", TEST_ADMIN_TOKEN,
                 "-allow-remote-admin",
-                "-enable-simulated-endpoints",  # BAP-1098: simulations are opt-in (admin only)
                 "-db", db_path,
             ],
             stdout=subprocess.DEVNULL,
@@ -396,12 +397,12 @@ class TestE2EAdversarialHardening(unittest.TestCase):
             "resource": "financial/ledger/2026",
             "session_id": "sess-adv-1",
         }
-        status, c_res1, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload)
+        status, c_res1, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload, headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
         self.assertEqual(status, 200)
         self.assertTrue(c_res1.get("consumed"))
 
         # 3. Second consumption (replay attack) MUST FAIL
-        status, c_res2, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload)
+        status, c_res2, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload, headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
         self.assertEqual(status, 403)
         self.assertFalse(c_res2.get("consumed", False))
 

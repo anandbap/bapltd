@@ -11,6 +11,7 @@ import (
 
 func TestConsumeRecordsTheRequestDigest(t *testing.T) {
 	s := setupTestServer()
+	s.SetAdminSecurity("test-admin-digest", true)
 	pending, err := s.registry.PreRegister(types.PreRegisterRequest{AppID: "test", AgentName: "worker", PermittedScopes: []string{"*"}})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +29,7 @@ func TestConsumeRecordsTheRequestDigest(t *testing.T) {
 	}
 	consume := func(token, resource, digest string) int {
 		body, _ := json.Marshal(map[string]string{"token": token, "action": "post:/report", "resource": resource, "request_digest": digest})
-		return adminWorkspaceRequest(s, "POST", "/api/v1/grants/consume", string(body), "").Code
+		return adminWorkspaceRequest(s, "POST", "/api/v1/grants/consume", string(body), "test-admin-digest").Code
 	}
 	recorded := func() []audit.Event {
 		var found []audit.Event

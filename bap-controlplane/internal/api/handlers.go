@@ -37,6 +37,7 @@ import (
 	"bap-controlplane/internal/registry"
 	"bap-controlplane/internal/sandbox"
 	"bap-controlplane/internal/session"
+	"bap-controlplane/internal/workload"
 	"bap-controlplane/internal/writeapproval"
 	"bap-controlplane/pkg/types"
 	"bap-controlplane/pkg/version"
@@ -107,6 +108,7 @@ type Server struct {
 	telemetryToken   string
 	// writeApprovals holds approvals of degraded writes. No route uses it yet (ADR-011).
 	writeApprovals *writeapproval.Store
+	workloadIssuer *workload.Issuer
 }
 
 type deviceAuthSession struct {
@@ -151,11 +153,11 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		sessStore = session.NewStore()
 	}
 	govStore := governance.NewStore(policyStore, auditStore)
-	notaryStore := notary.NewStore("bap-audit-signing-secret-default", "", auditStore)
+	notaryStore := notary.NewStore(os.Getenv("BAP_NOTARY_SIGNING_KEY"), "", auditStore)
 	ebpfProbe := sandbox.NewEBPFProbe()
 	scanner := discovery.NewScanner()
 	inventory, inventoryErr := discovery.NewInventory(sessStore.PersistenceDB())
-	endpointMgr := endpoint.NewManager("bap-endpoint-signing-secret-default")
+	endpointMgr := endpoint.NewManager(os.Getenv("BAP_ENDPOINT_SIGNING_KEY"))
 	s := &Server{
 		registry:        reg,
 		otcStore:        otcStore,
@@ -174,7 +176,8 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		intentMgr:       intent.NewIntentManager(""),
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
 		writeApprovals:  writeapproval.NewStore(),
-		jwsTrustStore:   notary.NewJWSTrustStore("https://controlplane.bap.internal", "https://gateway.bap.internal", "bap-default-jws-enterprise-signing-secret"),
+		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
+		jwsTrustStore:   notary.NewJWSTrustStore("https://controlplane.bap.internal", "https://gateway.bap.internal", os.Getenv("BAP_JWS_SIGNING_KEY")),
 		siemExporter:    audit.NewSIEMExporter(""),
 		envMode:         "dev",
 		deviceSessions:  make(map[string]*deviceAuthSession),
@@ -337,6 +340,8 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) registerRoutes() {
 	s.registerControlPlaneRoutes()
+	s.registerWriteApprovalRoutes()
+	s.registerManagedRoutes()
 	s.mux.HandleFunc("/api/v1/admin/showcase/attestation", s.requireAdminAuth(s.handleShowcaseAttestation))
 	s.mux.HandleFunc("/api/v1/admin/inspector/data", s.requireAdminAuth(s.handleInspectorData))
 	// Public and Agent Endpoints
@@ -355,7 +360,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/auth/logout", s.handleDeregisterAgent)
 	s.mux.HandleFunc("/api/v1/grants/acquire", s.handleAcquireGrant)
 	s.mux.HandleFunc("/api/v1/grants/delegate", s.handleDelegateGrant)
-	s.mux.HandleFunc("/api/v1/grants/consume", s.handleConsumeGrant)
+	s.mux.HandleFunc("/api/v1/grants/consume", s.requireGatewayOrAdmin(s.handleConsumeGrant))
 	s.mux.HandleFunc("/api/v1/grants/revoke", s.requireAdminAuth(s.handleRevokeGrant))
 	s.mux.HandleFunc("/api/v1/instances/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/control/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
@@ -731,13 +736,14 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if enrolled.UserEmail == "" {
+		enrolled.UserEmail = enrolled.OwnerEmail
+	}
+
 	// 5. Issue initial session token
 	sessionToken, _, _ := s.minter.Mint(enrolled, req.BinaryHash, nil)
 
 	userEmail := enrolled.UserEmail
-	if userEmail == "" {
-		userEmail = enrolled.OwnerEmail
-	}
 
 	resp := types.RegisterEdgeResponse{
 		AgentID:                  enrolled.AgentID,
@@ -1195,7 +1201,7 @@ func (s *Server) handleOIDCDeviceVerify(w http.ResponseWriter, r *http.Request) 
 	if len(groups) == 0 {
 		groups = []string{"developers", "ai-assist-users"}
 	}
-	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, groups, "*")
+	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, groups, "cli:exec", "mcp:access")
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -1263,6 +1269,9 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 	}
 
 	allowedDomains := s.GetOIDCConfig().AllowedDomains
+	if len(allowedDomains) == 0 && s.IsProductionMode() && (strings.EqualFold(provider, "google") || strings.EqualFold(provider, "github")) && os.Getenv("BAP_ALLOW_OPEN_SOCIAL_LOGIN") != "true" {
+		return nil, fmt.Errorf("Social login (%s) requires configured allowed_domains in production", provider)
+	}
 	if len(allowedDomains) > 0 {
 		allowed := false
 		for _, d := range allowedDomains {
@@ -1400,12 +1409,17 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
     <label for="codeDisplay">Verification Code</label>
     <input type="text" id="codeDisplay" class="code-box" value="{{USER_CODE}}" placeholder="XXXX-XXXX" />
 
-    <a id="googleLink" href="/api/v1/auth/oauth/start?provider=google&user_code={{USER_CODE}}" class="btn btn-google">
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#cbd5e1;margin-bottom:16px;text-align:left;cursor:pointer;">
+      <input type="checkbox" id="confirmOwnDevice" />
+      <span>I initiated this sign-in from my own workstation (do not approve forwarded links).</span>
+    </label>
+
+    <a id="googleLink" href="/api/v1/auth/oauth/start?provider=google&user_code={{USER_CODE}}" class="btn btn-google" onclick="return ensureConfirmed();">
       <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.616z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.707c-.18-.54-.282-1.117-.282-1.707s.102-1.167.282-1.707V4.961H.957C.347 6.175 0 7.55 0 9s.347 2.825.957 4.039l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.961L3.964 7.293C4.672 5.166 6.656 3.58 9 3.58z"/></svg>
       Sign in with Google
     </a>
 
-    <a id="githubLink" href="/api/v1/auth/oauth/start?provider=github&user_code={{USER_CODE}}" class="btn btn-github">
+    <a id="githubLink" href="/api/v1/auth/oauth/start?provider=github&user_code={{USER_CODE}}" class="btn btn-github" onclick="return ensureConfirmed();">
       <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       Sign in with GitHub
     </a>
@@ -1417,16 +1431,28 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
 
   <script>
     const codeInput = document.getElementById('codeDisplay');
+    const confirmBox = document.getElementById('confirmOwnDevice');
     const googleLink = document.getElementById('googleLink');
     const githubLink = document.getElementById('githubLink');
 
     function updateLinks() {
       const code = encodeURIComponent(codeInput.value.trim().toUpperCase());
-      googleLink.href = '/api/v1/auth/oauth/start?provider=google&user_code=' + code;
-      githubLink.href = '/api/v1/auth/oauth/start?provider=github&user_code=' + code;
+      const c = confirmBox.checked ? '&confirm=1' : '';
+      googleLink.href = '/api/v1/auth/oauth/start?provider=google&user_code=' + code + c;
+      githubLink.href = '/api/v1/auth/oauth/start?provider=github&user_code=' + code + c;
+    }
+
+    function ensureConfirmed() {
+      if (!confirmBox.checked) {
+        alert('Please confirm that you initiated this sign-in from your own workstation.');
+        return false;
+      }
+      updateLinks();
+      return true;
     }
 
     codeInput.addEventListener('input', updateLinks);
+    confirmBox.addEventListener('change', updateLinks);
   </script>
 </body>
 </html>`
@@ -1444,6 +1470,12 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
 	userCode := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("user_code")))
 	if userCode == "" {
 		http.Redirect(w, r, "/device", http.StatusSeeOther)
+		return
+	}
+	// Prevent a forwarded sign-in link from silently enrolling another person's machine without
+	// showing the device confirmation page first.
+	if r.URL.Query().Get("confirm") != "1" {
+		http.Redirect(w, r, fmt.Sprintf("/device?user_code=%s", url.QueryEscape(userCode)), http.StatusSeeOther)
 		return
 	}
 
@@ -2285,6 +2317,10 @@ func (s *Server) handleConsumeGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.checkDegradedWriteApproval(w, req.Token, req.Action, req.Resource, req.RequestDigest) {
+		return
+	}
+
 	claims, err := s.consumeActiveGrantWithDetails(req.Token, req.Action, req.Resource, req.SessionID)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "Grant consumption failed: "+err.Error())
@@ -2334,6 +2370,11 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 		action = r.Method
 	}
 	sessionID := r.Header.Get("X-BAP-Session-ID")
+
+	// Envoy ext_authz sends no request digest, so degraded writes are refused when enforced (ADR-011 Step 5).
+	if !s.checkDegradedWriteApproval(w, token, action, resource, "") {
+		return
+	}
 
 	claims, err := s.consumeActiveGrantWithDetails(token, action, resource, sessionID)
 	if err != nil {
@@ -2574,6 +2615,7 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 			WriteApproval *struct {
 				Approver            *string `json:"approver"`
 				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
+				Enforce             *bool   `json:"enforce"`
 			} `json:"write_approval"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
@@ -2586,7 +2628,11 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "write_approval is organization-wide and must be sent on its own")
 				return
 			}
-			before, after, err := s.policyStore.SetWriteApproval(req.WriteApproval.Approver, req.WriteApproval.SignInMaxAgeSeconds)
+			var enforceArg []bool
+			if req.WriteApproval.Enforce != nil {
+				enforceArg = []bool{*req.WriteApproval.Enforce}
+			}
+			before, after, err := s.policyStore.SetWriteApproval(req.WriteApproval.Approver, req.WriteApproval.SignInMaxAgeSeconds, enforceArg...)
 			if errors.Is(err, policy.ErrWriteApprovalSetting) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
@@ -3242,13 +3288,16 @@ func (s *Server) handleGetRevocations(w http.ResponseWriter, r *http.Request) {
 	}
 
 	restoredSessions, restoredAgents, fleetRestored := s.recoveryRestorations()
-	// Hooks and older clients read this without a credential to enforce revocations and the fleet
-	// freeze, so it answers anyone, without email addresses.
+	// Unauthenticated callers only see fleet-wide emergency flags; session, agent, machine and
+	// user IDs (including email-based revocations) require an enrolled workstation or admin.
 	if _, enrolled := s.presentsWorkstationCredential(r); !enrolled && !s.isAdminViewer(r) {
-		for _, list := range []*[]string{&restoredSessions, &restoredAgents, &revokedSessions, &revokedUsers,
-			&deregisteredAgents, &quarantinedAgents, &revokedAgents} {
-			*list = withoutEmails(*list)
-		}
+		restoredSessions = []string{}
+		restoredAgents = []string{}
+		revokedSessions = []string{}
+		revokedUsers = []string{}
+		deregisteredAgents = []string{}
+		quarantinedAgents = []string{}
+		revokedAgents = []string{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"kill_switch":             bundle.KillSwitch,
@@ -4825,6 +4874,40 @@ func drainSmallRequestBody(r *http.Request) {
 	}
 }
 
+// requireGatewayOrAdmin protects /api/v1/grants/consume so only the gateway PEP or administrator
+// can consume a grant and record its request digest (Gap #6).
+func (s *Server) requireGatewayOrAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		gwToken := strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN"))
+		if s.adminToken == "" && gwToken == "" {
+			drainSmallRequestBody(r)
+			writeError(w, http.StatusServiceUnavailable, "Gateway or administrative authentication is not configured")
+			return
+		}
+		if s.isAdminCaller(r) {
+			s.adminThrottle().reset(clientAddress(r))
+			next(w, r)
+			return
+		}
+		presented := strings.TrimSpace(r.Header.Get("X-BAP-Gateway-Token"))
+		if presented == "" {
+			presented = adminCredential(r)
+		}
+		if gwToken != "" && presented != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(gwToken)) == 1 {
+			next(w, r)
+			return
+		}
+		drainSmallRequestBody(r)
+		if presented == "" {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="bap-controlplane-gateway"`)
+			writeError(w, http.StatusUnauthorized, "Gateway or administrative credential required")
+		} else {
+			s.logSecurityAlert(r, "UNAUTHORIZED_GATEWAY", "Gateway credential invalid")
+			writeError(w, http.StatusForbidden, "Invalid gateway or administrative credential")
+		}
+	}
+}
+
 func (s *Server) requireAdminAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.adminToken == "" {
@@ -5684,6 +5767,7 @@ func (s *Server) handleEndpointStepUpChallenge(w http.ResponseWriter, r *http.Re
 		AgentID   string  `json:"agent_id"`
 		Operation string  `json:"operation"`
 		RiskScore float64 `json:"risk_score"`
+		PublicKey string  `json:"public_key,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
@@ -5693,7 +5777,13 @@ func (s *Server) handleEndpointStepUpChallenge(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "agent_id and operation are required")
 		return
 	}
-	challenge := s.endpointMgr.RequestStepUp(req.AgentID, req.Operation, req.RiskScore)
+	pubKey := strings.TrimSpace(req.PublicKey)
+	if pubKey == "" && s.registry != nil {
+		if agent, err := s.registry.Get(req.AgentID); err == nil && agent.PublicKey != "" {
+			pubKey = agent.PublicKey
+		}
+	}
+	challenge := s.endpointMgr.RequestStepUp(req.AgentID, req.Operation, req.RiskScore, pubKey)
 	writeJSON(w, http.StatusOK, challenge)
 }
 
@@ -5862,9 +5952,15 @@ func (s *Server) handleBindSaaSToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "The session is not one this caller may use")
 		return
 	}
-	// A workstation does not choose whose binding this is.
+	// A workstation does not choose whose binding this is, nor can it bind scopes outside its grant.
 	if caller != nil {
 		req.AgentID, req.UserEmail = caller.AgentID, caller.UserEmail
+		for _, sc := range req.Scopes {
+			if !workstationScopePermitted(caller.Scopes, sc) {
+				writeError(w, http.StatusForbidden, fmt.Sprintf("Scope %q is not in workstation permitted scopes", sc))
+				return
+			}
+		}
 	}
 
 	binding, err := s.saasTokenMgr.BindToken(req.Provider, req.TokenID, req.SessionID, req.AgentID, req.UserEmail, req.Scopes, ttl)

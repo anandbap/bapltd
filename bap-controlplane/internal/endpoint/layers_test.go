@@ -1,6 +1,9 @@
 package endpoint
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
 	"testing"
 )
 
@@ -95,9 +98,13 @@ func TestMDMProfileGeneration(t *testing.T) {
 
 func TestStepUpChallengeAndVerification(t *testing.T) {
 	mgr := NewManager("test-signing-key-32b!")
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	// 1. Request elevation for high-risk operation
-	challenge := mgr.RequestStepUp("agent-operator-01", "database.drop_table", 0.95)
+	// 1. Request elevation for high-risk operation with bound Ed25519 key
+	challenge := mgr.RequestStepUp("agent-operator-01", "database.drop_table", 0.95, hex.EncodeToString(pub))
 	if challenge.Status != "PENDING" {
 		t.Errorf("expected PENDING status, got %s", challenge.Status)
 	}
@@ -105,8 +112,14 @@ func TestStepUpChallengeAndVerification(t *testing.T) {
 		t.Errorf("expected FIDO2 requirement for high risk, got %s", challenge.RequiredAuth)
 	}
 
-	// 2. Verify with biometric signature
-	token, err := mgr.VerifyStepUp(challenge.ChallengeID, "FIDO2", "mock-biometric-sig-payload")
+	// 1b. Forged/mock biometric signature must be rejected without consuming the challenge
+	if _, err := mgr.VerifyStepUp(challenge.ChallengeID, "FIDO2", "mock-biometric-sig-payload"); err == nil {
+		t.Fatal("expected forged biometric signature to be rejected")
+	}
+
+	// 2. Verify with real Ed25519 biometric signature over challengeID:nonce:method
+	sig := ed25519.Sign(priv, []byte(challenge.ChallengeID+":"+challenge.Nonce+":FIDO2"))
+	token, err := mgr.VerifyStepUp(challenge.ChallengeID, "FIDO2", hex.EncodeToString(sig))
 	if err != nil {
 		t.Fatalf("verification failed: %v", err)
 	}
@@ -115,7 +128,7 @@ func TestStepUpChallengeAndVerification(t *testing.T) {
 	}
 
 	// 3. Repeated verification on same challenge must fail (single-use)
-	_, errRepeat := mgr.VerifyStepUp(challenge.ChallengeID, "FIDO2", "mock-biometric-sig-payload")
+	_, errRepeat := mgr.VerifyStepUp(challenge.ChallengeID, "FIDO2", hex.EncodeToString(sig))
 	if errRepeat == nil {
 		t.Errorf("expected error on re-verifying used challenge, got nil")
 	}

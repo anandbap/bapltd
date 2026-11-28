@@ -24,6 +24,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,6 +35,7 @@ type GatewayConfig struct {
 	Port         int
 	ControlPlane string
 	SecretKey    string
+	GatewayToken string
 	UseConsume   bool
 }
 
@@ -767,6 +769,27 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 	}()
 }
 
+var (
+	offlineSeenMu     sync.Mutex
+	offlineSeenGrants = make(map[string]int64)
+)
+
+func markOfflineGrantUsed(grantID string, exp int64) bool {
+	offlineSeenMu.Lock()
+	defer offlineSeenMu.Unlock()
+	now := time.Now().Unix()
+	for id, e := range offlineSeenGrants {
+		if e > 0 && e < now {
+			delete(offlineSeenGrants, id)
+		}
+	}
+	if _, seen := offlineSeenGrants[grantID]; seen {
+		return false
+	}
+	offlineSeenGrants[grantID] = exp
+	return true
+}
+
 func validateGrant(cfg GatewayConfig, token, resource string) (bool, *TokenClaims, error) {
 	return validateGrantWithDetails(cfg, token, "", resource, "", "")
 }
@@ -787,7 +810,22 @@ func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessio
 		url := fmt.Sprintf("%s/api/v1/grants/consume", cfg.ControlPlane)
 
 		client := httptransport.New(2 * time.Second)
-		resp, err := client.Post(url, "application/json", bytes.NewBuffer(body))
+		req, reqErr := http.NewRequest(http.MethodPost, url, bytes.NewBuffer(body))
+		if reqErr == nil {
+			req.Header.Set("Content-Type", "application/json")
+			tok := cfg.GatewayToken
+			if tok == "" {
+				tok = strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN"))
+			}
+			if tok == "" {
+				tok = strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN"))
+			}
+			if tok != "" {
+				req.Header.Set("X-BAP-Gateway-Token", tok)
+				req.Header.Set("Authorization", "Bearer "+tok)
+			}
+		}
+		resp, err := client.Do(req)
 		if err == nil {
 			defer resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -865,6 +903,14 @@ func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessio
 	}
 	if err := checkScopes(&claims, action, resource); err != nil {
 		return false, nil, err
+	}
+
+	// Offline mode (--consume=false) cannot check central revocation or shared delegation budgets;
+	// if a grant explicitly marks single-use offline replay protection, track it after validation.
+	if claims.TokenUse == "single_use" && claims.GrantID != "" {
+		if !markOfflineGrantUsed(claims.GrantID, claims.Exp) {
+			return false, nil, fmt.Errorf("grant %s already used locally (offline replay blocked; use --consume for central budget/revocation)", claims.GrantID)
+		}
 	}
 
 	return true, &claims, nil

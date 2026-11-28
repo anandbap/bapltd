@@ -64,11 +64,16 @@ func checkBoundedTarget(permitted []string, action, resource string) error {
 // scopesCoverAction reports whether any scope covers an action: "*", the action itself, a prefix
 // ending in "*", or api:read and api:write for the operations they stand for.
 func scopesCoverAction(scopes []string, action string) bool {
+	actLower := strings.ToLower(strings.TrimSpace(action))
 	for _, s := range scopes {
 		if s == "*" || strings.EqualFold(s, action) || (strings.HasSuffix(s, "*") && strings.HasPrefix(action, strings.TrimSuffix(s, "*"))) {
 			return true
 		}
-		if (s == "api:read" && strings.HasSuffix(action, ".read")) || (s == "api:write" && (strings.HasSuffix(action, ".write") || strings.HasSuffix(action, ".update") || strings.HasSuffix(action, ".transfer"))) {
+		if s == "api:read" && (strings.HasSuffix(actLower, ".read") || actLower == "http:get" || actLower == "http:head" || actLower == "http:options") {
+			return true
+		}
+		if s == "api:write" && (strings.HasSuffix(actLower, ".write") || strings.HasSuffix(actLower, ".update") || strings.HasSuffix(actLower, ".transfer") ||
+			actLower == "http:post" || actLower == "http:put" || actLower == "http:patch" || actLower == "http:delete") {
 			return true
 		}
 	}
@@ -76,13 +81,52 @@ func scopesCoverAction(scopes []string, action string) bool {
 }
 
 // checkActionPermitted refuses a named action that the scopes do not cover. The caller names the
-// action and consumption trusts it over scopes, so it is checked when the grant is made. Resources
-// are not checked: registrations list actions and seldom resources.
+// action and consumption trusts it over scopes, so it is checked when the grant is made.
 func checkActionPermitted(scopes []string, action string) error {
 	if action == "" || scopesCoverAction(scopes, action) {
 		return nil
 	}
 	return fmt.Errorf("action %q is outside the permitted scopes", action)
+}
+
+func isResourceScope(scope string) bool {
+	s := strings.TrimSpace(scope)
+	return strings.Contains(s, "://") || strings.HasPrefix(s, "/") || strings.HasPrefix(strings.ToLower(s), "resource:")
+}
+
+// checkResourcePermitted refuses a bounded resource when the registration restricts resources
+// or when a credential:// resource is requested without an explicit credential:// or * scope.
+func checkResourcePermitted(scopes []string, resource string) error {
+	res := strings.TrimSpace(resource)
+	if res == "" {
+		return nil
+	}
+	var resourceScopes []string
+	for _, s := range scopes {
+		if s == "*" {
+			return nil
+		}
+		if isResourceScope(s) {
+			resourceScopes = append(resourceScopes, strings.TrimPrefix(s, "resource:"))
+		}
+	}
+	if strings.HasPrefix(strings.ToLower(res), "credential://") {
+		for _, rs := range resourceScopes {
+			if resourceWithin(rs, res) {
+				return nil
+			}
+		}
+		return fmt.Errorf("resource %q is outside the permitted credential scopes", resource)
+	}
+	if len(resourceScopes) > 0 {
+		for _, rs := range resourceScopes {
+			if resourceWithin(rs, res) {
+				return nil
+			}
+		}
+		return fmt.Errorf("resource %q is outside the permitted resource scopes", resource)
+	}
+	return nil
 }
 
 // attenuateConstraints keeps a delegated grant within its parent's limits. A

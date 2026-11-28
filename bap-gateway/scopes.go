@@ -28,14 +28,16 @@ func scopeMatches(scope, value string) bool {
 }
 
 func scopesCoverAction(scopes []string, action string) bool {
+	actLower := strings.ToLower(strings.TrimSpace(action))
 	for _, scope := range scopes {
 		if scopeMatches(scope, action) {
 			return true
 		}
-		if scope == "api:read" && strings.HasSuffix(action, ".read") {
+		if scope == "api:read" && (strings.HasSuffix(actLower, ".read") || actLower == "http:get" || actLower == "http:head" || actLower == "http:options") {
 			return true
 		}
-		if scope == "api:write" && (strings.HasSuffix(action, ".write") || strings.HasSuffix(action, ".update") || strings.HasSuffix(action, ".transfer")) {
+		if scope == "api:write" && (strings.HasSuffix(actLower, ".write") || strings.HasSuffix(actLower, ".update") || strings.HasSuffix(actLower, ".transfer") ||
+			actLower == "http:post" || actLower == "http:put" || actLower == "http:patch" || actLower == "http:delete") {
 			return true
 		}
 	}

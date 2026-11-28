@@ -28,6 +28,7 @@ var ErrWriteApprovalSetting = errors.New("invalid write approval setting")
 type WriteApprovalSettings struct {
 	Approver            string `json:"approver"`
 	SignInMaxAgeSeconds int    `json:"sign_in_max_age_seconds"`
+	Enforce             bool   `json:"enforce,omitempty"`
 }
 
 func validApprover(approver string) bool {
@@ -51,6 +52,7 @@ func effectiveWriteApproval(stored *WriteApprovalSettings) WriteApprovalSettings
 	if validSignInAge(stored.SignInMaxAgeSeconds) {
 		out.SignInMaxAgeSeconds = stored.SignInMaxAgeSeconds
 	}
+	out.Enforce = stored.Enforce
 	return out
 }
 
@@ -63,13 +65,13 @@ func (s *Store) WriteApproval() WriteApprovalSettings {
 
 // SetWriteApproval changes the values that are given and returns the setting before and after.
 // Nothing changes if a value is not accepted or the change cannot be saved.
-func (s *Store) SetWriteApproval(approver *string, signInMaxAgeSeconds *int) (before, after WriteApprovalSettings, err error) {
+func (s *Store) SetWriteApproval(approver *string, signInMaxAgeSeconds *int, enforce ...bool) (before, after WriteApprovalSettings, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before = effectiveWriteApproval(s.writeApproval)
 	after = before
-	if approver == nil && signInMaxAgeSeconds == nil {
-		return before, before, fmt.Errorf("%w: approver or sign_in_max_age_seconds is required", ErrWriteApprovalSetting)
+	if approver == nil && signInMaxAgeSeconds == nil && len(enforce) == 0 {
+		return before, before, fmt.Errorf("%w: approver, sign_in_max_age_seconds, or enforce is required", ErrWriteApprovalSetting)
 	}
 	if approver != nil {
 		if !validApprover(*approver) {
@@ -83,6 +85,9 @@ func (s *Store) SetWriteApproval(approver *string, signInMaxAgeSeconds *int) (be
 				int(MinSignInMaxAge/time.Second), int(MaxSignInMaxAge/time.Second))
 		}
 		after.SignInMaxAgeSeconds = *signInMaxAgeSeconds
+	}
+	if len(enforce) > 0 {
+		after.Enforce = enforce[0]
 	}
 	previous := s.writeApproval
 	stored := after

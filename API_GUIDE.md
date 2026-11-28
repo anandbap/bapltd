@@ -1200,3 +1200,51 @@ bapedge verify-log [--file <path>]
 - **Exit Codes**:
   - `0`: All records cryptographically verified; zero tampering detected.
   - `1`: Tamper alert (hash mismatch, broken previous_hash chain, or corrupted JSON).
+
+---
+
+## 5. Grant Matching Rules & Managed Workload Enforcement APIs (ADR-007 / ADR-008 / ADR-011)
+
+### 5.1. Grant Matching Rules (`authz` / `bap-gateway` / `authority`)
+- **Action matching**:
+  - Exact action match or trailing wildcard prefix match (`prefix:*`, `prefix.*`).
+  - `api:read` covers `http:get`, `http:head`, and `http:options`.
+  - `api:write` covers `http:post`, `http:put`, `http:patch`, and `http:delete`.
+- **Resource matching**:
+  - Exact resource match or path-prefix wildcard (`dir/*` or `orders/acct-1/*`). Sibling resources do **not** match.
+  - `credential://*` targets require explicit registration permission and are denied to unprivileged/ambient scopes.
+  - Scoped agents cannot request unbounded (`*`) targets; `handleSTSToken` and `handleBindSaaSToken` enforce caller scope bounds.
+- **Typed Intent Narrowing (`authority.Evaluate`)**:
+  - Every managed authorization computes the intersection of **Agent Ceiling** $\cap$ **Delegation** $\cap$ **Resource Policy**.
+  - Outcomes: `allow`, `allow_reduced`, `require_approval`, or `deny` with deterministic reasons (`scope_digest` bound to single-use HITL approvals).
+
+### 5.2. Managed Workload Endpoints (`/api/v1/managed/*`)
+| Method | Endpoint | Description | Auth Required |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/managed/pubkey` | Retrieve issuer ID & Ed25519 PKIX public key | None |
+| `POST` | `/api/v1/managed/definitions` | Approve agent definition + capability ceiling | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/definitions/withdraw` | Withdraw an approved agent definition | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/hosts` | Enroll host launcher public key | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/hosts/disable` | Disable an enrolled host | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/challenge` | Request single-use attestation nonce for a host | Enrolled Host ID |
+| `POST` | `/api/v1/managed/register` | Submit host-signed `Attestation` for short-lived `Credential` | Host Signature |
+| `POST` | `/api/v1/managed/renew` | Renew `Credential` with instance `CallProof` (PoP) | Instance PoP |
+| `POST` | `/api/v1/managed/delegations` | Register narrowed `authority.Delegation` for an instance | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/policies` | Configure resource-server `authority.Rule` policy | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/authorize` | Evaluate typed intent & mint PoP-bound `Grant` | Instance PoP |
+| `POST` | `/api/v1/managed/approvals` | Approve a pending `decision_id` (`require_approval`) | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/instances/end` | Terminate a live managed instance | Admin (`requireAdminAuth`) |
+| `POST` | `/api/v1/managed/grants/revoke` | Revoke an issued `grant_id` | Admin (`requireAdminAuth`) |
+| `GET` | `/api/v1/managed/status` | Fetch issuer-signed revocation status token | None |
+| `GET` | `/api/v1/managed/events` | List issuer lifecycle & decision events | Admin Viewer |
+| `POST` | `/api/v1/managed/evidence/reconcile` | Reconcile issuer + `resourceguard` event streams & receipts | Admin Viewer |
+
+### 5.3. Degraded-Write Human Approval Endpoints (ADR-011)
+| Method | Endpoint | Description | Auth Required |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/write-approvals` | Human OIDC approver UI for pending degraded writes | Approver OIDC Session |
+| `GET` | `/api/v1/write-approvals` | List pending/decided degraded-write approval requests | Admin / Approver Session |
+| `POST` | `/api/v1/write-approvals/{id}/decide` | Approve or deny a pending degraded write (`enforce` mode) | Approver OIDC Session (non-self) |
+| `GET` | `/api/v1/write-approvals/auth/start` | Start OIDC PKCE + `prompt=login` approver sign-in | None |
+| `GET` | `/api/v1/write-approvals/auth/callback` | Complete OIDC PKCE callback & verify JWKS ID token | OIDC Code |
+

@@ -363,7 +363,11 @@ func RunStatus(args []string) error {
 			// If control plane is reachable and not already out-of-sync, check revocations list
 			if !outOfSync && targetCP != "" {
 				cClient := httptransport.New(2 * time.Second)
-				if rResp, rErr := cClient.Get(targetCP + "/api/v1/control/revocations"); rErr == nil && rResp.StatusCode == http.StatusOK {
+				rReq, rReqErr := http.NewRequest(http.MethodGet, targetCP+"/api/v1/control/revocations", nil)
+				if rReqErr == nil && creds.SessionToken != "" {
+					rReq.Header.Set("Authorization", "Bearer "+creds.SessionToken)
+				}
+				if rResp, rErr := cClient.Do(rReq); rErr == nil && rResp.StatusCode == http.StatusOK {
 					var rData struct {
 						DeregisteredAgents []string `json:"deregistered_agents"`
 						RevokedSessions    []string `json:"revoked_sessions"`
@@ -1806,7 +1810,20 @@ func executeControlPlaneSweep(serverURL string) (*controlSweepResponse, error) {
 		"stale_idle_seconds": 300,
 		"reason":             "edge_clean_sweep",
 	})
-	resp, err := client.Post(serverURL+"/api/v1/control/sweep", "application/json", bytes.NewReader(reqBody))
+	req, err := http.NewRequest(http.MethodPost, serverURL+"/api/v1/control/sweep", bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if tok := strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")); tok != "" {
+		req.Header.Set("X-BAP-Admin-Token", tok)
+	} else if credsData, err := os.ReadFile(state.CredentialsPath()); err == nil {
+		var creds StoredCredentials
+		if json.Unmarshal(credsData, &creds) == nil && creds.SessionToken != "" {
+			req.Header.Set("Authorization", "Bearer "+creds.SessionToken)
+		}
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
