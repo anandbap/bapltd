@@ -27,6 +27,7 @@ type Session struct {
 	HooksDisabled       bool                       `json:"hooks_disabled,omitempty"`
 	Coverage            map[string]string          `json:"coverage,omitempty"`        // derived per-layer state, see coverage.go
 	DegradedReason      string                     `json:"degraded_reason,omitempty"` // derived, see coverage.go
+	Containment         types.Containment          `json:"containment"`               // set by the control plane only; no client request carries it
 	EnforcementTier     string                     `json:"enforcement_tier,omitempty"`
 	SessionID           string                     `json:"session_id"`
 	AppID               string                     `json:"app_id"`

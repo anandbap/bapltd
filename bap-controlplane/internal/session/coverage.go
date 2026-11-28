@@ -180,6 +180,8 @@ func Arbitrate(events []audit.Event) []audit.Event {
 // is "observed" only after real events from it, otherwise "silent".
 func applyCoverage(sess *Session) {
 	applyDefense(sess)
+	// Callers of the store see the same value that is published: none until an attestation is verified.
+	sess.Containment = sess.Containment.Effective()
 	has := map[string]bool{}
 	for _, l := range sess.ReportingLayers {
 		has[l] = true
