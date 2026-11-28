@@ -1157,7 +1157,9 @@ func RunExec(args []string) {
 	}
 
 	// Ensure agent session is registered on Control Plane (Gap 1 auto-session start)
-	if ec.sessionID != "" && isAgentSource(ec.source) && !IsSessionActive(ec.sessionID) {
+	if ec.sessionID != "" && isAgentSource(ec.source) &&
+		recordsCaller(ec.decisionOnly, ec.reportingLayer, *toolNameFlag, observed.PID > 0 || discoveredAppID != "") &&
+		!IsSessionActive(ec.sessionID) {
 		_ = EnsureSessionStarted(ec.sessionID, ec.source, ec.parentPID, ec.userPrompt)
 	}
 

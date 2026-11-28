@@ -62,6 +62,17 @@ func liveAgentMarker(pid int) (string, bool) {
 	return "", false
 }
 
+// recordsCaller reports whether an evaluation registers its caller as an agent session, which later
+// stops that process tree from taking human-only actions.
+//
+// The one exception is a manual check: it executes nothing, is not labelled as a hook or shim call,
+// names no native tool (hook tool checks carry no label), and comes from no process recognized as an
+// agent. Recording it locked developers out of approving from their own shell. The cost is that an
+// unrecognized agent which only ever runs such checks is not recorded.
+func recordsCaller(decisionOnly bool, reportingLayer, toolName string, agentRecognized bool) bool {
+	return !decisionOnly || reportingLayer != "broker" || toolName != "" || agentRecognized
+}
+
 // detectAgentLineage reports whether this process descends from a registered, live agent session.
 func detectAgentLineage() (string, bool) {
 	processes, err := listAgentProcesses()
@@ -84,7 +95,9 @@ func refuseAgentContext(what string) error {
 		return fmt.Errorf("%w: %s", authz.ErrHighRiskApprovalRequired, what)
 	}
 	if sid, ok := agentLineageProbe(); ok {
-		return fmt.Errorf("%w: %s (this process descends from agent session %q; open a terminal that is not started by the agent)", authz.ErrHighRiskApprovalRequired, what, sid)
+		return fmt.Errorf("%w: %s (this process descends from agent session %q; open a terminal that is not started by the agent. "+
+			"Running a command through `bapedge exec` with an agent --source also records the shell you ran it from. "+
+			"Close that terminal, then open a new one from the operating system, not from inside it)", authz.ErrHighRiskApprovalRequired, what, sid)
 	}
 	return nil
 }
