@@ -72,6 +72,9 @@ func (tm *TokenMinter) cleanupLoop() {
 }
 
 type GrantClaims struct {
+	// Containment is decided by the control plane at issue. It is always published, as none unless
+	// an attestation was verified.
+	Containment    types.Containment       `json:"containment"`
 	TokenUse       string                  `json:"token_use,omitempty"`
 	AuthorityEpoch string                  `json:"authority_epoch,omitempty"`
 	AgentID        string                  `json:"agent_id,omitempty"`

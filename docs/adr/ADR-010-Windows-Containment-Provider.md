@@ -209,6 +209,11 @@ protected write.
    either protection fails; whether it should is open. `bapsh` commands remain
    without a restricted token or Job Object.
 2. Carry `containment` in sessions, grants and receipts; the control plane sets it.
+   Done for control-plane [sessions](../../bap-controlplane/internal/session/store.go)
+   and [grants](../../bap-controlplane/internal/authz/grants.go), including consume
+   responses and the dashboard. Every value is `none`, because no attestation is
+   verified. Not done: receipts, telling the developer at session start, and
+   organization policy for entering the mode. Nothing enforces the value yet.
 3. Issue and enforce grants by that value. The
    [issuer library](../../bap-controlplane/internal/workload/issuer.go) is not part
    of the product yet.
