@@ -124,6 +124,7 @@ func TestUnreadableBodyDoesNotUseTheGrant(t *testing.T) {
 	for name, guard := range map[string]http.HandlerFunc{"resource": pepGuard(cfg, next), "egress": pepEgressGuard(cfg, next)} {
 		r := httptest.NewRequest("POST", "/api/v1/egress/proxy", failingBody{})
 		r.Header.Set("Authorization", "Bearer token")
+		r.Header.Set("X-BAP-Target-URL", "https://api.github.com/repos/corp-org/repo")
 		w := httptest.NewRecorder()
 		guard(w, r)
 		if w.Code != 400 || recorder.calls != 0 || reached {
