@@ -423,15 +423,17 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/device", s.handleDevicePortal)
 	s.mux.HandleFunc("/device/success", s.handleDeviceSuccess)
 	s.mux.HandleFunc("/api/v1/auth/oauth/start", s.handleOAuthStart)
-	s.mux.HandleFunc("/api/v1/auth/oauth/google-complete", s.handleGoogleComplete)
-	s.mux.HandleFunc("/api/v1/auth/oauth/github-complete", s.handleGitHubComplete)
+	// Routes that accept an identity on the caller's word, or hand out enrollment codes, need the
+	// administrator. Provider callbacks stay open: they accept only what the provider confirms.
+	s.mux.HandleFunc("/api/v1/auth/oauth/google-complete", s.requireAdminAuth(s.handleGoogleComplete))
+	s.mux.HandleFunc("/api/v1/auth/oauth/github-complete", s.requireAdminAuth(s.handleGitHubComplete))
 	s.mux.HandleFunc("/api/v1/auth/callback/google", s.handleGoogleCallback)
 	s.mux.HandleFunc("/api/v1/auth/callback/github", s.handleGitHubCallback)
-	s.mux.HandleFunc("/api/v1/auth/otc/dev-request", s.handleDevOTCRequest)
+	s.mux.HandleFunc("/api/v1/auth/otc/dev-request", s.requireAdminAuth(s.handleDevOTCRequest))
 	s.mux.HandleFunc("/api/v1/auth/oidc/config", s.handleGetOIDCConfig)
 	s.mux.HandleFunc("/api/v1/auth/oidc/device-code", s.handleOIDCDeviceCode)
 	s.mux.HandleFunc("/api/v1/auth/oidc/device-token", s.handleOIDCDeviceToken)
-	s.mux.HandleFunc("/api/v1/auth/oidc/device-verify", s.handleOIDCDeviceVerify)
+	s.mux.HandleFunc("/api/v1/auth/oidc/device-verify", s.requireAdminAuth(s.handleOIDCDeviceVerify))
 
 	// Administrative & Mutating Operations (Protected by Admin Token)
 	s.mux.HandleFunc("/api/v1/control/kill-switch", s.requireAdminAuth(s.handleKillSwitch))
@@ -1152,7 +1154,8 @@ func (s *Server) handleOIDCDeviceToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// handleOIDCDeviceVerify verifies/approves a pending device code with corporate identity claims.
+// handleOIDCDeviceVerify approves a pending device code for the identity the administrator states.
+// It verifies no sign-in, so the route requires the administrator.
 func (s *Server) handleOIDCDeviceVerify(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -1167,7 +1170,8 @@ func (s *Server) handleOIDCDeviceVerify(w http.ResponseWriter, r *http.Request) 
 
 	email := strings.TrimSpace(req.UserEmail)
 	if email == "" {
-		email = "engineer@corp.internal"
+		writeError(w, http.StatusBadRequest, "user_email is required")
+		return
 	}
 	department := strings.TrimSpace(req.Department)
 	if department == "" {
@@ -1181,6 +1185,15 @@ func (s *Server) handleOIDCDeviceVerify(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
+	}
+	if s.auditStore != nil {
+		_, _ = s.auditStore.Ingest([]audit.Event{{
+			Source: "controlplane-admin", Executable: "DEVICE_VERIFY", AgentID: session.AgentID, UserEmail: session.UserEmail,
+			FullCommand: fmt.Sprintf("device-verify user=%q provider=%q instance=%q", session.UserEmail, session.Provider, session.InstanceID),
+			Decision:    "APPROVED",
+			Reason:      "Approved with the administrator token; the identity is as that caller stated it",
+			Timestamp:   time.Now().UTC().Format(time.RFC3339),
+		}})
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"status": "authorized", "user_email": session.UserEmail,
@@ -1232,7 +1245,7 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 
 	email = strings.TrimSpace(email)
 	if email == "" {
-		email = "developer@gmail.com"
+		return nil, fmt.Errorf("Device authorization needs an email")
 	}
 
 	allowedDomains := s.GetOIDCConfig().AllowedDomains
@@ -1383,15 +1396,6 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
       Sign in with GitHub
     </a>
 
-    <div class="divider">or quick authorize with email</div>
-
-    <form method="POST" action="/api/v1/auth/oauth/google-complete">
-      <input type="hidden" name="user_code" id="hiddenCode" value="{{USER_CODE}}" />
-      <input type="hidden" name="provider" value="generic" />
-      <input type="email" name="email" id="emailInput" placeholder="developer@gmail.com" required value="developer@gmail.com" />
-      <button type="submit" class="btn btn-email">Authorize Session</button>
-    </form>
-
     <div class="footer">
       Free community access for beta testers.<br/>Enterprise organizations connect with Microsoft Entra ID or Okta.
     </div>
@@ -1401,13 +1405,11 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
     const codeInput = document.getElementById('codeDisplay');
     const googleLink = document.getElementById('googleLink');
     const githubLink = document.getElementById('githubLink');
-    const hiddenCode = document.getElementById('hiddenCode');
 
     function updateLinks() {
       const code = encodeURIComponent(codeInput.value.trim().toUpperCase());
       googleLink.href = '/api/v1/auth/oauth/start?provider=google&user_code=' + code;
       githubLink.href = '/api/v1/auth/oauth/start?provider=github&user_code=' + code;
-      if (hiddenCode) hiddenCode.value = codeInput.value.trim().toUpperCase();
     }
 
     codeInput.addEventListener('input', updateLinks);
@@ -1584,9 +1586,10 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 				if uResp, uErr := http.DefaultClient.Do(uReq); uErr == nil {
 					defer uResp.Body.Close()
 					var userInfo struct {
-						Email string `json:"email"`
+						Email         string `json:"email"`
+						VerifiedEmail bool   `json:"verified_email"`
 					}
-					if json.NewDecoder(uResp.Body).Decode(&userInfo) == nil && userInfo.Email != "" {
+					if json.NewDecoder(uResp.Body).Decode(&userInfo) == nil && userInfo.VerifiedEmail {
 						email = userInfo.Email
 					}
 				}
@@ -1594,14 +1597,10 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// An unverified identity is never accepted in production. Development keeps the placeholder
-	// so the device flow can be exercised without OAuth client credentials.
+	// An identity the provider did not confirm is never accepted, in any mode.
 	if email == "" {
-		if s.IsProductionMode() {
-			writeError(w, http.StatusForbidden, "Google identity could not be verified")
-			return
-		}
-		email = "developer@gmail.com"
+		writeError(w, http.StatusForbidden, "Google identity could not be verified")
+		return
 	}
 
 	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "google", []string{"community-developers", "beta-testers"})
@@ -1693,11 +1692,8 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if email == "" {
-		if s.IsProductionMode() {
-			writeError(w, http.StatusForbidden, "GitHub identity could not be verified")
-			return
-		}
-		email = "developer@github.com"
+		writeError(w, http.StatusForbidden, "GitHub identity could not be verified")
+		return
 	}
 
 	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", []string{"community-developers", "beta-testers"})

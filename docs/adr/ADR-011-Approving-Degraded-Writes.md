@@ -227,8 +227,49 @@ is only as strong as the administrator sign-in, today one static token, so it do
 not remove the need for a control plane the developer's processes cannot
 administer. The dashboard has no control for it.
 
+## Sign-in verification
+
+Owner decision: approvers sign in through the control plane's configured identity
+provider. Checked in source before building step 4, not tested: **that setting does
+not verify any sign-in today.**
+
+| Finding | Effect |
+|---|---|
+| The [device verification route](../../bap-controlplane/internal/api/handlers.go) (`POST /api/v1/auth/oidc/device-verify`) needs no authentication, also in production mode | Anyone who can send the control plane a request can start a device code, approve it with any email and groups, and receive a workstation credential permitted `*`. Only a configured domain list limits the claimed email |
+| No code was found that verifies an identity token: no signature, issuer, audience, nonce or sign-in time | Entra and Okta sign-in is the control plane's own device flow, approved through that route |
+| Google and GitHub callbacks look up the account with the provider, but nothing states how recent the sign-in was | Not enough for an approver. Outside production mode an unverified sign-in gets a placeholder identity |
+
+The first finding undid the [grant issuing](#grant-issuing) limit, since `*` covers
+every action. Owner decision: close the open routes, keeping a secure way to
+automate. Fixed:
+
+- Device approval, the typed-email Google and GitHub routes and the development code
+  request need the administrator, in every mode. Device approval needs an email and
+  is recorded.
+- The Google and GitHub callbacks refuse an identity the provider did not confirm, in
+  every mode. The sign-in page no longer offers a typed email.
+- `login --verify-now` and `register --dev` send the administrator token from the
+  environment or a file, only to this machine or over verified HTTPS, following no
+  redirect. A rejected workstation no longer re-enrolls by itself.
+
+Open, found in the same reading:
+
+- Entra and Okta have no sign-in that works without an administrator until step 4.
+- A workstation approved with the administrator token is still permitted `*`.
+- Any Google or GitHub account can sign in if no allowed domain is configured.
+- A person who is sent a sign-in link for someone else's code and completes it
+  enrolls that other machine under their own identity.
+- The [token service route](../../bap-controlplane/internal/api/sts.go)
+  (`POST /api/v1/sts/token`) needs no authentication and accepts a session ID or any
+  string with a session ID beside it.
+- Binding a SaaS token (`POST /api/v1/saas/tokens/bind`) needs no authentication.
+
+Step 4 therefore needs a real sign-in for approvers: the authorization code flow
+with PKCE against the configured issuer, verification of the identity token's
+signature, issuer, audience, expiry and nonce, a sign-in time no older than the
+setting allows, and an approver role taken from a verified claim.
+
 ## Decisions needed from the owner
 
-1. Which identity provider signs approvers in?
-2. Will every deployment that allows degraded writes have a control plane off the
+1. Will every deployment that allows degraded writes have a control plane off the
    developer's machine?

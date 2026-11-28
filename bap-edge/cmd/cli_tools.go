@@ -1823,11 +1823,10 @@ func executeControlPlaneSweep(serverURL string) (*controlSweepResponse, error) {
 	return &res, nil
 }
 
-// remediateOutOfSyncEnrollment attempts automatic re-enrollment when the Control Plane
-// has restarted/redeployed or rejected a stale token:
-//   - For OIDC-enrolled workstations, tries silent token re-mint (--verify-now) using the
-//     prior identity, then falls back to interactive `bap login --force` on a TTY.
-//   - For OTC/default workstations, re-enrolls via `bap register --dev`.
+// remediateOutOfSyncEnrollment re-enrolls when the Control Plane has restarted/redeployed or
+// rejected a stale token. It never uses the administrator token: a person signs in again.
+//   - For OIDC-enrolled workstations, interactive `bap login --force` on a TTY.
+//   - For other workstations, the user is told how to enroll again.
 func remediateOutOfSyncEnrollment(targetCP string, creds *StoredCredentials, interactiveOK bool) (string, error) {
 	if creds == nil {
 		return "", fmt.Errorf("missing local credentials")
@@ -1845,16 +1844,6 @@ func remediateOutOfSyncEnrollment(targetCP string, creds *StoredCredentials, int
 		if len(creds.Groups) > 0 {
 			baseArgs = append(baseArgs, "--groups="+strings.Join(creds.Groups, ","))
 		}
-		if creds.UserEmail != "" {
-			silentArgs := append(append([]string{}, baseArgs...), "--verify-now", "--email="+creds.UserEmail)
-			if err := RunLogin(silentArgs); err == nil {
-				if reloadStoredCredentials(creds) {
-					return fmt.Sprintf("OIDC Federated (%s) [Auto-Remediated]", creds.IdPProvider), nil
-				}
-			} else {
-				lastErr = err
-			}
-		}
 		if interactiveOK {
 			if err := RunLogin(baseArgs); err == nil {
 				if reloadStoredCredentials(creds) {
@@ -1869,14 +1858,7 @@ func remediateOutOfSyncEnrollment(targetCP string, creds *StoredCredentials, int
 		return "", lastErr
 	}
 
-	regArgs := []string{"--dev", "--server=" + targetCP}
-	if err := RunRegister(regArgs); err != nil {
-		return "", err
-	}
-	if !reloadStoredCredentials(creds) {
-		return "", fmt.Errorf("re-registration completed but reloaded credentials were empty")
-	}
-	return "One-Time Code (OTC) [Auto-Remediated]", nil
+	return "", fmt.Errorf("this workstation cannot re-enroll by itself: ask an administrator for a one-time code and run 'bap register <code> --server=%s'", targetCP)
 }
 
 func reloadStoredCredentials(creds *StoredCredentials) bool {
