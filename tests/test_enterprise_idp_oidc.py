@@ -60,6 +60,7 @@ class TestEnterpriseIdPFederation(unittest.TestCase):
         cls.client_env["BAP_STATE_DIR"] = cls.client_env["HOME"] = cls.client_env["USERPROFILE"] = client_dir
         cls.client_env["BAP_CREDENTIALS"] = os.path.join(client_dir, "unused-fixture.json")
         cls.client_env["BAP_ZSP_DIR"] = os.path.join(client_dir, "zsp")
+        cls.client_env["BAP_ADMIN_TOKEN"] = ADMIN_TOKEN  # --verify-now needs it
         # Keep each control plane's output: when one fails to start, the reason must be in the report.
         cls.dev_log = os.path.join(cls.temp_dir, "dev_cp.log")
         cls.prod_log = os.path.join(cls.temp_dir, "prod_cp.log")
@@ -138,11 +139,15 @@ class TestEnterpriseIdPFederation(unittest.TestCase):
         code = "" if proc is None else f" (exit code: {proc.poll()})"
         raise RuntimeError(f"Server at {base_url} failed to start{code}. Output:\n{tail}")
 
-    def test_01_dev_mode_open_otc_request(self):
-        """Dev mode: Open self-service OTC token generation succeeds without admin token."""
+    def test_01_dev_mode_otc_request_needs_admin(self):
+        """Dev mode: OTC generation needs the admin token."""
         url = f"http://127.0.0.1:{DEV_PORT}/api/v1/auth/otc/dev-request"
         data = json.dumps({"app_id": "test-dev-worker", "owner_email": "dev@internal.local"}).encode()
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+        anonymous = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(anonymous)
+        self.assertEqual(refused.exception.code, 401)
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "X-BAP-Admin-Token": ADMIN_TOKEN})
         with urllib.request.urlopen(req) as resp:
             self.assertEqual(resp.status, 201)
             body = json.loads(resp.read().decode())
@@ -162,10 +167,10 @@ class TestEnterpriseIdPFederation(unittest.TestCase):
             self.assertEqual(resp.status, 200)
 
     def test_02_prod_mode_otc_lockdown(self):
-        """Prod mode: Open self-service OTC request is blocked (HTTP 403 Forbidden)."""
+        """Prod mode: self-service OTC is blocked (HTTP 403), even with the admin token."""
         url = f"http://127.0.0.1:{PROD_PORT}/api/v1/auth/otc/dev-request"
         data = json.dumps({"app_id": "unauthorized-worker"}).encode()
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "X-BAP-Admin-Token": ADMIN_TOKEN})
         try:
             with urllib.request.urlopen(req):
                 self.fail("Expected HTTP 403 Forbidden in prod mode")

@@ -31,6 +31,17 @@ func setupTestServerForOIDC() (*Server, *httptest.Server) {
 	return s, ts
 }
 
+// postWithAdmin posts JSON with the administrator credential of setupTestServerForOIDC.
+func postWithAdmin(url string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-BAP-Admin-Token", "test-admin-secret-token")
+	return http.DefaultClient.Do(req)
+}
+
 func TestDevOTCRequest_DevMode(t *testing.T) {
 	_, ts := setupTestServerForOIDC()
 	defer ts.Close()
@@ -41,7 +52,7 @@ func TestDevOTCRequest_DevMode(t *testing.T) {
 		OwnerEmail: "dev@corp.internal",
 		AgentName:  "Dev Laptop",
 	})
-	resp, err := http.Post(ts.URL+"/api/v1/auth/otc/dev-request", "application/json", bytes.NewReader(body))
+	resp, err := postWithAdmin(ts.URL+"/api/v1/auth/otc/dev-request", body)
 	if err != nil {
 		t.Fatalf("Dev OTC request failed: %v", err)
 	}
@@ -97,12 +108,13 @@ func TestDevOTCRequest_ProdMode(t *testing.T) {
 		AppID:      "test-prod-attempt",
 		OwnerEmail: "attacker@external.com",
 	})
-	resp, err := http.Post(ts.URL+"/api/v1/auth/otc/dev-request", "application/json", bytes.NewReader(body))
+	resp, err := postWithAdmin(ts.URL+"/api/v1/auth/otc/dev-request", body)
 	if err != nil {
 		t.Fatalf("Dev OTC request failed: %v", err)
 	}
 	defer resp.Body.Close()
 
+	// Even the administrator cannot use it in production mode.
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected HTTP 403 Forbidden in prod mode, got %d", resp.StatusCode)
 	}
@@ -189,7 +201,17 @@ func TestOIDCDeviceFlow_EndToEnd(t *testing.T) {
 		Groups:     []string{"finance-team", "cloud-engineers"},
 		Provider:   "entra",
 	})
-	respVerify, err := http.Post(ts.URL+"/api/v1/auth/oidc/device-verify", "application/json", bytes.NewReader(verifyReq))
+	// Anyone else is refused, and the code stays pending.
+	respOpen, err := http.Post(ts.URL+"/api/v1/auth/oidc/device-verify", "application/json", bytes.NewReader(verifyReq))
+	if err != nil {
+		t.Fatalf("device verify failed: %v", err)
+	}
+	respOpen.Body.Close()
+	if respOpen.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected HTTP 401 on verify without the administrator, got %d", respOpen.StatusCode)
+	}
+
+	respVerify, err := postWithAdmin(ts.URL+"/api/v1/auth/oidc/device-verify", verifyReq)
 	if err != nil {
 		t.Fatalf("device verify failed: %v", err)
 	}

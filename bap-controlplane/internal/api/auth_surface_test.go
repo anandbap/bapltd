@@ -40,13 +40,13 @@ func TestSensitiveReadRoutesRequireAdmin(t *testing.T) {
 		"/api/v1/audit/notarizations",
 		"/api/v1/audit/worm/manifests",
 	} {
-		if w := authSurfaceRequest(s,http.MethodGet, path, ""); w.Code != http.StatusUnauthorized {
+		if w := authSurfaceRequest(s, http.MethodGet, path, ""); w.Code != http.StatusUnauthorized {
 			t.Fatalf("GET %s without credential = %d, want 401", path, w.Code)
 		}
-		if w := authSurfaceRequest(s,http.MethodGet, path, "wrong"); w.Code != http.StatusForbidden {
+		if w := authSurfaceRequest(s, http.MethodGet, path, "wrong"); w.Code != http.StatusForbidden {
 			t.Fatalf("GET %s with wrong credential = %d, want 403", path, w.Code)
 		}
-		if w := authSurfaceRequest(s,http.MethodGet, path, "test-admin"); w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
+		if w := authSurfaceRequest(s, http.MethodGet, path, "test-admin"); w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
 			t.Fatalf("GET %s with admin credential = %d, want it to reach the handler", path, w.Code)
 		}
 	}
@@ -104,48 +104,52 @@ func TestRemovedSimulationEndpointsAreNotServed(t *testing.T) {
 	}
 }
 
-// Self-asserted identity (a typed email, or an OAuth callback that never verified one) must not
-// authorize a device session in production. Development keeps the placeholder flow.
-func TestUnverifiedLoginIsRejectedInProduction(t *testing.T) {
+// Self-asserted identity (a typed email, an approval that names one, or an OAuth callback that never
+// verified one) must not authorize a device session without the administrator, in any mode.
+func TestUnverifiedLoginIsRejected(t *testing.T) {
 	for _, k := range []string{"BAP_GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID", "BAP_GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET",
 		"BAP_GITHUB_CLIENT_ID", "GITHUB_CLIENT_ID", "BAP_GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_SECRET"} {
 		t.Setenv(k, "")
 	}
-	post := func(s *Server, path string) int {
-		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader("user_code=ABCD-1234&email=attacker%40example.com"))
+	send := func(s *Server, method, path, body, token string) int {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.RemoteAddr = "127.0.0.1:4321"
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
 		return w.Code
 	}
-	get := func(s *Server, path string) int {
-		r := httptest.NewRequest(http.MethodGet, path, nil)
-		w := httptest.NewRecorder()
-		s.Handler().ServeHTTP(w, r)
-		return w.Code
-	}
+	const form = "user_code=ABCD-1234&email=attacker%40example.com"
+	approval := `{"user_code":"ABCD-1234","user_email":"attacker@example.com"}`
 
-	prod := setupTestServer()
-	prod.SetEnvironmentMode("prod")
-	for _, p := range []string{"/api/v1/auth/oauth/google-complete", "/api/v1/auth/oauth/github-complete"} {
-		if code := post(prod, p); code != http.StatusForbidden {
-			t.Fatalf("prod POST %s = %d, want 403", p, code)
+	for _, mode := range []string{"prod", "dev"} {
+		s := setupTestServer()
+		s.SetAdminSecurity("test-admin", false)
+		s.SetEnvironmentMode(mode)
+		for path, body := range map[string]string{
+			"/api/v1/auth/oauth/google-complete": form,
+			"/api/v1/auth/oauth/github-complete": form,
+			"/api/v1/auth/oidc/device-verify":    approval,
+			"/api/v1/auth/otc/dev-request":       `{}`,
+		} {
+			if code := send(s, http.MethodPost, path, body, ""); code != http.StatusUnauthorized {
+				t.Errorf("%s POST %s without a credential = %d, want 401", mode, path, code)
+			}
+			if code := send(s, http.MethodPost, path, body, "guess"); code != http.StatusForbidden {
+				t.Errorf("%s POST %s with a wrong credential = %d, want 403", mode, path, code)
+			}
 		}
-	}
-	for _, p := range []string{"/api/v1/auth/callback/google?code=x&state=ABCD-1234", "/api/v1/auth/callback/github?code=x&state=ABCD-1234"} {
-		if code := get(prod, p); code != http.StatusForbidden {
-			t.Fatalf("prod GET %s = %d, want 403 (identity not verified)", p, code)
+		for _, p := range []string{"/api/v1/auth/callback/google?code=x&state=ABCD-1234", "/api/v1/auth/callback/github?code=x&state=ABCD-1234"} {
+			if code := send(s, http.MethodGet, p, "", ""); code != http.StatusForbidden {
+				t.Errorf("%s GET %s = %d, want 403 (identity not verified)", mode, p, code)
+			}
 		}
-	}
-
-	// Development still reaches the normal device-code validation (unknown code -> 400), not the prod 403.
-	dev := setupTestServer()
-	dev.SetEnvironmentMode("dev")
-	if code := post(dev, "/api/v1/auth/oauth/google-complete"); code == http.StatusForbidden {
-		t.Fatalf("dev POST google-complete = 403, want the dev flow to be reachable")
-	}
-	if code := get(dev, "/api/v1/auth/callback/google?code=x&state=ABCD-1234"); code == http.StatusForbidden {
-		t.Fatalf("dev GET google callback = 403, want the dev flow to be reachable")
+		if got := len(s.registry.List()); got != 0 {
+			t.Errorf("%s: refused requests enrolled %d agents", mode, got)
+		}
 	}
 }
 
@@ -255,7 +259,7 @@ func TestInvalidAdminCredentialsAreThrottledButValidOneIsNot(t *testing.T) {
 
 	sawThrottle := false
 	for i := 0; i < 15; i++ {
-		w := authSurfaceRequest(s,http.MethodGet, "/api/v1/audit/notarizations", "guess-"+string(rune('a'+i)))
+		w := authSurfaceRequest(s, http.MethodGet, "/api/v1/audit/notarizations", "guess-"+string(rune('a'+i)))
 		if w.Code == http.StatusTooManyRequests {
 			sawThrottle = true
 			if w.Header().Get("Retry-After") == "" {
@@ -268,7 +272,7 @@ func TestInvalidAdminCredentialsAreThrottledButValidOneIsNot(t *testing.T) {
 	}
 
 	// The real administrator is never locked out, even from the throttled address.
-	if w := authSurfaceRequest(s,http.MethodGet, "/api/v1/audit/notarizations", "test-admin"); w.Code == http.StatusTooManyRequests || w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
+	if w := authSurfaceRequest(s, http.MethodGet, "/api/v1/audit/notarizations", "test-admin"); w.Code == http.StatusTooManyRequests || w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
 		t.Fatalf("valid credential rejected while throttled: %d", w.Code)
 	}
 }

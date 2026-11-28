@@ -44,9 +44,17 @@ does not reliably preserve separated flag/value pairs.
 
 | Command | Arguments / Flags | Description |
 |---|---|---|
-| `bap login` | `[--server <url>] [--provider entra\|okta\|generic] [--force] [--no-daemon] [--type laptop\|desktop\|server] [--ca-cert <path>] [--config <path>]` | Authenticate/enroll and synchronize signed policy. Parser also accepts `--email`, `--department`, `--groups`, `--verify-now`, and development-only `--insecure`; these do not establish a verified production identity by themselves. |
-| `bap register` | `[--server <url>] --code <code>` or `[flags] <code>` | OTC enrollment. Also accepts `--instance-id`, `--config`, `--ca-cert`, development-only `--dev` and `--insecure`. |
+| `bap login` | `[--server <url>] [--provider entra\|okta\|generic] [--force] [--no-daemon] [--type laptop\|desktop\|server] [--ca-cert <path>] [--config <path>]` | Authenticate/enroll and synchronize signed policy. Parser also accepts `--email`, `--department`, `--groups`, `--verify-now`, `--admin-token-file` and development-only `--insecure`; these do not establish a verified production identity by themselves. `--verify-now` needs the administrator token (see below). |
+| `bap register` | `[--server <url>] --code <code>` or `[flags] <code>` | OTC enrollment. Also accepts `--instance-id`, `--config`, `--ca-cert`, development-only `--dev` (needs the administrator token) with `--admin-token-file`, and `--insecure`. |
 | `bap logout` | `[--config <path>] [--ca-cert <path>] [--force] [--insecure]` | Deregister and clear local enrollment (`alias: deregister`). `--force` permits local cleanup if remote deregistration fails; `--insecure` is development-only. |
+
+`login --verify-now` and `register --dev` enroll without a person signing in, so they
+need the control plane's administrator token, from `BAP_ADMIN_TOKEN` or
+`--admin-token-file`. There is no flag that takes the value. It is sent only to this
+machine or over HTTPS with certificate checking, and no redirect is followed. Use them
+for administration and CI, not on a developer's machine where an agent runs. A
+workstation whose enrollment is rejected does not re-enroll by itself: sign in again,
+or ask an administrator for a one-time code.
 | `bap setup` | `[--app claude-code\|antigravity\|codex\|copilot\|opencode\|all] [--dir <workspace>] [--server <url>] [--force]` | Persistent workstation configuration and plugin installation. Defaults to `claude-code`; writes configuration, unlike process-scoped `bap claude`. Successful setup output does not prove a native client accepted its callbacks. |
 | `bap enable` | Same flags as `setup` | Alias dispatch to the setup implementation; does not itself start the daemon. |
 | `bap doctor` | `[--fix] [--repair-policy] [--hook-copies-json]` | Inspect environment and hook copies; repair flags can mutate state. Health/readiness does not prove five-layer participation. |

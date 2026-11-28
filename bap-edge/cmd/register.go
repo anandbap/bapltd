@@ -82,7 +82,8 @@ func RunRegister(args []string) error {
 	epCfg := config.ResolveEndpoints()
 	serverURL := fs.String("server", epCfg.ControlPlaneURL, "bap-controlplane URL")
 	code := fs.String("code", "", "One-time registration code (e.g. LTD-OTC-XXXX or BAP-FLEET-XXXX)")
-	devMode := fs.Bool("dev", false, "In development environments, automatically request a dev OTC token from control plane")
+	devMode := fs.Bool("dev", false, "In development environments, request a dev OTC from the control plane with the administrator token")
+	adminTokenFile := fs.String("admin-token-file", "", "File holding the administrator token for --dev (default: $BAP_ADMIN_TOKEN)")
 	configPath := fs.String("config", DefaultCredentialsPath(), "Path to store enrolled credentials")
 	customInstanceID := fs.String("instance-id", "", "Custom instance identifier (optional)")
 	caCertPath := fs.String("ca-cert", os.Getenv("BAP_CA_CERT"), "Path to custom CA certificate for HTTPS verification")
@@ -123,13 +124,19 @@ func RunRegister(args []string) error {
 			"os":          runtime.GOOS,
 			"arch":        runtime.GOARCH,
 		})
-		resp, err := http.Post(devOTCUrl, "application/json", bytes.NewReader(reqBody))
+		adminToken, err := readAdminToken("register --dev", *adminTokenFile)
+		if err != nil {
+			return err
+		}
+		resp, err := postAsAdmin(httptransport.New(10*time.Second), devOTCUrl, adminToken, reqBody, *insecureTLS)
 		if err != nil {
 			return fmt.Errorf("failed to request dev OTC from %s: %w", devOTCUrl, err)
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusForbidden {
-			return fmt.Errorf("dev OTC self-service is disabled in production mode; obtain an offline admin OTC or use 'bapedge login'")
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+			return fmt.Errorf("dev OTC refused (HTTP %d): %s. It needs a valid administrator token and a control plane in dev mode; otherwise obtain a one-time code from an administrator or use 'bapedge login'",
+				resp.StatusCode, strings.TrimSpace(string(detail)))
 		}
 		if resp.StatusCode != http.StatusCreated {
 			return fmt.Errorf("control plane returned status %d on dev OTC request", resp.StatusCode)

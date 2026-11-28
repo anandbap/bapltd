@@ -71,7 +71,8 @@ func RunLogin(args []string) error {
 	userEmailFlag := fs.String("email", "", "Corporate user email (for testing or interactive simulation)")
 	deptFlag := fs.String("department", "Engineering", "Corporate department claim (e.g. Finance, Engineering)")
 	groupsFlag := fs.String("groups", "developers,ai-assist-users", "Comma-separated group memberships")
-	verifyNow := fs.Bool("verify-now", false, "Immediately complete MFA approval on control plane (for automation/CI)")
+	verifyNow := fs.Bool("verify-now", false, "Approve this sign-in with the administrator token instead of a browser (automation/CI)")
+	adminTokenFile := fs.String("admin-token-file", "", "File holding the administrator token for --verify-now (default: $BAP_ADMIN_TOKEN)")
 	configPath := fs.String("config", DefaultCredentialsPath(), "Path to store enrolled credentials")
 	caCertPath := fs.String("ca-cert", os.Getenv("BAP_CA_CERT"), "Path to custom CA certificate for HTTPS verification")
 	insecureTLS := fs.Bool("insecure", false, "Skip TLS certificate verification (development only)")
@@ -81,6 +82,19 @@ func RunLogin(args []string) error {
 
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+
+	// Checked first, so that a missing token costs nothing: neither stored credentials nor a
+	// pending sign-in.
+	var adminToken string
+	if *verifyNow {
+		var err error
+		if adminToken, err = readAdminToken("--verify-now", *adminTokenFile); err != nil {
+			return err
+		}
+		if err := checkAdminEndpoint(*serverURL, *insecureTLS); err != nil {
+			return err
+		}
 	}
 
 	// 1. Prevent duplicate agent registration if workstation is already authenticated
@@ -352,9 +366,14 @@ func RunLogin(args []string) error {
 			"groups":     groupsList,
 			"provider":   provider,
 		})
-		vResp, vErr := httpClient.Post(verifyURL, "application/json", bytes.NewReader(verifyBody))
-		if vErr == nil {
-			vResp.Body.Close()
+		vResp, vErr := postAsAdmin(httpClient, verifyURL, adminToken, verifyBody, *insecureTLS)
+		if vErr != nil {
+			return fmt.Errorf("--verify-now failed: %w", vErr)
+		}
+		defer vResp.Body.Close()
+		if vResp.StatusCode != http.StatusOK {
+			detail, _ := io.ReadAll(io.LimitReader(vResp.Body, 4<<10))
+			return fmt.Errorf("control plane refused --verify-now (HTTP %d): %s", vResp.StatusCode, strings.TrimSpace(string(detail)))
 		}
 	}
 
@@ -493,7 +512,9 @@ func RunLogin(args []string) error {
 			return fmt.Errorf("identity saved, but reporting daemon did not become ready; run 'bapedge daemon start' and inspect 'bapedge daemon status'")
 		}
 		if isDaemonRunning() {
-			if err:=runDaemonSupervise(nil);err!=nil{return fmt.Errorf("identity saved and daemon running, but crash supervisor unavailable: %w",err)}
+			if err := runDaemonSupervise(nil); err != nil {
+				return fmt.Errorf("identity saved and daemon running, but crash supervisor unavailable: %w", err)
+			}
 			fmt.Println("[✓] Background reporting daemon running. Use 'bapedge daemon status' to verify delivery.")
 		}
 	}

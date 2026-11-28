@@ -142,6 +142,7 @@ func TestDevOTCRequest_WorkstationNaming(t *testing.T) {
 		DeviceType: "desktop",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/otc/dev-request", bytes.NewReader(body))
+	req.Header.Set("X-BAP-Admin-Token", "test-admin-secret-token")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, req)
 
