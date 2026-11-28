@@ -499,11 +499,7 @@ func (s *DaemonServer) runHeartbeatWorker(ctx context.Context) {
 				}
 
 				// Sync remote revocations
-				if rReq, rReqErr := http.NewRequest(http.MethodGet, strings.TrimRight(s.state.ServerURL, "/")+"/api/v1/control/revocations", nil); rReqErr == nil {
-					if creds.SessionToken != "" {
-						rReq.Header.Set("Authorization", "Bearer "+creds.SessionToken)
-					}
-					if rResp, rErr := client.Do(rReq); rErr == nil {
+				if rResp, rErr := client.Get(strings.TrimRight(s.state.ServerURL, "/") + "/api/v1/control/revocations"); rErr == nil {
 					if rResp.StatusCode == http.StatusOK {
 						var rData remoteRevocations
 						if json.NewDecoder(rResp.Body).Decode(&rData) == nil {
@@ -531,7 +527,6 @@ func (s *DaemonServer) runHeartbeatWorker(ctx context.Context) {
 						}
 					}
 					closeHeartbeatResponse(rResp)
-				}
 				}
 			}
 			if !identityLoaded {

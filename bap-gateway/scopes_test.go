@@ -5,6 +5,22 @@ import (
 	"time"
 )
 
+func TestOfflineGrantIsAcceptedOnce(t *testing.T) {
+	cfg := GatewayConfig{SecretKey: tenantSecret}
+	claims := TokenClaims{GrantID: "grant-once", Sub: "agent", AppID: "app", Scopes: []string{"*"}, Exp: time.Now().Add(time.Minute).Unix()}
+	token := makeTestToken(claims, tenantSecret)
+	if valid, _, err := validateGrantWithDetails(cfg, token, "HTTP:GET", "/api/x", "", ""); !valid {
+		t.Fatalf("first use: %v", err)
+	}
+	if valid, _, _ := validateGrantWithDetails(cfg, token, "HTTP:GET", "/api/x", "", ""); valid {
+		t.Fatal("second use was accepted")
+	}
+	claims.GrantID = ""
+	if valid, _, _ := validateGrantWithDetails(cfg, makeTestToken(claims, tenantSecret), "HTTP:GET", "/api/x", "", ""); valid {
+		t.Fatal("a grant without an ID was accepted")
+	}
+}
+
 func TestOfflineVerificationEnforcesScopes(t *testing.T) {
 	const push = "github://corp-org/repos/corp-org/repo/pulls"
 	for _, tc := range []struct {
@@ -32,7 +48,7 @@ func TestOfflineVerificationEnforcesScopes(t *testing.T) {
 		{name: "named action, scope for the resource", scopes: []string{"github://corp-org/*"}, bound: [2]string{"HTTP:POST", ""}, action: "HTTP:POST", resource: push, allowed: true},
 		{name: "named action and no scope", bound: [2]string{"HTTP:POST", ""}, action: "HTTP:POST", resource: push},
 	} {
-		token := makeTestToken(TokenClaims{GrantID: "grant-scope", Sub: "agent", AppID: "app", Scopes: tc.scopes,
+		token := makeTestToken(TokenClaims{GrantID: "grant-scope " + tc.name, Sub: "agent", AppID: "app", Scopes: tc.scopes,
 			Action: tc.bound[0], Resource: tc.bound[1], Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret)
 		valid, _, err := validateGrantWithDetails(GatewayConfig{SecretKey: tenantSecret}, token, tc.action, tc.resource, "", "")
 		if valid != tc.allowed || (err == nil) != tc.allowed {

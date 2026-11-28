@@ -116,8 +116,8 @@ func TestOpenRoutesHideWhoPeopleAre(t *testing.T) {
 	}
 	const revocations = "/api/v1/control/revocations"
 	open := call(s, http.MethodGet, revocations, nil, nil)
-	if open.Code != 200 || strings.Contains(open.Body.String(), "@") || strings.Contains(open.Body.String(), "sess-revoked") {
-		t.Errorf("revocations without a credential leaked IDs: %d %s", open.Code, open.Body.String())
+	if open.Code != 200 || strings.Contains(open.Body.String(), "@") || !strings.Contains(open.Body.String(), "sess-revoked") {
+		t.Errorf("revocations without a credential: %d %s", open.Code, open.Body.String())
 	}
 	for name, headers := range map[string]map[string]string{"a workstation": as(token), "the administrator": {"Authorization": "Bearer admin-secret-test"}} {
 		if w := call(s, http.MethodGet, revocations, nil, headers); !strings.Contains(w.Body.String(), "person@company.internal") {

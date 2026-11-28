@@ -571,7 +571,9 @@ bapgateway version             # Display version and build info
 | `--foreground`, `--fg` | `false` | Run the gateway in the foreground. |
 | `--controlplane <url>` | `http://localhost:8080` | BAP Control Plane base URL. |
 | `--secret <key>` | *(empty)* | HMAC secret key for offline JWT verification. |
-| `--consume` | `true` | Atomically consume single-use task grants via control plane on egress. |
+| `--consume` | `true` | Atomically consume single-use task grants via control plane on egress. With `false`, each gateway process accepts a grant once. |
+
+Set `BAP_GATEWAY_TOKEN` to the same value on the gateway and the control plane. Without it, or the administrator token, every grant consumption is refused.
 
 ---
 

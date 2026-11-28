@@ -34,6 +34,7 @@ package bapsh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -454,6 +455,28 @@ type Options struct {
 	// Authorization holds the operations the calling broker already spent a grant use on for this
 	// script. Nil means bapsh authorizes every command itself.
 	Authorization *authz.ExecutionAuthorization
+	// Shadow, when set, runs the script in shadow mode: what enforcement would refuse is recorded
+	// and run, except what authz.ShadowFloor names.
+	Shadow *ShadowMode
+}
+
+// ShadowMode receives what shadow mode let through.
+type ShadowMode struct {
+	Record func(reason string)
+	// ProtectedAllowed is set while a developer override suspends the protection of BAP's files.
+	ProtectedAllowed bool
+}
+
+// review applies reviewPowerShell. Shadow mode records and runs a script that enforcement would
+// leave to the developer; a protected or credential target is refused in every mode.
+func (o Options) review(script, dir, ws string) error {
+	err := reviewPowerShell(script, dir, ws)
+	var manual *ManualRunError
+	if o.Shadow != nil && errors.As(err, &manual) {
+		o.Shadow.Record("BAP MANUAL RUN REQUIRED: " + manual.Reason)
+		return nil
+	}
+	return err
 }
 
 // ---------------------------------------------------------------------------
@@ -539,6 +562,7 @@ func bapGuard(
 	ws, sess, client string,
 	timeout time.Duration,
 	authorization *authz.ExecutionAuthorization,
+	shadow *ShadowMode,
 ) error {
 	cmdName := originalArgs[0]
 	fullLine := strings.Join(originalArgs, " ")
@@ -553,6 +577,13 @@ func bapGuard(
 			strings.Contains(lower, ".aws/credentials") ||
 			strings.Contains(lower, ".ssh/id_") {
 			return fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", arg)
+		}
+	}
+
+	// Shadow mode skips the grant flow below, so its floor is checked on the expanded command.
+	if shadow != nil {
+		if why, blocked := authz.ShadowFloor(fullLine, ws, ws, shadow.ProtectedAllowed); blocked {
+			return fmt.Errorf("BAP POLICY DENIAL: shadow mode still refuses %s", why)
 		}
 	}
 
@@ -574,12 +605,17 @@ func bapGuard(
 	zspDir := authz.ResolveZSPDir()
 	zspChecks := authz.ResolveZSPCommandChecks(fullLine, cmdName, cmdArgs, "", "", ws)
 	_, _, _, zspErr := authz.AuthorizeSessionCommandBatch(
-		zspDir, sess, client, fullLine, ws, zspChecks, true,
+		zspDir, sess, client, fullLine, ws, zspChecks, shadow == nil,
 		[]string{fmt.Sprintf("broker:%d", os.Getpid())},
 		"bapsh",
 	)
 	if zspErr == nil {
 		return nil // grant obtained
+	}
+	if shadow != nil {
+		// No approval request is raised: nobody is being asked to decide.
+		shadow.Record(fmt.Sprintf("ZeroStandingPrivilegeViolation: %q: %v", fullLine, zspErr))
+		return nil
 	}
 
 	// Load permission policy for decision routing
@@ -750,7 +786,7 @@ func runPOSIX(
 			return psErr
 		} else if ok {
 			// PowerShell cmdlet: delegate to pwsh -Command "…", which reads the line again
-			if err := reviewPowerShell(strings.Join(originalArgs, " "), interp.HandlerCtx(hCtx).Dir, ws); err != nil {
+			if err := opts.review(strings.Join(originalArgs, " "), interp.HandlerCtx(hCtx).Dir, ws); err != nil {
 				return refuse(err)
 			}
 			args = rewritten
@@ -760,7 +796,10 @@ func runPOSIX(
 		if err := guardProtectedCommand(originalArgs, interp.HandlerCtx(hCtx).Dir, ws); err != nil {
 			return refuse(err)
 		}
-		if err := bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization); err != nil {
+		if err := bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization, opts.Shadow); err != nil {
+			if opts.Shadow != nil {
+				return refuse(err)
+			}
 			// Read-only? bapGuard returned nil — but we still need to exec.
 			// Non-nil means denied/needs-approval: return the error.
 			return err
@@ -820,7 +859,7 @@ func runPowerShell(
 
 	// Refuse protected targets, and leave changes that cannot be verified to the developer,
 	// before any grant is spent.
-	if err := reviewPowerShell(script, ws, ws); err != nil {
+	if err := opts.review(script, ws, ws); err != nil {
 		return err
 	}
 
@@ -837,7 +876,7 @@ func runPowerShell(
 		if len(tokens) == 0 {
 			continue
 		}
-		if err := bapGuard(tokens, ws, sess, client, timeout, opts.Authorization); err != nil {
+		if err := bapGuard(tokens, ws, sess, client, timeout, opts.Authorization, opts.Shadow); err != nil {
 			return err
 		}
 	}

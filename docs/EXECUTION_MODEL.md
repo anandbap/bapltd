@@ -21,7 +21,25 @@ Encoded command handoff reduces quoting loss; it does not eliminate shell interp
 
 Relevant source: [exec command](../bap-edge/cmd/exec.go), [authorization](../bap-edge/internal/authz/), [sandbox](../bap-edge/internal/sandbox/).
 
-The broker classifies commands/effects and applies local policy and applicable grant checks before launch. Signed read exemptions and approved effects can remove the task-grant requirement for specified operations. Audit/shadow mode permits specified denials while recording them; it is not enforcement acceptance.
+The broker classifies commands/effects and applies local policy and applicable grant checks before launch. Signed read exemptions and approved effects can remove the task-grant requirement for specified operations. Audit/shadow mode is not enforcement acceptance; see below.
+
+### Shadow (audit) mode
+
+A person turns it on with `bapedge config set --mode audit` (or `shadow`). Every operation is still evaluated; what enforcement would refuse is recorded as `shadow_deny` with the reason, and runs. No approval request is raised. `bapsh`, the native tool checks, the MCP broker and the Claude hook follow the same mode.
+
+Still refused:
+
+| Refused | Notes |
+|---|---|
+| Credential access and canary tokens | |
+| Changes to BAP policy, configuration, hooks, binaries and authority state | A developer override suspends this for protected files, not for authority state or credentials |
+| Human-only `bap` commands, switching the mode and stopping BAP processes | Agents cannot switch the mode in either mode |
+| Searches or changes reaching the filesystem root | They would reach credential stores |
+| Revoked sessions, the kill switch and quarantined egress | As in enforcement |
+
+A locked managed config fixes the mode: environment variables, project files and `--mode` do not change it.
+
+These refusals read command text and expanded arguments. A script or program that runs in shadow mode is not contained, so it can reach protected files or credentials without being refused. Use shadow mode only where that is acceptable.
 
 Windows uses restricted-token and Job Object mechanisms. These reduce privileges and manage child lifetime, but do not establish a comprehensive filesystem allowlist or host-wide network denial. Linux configures namespaces; it does not thereby mount a workspace-only filesystem. The macOS legacy path configures a process group rather than a file/network sandbox.
 
