@@ -22,7 +22,7 @@ func TestSharedCallsParityFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := summarizeSessionCalls(fixture.Events)
-	actual := map[string]int{"total_actions": s.TotalActions, "allowed": s.Allowed, "failed": s.Failed, "allowed_limited": s.AllowedLimited, "blocked": s.Blocked, "unclassified": s.Unclassified, "raw_events": s.RawEvents}
+	actual := map[string]int{"total_actions": s.TotalActions, "allowed": s.Allowed, "failed": s.Failed, "allowed_limited": s.AllowedLimited, "blocked": s.Blocked, "unclassified": s.Unclassified, "denied_but_allowed": s.DeniedButAllowed, "raw_events": s.RawEvents}
 	for key, want := range fixture.Expected {
 		if actual[key] != want {
 			t.Errorf("%s = %d, want %d", key, actual[key], want)
