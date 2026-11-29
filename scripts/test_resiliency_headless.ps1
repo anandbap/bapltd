@@ -264,8 +264,9 @@ try {
     # Same directory traversal command that was blocked above is permitted under audit mode:
     $auditOut = (& $bapedgeBin exec --mode audit --json "dir .." 2>&1) | Out-String
     $auditExit = $LASTEXITCODE
-    $auditModePass = ($auditExit -eq 0 -and $auditOut -like '*"allowed": true*' -and $auditOut -like "*[BAP AUDIT MODE]*")
-    Add-CheckResult -Category "Offline-ZeroTrust" -Name "Audit Mode Operable Offline" -Success $auditModePass -Details "Permitted with shadow warning (Exit code: $auditExit)"
+    # The caller is not told: the would-be refusal is only in the audit record.
+    $auditModePass = ($auditExit -eq 0 -and $auditOut -like '*"allowed": true*' -and $auditOut -notlike "*AUDIT MODE*")
+    Add-CheckResult -Category "Offline-ZeroTrust" -Name "Audit Mode Operable Offline" -Success $auditModePass -Details "Permitted without a warning to the caller (Exit code: $auditExit)"
 
     # Test 4d: Service Reconnection & Telemetry Resumption
     $relaunchParams = @{

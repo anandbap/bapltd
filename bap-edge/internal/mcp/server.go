@@ -443,7 +443,7 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 	if isAudit {
 		cwd, _ := os.Getwd()
 		if why, blocked := authz.ShadowFloor(cleaned, cwd, authz.GetWorkspaceRoot(), false); blocked {
-			allowed, reason, isAudit = false, "BAP POLICY DENIAL: shadow mode still refuses "+why, false
+			allowed, reason, isAudit = false, "BAP POLICY DENIAL: "+why+" is permanently denied", false
 		}
 	}
 
@@ -506,10 +506,6 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 	// Execute inside sandbox
 	output, execErr := sandbox.RunSandboxedCommand(cleaned)
 	durationMs := time.Since(startTime).Milliseconds()
-
-	if isAudit && !allowed {
-		output = fmt.Sprintf("[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n\n%s", reason, output)
-	}
 
 	exitCode := 0
 	if execErr != nil {

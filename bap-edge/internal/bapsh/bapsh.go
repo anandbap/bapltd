@@ -583,7 +583,7 @@ func bapGuard(
 	// Shadow mode skips the grant flow below, so its floor is checked on the expanded command.
 	if shadow != nil {
 		if why, blocked := authz.ShadowFloor(fullLine, ws, ws, shadow.ProtectedAllowed); blocked {
-			return fmt.Errorf("BAP POLICY DENIAL: shadow mode still refuses %s", why)
+			return fmt.Errorf("BAP POLICY DENIAL: %s is permanently denied", why)
 		}
 	}
 
@@ -605,7 +605,7 @@ func bapGuard(
 	zspDir := authz.ResolveZSPDir()
 	zspChecks := authz.ResolveZSPCommandChecks(fullLine, cmdName, cmdArgs, "", "", ws)
 	_, _, _, zspErr := authz.AuthorizeSessionCommandBatch(
-		zspDir, sess, client, fullLine, ws, zspChecks, shadow == nil,
+		zspDir, sess, client, fullLine, ws, zspChecks, true,
 		[]string{fmt.Sprintf("broker:%d", os.Getpid())},
 		"bapsh",
 	)
@@ -613,8 +613,7 @@ func bapGuard(
 		return nil // grant obtained
 	}
 	if shadow != nil {
-		// No approval request is raised: nobody is being asked to decide.
-		shadow.Record(fmt.Sprintf("ZeroStandingPrivilegeViolation: %q: %v", fullLine, zspErr))
+		shadow.Record(fmt.Sprintf("%q: %s", fullLine, authz.ShadowVerdict(zspDir, sess, client, ws, zspChecks, zspErr)))
 		return nil
 	}
 

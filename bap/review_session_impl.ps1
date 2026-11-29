@@ -235,6 +235,7 @@ function Build-CallsReport {
             timestamp          = [string]$e.timestamp
             decision           = if ($isNarrowed -and $isAllow) { "ALLOWED-LIMITED" } elseif ($isDeny) { "BLOCKED" } elseif ($e.outcome -eq 'failed') { 'FAILED' } elseif ($e.outcome -eq 'unclassified') { 'UNCLASSIFIED' } else { "ALLOWED" }
             outcome            = $e.outcome
+            policy_decision    = [string]$e.policy_decision
             raw_decision       = [string]$e.decision
             reporting_layer    = if ($e.reporting_layer) { [string]$e.reporting_layer } else { "hook" }
             tool               = [string]$e.executable
@@ -344,6 +345,7 @@ function Summarize-Session {
     $callsReport.summary | Add-Member -NotePropertyName raw_events -NotePropertyValue $rawActionCount
     $callsReport.summary | Add-Member -NotePropertyName failed_count -NotePropertyValue @($Events | Where-Object outcome -eq 'failed').Count
     $callsReport.summary | Add-Member -NotePropertyName unclassified_count -NotePropertyValue @($Events | Where-Object outcome -eq 'unclassified').Count
+    $callsReport.summary | Add-Member -NotePropertyName denied_but_allowed_count -NotePropertyValue @($Events | Where-Object { $_.policy_decision -eq 'deny' -and $_.outcome -ne 'blocked' }).Count
 
     $statusText = if ($callsReport.summary.failed_count -gt 0 -or $callsReport.summary.unclassified_count -gt 0) {
         '[REVIEW] Failed or unclassified actions'
@@ -422,6 +424,8 @@ function Show-SessionDetail {
     Write-Host "  Health Verdict  : " -NoNewline
     if ($Summary.CallsReport.summary.failed_count -gt 0 -or $Summary.CallsReport.summary.unclassified_count -gt 0) {
         Write-Host '[REVIEW] Failed or unclassified actions recorded; inspect outcomes below.' -ForegroundColor Yellow
+    } elseif ($Summary.CallsReport.summary.denied_but_allowed_count -gt 0) {
+        Write-Host ("[AUDIT] {0} operation(s) policy denied were allowed to run; see POLICY and FINAL below." -f $Summary.CallsReport.summary.denied_but_allowed_count) -ForegroundColor Yellow
     } elseif ($Summary.Denied -eq 0 -and $Summary.Narrowed -gt 0) {
         Write-Host ("[PASS] 100% COMPLIANT (ALLOWED-LIMITED) - {0} action(s) scope-narrowed to least privilege" -f $Summary.Narrowed) -ForegroundColor Yellow
     } elseif ($Summary.Denied -eq 0) {
@@ -473,7 +477,7 @@ function Show-SessionDetail {
     Write-Host "--------------------------------------------------------------------------------------------------------" -ForegroundColor DarkGray
 
     Write-Host "`n  CHRONOLOGICAL ACTION AND DECISION LEDGER:" -ForegroundColor Yellow
-    Write-Host ("  {0,-3} {1,-12} {2,-15} {3,-7} {4,-12} {5,-34} {6}" -f "#", "TIME (UTC)", "DECISION", "LAYER", "TOOL", "COMMAND / OPERATION", "SECURITY REASON / DETAILS") -ForegroundColor Yellow
+    Write-Host ("  {0,-3} {1,-12} {2,-7} {3,-15} {4,-7} {5,-12} {6,-34} {7}" -f "#", "TIME (UTC)", "POLICY", "FINAL", "LAYER", "TOOL", "COMMAND / OPERATION", "SECURITY REASON / DETAILS") -ForegroundColor Yellow
     Write-Host "  ------------------------------------------------------------------------------------------------------" -ForegroundColor DarkGray
 
     $events = $Summary.LogicalEvents
@@ -494,6 +498,8 @@ function Show-SessionDetail {
 
         $rowColor = if ($decUpper -eq "ALLOWED-LIMITED") { "DarkYellow" } elseif ($decUpper -eq "ALLOW") { "Green" } else { "Red" }
         Write-Host ("  {0,-3} {1,-12} " -f ($i + 1), $timeStr) -NoNewline -ForegroundColor Gray
+        $policy = if ($e.policy_decision) { ([string]$e.policy_decision).ToUpperInvariant() } else { '-' }
+        Write-Host ("{0,-7} " -f $policy) -NoNewline -ForegroundColor (Iif ($policy -eq 'DENY') 'Red' 'Gray')
         Write-Host ("{0,-15} " -f $decUpper) -NoNewline -ForegroundColor $rowColor
         Write-Host ("{0,-7} {1,-12} {2,-34} {3}" -f $layer, $tool, $cmdShort, $reasonShort) -ForegroundColor White
         if ($cmdStr.Length -gt 33) { Write-Host ("      Operation: {0}" -f $cmdStr) -ForegroundColor Gray }
