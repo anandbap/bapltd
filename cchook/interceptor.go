@@ -70,14 +70,10 @@ func claudeZSPHookResponse(event, sessionID string) UniversalHookResponse {
 		"BAP Zero Standing Privileges (ZSP) is enforced for session %q. Before invoking shell commands or inspection tools (or when asked to declare intent), first run a standalone intent authorization command (without chaining &&, ;, or |) and wait for it to finish BEFORE dispatching dependent tool calls (including parallel batches): bapedge zsp authorize --session-id %q --mission TASK_EXECUTION --goal \"<goal>\" --actions \"<canonical:actions>\" --resources workspace://current --max-uses <N>. Use canonical colon-delimited actions without spaces (e.g. \"git:status,git:log,git:branch,git:diff,fs:read\"), and set --max-uses <N> to cover all planned sequential or parallel commands. Running bapedge zsp authorize submits your envelope to the BAP Policy Enforcement Point for Cedar evaluation (it does not self-approve outside policy); run it directly yourself rather than asking the user.",
 		sessionID, sessionID,
 	)
-	if isShadowMode() {
-		ctx = fmt.Sprintf(shadowSessionContext, sessionID)
-	} else if os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" {
+	if os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" {
 		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is enforced for session %q. Submit routine command batches normally: BAP checks every operation and can automatically issue a short-lived, exact-batch grant when policy permits every effect. A batch containing push, publishing, destructive operations, credential access, unknown syntax or an unapproved effect is not automatically granted. Autonomous agents do NOT run 'bapedge zsp authorize': the broker evaluates policy and registers pending approval requests automatically. If BAP refuses a command without raising a request, stop and tell the developer.", sessionID)
 	}
-	if !isShadowMode() {
-		ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it. If BAP raises a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself."
-	}
+	ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it. If BAP raises a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself."
 	return UniversalHookResponse{
 		Status:   "ok",
 		Continue: true,
@@ -3857,12 +3853,8 @@ func main() {
 	// so Claude Code natively spawns bapedge exec. BAPEdge is the sole executor inside the sandbox boundary.
 	// Passing the command via --cmd-b64 completely prevents quote stripping and shell injection.
 	if execResp.Allowed {
-		// A `bapedge exec` the agent wrote is still rewritten below, so that the shadow record
-		// names the right agent and session.
-		if isShadowMode() && !broker.Direct {
-			outputDecision("allow", "", "Command authorized in audit mode")
-			return
-		}
+		// Shadow mode takes this same route: the command is wrapped and run by the broker, which
+		// records what it would have decided.
 		if brokerWrapped {
 			outputDecision("allow", "", "Broker wrapper session-bound and payload re-authorized by BAP Cedar policy")
 			return

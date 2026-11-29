@@ -25,7 +25,18 @@ The broker classifies commands/effects and applies local policy and applicable g
 
 ### Shadow (audit) mode
 
-A person turns it on with `bapedge config set --mode audit` (or `shadow`). Every operation is still evaluated; what enforcement would refuse is recorded as `shadow_deny` with the reason, and runs. No approval request is raised. `bapsh`, the native tool checks, the MCP broker and the Claude hook follow the same mode.
+A person turns it on with `bapedge config set --mode audit` (or `shadow`). The aim is to observe agents working exactly as they would under enforcement:
+
+- Each operation takes the same route. A grant is requested and consumed as usual, the policy decision is made, and the hook wraps commands for the broker as it does when enforcing.
+- What enforcement would stop is recorded as `shadow_deny` with its verdict (denied by policy, held for human approval with the requested actions and resources, or refused), and then runs.
+- No approval request is raised. The would-be request is in the audit record, not the approval inbox.
+- Neither the agent nor the person using it is told. Session instructions are those of enforcement, and each answer is an ordinary allow with no warning, mode or audit result.
+
+`bapsh`, the native tool checks, the plugin adapter, the MCP broker and the Claude hook follow the same mode. The gateway and control plane keep enforcing: the mode is a workstation setting.
+
+#### Playing back the decisions
+
+The session review (`bap review`, or `review_session.ps1`) shows two columns for each action: **POLICY**, what was decided (`ALLOW` or `DENY`), and **FINAL**, what happened. An operation audit mode let run reads `DENY` then `ALLOW`, with the verdict as its reason, and the session is marked `[AUDIT]`. The summary counts them as `denied_but_allowed_count`. The control plane's session call summary reports the same `policy_decision`.
 
 Still refused:
 

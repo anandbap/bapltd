@@ -29,7 +29,7 @@ class TestCallsReportParity(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     report = json.loads(result.stdout.lstrip("\ufeff"))
                     summary = report["summary"]
-                    names = {"total_actions":"total_events", "allowed":"allowed_count", "failed":"failed_count", "allowed_limited":"allowed_limited_count", "blocked":"blocked_count", "unclassified":"unclassified_count", "raw_events":"raw_events"}
+                    names = {"total_actions":"total_events", "allowed":"allowed_count", "failed":"failed_count", "allowed_limited":"allowed_limited_count", "blocked":"blocked_count", "unclassified":"unclassified_count", "denied_but_allowed":"denied_but_allowed_count", "raw_events":"raw_events"}
                     for key, value in fixture["expected"].items():
                         self.assertEqual(summary[names[key]], value, (key, summary))
                     self.assertEqual(report["zsp_concepts"]["task_grants_minted"], 1)

@@ -37,6 +37,9 @@ type CallRecord struct {
 	Action            string   `json:"action"`
 	Decision          string   `json:"decision"` // ALLOWED | ALLOWED-LIMITED | BLOCKED
 	Outcome           string   `json:"outcome"`  // allowed | allowed_limited | blocked | failed
+	// PolicyDecision is what policy decided, "allow" or "deny". Outcome is what happened: in
+	// audit mode a denied operation is still allowed.
+	PolicyDecision    string   `json:"policy_decision,omitempty"`
 	Reason            string   `json:"reason,omitempty"`
 	ExitCode          int      `json:"exit_code,omitempty"`
 	GrantID           string   `json:"grant_id,omitempty"`
@@ -60,7 +63,10 @@ type CallsSummary struct {
 	Blocked        int
 	Failed         int // allowed by policy but exited non-zero (counted here, not in Allowed)
 	Unclassified   int // decision value BAP does not recognize (never counted as allowed)
-	RawEvents      int
+	// DeniedButAllowed counts actions policy denied that audit mode let run. They are also
+	// counted by their outcome above.
+	DeniedButAllowed int
+	RawEvents        int
 	Concepts       map[string]int
 }
 
@@ -85,7 +91,15 @@ func callKey(cmd string) string {
 
 func isDenyDecision(d string) bool {
 	d = strings.ToLower(d)
+	if isShadowDecision(d) {
+		return false
+	}
 	return strings.Contains(d, "deny") || strings.Contains(d, "denied") || strings.Contains(d, "block") || strings.Contains(d, "forbid")
+}
+
+// isShadowDecision marks an operation that policy denied and audit mode let run.
+func isShadowDecision(d string) bool {
+	return strings.EqualFold(strings.TrimSpace(d), "shadow_deny")
 }
 
 func isLimitedEvent(e audit.Event) bool {
@@ -194,6 +208,9 @@ func summarizeSessionCalls(events []audit.Event) CallsSummary {
 		default:
 			sum.Allowed++
 		}
+		if rec.PolicyDecision == "deny" && rec.Outcome != outcomeBlocked {
+			sum.DeniedButAllowed++
+		}
 		if rec.ZSPConcept != "" {
 			sum.Concepts[rec.ZSPConcept]++
 		}
@@ -219,7 +236,7 @@ func (s CallsSummary) Partition() (allowed, blocked, limited []CallRecord) {
 }
 
 func resolveGroup(g *callGroup) CallRecord {
-	var deny, limited, failed *audit.Event
+	var deny, limited, failed, shadow *audit.Event
 	layers := map[string]bool{}
 	rep := &g.events[len(g.events)-1]
 	for i := range g.events {
@@ -228,6 +245,13 @@ func resolveGroup(g *callGroup) CallRecord {
 			layers[e.ReportingLayer] = true
 		}
 		switch {
+		case isShadowDecision(e.Decision):
+			if shadow == nil || len(e.Reason) > len(shadow.Reason) {
+				shadow = e
+			}
+			if isFailedExec(*e) {
+				failed = e
+			}
 		case isDenyDecision(e.Decision):
 			// Prefer the most specific refusal (longest reason).
 			if deny == nil || len(e.Reason) > len(deny.Reason) {
@@ -251,6 +275,8 @@ func resolveGroup(g *callGroup) CallRecord {
 		outcome, rep = outcomeAllowedLimited, limited
 	case failed != nil:
 		outcome, rep = outcomeFailed, failed
+	case shadow != nil:
+		rep = shadow
 	case !isAllowDecision(rep.Decision):
 		// Never let an unrecognized decision (ERROR, UNKNOWN, ...) inflate the allowed count.
 		outcome = outcomeUnclassified
@@ -262,6 +288,16 @@ func resolveGroup(g *callGroup) CallRecord {
 		decision = "BLOCKED"
 	case outcomeAllowedLimited:
 		decision = "ALLOWED-LIMITED"
+	}
+
+	policy, reason := "allow", rep.Reason
+	switch {
+	case shadow != nil && deny == nil:
+		policy, reason = "deny", shadow.Reason
+	case deny != nil:
+		policy = "deny"
+	case outcome == outcomeUnclassified:
+		policy = ""
 	}
 
 	concept := rep.ZSPConcept
@@ -350,7 +386,8 @@ func resolveGroup(g *callGroup) CallRecord {
 		Action:            rep.FullCommand,
 		Decision:          decision,
 		Outcome:           outcome,
-		Reason:            rep.Reason,
+		PolicyDecision:    policy,
+		Reason:            reason,
 		ExitCode:          rep.ExitCode,
 		GrantID:           bestGrantID,
 		CanonicalResource: rep.CanonicalResource,

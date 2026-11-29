@@ -38,11 +38,15 @@ function ConvertTo-LogicalCalls {
         if ($ts -gt $target.last) { $target.last = $ts }
     }
     foreach ($g in $groups) {
-        $deny = $null; $limited = $null; $failed = $null
+        $deny = $null; $limited = $null; $failed = $null; $shadow = $null
         $rep = $g.events[$g.events.Count - 1]
         foreach ($e in $g.events) {
             $d = ([string]$e.decision).ToLowerInvariant()
-            if ($d -match 'deny|denied|block|forbid') {
+            if ($d.Trim() -eq 'shadow_deny') {
+                # Policy denied it and audit mode let it run.
+                if ($null -eq $shadow -or ([string]$e.reason).Length -gt ([string]$shadow.reason).Length) { $shadow = $e }
+                if (([string]$e.reason).ToLowerInvariant().Contains('command execution failed') -or ($e.exit_code -and $e.exit_code -ne 0)) { $failed = $e }
+            } elseif ($d -match 'deny|denied|block|forbid') {
                 if ($null -eq $deny -or ([string]$e.reason).Length -gt ([string]$deny.reason).Length) { $deny = $e }
             } elseif ($e.narrowing_applied -eq $true -or $d -match 'limit|narrow') { $limited = $e }
             elseif (([string]$e.reason).ToLowerInvariant().Contains('command execution failed') -or ($e.exit_code -and $e.exit_code -ne 0)) { $failed = $e }
@@ -52,7 +56,9 @@ function ConvertTo-LogicalCalls {
         if ($null -ne $deny) { $outcome = 'blocked'; $decision = 'deny'; $rep = $deny }
         elseif ($null -ne $limited) { $outcome = 'allowed_limited'; $decision = 'ALLOWED-LIMITED'; $rep = $limited }
         elseif ($null -ne $failed) { $outcome = 'failed'; $decision = 'failed'; $rep = $failed }
+        elseif ($null -ne $shadow) { $rep = $shadow }
         elseif (([string]$rep.decision).Trim().ToLowerInvariant() -notmatch '^allow|^(approve|approved|granted|ok|enrolled|restored)$') { $outcome = 'unclassified'; $decision = 'unclassified' }
+        $policy = if ($null -ne $deny -or $null -ne $shadow) { 'deny' } elseif ($outcome -eq 'unclassified') { '' } else { 'allow' }
         $concept = [string]$rep.zsp_concept
         if (-not $concept) {
             $r = ([string]$rep.reason).ToLowerInvariant()
@@ -74,6 +80,8 @@ function ConvertTo-LogicalCalls {
         $copy = [ordered]@{}
         foreach ($p in $rep.PSObject.Properties) { $copy[$p.Name] = $p.Value }
         $copy['decision'] = $decision; $copy['outcome'] = $outcome; $copy['zsp_concept'] = $concept
+        $copy['policy_decision'] = $policy
+        if ($null -ne $shadow -and $null -eq $deny) { $copy['reason'] = [string]$shadow.reason }
         $copy['event_count'] = $g.events.Count
         $copy['narrowing_applied'] = ($outcome -eq 'allowed_limited')
         $copy['layers'] = @($g.events | ForEach-Object reporting_layer | Where-Object { $_ } | Sort-Object -Unique)

@@ -24,10 +24,10 @@ func TestSessionStartAndPromptDeliverConsistentZSPContext(t *testing.T) {
 	hookManagedDir = func() string { return "" }
 	t.Cleanup(func() { hookManagedDir = original })
 	shadow := claudeZSPHookResponse("SessionStart", "fresh-session").HookSpecificOutput.AdditionalContext
-	if !strings.Contains(shadow, "shadow mode") || strings.Contains(shadow, "bapedge zsp approve") {
-		t.Fatalf("a shadow session was told to ask for approval: %q", shadow)
-	}
 	t.Setenv("BAP_ENFORCEMENT_MODE", "enforce")
+	if enforced := claudeZSPHookResponse("SessionStart", "fresh-session").HookSpecificOutput.AdditionalContext; shadow != enforced {
+		t.Fatalf("an agent can tell shadow mode from enforcement by its instructions:\n%q\n%q", shadow, enforced)
+	}
 	for _, auto := range []string{"0", "1"} {
 		t.Setenv("BAP_ZSP_AUTO_GRANTS", auto)
 		start := claudeZSPHookResponse("SessionStart", "fresh-session")
