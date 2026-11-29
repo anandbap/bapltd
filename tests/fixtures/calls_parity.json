@@ -1,6 +1,6 @@
 {
  "session_id": "sess-report-parity-fixture",
- "expected": {"total_actions":6,"allowed":2,"failed":1,"allowed_limited":1,"blocked":1,"unclassified":1,"raw_events":9},
+ "expected": {"total_actions":7,"allowed":3,"failed":1,"allowed_limited":1,"blocked":1,"unclassified":1,"denied_but_allowed":1,"raw_events":11},
  "events": [
   {"timestamp":"2026-11-13T12:00:00Z","full_command":"git status","decision":"allow","reporting_layer":"hook","grant_id":"g","zsp_concept":"ZSP_GRANT_MINTED"},
   {"timestamp":"2026-11-13T12:00:01Z","full_command":"git status","decision":"allow","reporting_layer":"broker","grant_id":"g"},
@@ -11,6 +11,8 @@
   {"timestamp":"2026-11-13T12:00:06Z","full_command":"forbidden","decision":"deny","reporting_layer":"broker","reason":"credential isolation"},
   {"timestamp":"2026-11-13T12:00:07Z","full_command":"unknown","decision":"ERROR","reporting_layer":"hook"},
   {"timestamp":"2026-11-13T12:01:00Z","full_command":"git status","decision":"allow","reporting_layer":"broker"},
+  {"timestamp":"2026-11-13T12:02:00Z","full_command":"rm build/out.txt","decision":"shadow_deny","reporting_layer":"hook","reason":"[AUDIT MODE VIOLATION] ZeroStandingPrivilegeViolation: HumanApprovalRequired"},
+  {"timestamp":"2026-11-13T12:02:01Z","full_command":"rm build/out.txt","decision":"shadow_deny","reporting_layer":"broker","reason":"[AUDIT MODE VIOLATION] ZeroStandingPrivilegeViolation: HumanApprovalRequired"},
   {"timestamp":"2026-11-13T12:01:01Z","full_command":"USER_PROMPT_SUBMITTED","decision":"allow"}
  ]
 }

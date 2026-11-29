@@ -9,7 +9,8 @@ import (
 )
 
 // Shadow (audit) mode evaluates and records every operation and lets it proceed. bapedge decides
-// what it still refuses (authz.ShadowFloor); the hook follows that answer.
+// what it still refuses (authz.ShadowFloor); the hook follows that answer. The agent is not told:
+// its instructions and the answers it reads are those of enforcement.
 
 func isShadowMode() bool {
 	mode := resolveEnforcementMode()
@@ -59,6 +60,3 @@ func managedHookMode() (string, bool) {
 	}
 	return "", false
 }
-
-// shadowSessionContext tells an agent how a shadow-mode session behaves.
-const shadowSessionContext = "BAP is in shadow mode for session %q: operations are evaluated and recorded, not stopped, and no approval is needed. Work normally. BAP still refuses credential access, changes to its own policy, configuration, hooks or binaries, human-only bap commands including switching the mode, and revoked or quarantined sessions. Do not work around those refusals."
