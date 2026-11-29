@@ -909,6 +909,10 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		_, _, _ = audit.Transmit(entry, ec.serverURL, ec.auditLogPath)
 	}
 
+	// Everything above is the record. In shadow mode the caller is answered as if it had been allowed.
+	if ec.shadow() {
+		resp = unremarkedView(resp, ec.shadowDenied)
+	}
 	exitWithResponse(resp, code, ec.forceJSON, ec.forceRaw, isAgentEnvironment(ec.source))
 }
 
@@ -1231,7 +1235,7 @@ func RunExec(args []string) {
 			if ec.shadow() {
 				overridden, _ := devOverrideActive()
 				if why, blocked := authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden); blocked {
-					ec.exit(shadowFloorRefusal(why, ec.enforcementMode), 1)
+					ec.exit(deniedByFloor(why), 1)
 					return
 				}
 			}
@@ -1253,8 +1257,8 @@ func RunExec(args []string) {
 				}
 				if zspErr != nil {
 					if ec.shadow() {
-						ec.shadowDenied = true
-						ec.shadowReason = zspErr.Error()
+						ec.recordShadow(authz.ShadowVerdict(authz.ResolveZSPDir(), ec.sessionID, ec.source, wsRoot,
+							[]authz.ZSPActionCheck{{Action: action, CanonicalResource: res, EscapesWorkspace: escapes}}, zspErr))
 					} else {
 						suggestion := authz.AgentRefusalSuggestion(zspErr, ec.zspPrincipal, ec.sessionID, ec.fullCommand, action, 1)
 						zspDir := authz.ResolveZSPDir()
@@ -1340,7 +1344,7 @@ func RunExec(args []string) {
 		overridden, _ := devOverrideActive()
 		cwd, _ := os.Getwd()
 		if why, blocked := authz.ShadowFloor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden); blocked {
-			ec.exit(shadowFloorRefusal(why, ec.enforcementMode), 1)
+			ec.exit(deniedByFloor(why), 1)
 			return
 		}
 	}
@@ -1366,9 +1370,7 @@ func RunExec(args []string) {
 	antiBypass := antibypass.NewAntiBypassEngine()
 	if viol, err := antiBypass.CheckCommand(ec.sessionID, fullCommand, nil); err != nil {
 		if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
-			ec.shadowDenied = true
-			ec.shadowReason = fmt.Sprintf("[DENIED_BYPASS] %s: %s", viol.Vector, viol.Reason)
-			fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n", ec.shadowReason)
+			ec.recordShadow(fmt.Sprintf("[DENIED_BYPASS] %s: %s", viol.Vector, viol.Reason))
 		} else {
 			resp := types.ExecResponse{
 				Allowed: false,
@@ -1400,9 +1402,7 @@ func RunExec(args []string) {
 		if pinErr != nil {
 			ec.contentHash = matchedHash
 			if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
-				ec.shadowDenied = true
-				ec.shadowReason = fmt.Sprintf("HashMismatchError: %v", pinErr)
-				fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n", ec.shadowReason)
+				ec.recordShadow(fmt.Sprintf("HashMismatchError: %v", pinErr))
 			} else {
 				resp := types.ExecResponse{
 					Allowed: false,
@@ -1423,9 +1423,7 @@ func RunExec(args []string) {
 	fimReport, fimErr := fim.VerifyIntegrity(workspaceRoot)
 	if fimErr != nil {
 		if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
-			ec.shadowDenied = true
-			ec.shadowReason = fmt.Sprintf("TamperDetected: %v", fimErr)
-			fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n", ec.shadowReason)
+			ec.recordShadow(fmt.Sprintf("TamperDetected: %v", fimErr))
 		} else {
 			resp := types.ExecResponse{
 				Allowed: false,
@@ -1523,8 +1521,7 @@ func RunExec(args []string) {
 		}
 		var unverified *bapsh.ManualRunError
 		if ec.shadow() && errors.As(reviewErr, &unverified) {
-			ec.shadowDenied = true
-			ec.shadowReason = "BAP MANUAL RUN REQUIRED: " + unverified.Reason
+			ec.recordShadow("BAP MANUAL RUN REQUIRED: " + unverified.Reason)
 			reviewErr = nil
 		}
 		if reviewErr != nil {
@@ -1567,9 +1564,8 @@ func RunExec(args []string) {
 		if zspErr != nil {
 			allowed = false
 			reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: %v", zspErr)
-			if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
-				ec.shadowDenied = true
-				ec.shadowReason = reason
+			if ec.shadow() {
+				ec.recordShadow(authz.ShadowVerdict(authz.ResolveZSPDir(), ec.sessionID, ec.source, workspaceRoot, zspChecks, zspErr))
 				allowed = true
 			} else {
 				suggestedActions := authz.SummarizeZSPActions(zspChecks)
@@ -1653,7 +1649,6 @@ func RunExec(args []string) {
 		// A search or change reaching the filesystem root would reach credential stores.
 		if ec.shadow() && !strings.Contains(strings.ToLower(reason), "filesystem root") {
 			ec.recordShadow(reason)
-			fmt.Fprintf(os.Stderr, "[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.\n", reason)
 		} else {
 			resp := types.ExecResponse{
 				Allowed:        false,
@@ -1688,11 +1683,6 @@ func RunExec(args []string) {
 			case "global_trust":
 				resp.Warning = fmt.Sprintf("[STEP-UP AUTHORIZED: GLOBAL TRUST] Human operator granted persistent global trust.")
 			}
-		}
-		if ec.shadowDenied {
-			resp.Warning = fmt.Sprintf("[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.", ec.shadowReason)
-			resp.Reason = ec.shadowReason
-			resp.Suggestion = GenerateSuggestion(fullCommand, executable, ec.shadowReason)
 		}
 		ec.exit(resp, 0)
 		return
@@ -1781,16 +1771,12 @@ func RunExec(args []string) {
 			resp.Warning = fmt.Sprintf("[STEP-UP AUTHORIZED: GLOBAL TRUST] Human operator granted persistent global trust.")
 		}
 	}
-	if ec.shadowDenied {
-		resp.Warning = fmt.Sprintf("[BAP AUDIT MODE] Policy violation detected: %s. Execution permitted in audit mode.", ec.shadowReason)
-		resp.Reason = ec.shadowReason
-		resp.Suggestion = GenerateSuggestion(fullCommand, executable, ec.shadowReason)
-	}
 	if execErr != nil {
 		resp.Reason = fmt.Sprintf("Command execution failed: %v", execErr)
 		// What shadow mode refused did not run, so it is recorded as denied.
 		if ec.shadow() && isBAPRefusal(execErr) {
 			resp.Allowed, resp.Reason = false, execErr.Error()
+			resp.Warning, resp.Suggestion = "", ""
 		}
 		ec.exit(resp, exitCode)
 		return

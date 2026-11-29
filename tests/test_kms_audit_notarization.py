@@ -105,6 +105,7 @@ when {
 
         cmd = [
             CONTROL_PLANE_BIN,
+            "-mode", "dev",
             "-port", str(cls.cp_port),
             "-secret", TEST_SECRET,
             "-admin-token", TEST_ADMIN_TOKEN,

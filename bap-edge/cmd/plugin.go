@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/config"
 	"bap-edge/internal/sandbox"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
@@ -1946,9 +1947,16 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 	wsRoot := authz.GetWorkspaceRoot()
 	normClient := normalizeClientAppID(client)
 
+	// Shadow (audit) mode decides as enforcement does, records it and allows, above the floor.
+	shadow := authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode)
+
 	declaredShell := ""
 	if command != "" {
 		unwrapped, unwrapErr := unwrapPluginBrokerCommand(command, sessionID)
+		if unwrapErr != nil && shadow {
+			recordPluginShadow(sessionID, normClient, command, "Security Invariant Violation: "+unwrapErr.Error())
+			unwrapped, unwrapErr = brokerCommand{Command: command}, nil
+		}
 		if unwrapErr != nil {
 			return types.ExecResponse{
 				Allowed:    false,
@@ -1980,6 +1988,18 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 			ExitCode:   1,
 			Reason:     "Security Invariant Violation: `bap " + verb + "` is a human-operator command and cannot be run by an agent",
 			Suggestion: "AGENT: stop and ask the developer to run `bap " + verb + "` in their own terminal (BAP cannot widen its own boundary or policy). Do not retry or work around this.",
+		}
+	}
+
+	if shadow {
+		overridden, _ := devOverrideActive()
+		why, blocked := authz.ShadowFloor(command, wsRoot, wsRoot, overridden)
+		if command == "" {
+			action, _, _ := authz.ResolveZSPActionAndResource("", "", "", toolName, filePath, wsRoot)
+			why, blocked = authz.NativeShadowFloor(action, filePath, wsRoot, overridden)
+		}
+		if blocked {
+			return deniedByFloor(why)
 		}
 	}
 
@@ -2089,7 +2109,10 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 		if svid != nil {
 			principalIdentity = svid.Subject
 		}
-		if zspErr != nil {
+		if zspErr != nil && shadow {
+			recordPluginShadow(sessionID, normClient, strings.TrimSpace(toolName+" "+command+" "+filePath),
+				authz.ShadowVerdict(authz.ResolveZSPDir(), sessionID, normClient, wsRoot, zspChecks, zspErr))
+		} else if zspErr != nil {
 			suggestedActions := authz.SummarizeZSPActions(zspChecks)
 			goalTarget := command
 			if goalTarget == "" {
