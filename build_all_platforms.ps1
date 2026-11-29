@@ -192,7 +192,11 @@ foreach ($p in $platforms) {
         Safe-CopyItem (Join-Path $rootDir "run_claude_bap.bat") (Join-Path $bapLaunchers "run_claude_bap.bat")
         Safe-CopyItem (Join-Path $rootDir "run_codex_cli_bap.ps1") (Join-Path $bapLaunchers "run_codex_cli_bap.ps1")
         Safe-CopyItem (Join-Path $rootDir "run_codex_cli_bap.bat") (Join-Path $bapLaunchers "run_codex_cli_bap.bat")
+        # A script is copied together with the files it loads.
+        Safe-CopyItem (Join-Path $rootDir "scripts\bap_launcher_engine.ps1") (Join-Path $bapLaunchers "bap_launcher_engine.ps1")
         Safe-CopyItem (Join-Path $rootDir "review_session.ps1") (Join-Path $bapLaunchers "review_session.ps1")
+        Safe-CopyItem (Join-Path $rootDir "bap\review_session_impl.ps1") (Join-Path $bapLaunchers "review_session_impl.ps1")
+        Safe-CopyItem (Join-Path $rootDir "bap\session_calls.ps1") (Join-Path $bapLaunchers "session_calls.ps1")
 
         # Synchronize all detected Python user Scripts directories in %APPDATA%\Python
         $pyVersions = @("Python312", "Python313", "Python311", "Python310")

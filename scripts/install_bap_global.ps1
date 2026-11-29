@@ -218,15 +218,69 @@ foreach ($a in $assets) {
     }
 }
 
-# Optional Debugging & Session Review utilities (-Debug flag)
+# Session review (`bap review`) and the agent launchers (`bap claude`, `bap codex`, ...) are scripts
+# that bapedge runs, so every install needs them, each next to the files it loads.
+function Find-BapScript {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    foreach ($dir in @((Join-Path $repoRoot "scripts"), $repoRoot, (Join-Path $repoRoot "bap"))) {
+        $candidate = Join-Path $dir $Name
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    return $null
+}
+
+Write-Host ">>> Deploying session review and agent launchers..." -ForegroundColor Cyan
+$reviewFiles = @(
+    "review_session.ps1",
+    "review_session_impl.ps1",
+    "session_calls.ps1",
+    "review_session.bat",
+    "review_session.sh"
+)
+# bapedge runs the first review_session.ps1 it finds, so every folder that already holds one gets the
+# same set. A wrapper left alone without its helpers fails with "Missing review_session_impl.ps1".
+$reviewDirs = New-Object System.Collections.Generic.List[string]
+$reviewDirs.Add($binDir)
+foreach ($d in @($installDir, (Join-Path $installDir "launchers"), (Join-Path $binDir "launchers"),
+        (Join-Path $env:USERPROFILE "bin"), (Join-Path $env:USERPROFILE "bin\launchers"),
+        (Join-Path $env:USERPROFILE ".bap"), (Join-Path $env:USERPROFILE ".bap\launchers"),
+        (Join-Path $env:LOCALAPPDATA "BAP"), (Join-Path $env:LOCALAPPDATA "BAP\launchers"),
+        (Join-Path $env:APPDATA "BAP"), (Join-Path $env:APPDATA "BAP\launchers"))) {
+    if ((Test-Path -LiteralPath (Join-Path $d "review_session.ps1") -PathType Leaf) -and -not $reviewDirs.Contains($d)) {
+        $reviewDirs.Add($d)
+    }
+}
+foreach ($name in $reviewFiles) {
+    $src = Find-BapScript -Name $name
+    if (-not $src) {
+        if ($name -like "*.ps1") { throw "Missing $name under $repoRoot; session review would not work." }
+        continue
+    }
+    foreach ($dir in $reviewDirs) {
+        Copy-Item -LiteralPath $src -Destination (Join-Path $dir $name) -Force
+    }
+}
+Write-Host "  [+] Session review installed in: $($reviewDirs -join ', ')" -ForegroundColor Gray
+
+$launcherDir = Join-Path $binDir "launchers"
+New-Item -ItemType Directory -Path $launcherDir -Force | Out-Null
+$launchers = @(Get-ChildItem -LiteralPath $repoRoot -File -Filter "run_*bap.*" -ErrorAction SilentlyContinue)
+if ($launchers.Count -eq 0) {
+    $launchers = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot "bap") -File -Filter "run_*bap.*" -ErrorAction SilentlyContinue)
+}
+foreach ($launcher in $launchers) {
+    Copy-Item -LiteralPath $launcher.FullName -Destination (Join-Path $launcherDir $launcher.Name) -Force
+}
+$engine = Find-BapScript -Name "bap_launcher_engine.ps1"
+if ($engine) {
+    Copy-Item -LiteralPath $engine -Destination (Join-Path $launcherDir "bap_launcher_engine.ps1") -Force
+}
+Write-Host "  [+] $($launchers.Count) agent launchers installed in $launcherDir" -ForegroundColor Gray
+
+# Optional debugging utilities (-Debug flag)
 if ($Debug) {
     Write-Host ">>> Deploying BAP Debugging & Diagnostic Utilities (-Debug active)..." -ForegroundColor Cyan
     $debugFiles = @(
-        "review_session.ps1",
-        "review_session_impl.ps1",
-        "session_calls.ps1",
-        "review_session.bat",
-        "review_session.sh",
         "watch_session.ps1",
         "watch_session.bat",
         "watch_session.sh",
@@ -254,7 +308,7 @@ if ($Debug) {
         }
     }
 } else {
-    Write-Host "[*] Standard Production Mode: Debugging scripts omitted by default. (Pass -Debug to deploy review/watch/sts/stale-check tools)" -ForegroundColor DarkGray
+    Write-Host "[*] Standard Production Mode: Debugging scripts omitted by default. (Pass -Debug to deploy watch/sts/stale-check tools)" -ForegroundColor DarkGray
 }
 
 # 3. Register PATH Environment Variable
