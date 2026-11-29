@@ -171,7 +171,11 @@ copy /y "%ROOT_DIR%run_claude_bap.ps1" "%USERPROFILE%\.bap\launchers\run_claude_
 copy /y "%ROOT_DIR%run_claude_bap.bat" "%USERPROFILE%\.bap\launchers\run_claude_bap.bat" >nul 2>&1
 copy /y "%ROOT_DIR%run_codex_cli_bap.ps1" "%USERPROFILE%\.bap\launchers\run_codex_cli_bap.ps1" >nul 2>&1
 copy /y "%ROOT_DIR%run_codex_cli_bap.bat" "%USERPROFILE%\.bap\launchers\run_codex_cli_bap.bat" >nul 2>&1
+rem A script is copied together with the files it loads.
+copy /y "%ROOT_DIR%scripts\bap_launcher_engine.ps1" "%USERPROFILE%\.bap\launchers\bap_launcher_engine.ps1" >nul 2>&1
 copy /y "%ROOT_DIR%review_session.ps1" "%USERPROFILE%\.bap\launchers\review_session.ps1" >nul 2>&1
+copy /y "%ROOT_DIR%bap\review_session_impl.ps1" "%USERPROFILE%\.bap\launchers\review_session_impl.ps1" >nul 2>&1
+copy /y "%ROOT_DIR%bap\session_calls.ps1" "%USERPROFILE%\.bap\launchers\session_calls.ps1" >nul 2>&1
 
 for %%V in (Python312 Python313 Python311 Python310) do (
     if exist "%APPDATA%\Python\%%V\Scripts" (
