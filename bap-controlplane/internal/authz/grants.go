@@ -21,16 +21,18 @@ type grantUsage struct {
 }
 
 type TokenMinter struct {
-	authorityEpoch    string
-	signingKey        []byte
-	defaultTTL        time.Duration
-	mu                sync.Mutex
-	consumedGrants    map[string]*grantUsage
-	revokedGrants     map[string]string   // grantID -> reason
-	grantChildren     map[string][]string // parentGrantID -> []childGrantID
-	grantParent       map[string]string   // childGrantID -> parentGrantID
-	grantRoot         map[string]string   // childGrantID -> rootGrantID
-	workstationGrants map[string]string   // app/instance -> current login grant
+	authorityEpoch     string
+	signingKey         []byte
+	defaultTTL         time.Duration
+	mu                 sync.Mutex
+	consumedGrants     map[string]*grantUsage
+	revokedGrants      map[string]string   // grantID -> reason
+	grantChildren      map[string][]string // parentGrantID -> []childGrantID
+	grantParent        map[string]string   // childGrantID -> parentGrantID
+	grantRoot          map[string]string   // childGrantID -> rootGrantID
+	workstationGrants  map[string]string   // app/instance -> current login grant
+	presenterNonces    map[string]int64
+	presenterLastPrune int64
 }
 
 func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
@@ -46,6 +48,7 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 		grantParent:       make(map[string]string),
 		grantRoot:         make(map[string]string),
 		workstationGrants: make(map[string]string),
+		presenterNonces:   make(map[string]int64),
 	}
 	epoch := make([]byte, 16)
 	if _, err := rand.Read(epoch); err != nil {
@@ -86,6 +89,7 @@ type GrantClaims struct {
 	AgentName      string                  `json:"agent_name"`
 	EnvProfile     string                  `json:"env_profile"`
 	BinaryHash     string                  `json:"binary_hash"`
+	PresenterKey   string                  `json:"presenter_key,omitempty"`
 	SessionID      string                  `json:"session_id,omitempty"`
 	Action         string                  `json:"action,omitempty"`
 	Resource       string                  `json:"resource,omitempty"`
@@ -251,6 +255,7 @@ func (tm *TokenMinter) mintWithCustomTTL(
 		AgentName:      agent.AgentName,
 		EnvProfile:     string(agent.EnvProfile),
 		BinaryHash:     candidateHash,
+		PresenterKey:   agent.PublicKey,
 		SessionID:      sessionID,
 		Action:         action,
 		Resource:       resource,
@@ -689,6 +694,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		AgentName:       childAgent.AgentName,
 		EnvProfile:      string(childAgent.EnvProfile),
 		BinaryHash:      childAgent.EnrolledBinaryHash,
+		PresenterKey:    childAgent.PublicKey,
 		SessionID:       sessionID,
 		Action:          childAction,
 		Resource:        childResource,

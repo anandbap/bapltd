@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -390,8 +391,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/sessions/", s.handleGetSession)
 	s.mux.HandleFunc("/api/v1/principals", s.requireAdminViewer(s.handlePrincipals))
 	s.mux.HandleFunc("/api/v1/principals/", s.requireAdminViewer(s.handlePrincipalByID))
-	s.mux.HandleFunc("/api/v1/auth/envoy", s.handleEnvoyExtAuthz)
-	s.mux.HandleFunc("/api/v1/financial-records", s.handleFinancialRecords)
+	s.mux.HandleFunc("/api/v1/auth/envoy", s.requireGatewayOrAdmin(s.handleEnvoyExtAuthz))
+	s.mux.HandleFunc("/api/v1/financial-records", s.requireGatewayOrAdmin(s.handleFinancialRecords))
 	s.mux.HandleFunc("/api/v1/inspector/data", s.requireAdminViewer(s.handleInspectorData))
 	s.mux.HandleFunc("/api/v1/control/revocations", s.handleGetRevocations)
 	s.mux.HandleFunc("/api/v1/control/chain/verify", s.handleVerifyChain)
@@ -1857,6 +1858,14 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	owner := agent.UserEmail
+	if owner == "" {
+		owner = agent.OwnerEmail
+	}
+	if err := s.checkGrantRun(req.SessionID, agent.InstanceID, agent.AppID, owner); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
 	if s.policyStore.GetBundle().KillSwitch {
 		writeError(w, http.StatusForbidden, "Fleet is frozen")
 		return
@@ -2309,7 +2318,8 @@ func (s *Server) handleConsumeGrant(w http.ResponseWriter, r *http.Request) {
 		Resource  string `json:"resource,omitempty"`
 		SessionID string `json:"session_id,omitempty"`
 		// RequestDigest identifies the exact request being authorized. The gateway computes it.
-		RequestDigest string `json:"request_digest,omitempty"`
+		RequestDigest  string `json:"request_digest,omitempty"`
+		PresenterProof string `json:"presenter_proof,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
 		writeError(w, http.StatusBadRequest, "token is required")
@@ -2324,7 +2334,7 @@ func (s *Server) handleConsumeGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	claims, err := s.consumeActiveGrantWithDetails(req.Token, req.Action, req.Resource, req.SessionID)
+	claims, err := s.consumePresentedGrant(req.Token, req.PresenterProof, req.Action, req.Resource, req.SessionID, req.RequestDigest)
 	if err != nil {
 		writeError(w, http.StatusForbidden, "Grant consumption failed: "+err.Error())
 		return
@@ -2373,13 +2383,17 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 		action = r.Method
 	}
 	sessionID := r.Header.Get("X-BAP-Session-ID")
+	if action != http.MethodGet && action != http.MethodHead && action != http.MethodOptions && r.Header.Get("X-BAP-Request-Digest") == "" {
+		writeError(w, http.StatusForbidden, "Writes require a trusted gateway request digest bound to the presenter proof")
+		return
+	}
 
 	// Envoy ext_authz sends no request digest, so degraded writes are refused when enforced (ADR-011 Step 5).
 	if !s.checkDegradedWriteApproval(w, token, action, resource, "") {
 		return
 	}
 
-	claims, err := s.consumeActiveGrantWithDetails(token, action, resource, sessionID)
+	claims, err := s.consumePresentedGrant(token, r.Header.Get("X-BAP-Presenter-Proof"), action, resource, sessionID, r.Header.Get("X-BAP-Request-Digest"))
 	if err != nil {
 		w.Header().Set("X-BAP-Decision", "DENY")
 		writeError(w, http.StatusForbidden, "BAP Grant authorization failed: "+err.Error())
@@ -2876,7 +2890,16 @@ func (s *Server) handleListAuditEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	events := s.auditStore.List(100)
+	limit := 100
+	if value := r.URL.Query().Get("limit"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 || parsed > 10000 {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 10000")
+			return
+		}
+		limit = parsed
+	}
+	events := s.auditStore.List(limit)
 	valid, chainErr := s.auditStore.VerifyChain()
 	chainStatus := "valid"
 	if !valid || chainErr != nil {
@@ -5089,6 +5112,28 @@ func (s *Server) consumeActiveGrant(token, resource string) (*authz.GrantClaims,
 }
 
 func (s *Server) consumeActiveGrantWithDetails(token, action, resource, sessionID string) (*authz.GrantClaims, error) {
+	if _, err := s.activeGrantClaims(token); err != nil {
+		return nil, err
+	}
+	return s.minter.ConsumeWithDetails(token, action, resource, sessionID)
+}
+
+func (s *Server) consumePresentedGrant(token, proof, action, resource, sessionID, digest string) (*authz.GrantClaims, error) {
+	claims, err := s.activeGrantClaims(token)
+	if err == nil {
+		var consumed *authz.GrantClaims
+		consumed, err = s.minter.ConsumePresentedWithDetails(token, proof, action, resource, sessionID, digest)
+		if err == nil {
+			claims = consumed
+		}
+	}
+	if auditErr := s.recordResourceAuthorization(claims, action, resource, digest, err); auditErr != nil && err == nil {
+		return nil, fmt.Errorf("resource authorization evidence unavailable")
+	}
+	return claims, err
+}
+
+func (s *Server) activeGrantClaims(token string) (*authz.GrantClaims, error) {
 	claims, err := s.minter.Verify(token)
 	if err != nil {
 		return nil, err
@@ -5108,7 +5153,15 @@ func (s *Server) consumeActiveGrantWithDetails(token, action, resource, sessionI
 			if agent.Status != types.StatusActive {
 				return nil, fmt.Errorf("agent is not active")
 			}
-			return s.minter.ConsumeWithDetails(token, action, resource, sessionID)
+			if err := s.checkGrantRun(claims.SessionID, claims.InstanceID, claims.AppID, claims.UserEmail); err != nil {
+				return nil, err
+			}
+			if claims.ParentSessionID != "" {
+				if err := s.checkGrantRun(claims.ParentSessionID, claims.InstanceID, "", claims.UserEmail); err != nil {
+					return nil, err
+				}
+			}
+			return claims, nil
 		}
 	}
 	return nil, fmt.Errorf("agent is not registered")

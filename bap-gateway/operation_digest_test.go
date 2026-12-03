@@ -61,6 +61,17 @@ func TestOversizedBodyGetsNoDigestAndIsForwardedWhole(t *testing.T) {
 	}
 }
 
+func TestOversizedRequestCannotSkipPresenterBinding(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/orders/101/shipment-status", strings.NewReader(strings.Repeat("x", maxDigestBody+1)))
+	r.Header.Set("Authorization", "Bearer synthetic-grant")
+	w := httptest.NewRecorder()
+	contacted := false
+	pepGuard(GatewayConfig{UseConsume: true}, func(http.ResponseWriter, *http.Request) { contacted = true })(w, r)
+	if w.Code != http.StatusRequestEntityTooLarge || contacted {
+		t.Fatalf("oversized unbound request: status=%d backend=%t", w.Code, contacted)
+	}
+}
+
 type consumeRecorder struct {
 	calls    int
 	payloads []map[string]string

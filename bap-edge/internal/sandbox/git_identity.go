@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -55,6 +56,9 @@ func withGitIdentity(env []string, cmdStr string) []string {
 	if !strings.Contains(strings.ToLower(cmdStr), "git") {
 		return env
 	}
+	if literalGitInspection(cmdStr) != "" {
+		return env
+	}
 	needName := !envHas(env, "GIT_AUTHOR_NAME") || !envHas(env, "GIT_COMMITTER_NAME")
 	needEmail := !envHas(env, "GIT_AUTHOR_EMAIL") || !envHas(env, "GIT_COMMITTER_EMAIL")
 	if !needName && !needEmail {
@@ -81,4 +85,29 @@ func withGitIdentity(env []string, cmdStr string) []string {
 		}
 	}
 	return env
+}
+
+// Read-only native Git commands do not create authored objects. Compound,
+// quoted or indirect invocations remain conservative and retain identity setup.
+func literalGitInspection(command string) string {
+	for _, r := range command {
+		if r == ' ' || r == '\t' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || strings.ContainsRune(`_./\:-=`, r) {
+			continue
+		}
+		return ""
+	}
+	args := strings.Fields(command)
+	if len(args) < 2 {
+		return ""
+	}
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe")
+	if name != "git" {
+		return ""
+	}
+	switch verb := args[1]; verb {
+	case "status", "diff", "log", "show", "rev-parse", "ls-files", "ls-tree", "cat-file", "describe", "--version", "version":
+		return verb
+	}
+	return ""
 }

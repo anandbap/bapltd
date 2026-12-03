@@ -67,7 +67,10 @@ func TestAPIFullLifecycle(t *testing.T) {
 	}
 
 	// 3. Register Edge with Valid Hash and Valid Code -> Expect 200 OK
+	presenterKey, presenterPrivate := testPresenterKey(t)
 	validReg := types.RegisterEdgeRequest{
+		PublicKey:  presenterKey,
+		InstanceID: "worker-01",
 		Code:       preRegResp.Code,
 		BinaryHash: "known-good-binary-sha256",
 		Hostname:   "worker-01",
@@ -128,6 +131,7 @@ func TestAPIFullLifecycle(t *testing.T) {
 	// 6b. Consume Grant (Single-use) -> Expect 200 OK (authenticated as gateway/admin)
 	t.Setenv("BAP_GATEWAY_TOKEN", "test-gateway-token")
 	consumeReq := map[string]string{"token": grantAcqResp.Token, "resource": "cli:exec"}
+	consumeReq["presenter_proof"] = testPresenterProof(t, presenterPrivate, grantAcqResp.Token, "worker-01", "", "cli:exec", "", "")
 	cBody, _ := json.Marshal(consumeReq)
 	cReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/grants/consume", bytes.NewReader(cBody))
 	cReq.Header.Set("Content-Type", "application/json")

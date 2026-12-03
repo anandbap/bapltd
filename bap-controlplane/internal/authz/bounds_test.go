@@ -13,8 +13,10 @@ func TestResourceWithin(t *testing.T) {
 		want               bool
 	}{
 		{"/api/issues/1", "/api/issues/1", true},
-		{"/api/issues/1", "/api/issues/1/comments", true},
-		{"/api/issues/1", "/api/issues/1?fields=title", true},
+		{"/api/issues/1", "/api/issues/1/comments", false},
+		{"/api/issues/1", "/api/issues/1?fields=title", false},
+		{"/api/issues/1", "/API/issues/1", false},
+		{"/api/issues/1/*", "/api/issues/1/comments", true},
 		{"/api/issues/1", "/api/issues/10", false},
 		{"/api/issues/1", "/api/issues/1-admin", false},
 		{"/api/issues/1", "/api/issues", false},

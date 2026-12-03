@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -209,25 +210,15 @@ func Log(entryInput any, logPath string) error {
 	defer release()
 
 	// Determine previous hash from existing file tail
-	lastHash := "genesis-ltd-local"
-	if info, err := os.Stat(logPath); err == nil && info.Size() > 0 {
-		content, err := os.ReadFile(logPath)
-		if err == nil && len(content) > 0 {
-			lines := bytes.Split(bytes.TrimSpace(content), []byte("\n"))
-			for idx := len(lines) - 1; idx >= 0; idx-- {
-				var lastEntry AuditEntry
-				if err := json.Unmarshal(lines[idx], &lastEntry); err == nil && lastEntry.EntryHash != "" {
-					lastHash = lastEntry.EntryHash
-					break
-				}
-			}
-		}
+	lastHash, err := lastAuditHash(logPath)
+	if err != nil {
+		return err
 	}
 
 	entry.PreviousHash = lastHash
 	entry.EntryHash = ComputeEntryHash(*entry, lastHash)
 
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
 	if err != nil {
 		return err
 	}
@@ -239,10 +230,78 @@ func Log(entryInput any, logPath string) error {
 	}
 
 	data = append(data, '\n')
+	// An interrupted previous append must not swallow this queued event by
+	// concatenating two JSON objects. Preserve the damaged tail for diagnosis,
+	// but start the new durable record on its own line.
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], info.Size()-1); err != nil {
+			return err
+		}
+		if last[0] != '\n' {
+			data = append([]byte{'\n'}, data...)
+		}
+	}
 	if _, err = f.Write(data); err != nil {
 		return err
 	}
 	return f.Sync()
+}
+
+// lastAuditHash reads backwards from the tail, under the existing cross-process
+// append lock. Normal appends read one block regardless of the spool's size;
+// large entries and an interrupted/malformed tail still find the prior record.
+func lastAuditHash(path string) (string, error) {
+	const genesis = "genesis-ltd-local"
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return genesis, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	position := info.Size()
+	var pending []byte
+	for position > 0 {
+		size := int64(8192)
+		if position < size {
+			size = position
+		}
+		position -= size
+		block := make([]byte, size)
+		if _, err := f.ReadAt(block, position); err != nil && err != io.EOF {
+			return "", err
+		}
+		pending = append(block, pending...)
+		for {
+			cut := bytes.LastIndexByte(pending, '\n')
+			if cut < 0 {
+				break
+			}
+			line := pending[cut+1:]
+			if len(bytes.TrimSpace(line)) > 0 {
+				var entry AuditEntry
+				if json.Unmarshal(line, &entry) == nil && entry.EntryHash != "" {
+					return entry.EntryHash, nil
+				}
+			}
+			pending = pending[:cut]
+		}
+	}
+	var entry AuditEntry
+	if json.Unmarshal(pending, &entry) == nil && entry.EntryHash != "" {
+		return entry.EntryHash, nil
+	}
+	return genesis, nil
 }
 
 // acquireLogLock takes an exclusive cross-process lock for appending to logPath using an

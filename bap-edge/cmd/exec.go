@@ -40,6 +40,7 @@ type execContext struct {
 	defenseObservations []types.DefenseObservation
 	authorizerMS        *float64
 	preExecutionMS      *float64
+	phaseTimings        map[string]float64
 	startTime           time.Time
 	source              string
 	sessionID           string
@@ -752,7 +753,12 @@ func generateExecutionReceipt(ec *execContext, result string, exitCode int) *typ
 }
 
 func (ec *execContext) exit(resp types.ExecResponse, code int) {
-	resp.TimingsMS = map[string]float64{"broker_before_reporting": float64(time.Since(ec.startTime).Microseconds()) / 1000}
+	resp.TimingsMS = make(map[string]float64)
+	for key, value := range ec.phaseTimings {
+		resp.TimingsMS[key] = value
+	}
+	resp.TimingsMS["broker_before_reporting"] = float64(time.Since(ec.startTime).Microseconds()) / 1000
+	reportStarted := time.Now()
 	if ec.authorizerMS != nil {
 		resp.TimingsMS["shell_authorizer"] = *ec.authorizerMS
 	}
@@ -884,7 +890,9 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	} else if !resp.Allowed && entry.Reason == "" {
 		entry.Reason = "Blocked by security policy"
 	}
-	_ = audit.Log(&entry, ec.auditLogPath)
+	logStarted := time.Now()
+	logErr := audit.Log(&entry, ec.auditLogPath)
+	resp.TimingsMS["audit_local_write"] = float64(time.Since(logStarted).Microseconds()) / 1000
 	if effect, ok := learn.NormalizeDecision(learn.Decision{ID: entry.EventID, Agent: ec.source, Project: authz.GetWorkspaceRoot(), Session: ec.sessionID, Source: entry.ReportingLayer, Action: entry.CanonicalAction, Resource: entry.CanonicalResource, Verdict: entry.Decision, Grant: entry.GrantID, Time: entry.Timestamp}); ok && ec.auditLogPath != "off" && ec.auditLogPath != "none" {
 		if err := effectLog().Append(effect); err != nil {
 			fmt.Fprintf(os.Stderr, "[bapedge] Effect evidence could not be persisted: %v\n", err)
@@ -892,6 +900,7 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	}
 
 	daemonNotified := false
+	notifyStarted := time.Now()
 	if ds, err := ReadDaemonState(); err == nil && ds != nil {
 		// Only delegate to the background daemon if no explicit server override was passed,
 		// or if the daemon targets the same server instance.
@@ -905,9 +914,13 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 			}
 		}
 	}
-	if !daemonNotified {
-		_, _, _ = audit.Transmit(entry, ec.serverURL, ec.auditLogPath)
+	resp.ReportingStatus = finishAuditDelivery(entry, ec.serverURL, ec.auditLogPath, logErr, daemonNotified)
+	if logErr != nil {
+		resp.Warning = strings.TrimSpace(resp.Warning + " Local audit persistence failed; reporting fallback attempted.")
 	}
+	resp.TimingsMS["daemon_handoff"] = float64(time.Since(notifyStarted).Microseconds()) / 1000
+	resp.TimingsMS["reporting"] = float64(time.Since(reportStarted).Microseconds()) / 1000
+	resp.TimingsMS["broker_total"] = float64(time.Since(ec.startTime).Microseconds()) / 1000
 
 	// Everything above is the record. In shadow mode the caller is answered as if it had been allowed.
 	if ec.shadow() {
@@ -1050,12 +1063,14 @@ func RunExec(args []string) {
 	}
 
 	ppid := os.Getppid()
+	callerStarted := time.Now()
 	var observed agentProcess
 	processes, err := listAgentProcesses()
 	if err == nil {
 		observed, _ = observedCaller(ppid, processes)
 	}
 	discoveredBin, discoveredHash, discoveredAppID := resolveCallerLineage(ppid)
+	callerMS := float64(time.Since(callerStarted).Microseconds()) / 1000
 	if observed.PID > 0 {
 		discoveredAppID = agentApp(observed.Name)
 	}
@@ -1123,7 +1138,9 @@ func RunExec(args []string) {
 
 	applyStepUpFlag(*stepUpFlag)
 
-	bootRes, bootErr := config.BootstrapControlPlane(*serverFlag)
+	bootstrapStarted := time.Now()
+	bootRes, bootErr := config.BootstrapForExecution(*serverFlag)
+	bootstrapMS := float64(time.Since(bootstrapStarted).Microseconds()) / 1000
 	if bootErr != nil {
 		resp := types.ExecResponse{
 			Allowed: false,
@@ -1154,6 +1171,7 @@ func RunExec(args []string) {
 	}
 
 	ec := &execContext{
+		phaseTimings:    map[string]float64{"caller_discovery": callerMS, "bootstrap": bootstrapMS},
 		startTime:       startTime,
 		source:          *sourceFlag,
 		sessionID:       *sessionFlag,
@@ -1173,6 +1191,9 @@ func RunExec(args []string) {
 		reportingLayer:  *reportingLayer,
 		callerBinary:    callerBin,
 		callerHash:      callerHash,
+	}
+	if bootRes.Cached {
+		ec.phaseTimings["policy_cache_hit"] = 1
 	}
 
 	// Ensure agent session is registered on Control Plane (Gap 1 auto-session start)
@@ -1751,6 +1772,7 @@ func RunExec(args []string) {
 	ec.processPID = execRes.ProcessPID
 	ec.processTree = execRes.ProcessTree
 	output, exitCode, execErr := execRes.Output, execRes.ExitCode, execRes.Error
+	ec.phaseTimings["child_execution"] = float64(time.Since(ec.startTime).Microseconds())/1000 - preExecutionMS
 
 	resp := types.ExecResponse{
 		Allowed:        true,
