@@ -78,10 +78,46 @@ func explicitShellCommand(command, shell string) *exec.Cmd {
 	}
 	for _, name := range names {
 		if path, err := exec.LookPath(name); err == nil {
+			// A syntax-free native invocation needs no PowerShell interpreter.
+			// Resolve the requested shell first so an unavailable explicit engine
+			// still fails. Authorization and the selected OS sandbox are unchanged.
+			if runtime.GOOS == "windows" && (shell == "pwsh" || shell == "powershell") {
+				if native, argv, ok := plainNativeCommand(command); ok {
+					return exec.Command(native, argv...)
+				}
+			}
 			return exec.Command(path, args...)
 		}
 	}
 	cmd := exec.Command(shell)
 	cmd.Err = fmt.Errorf("requested shell %q is unavailable or unsupported on %s; no alternate shell was used", shell, runtime.GOOS)
 	return cmd
+}
+
+// Only known native command names and literal ASCII arguments qualify. Quotes,
+// expansion, pipelines, redirection, arrays, expressions, newlines, scripts,
+// aliases and PowerShell cmdlets always retain the original interpreter path.
+func plainNativeCommand(command string) (string, []string, bool) {
+	for _, r := range command {
+		if r == ' ' || r == '\t' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || strings.ContainsRune(`_./\:-=`, r) {
+			continue
+		}
+		return "", nil, false
+	}
+	argv := strings.Fields(command)
+	if len(argv) == 0 {
+		return "", nil, false
+	}
+	name := strings.TrimSuffix(strings.ToLower(filepath.Base(argv[0])), ".exe")
+	switch name {
+	case "git", "go", "rg", "python", "python3", "node", "cargo", "rustc", "dotnet":
+	default:
+		return "", nil, false
+	}
+	path, err := exec.LookPath(argv[0])
+	if err != nil || !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return "", nil, false
+	}
+	return path, argv[1:], true
 }

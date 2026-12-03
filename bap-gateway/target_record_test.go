@@ -73,6 +73,7 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 				Scopes: tc.scopes, Resource: tc.resource, Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret))
 		}
 		w := httptest.NewRecorder()
+		addGatewayTestEgressProof(r, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		pepEgressGuard(cfg, handleEgressProxy)(w, r)
 		if w.Code != tc.status {
 			t.Fatalf("%s: status %d, want %d: %s", tc.name, w.Code, tc.status, w.Body.String())

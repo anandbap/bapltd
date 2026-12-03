@@ -85,6 +85,40 @@ func TestUnavailableExplicitShellNeverFallsBack(t *testing.T) {
 	}
 }
 
+func TestNativeLiteralOptimizationDoesNotInterpretShellSyntax(t *testing.T) {
+	for _, command := range []string{
+		"git status; echo injected", "git status\necho injected", "git status | cat", "git status > out",
+		"git show $env:SECRET", "git show $(whoami)", "git show `" + "id`", "git show 'quoted'",
+		"git show --% value", "git show a,b", "Get-Content file", "ls README.md", "git show *.go",
+	} {
+		if _, _, ok := plainNativeCommand(command); ok {
+			t.Fatalf("shell syntax optimized: %q", command)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		return
+	}
+	if _, err := exec.LookPath("git.exe"); err != nil {
+		t.Skip("git missing")
+	}
+	cmd := BuildExecCmdWithShell("git rev-parse --is-inside-work-tree", "pwsh")
+	if cmd.Err != nil {
+		t.Skip(cmd.Err)
+	}
+	if !strings.EqualFold(filepath.Base(cmd.Path), "git.exe") {
+		t.Fatalf("simple native command still launches %s", cmd.Path)
+	}
+	for _, command := range []string{"git status; Write-Output second", "git show '$HOME'", "git show *.go"} {
+		cmd := BuildExecCmdWithShell(command, "pwsh")
+		if cmd.Err != nil {
+			t.Fatal(cmd.Err)
+		}
+		if !strings.EqualFold(filepath.Base(cmd.Path), "pwsh.exe") {
+			t.Fatalf("shell expression lost interpreter: %s", cmd.Path)
+		}
+	}
+}
+
 func TestFirstTurnCommandRunsInBash(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
