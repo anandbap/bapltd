@@ -9,6 +9,7 @@ Validates Epic 25:
 """
 
 import json
+import base64
 import os
 import shutil
 import subprocess
@@ -17,6 +18,7 @@ import time
 import unittest
 import urllib.request
 import urllib.error
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CP_BIN = os.environ.get("BAP_CONTROLPLANE_TEST_BIN", os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe"))
@@ -30,6 +32,10 @@ PROD_PORT = 18882
 class TestEnterpriseIdPFederation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        global DEV_PORT, PROD_PORT
+        # Avoid fixed-port collisions with a developer's installed services.
+        with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as dev_port, HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as prod_port:
+            DEV_PORT, PROD_PORT = dev_port.server_port, prod_port.server_port
         cls.temp_dir = tempfile.mkdtemp(prefix="bap_oidc_test_")
         cls.dev_proc = cls.prod_proc = None
         cls.addClassCleanup(cls._cleanup_fixture)
@@ -87,6 +93,7 @@ class TestEnterpriseIdPFederation(unittest.TestCase):
         prod_env["HOME"] = prod_env["USERPROFILE"] = os.path.join(cls.temp_dir, "prod")
         prod_env["BAP_SECRET_KEY"] = "oidc-fixture-stable-secret-32-characters"
         prod_env["BAP_POLICY_SIGNING_SEED"] = "22" * 32
+        prod_env["BAP_WORKLOAD_ISSUER_KEY"] = base64.b64encode(bytes.fromhex("33" * 32)).decode("ascii")
         prod_env.pop("BAP_POLICY_SIGNING_SEED_PREVIOUS", None)
         cls.prod_proc = subprocess.Popen(prod_cmd, cwd=os.path.join(cls.temp_dir, "prod"), stdout=cls._prod_log_fh, stderr=subprocess.STDOUT, env=prod_env)
 

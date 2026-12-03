@@ -13,7 +13,7 @@ import (
 var requestDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // recordConsumedRequest records which request a grant was used for. The action, resource and
-// digest are what the caller of the consume route reported; that route does not authenticate it.
+// digest are reported by the authenticated gateway and bound by the presenter's signature.
 func (s *Server) recordConsumedRequest(claims *authz.GrantClaims, action, resource, digest string) {
 	if s.auditStore == nil {
 		return

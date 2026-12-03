@@ -63,3 +63,22 @@ func TestBAP937_ExplicitIdentityIsNeverOverriddenAndNonGitCommandsAreUntouched(t
 		t.Errorf("non-git commands must not spawn git or change the environment: %v", out)
 	}
 }
+
+func TestReadOnlyGitCommandsDoNotResolveCommitIdentity(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[user]\n name = Fixture\n email = fixture@example.test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	for _, command := range []string{"git status --short", "git diff", "git rev-parse HEAD", "git log -1", "git ls-files"} {
+		env := []string{"PATH=" + os.Getenv("PATH")}
+		if got := withGitIdentity(env, command); len(got) != len(env) {
+			t.Fatalf("inspection resolved commit identity: %q", command)
+		}
+	}
+	for _, command := range []string{"git status; git commit -m x", "git commit -m x", "git rebase HEAD", "git show '$HOME'"} {
+		if literalGitInspection(command) != "" {
+			t.Fatalf("identity-sensitive command classified as inspection: %q", command)
+		}
+	}
+}

@@ -43,6 +43,7 @@ type ExecutionReceipt struct {
 
 // ExecResponse is output by the exec command.
 type ExecResponse struct {
+	ReportingStatus   string             `json:"reporting_status,omitempty"`
 	TimingsMS         map[string]float64 `json:"timings_ms,omitempty"`
 	Allowed           bool               `json:"allowed"`
 	Decision          string             `json:"decision,omitempty"`

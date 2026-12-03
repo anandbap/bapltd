@@ -316,8 +316,8 @@ func runStart(args []string) {
 		if *policyMaxAge == 0 {
 			log.Fatal("Production requires an explicit --policy-max-age/BAP_POLICY_MAX_AGE offline budget")
 		}
-		if len(*secretKey) < 32 || len(os.Getenv("BAP_POLICY_SIGNING_SEED")) != 64 {
-			log.Fatal("Production requires stable BAP_SECRET_KEY (at least 32 characters) and BAP_POLICY_SIGNING_SEED (64 hex characters); refusing ephemeral authority")
+		if err := validateProductionSigning(*secretKey, os.Getenv("BAP_POLICY_SIGNING_SEED"), os.Getenv("BAP_WORKLOAD_ISSUER_KEY")); err != nil {
+			log.Fatal(err)
 		}
 	}
 	if *secretKey == "ltd-service-bounded-authority-secret-key-32b!" {
@@ -494,7 +494,7 @@ func runStart(args []string) {
 	log.Printf("[bapcontrolplane] Trust Domain: %s (SPIFFE format: spiffe://%s/app/{app_id}/instance/{instance_id})", *trustDomain, *trustDomain)
 	log.Printf("[bapcontrolplane] Features: Agent Registry, Multi-Instance Quotas, Binary Hash Attestation, Dynamic Policy Sync, Audit Ingestion, Session Lifecycle")
 	if *adminToken != "" {
-		log.Printf("[bapcontrolplane] 📊 Web Dashboard: %s://localhost:%d/dashboard/v3/?token=%s", proto, *port, *adminToken)
+		log.Printf("[bapcontrolplane] 📊 Web Dashboard: %s://localhost:%d/dashboard/v3/ (administrator sign-in required)", proto, *port)
 	}
 
 	srv := &http.Server{

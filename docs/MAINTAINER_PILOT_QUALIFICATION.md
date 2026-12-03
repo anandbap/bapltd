@@ -77,7 +77,7 @@ CI publishes to PyPI after both Go and Python jobs succeed on a push to main or 
 
 Use one server replica and an absolute SQLite database path on approved persistent storage. Back up the database consistently using your approved SQLite-aware backup process; copying only the live main file while ignoring its WAL is not a qualified backup.
 
-Provision stable `BAP_SECRET_KEY` and `BAP_POLICY_SIGNING_SEED` through the approved secret manager. Preserve them across redeploys. Do not paste values into an agent prompt, a ticket, a report or a shell history. Set `BAP_TELEMETRY_CONTENT=metadata` (also the new client default). Deploy the actual roster with current reporting windows.
+Provision stable `BAP_SECRET_KEY`, `BAP_POLICY_SIGNING_SEED` and `BAP_WORKLOAD_ISSUER_KEY` through the approved secret manager. The policy seed is 64 hex characters; the managed issuer key is a base64-encoded 32-byte Ed25519 seed. Production refuses missing or malformed signing identities instead of generating replacement managed authority on restart. Preserve all three across redeploys. Do not paste values into an agent prompt, a ticket, a report or a shell history. Set `BAP_TELEMETRY_CONTENT=metadata` (also the new client default). Deploy the actual roster with current reporting windows.
 
 Example start command after operator configuration has supplied the secrets:
 
