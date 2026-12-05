@@ -20,7 +20,13 @@ class SessionIdentityTransportTests(unittest.TestCase):
         child.communicate.return_value = ('{"allowed": true}', '')
         with mock.patch.dict(os.environ, {"BAP_ADMIN_TOKEN": "synthetic-admin", "BAP_SECRET_KEY": "synthetic-key", "BAP_TELEMETRY_TOKEN": "synthetic-collector"}), mock.patch.object(demo, "_ALL_AGENTS", [agent]), mock.patch.object(demo.subprocess, "Popen", return_value=child) as spawn:
             demo.run_bapedge_exec("fixture-session", "fixture-source", "git --version", "https://control.test")
-        environment = spawn.call_args.kwargs["env"]
+        # The first child is the exec itself; the demo then spawns sync to deliver its spool.
+        environment = spawn.call_args_list[0].kwargs["env"]
+        self.assertTrue(all(call.kwargs["env"].get("BAP_CREDENTIALS") == agent.credentials_path
+                            for call in spawn.call_args_list))
+        for call in spawn.call_args_list:
+            for secret in ("BAP_ADMIN_TOKEN", "BAP_SECRET_KEY", "BAP_TELEMETRY_TOKEN"):
+                self.assertNotIn(secret, call.kwargs["env"])
         self.assertEqual(environment["BAP_CREDENTIALS"], agent.credentials_path)
         for secret in ("BAP_ADMIN_TOKEN", "BAP_SECRET_KEY", "BAP_TELEMETRY_TOKEN"):
             self.assertNotIn(secret, environment)

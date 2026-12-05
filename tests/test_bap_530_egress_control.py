@@ -17,6 +17,8 @@ import unittest
 import urllib.error
 import urllib.request
 
+from _presenter import new_presenter_key, presenter_headers
+
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
 GATEWAY_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapgateway.exe")
@@ -202,6 +204,8 @@ class TestBAP530EgressControl(unittest.TestCase):
         import hmac
 
         secret = "test-secret-key-egress-32-bytes!"
+        # An offline grant is bound to the enrolled instance key; the gateway needs a proof from it.
+        presenter_key, presenter_public_key = new_presenter_key()
         header = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).decode().rstrip("=")
         claims = {
             "jti": "grant-live-test",
@@ -209,6 +213,8 @@ class TestBAP530EgressControl(unittest.TestCase):
             "app_id": "test-app",
             "scopes": ["HTTP:*", "github://corp-org/*"],
             "exp": int(time.time()) + 600,
+            "instance_id": "egress-test-workstation",
+            "presenter_key": presenter_public_key,
         }
         payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
         sig = base64.urlsafe_b64encode(hmac.new(secret.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()).decode().rstrip("=")
@@ -247,7 +253,12 @@ class TestBAP530EgressControl(unittest.TestCase):
         self.assertEqual(data.get("destination_tenant_id"), "999999999999")
         self.assertEqual(data.get("destination_service"), "aws_s3")
 
-        # 3. Permit outbound request targeting approved enterprise organization
+        # 3. Permit outbound request targeting approved enterprise organization. The gateway names
+        # the operation (HTTP:POST on the canonical destination); this gateway does not consume
+        # centrally, so it takes no request digest.
+        proof = presenter_headers(valid_token, presenter_key, "POST", f"{GW_URL}/api/v1/egress/proxy",
+                                  action="HTTP:POST",
+                                  resource="github://corp-org/repos/corp-org/repo/pulls", consume=False)
         st, data, _ = http_req(
             f"{GW_URL}/api/v1/egress/proxy",
             method="POST",
@@ -255,9 +266,10 @@ class TestBAP530EgressControl(unittest.TestCase):
             headers={
                 "Authorization": f"Bearer {valid_token}",
                 "X-BAP-Target-URL": "https://api.github.com/repos/corp-org/repo/pulls",
+                **proof,
             },
         )
-        self.assertEqual(st, 200)
+        self.assertEqual(st, 200, data)
         self.assertEqual(data.get("pep_decision"), "ALLOW")
         self.assertEqual(data.get("destination_tenant_id"), "corp-org")
         self.assertEqual(data.get("destination_service"), "github")
