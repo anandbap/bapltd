@@ -78,12 +78,29 @@ func unremarkedView(resp types.ExecResponse, shadowDenied bool) types.ExecRespon
 	return resp
 }
 
-// deniedByFloor reads like any other permanent denial, whatever the mode.
-func deniedByFloor(why string) types.ExecResponse {
-	return types.ExecResponse{
-		Allowed:    false,
-		Reason:     "BAP POLICY DENIAL: " + why + " is permanently denied",
-		Suggestion: "AGENT: do not retry or work around this.",
+// refuse answers a refusal. Enforcement exits with it and refuse returns true. Audit mode only
+// observes: the refusal is recorded, refuse returns false and the caller carries on as if allowed.
+func (ec *execContext) refuse(resp types.ExecResponse) bool {
+	if ec.shadow() {
+		reason := strings.TrimSpace(resp.Reason)
+		if reason == "" {
+			reason = "refused"
+		}
+		ec.recordShadow(reason)
+		return false
+	}
+	if resp.Mode == "" {
+		resp.Mode = ec.enforcementMode
+	}
+	ec.exit(resp, 1)
+	return true
+}
+
+// recordShadowFloor adds what enforcement always refuses (credential access, changing BAP,
+// human-only commands) to the audit record. Audit mode still allows it.
+func (ec *execContext) recordShadowFloor(why string, blocked bool) {
+	if blocked {
+		ec.recordShadow("BAP POLICY DENIAL: " + why + " is permanently denied")
 	}
 }
 
