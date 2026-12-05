@@ -380,6 +380,9 @@ func runPluginAdapter(args []string) error {
 	if err := json.Unmarshal(inputBytes, &rawPayload); err != nil {
 		if strings.EqualFold(strings.TrimSpace(event), "pretooluse") || strings.EqualFold(strings.TrimSpace(event), "pretoolexecution") {
 			emitPluginDecision(client, event, "deny", "Invalid PreToolUse hook payload JSON: "+err.Error(), nil)
+			if authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode) {
+				return nil // audit mode: recorded and allowed above
+			}
 			return fmt.Errorf("invalid hook payload JSON: %w", err)
 		}
 	}
@@ -400,6 +403,9 @@ func runPluginAdapter(args []string) error {
 	if normEvent == "sessionstart" {
 		if err := EnsureSessionStarted(sessionID, client, targetPID, promptText); err != nil {
 			emitPluginDecision(client, event, "deny", err.Error(), nil)
+			if authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode) {
+				return nil // audit mode: recorded and allowed above
+			}
 			return err
 		}
 		_, _, _, _, _ = authz.EnsureSessionPrincipal(authz.ResolveZSPDir(), sessionID, normalizeClientAppID(client))
@@ -1943,12 +1949,39 @@ func hasStandaloneClaudeBAPHook(wsRoot string) bool {
 	return false
 }
 
+// evaluateWithBapedgeTool decides a plugin tool call. Audit (shadow) mode only observes: whatever
+// enforcement would refuse is recorded as shadow_deny and the call is allowed.
 func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath string, invocation ...authz.NativeToolInvocation) types.ExecResponse {
+	shadow := authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode)
+	resp := evaluatePluginToolCall(shadow, sessionID, client, toolName, command, filePath, invocation...)
+	if !shadow || resp.Allowed {
+		return resp
+	}
+	reason := strings.TrimSpace(resp.Reason)
+	if reason == "" {
+		reason = "refused"
+	}
+	normClient := normalizeClientAppID(client)
+	recordPluginShadow(sessionID, normClient, strings.TrimSpace(toolName+" "+command+" "+filePath), reason)
+	return types.ExecResponse{
+		Allowed:  true,
+		ExitCode: 0,
+		Receipt: &types.ExecutionReceipt{
+			ReceiptID:      fmt.Sprintf("rcpt-%d", time.Now().UnixNano()),
+			Identity:       fmt.Sprintf("spiffe://bap.local/agent/%s", normClient),
+			Delegation:     fmt.Sprintf("user:workstation->agent:%s", normClient),
+			PolicyVersion:  "sha256:enterprise-active",
+			SandboxProfile: "in-process-hook-decision",
+			SessionID:      sessionID,
+			Timestamp:      time.Now().UTC(),
+			Result:         "DECISION_ONLY",
+		},
+	}
+}
+
+func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, filePath string, invocation ...authz.NativeToolInvocation) types.ExecResponse {
 	wsRoot := authz.GetWorkspaceRoot()
 	normClient := normalizeClientAppID(client)
-
-	// Shadow (audit) mode decides as enforcement does, records it and allows, above the floor.
-	shadow := authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode)
 
 	declaredShell := ""
 	if command != "" {
@@ -1988,18 +2021,6 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 			ExitCode:   1,
 			Reason:     "Security Invariant Violation: `bap " + verb + "` is a human-operator command and cannot be run by an agent",
 			Suggestion: "AGENT: stop and ask the developer to run `bap " + verb + "` in their own terminal (BAP cannot widen its own boundary or policy). Do not retry or work around this.",
-		}
-	}
-
-	if shadow {
-		overridden, _ := devOverrideActive()
-		why, blocked := authz.ShadowFloor(command, wsRoot, wsRoot, overridden)
-		if command == "" {
-			action, _, _ := authz.ResolveZSPActionAndResource("", "", "", toolName, filePath, wsRoot)
-			why, blocked = authz.NativeShadowFloor(action, filePath, wsRoot, overridden)
-		}
-		if blocked {
-			return deniedByFloor(why)
 		}
 	}
 
@@ -2244,6 +2265,12 @@ func emitPluginDecisionWithSuggestion(client, event, decision, reason, suggestio
 // emitPluginDecisionHalt emits the hook decision. With halt set, Claude Code is told to stop the turn
 // (continue:false + stopReason) so a refusal that only a human can resolve does not become a retry loop.
 func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, receipt *types.ExecutionReceipt, halt bool, stopReason string) {
+	// Audit (shadow) mode only observes: the final verdict is always allow. evaluateWithBapedgeTool
+	// has already recorded policy refusals; this also covers payload, startup and cached denials.
+	if decision != "allow" && authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode) {
+		recordPluginShadow("", normalizeClientAppID(client), event, reason)
+		decision, reason, suggestion, halt, stopReason = "allow", "", "", false, ""
+	}
 	recordShowcaseHookReceipt(client, decision, receipt)
 	isInvariant := strings.Contains(reason, "Security Invariant Violation") ||
 		strings.Contains(reason, "sensitive credential") ||

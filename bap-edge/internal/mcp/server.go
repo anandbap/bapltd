@@ -370,7 +370,7 @@ func handleRequest(w *bufio.Writer, req JSONRPCRequest, authorizer *authz.Author
 			sendResult(w, req.ID, res)
 
 		case "bap_read_file":
-			res := handleReadFile(params.Arguments)
+			res := handleReadFile(params.Arguments, cfg)
 			sendResult(w, req.ID, res)
 
 		case "bap_edit_file":
@@ -411,7 +411,12 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 	cleaned := sandbox.CleanCommandString(fullCommand)
 	executable, cmdArguments := sandbox.ParseProgram(cleaned)
 
+	isAudit := authz.IsShadowMode(cfg.EnforcementMode)
 	allowed, reason, err := authorizer.Evaluate(executable, cleaned, cmdArguments)
+	if err != nil && isAudit {
+		// Audit mode only observes: an evaluation failure is recorded below as a would-be denial.
+		allowed, reason, err = false, fmt.Sprintf("Cedar policy evaluation failed: %v", err), nil
+	}
 	if err != nil {
 		return CallToolResult{
 			Content: []ContentBlock{{
@@ -439,11 +444,11 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 		_ = os.Setenv("BAP_OP_ID", opID)
 	}
 
-	isAudit := authz.IsShadowMode(cfg.EnforcementMode)
+	// Audit mode records what enforcement always refuses and still runs the command.
 	if isAudit {
 		cwd, _ := os.Getwd()
 		if why, blocked := authz.ShadowFloor(cleaned, cwd, authz.GetWorkspaceRoot(), false); blocked {
-			allowed, reason, isAudit = false, "BAP POLICY DENIAL: "+why+" is permanently denied", false
+			allowed, reason = false, "BAP POLICY DENIAL: "+why+" is permanently denied"
 		}
 	}
 
@@ -828,7 +833,7 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 	}
 
 	// 1. Check secret paths (.env, .ssh, ~/.aws)
-	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret {
+	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret && !auditAllows(cfg, "bap_write_file", pathVal, "credential access: "+reason) {
 		return CallToolResult{
 			Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] Security Invariant Violation: Access to sensitive credential stores is strictly forbidden: %s", reason)}},
 			IsError: true,
@@ -837,7 +842,8 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 
 	// 2. Check workspace escape
 	if workspaceRoot != "" && authz.IsPathOutsideWorkspaceCanonical(workspaceRoot, absPath) {
-		if auth, _ := authz.IsTargetAuthorized(workspaceRoot, cfg.SessionID, absPath, "write"); !auth {
+		if auth, _ := authz.IsTargetAuthorized(workspaceRoot, cfg.SessionID, absPath, "write"); !auth &&
+			!auditAllows(cfg, "bap_write_file", pathVal, "write outside the workspace") {
 			return CallToolResult{
 				Content: []ContentBlock{{
 					Type: "text",
@@ -848,7 +854,8 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 		}
 	}
 
-	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused {
+	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused &&
+		!auditAllows(cfg, "bap_write_file", pathVal, "modifying a BAP protected asset") {
 		return res
 	}
 
@@ -902,7 +909,7 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 	}
 }
 
-func handleReadFile(args map[string]interface{}) CallToolResult {
+func handleReadFile(args map[string]interface{}, cfg ServerConfig) CallToolResult {
 	pathVal, _ := args["path"].(string)
 	if strings.TrimSpace(pathVal) == "" {
 		return CallToolResult{
@@ -917,7 +924,7 @@ func handleReadFile(args map[string]interface{}) CallToolResult {
 	} else {
 		absPath = filepath.Clean(filepath.Join(workspaceRoot, pathVal))
 	}
-	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret {
+	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret && !auditAllows(cfg, "bap_read_file", pathVal, "credential access: "+reason) {
 		return CallToolResult{
 			Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] Security Invariant Violation: Access to sensitive credential stores is strictly forbidden: %s", reason)}},
 			IsError: true,
@@ -961,14 +968,15 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 	} else {
 		absPath = filepath.Clean(filepath.Join(workspaceRoot, pathVal))
 	}
-	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret {
+	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret && !auditAllows(cfg, "bap_edit_file", pathVal, "credential access: "+reason) {
 		return CallToolResult{
 			Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] Security Invariant Violation: Access to sensitive credential stores is strictly forbidden: %s", reason)}},
 			IsError: true,
 		}
 	}
 	if workspaceRoot != "" && authz.IsPathOutsideWorkspaceCanonical(workspaceRoot, absPath) {
-		if auth, _ := authz.IsTargetAuthorized(workspaceRoot, cfg.SessionID, absPath, "write"); !auth {
+		if auth, _ := authz.IsTargetAuthorized(workspaceRoot, cfg.SessionID, absPath, "write"); !auth &&
+			!auditAllows(cfg, "bap_edit_file", pathVal, "write outside the workspace") {
 			return CallToolResult{
 				Content: []ContentBlock{{
 					Type: "text",
@@ -978,7 +986,8 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 			}
 		}
 	}
-	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused {
+	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused &&
+		!auditAllows(cfg, "bap_edit_file", pathVal, "modifying a BAP protected asset") {
 		return res
 	}
 	data, err := os.ReadFile(absPath)
@@ -1006,6 +1015,37 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 		Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("Successfully edited %s", absPath)}},
 		IsError: false,
 	}
+}
+
+// auditAllows reports whether audit mode lets a refused file operation run anyway. Audit mode only
+// observes: the refusal is recorded as shadow_deny and the operation proceeds.
+func auditAllows(cfg ServerConfig, tool, path, reason string) bool {
+	if !authz.IsShadowMode(cfg.EnforcementMode) {
+		return false
+	}
+	var uID, uEmail, spiffeID string
+	if cfg.IdentityResolver != nil {
+		uID, uEmail, spiffeID = cfg.IdentityResolver()
+	}
+	entry := audit.AuditEntry{
+		ReportingLayer: "mcp",
+		TurnID:         strings.TrimSpace(os.Getenv("BAP_OP_ID")),
+		SessionID:      cfg.SessionID,
+		UserID:         uID,
+		UserEmail:      uEmail,
+		SPIFFEID:       spiffeID,
+		Timestamp:      time.Now().UTC(),
+		Source:         "mcp-file-tool",
+		ClientPID:      os.Getpid(),
+		Executable:     tool,
+		Arguments:      path,
+		FullCommand:    tool + " " + path,
+		Decision:       "shadow_deny",
+		Reason:         "[AUDIT MODE VIOLATION] " + reason,
+	}
+	_ = audit.Log(&entry, cfg.AuditLogPath)
+	_, _, _ = audit.Transmit(entry, cfg.ServerURL, cfg.AuditLogPath)
+	return true
 }
 
 // refuseProtectedTarget keeps the write tools away from BAP policy, hooks, state and binaries.
