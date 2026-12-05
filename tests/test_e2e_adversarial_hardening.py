@@ -30,6 +30,8 @@ import unittest
 import urllib.error
 import urllib.request
 
+from _presenter import new_presenter_key, presenter_headers
+
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
 BAPEDGE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapedge.exe")
@@ -162,12 +164,14 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         cls.agent_id = pr_res.get("agent_id")
         otc = pr_res.get("one_time_code")
 
+        # Grants carry this key; consuming one needs a fresh proof signed by it.
+        cls.presenter_key, cls.presenter_public_key = new_presenter_key()
         reg = {
             "one_time_code": otc,
             "agent_name": "HardeningAgent",
             "hostname": "sandbox-runner",
             "binary_hash": cls.binary_hash,
-            "public_key": "pubkey-hardening-runner",
+            "public_key": cls.presenter_public_key,
             "spiffe_id": f"spiffe://bap.internal/agent/{cls.agent_id}",
         }
         st, reg_res, _ = http_req(f"{CP_URL}/api/v1/agents/register-edge", method="POST", data=reg)
@@ -391,20 +395,27 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         token = g_res["token"]
 
         # 2. First consumption succeeds
-        consume_payload = {
-            "token": token,
-            "action": "financial.read",
-            "resource": "financial/ledger/2026",
-            "session_id": "sess-adv-1",
-        }
-        status, c_res1, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload, headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
-        self.assertEqual(status, 200)
+        def consume_payload():
+            # A fresh, correctly signed proof every time, so the replay below is refused because
+            # the grant is burned, not because the proof's nonce was reused.
+            proof = presenter_headers(token, self.presenter_key, "POST", CP_URL + "/api/v1/grants/consume",
+                                      action="financial.read", resource="financial/ledger/2026", consume=False)
+            return {
+                "token": token,
+                "action": "financial.read",
+                "resource": "financial/ledger/2026",
+                "session_id": "sess-adv-1",
+                "presenter_proof": proof["X-BAP-Presenter-Proof"],
+            }
+        status, c_res1, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload(), headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
+        self.assertEqual(status, 200, c_res1)
         self.assertTrue(c_res1.get("consumed"))
 
         # 3. Second consumption (replay attack) MUST FAIL
-        status, c_res2, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload, headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
+        status, c_res2, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload(), headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
         self.assertEqual(status, 403)
         self.assertFalse(c_res2.get("consumed", False))
+        self.assertNotIn("presenter", json.dumps(c_res2).lower(), "the replay must fail on the burned grant")
 
     def test_10_tampered_audit_chain_and_worm_integrity(self):
         """BAP-458, BAP-1301 & BAP-1302: Audit events are tamper-evident and WORM archives enforce legal holds."""

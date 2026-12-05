@@ -293,6 +293,13 @@ exit /b %ERRORLEVEL%
             cwd=self.workspace
         )
         self.assertEqual(res_exec.returncode, 0, f"bapedge exec failed: {res_exec.stderr}")
+        # exec spools its audit entry durably (reporting_status "queued_local"); delivery belongs
+        # to the daemon, watch or sync. No daemon runs here, so deliver the spool explicitly.
+        res_sync = subprocess.run(
+            [BAPEDGE_BIN, "sync", "--server", self.server_url],
+            capture_output=True, text=True, env=self.env, cwd=self.workspace,
+        )
+        self.assertEqual(res_sync.returncode, 0, f"bapedge sync failed: {res_sync.stdout}\n{res_sync.stderr}")
         with urllib.request.urlopen(req_obj, timeout=2.0) as resp:
             reported = json.load(resp)
         self.assertGreaterEqual(reported.get("allowed_count", 0), 1,
