@@ -65,22 +65,39 @@ func TestShadowModeRunsAndRecordsTheDecision(t *testing.T) {
 	}
 }
 
-func TestShadowModeKeepsItsFloor(t *testing.T) {
-	for _, command := range []string{
-		"cat .env",
-		"rm policy.cedar",
-		"X=policy.cedar; rm $X", // only visible once bapsh expands it
-		"bapedge zsp approve req-1",
-		"bapedge config set --mode audit",
+// Audit mode only observes: what enforcement always refuses (credentials, BAP's own files, mode
+// switches, the filesystem root) is recorded as shadow_deny and still runs.
+func TestShadowModeNeverRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		command, recorded string
+	}{
+		{"cat .env", "credential"},
+		{"rm policy.cedar", "policy"},
+		{"X=policy.cedar; rm $X", "policy"}, // only visible once bapsh expands it
+		{"BAP_ENFORCEMENT_MODE=audit true", "enforcement mode"},
+		{"ls /", "filesystem root"},
 	} {
 		f := newRetryFixture(t)
-		resp := f.broker(t, "sess-shadow-floor", shadowBapsh(command)...)
-		if resp.Allowed || resp.Decision != "deny" || resp.Mode != "" || strings.Contains(resp.Warning, "AUDIT") {
-			t.Errorf("%q: allowed=%v decision=%q mode=%q warning=%q reason=%q", command, resp.Allowed, resp.Decision, resp.Mode, resp.Warning, resp.Reason)
+		log := filepath.Join(t.TempDir(), "audit.jsonl")
+		resp := f.broker(t, "sess-shadow-floor", shadowBapsh(tc.command, "--audit-log", log)...)
+		if !resp.Allowed || resp.Decision == "deny" {
+			t.Errorf("%q: audit mode refused it: allowed=%v decision=%q reason=%q", tc.command, resp.Allowed, resp.Decision, resp.Reason)
+			continue
 		}
-		if _, err := os.Stat(filepath.Join(f.root, "policy.cedar")); err != nil {
-			t.Fatalf("%q: the policy file is gone: %v", command, err)
+		if reason := recordedShadowReason(t, log); !strings.Contains(strings.ToLower(reason), tc.recorded) {
+			t.Errorf("%q: the record does not say what enforcement would have refused: %q", tc.command, reason)
 		}
+	}
+}
+
+func TestShadowModeRunsProtectedChange(t *testing.T) {
+	f := newRetryFixture(t)
+	resp := f.broker(t, "sess-shadow-protected", shadowBapsh("rm policy.cedar")...)
+	if !resp.Allowed {
+		t.Fatalf("audit mode refused: %q", resp.Reason)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "policy.cedar")); !os.IsNotExist(err) {
+		t.Fatalf("the command did not run: %v %q", err, resp.Output)
 	}
 }
 
@@ -92,8 +109,27 @@ func TestShadowModeNativeTools(t *testing.T) {
 	if reason := recordedShadowReason(t, log); !strings.Contains(reason, "ZeroStandingPrivilegeViolation") {
 		t.Fatalf("outside write record: %q", reason)
 	}
-	refused := f.broker(t, "sess-shadow-native", "--mode", "shadow", "--tool", "Write", "--target", filepath.Join(f.root, "policy.cedar"), "--consume")
-	if refused.Allowed || !strings.Contains(refused.Reason, "permanently denied") {
-		t.Fatalf("policy write: allowed=%v reason=%q", refused.Allowed, refused.Reason)
+	policyLog := filepath.Join(t.TempDir(), "audit.jsonl")
+	policyWrite := f.broker(t, "sess-shadow-native", "--mode", "shadow", "--audit-log", policyLog, "--tool", "Write", "--target", filepath.Join(f.root, "policy.cedar"), "--consume")
+	if !policyWrite.Allowed {
+		t.Fatalf("policy write: audit mode refused: %q", policyWrite.Reason)
+	}
+	if reason := recordedShadowReason(t, policyLog); !strings.Contains(reason, "permanently denied") {
+		t.Fatalf("policy write record: %q", reason)
+	}
+	rootRead := f.broker(t, "sess-shadow-native", "--mode", "shadow", "--tool", "Read", "--target", "/")
+	if !rootRead.Allowed {
+		t.Fatalf("filesystem root read: audit mode refused: %q", rootRead.Reason)
+	}
+}
+
+func TestEnforceModeStillRefusesTheFloor(t *testing.T) {
+	f := newRetryFixture(t)
+	resp := f.broker(t, "sess-enforce-floor", "--mode", "enforce", "--shell", "bapsh", "--shell-hint", "bash", "rm policy.cedar")
+	if resp.Allowed {
+		t.Fatal("enforcement let a policy deletion run")
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "policy.cedar")); err != nil {
+		t.Fatalf("the policy file is gone under enforcement: %v", err)
 	}
 }

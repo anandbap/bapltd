@@ -5,6 +5,9 @@ param(
     # Never use it for a binary that is installed, packaged or published; CI rebuilds with it only
     # for the Python test run.
     [string]$HeadlessStepUp = "false",
+    # Audit (shadow) mode is in every build by default. -UnlinkAudit compiles it out of bapedge and
+    # the hook (-tags unlinkaudit): "audit"/"shadow" configuration is then ignored and enforced.
+    [switch]$UnlinkAudit,
     [switch]$SkipUserInstall
 )
 $ErrorActionPreference = "Stop"
@@ -46,6 +49,7 @@ try {
     $tagList = @()
     if ($AllowDevOverrides -eq "true") { $tagList += "devoverride" }
     if ($HeadlessStepUp -eq "true") { $tagList += "headlessstepup" }
+    if ($UnlinkAudit) { $tagList += "unlinkaudit" }
     $tagArgs = @()
     if ($tagList.Count -gt 0) { $tagArgs = @("-tags", ($tagList -join ",")) }
     Invoke-CheckedGoBuild -BuildArguments (@("build") + $tagArgs + @("-ldflags", $ldflags, "-o", "bapedge.exe", "."))
@@ -80,8 +84,11 @@ try {
 Push-Location "cchook"
 try {
     $ldflags = "-s -w -X 'main.AllowDevOverrides=$AllowDevOverrides'"
+    $hookTagList = @()
+    if ($HeadlessStepUp -eq "true") { $hookTagList += "headlessstepup" }
+    if ($UnlinkAudit) { $hookTagList += "unlinkaudit" }
     $hookTags = @()
-    if ($HeadlessStepUp -eq "true") { $hookTags = @("-tags", "headlessstepup") }
+    if ($hookTagList.Count -gt 0) { $hookTags = @("-tags", ($hookTagList -join ",")) }
     Invoke-CheckedGoBuild -BuildArguments (@("build") + $hookTags + @("-ldflags", $ldflags, "-o", "interceptor.exe", "."))
 } finally {
     Pop-Location
