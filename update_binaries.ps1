@@ -251,7 +251,9 @@ foreach ($dir in @($rootDir, "dist\windows-amd64", "dist\windows-amd64\claude-cl
 if (-not $SkipUserInstall) {
     $stale = @()
     $checked = @($installDirs | ForEach-Object { Join-Path $_ "bap.exe"; Join-Path $_ "bapedge.exe" } | Where-Object { Test-Path $_ })
-    $onPath = Get-Command bap -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    # Only a bapedge build can be checked; a Python launcher of the same name reports no commit.
+    $onPath = Get-Command bap -CommandType Application -All -ErrorAction SilentlyContinue |
+        Where-Object { Test-IsBapEdgeBuild $_.Source } | Select-Object -First 1
     if ($onPath) { $checked += $onPath.Source }
     foreach ($exe in ($checked | Select-Object -Unique)) {
         $reported = (& $exe version 2>$null | Out-String).Trim()

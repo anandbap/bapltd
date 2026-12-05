@@ -158,6 +158,32 @@ def api_get(server_url: str, endpoint: str, admin_token: str = "") -> tuple[int,
         return 0, {"error": str(e)}
 
 
+# The demo's own bapedge state (audit spool, policy cache, session markers). Demo activity must not
+# land in the workstation's spool, and flushing must never send the workstation's queued audit to
+# the demo control plane, so every bapedge call below uses this directory instead.
+_DEMO_STATE = tempfile.TemporaryDirectory(prefix="bap-demo-state-", ignore_cleanup_errors=True)
+
+
+def flush_audit_spool(server_url: str, env: Dict[str, str]) -> None:
+    """Delivers the demo's spooled audit entries to the control plane so the cockpit shows them now.
+
+    bapedge exec writes its audit entry to the local spool and leaves delivery to the daemon,
+    watch or sync; the demo runs none of those. sync also refreshes the workspace policy from the
+    server, so it runs against a scratch workspace and policy cache: it never rewrites this
+    repository's policy, and the three demo agents never share one agent's cached bundle.
+    """
+    with tempfile.TemporaryDirectory(prefix="bap-demo-sync-", ignore_cleanup_errors=True) as scratch:
+        sync_env = dict(env, BAP_WORKSPACE_ROOT=scratch)
+        proc = subprocess.Popen([BAPEDGE_BIN, "sync", "--server", server_url,
+                                 "--policy-dir", os.path.join(scratch, "policy")],
+                                cwd=scratch, env=sync_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+
+
 def run_bapedge_exec(session_id: str, source: str, cmd_text: str, server_url: str = "") -> tuple[int, dict]:
     """Executes an action via bapedge exec using safe base64 encoding."""
     b64_cmd = base64.b64encode(cmd_text.encode("utf-8")).decode("ascii")
@@ -176,6 +202,7 @@ def run_bapedge_exec(session_id: str, source: str, cmd_text: str, server_url: st
     for name in ("BAP_ADMIN_TOKEN", "BAP_SECRET_KEY", "BAP_TELEMETRY_TOKEN"):
         test_env.pop(name, None)
     test_env["BAP_WORKSPACE_ROOT"] = WORKSPACE_ROOT
+    test_env["BAP_STATE_DIR"] = _DEMO_STATE.name
     agent = next((a for a in _ALL_AGENTS if a.session_id == session_id), None)
     if agent is not None and agent.credentials_path:
         test_env["BAP_CREDENTIALS"] = agent.credentials_path
@@ -189,6 +216,8 @@ def run_bapedge_exec(session_id: str, source: str, cmd_text: str, server_url: st
         env=test_env
     )
     stdout, stderr = proc.communicate()
+    if server_url:
+        flush_audit_spool(server_url, test_env)
     data = {}
     if stdout.strip().startswith("{"):
         try:

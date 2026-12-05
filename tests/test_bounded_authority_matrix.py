@@ -26,6 +26,8 @@ import unittest
 import urllib.error
 import urllib.request
 
+from _presenter import new_presenter_key, presenter_headers
+
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
 GATEWAY_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapgateway.exe")
@@ -38,6 +40,10 @@ CP_PORT = 19080
 GW_PORT = 19090
 CP_URL = f"http://127.0.0.1:{CP_PORT}"
 GW_URL = f"http://127.0.0.1:{GW_PORT}"
+
+# The enrolled agent's instance proof key. Grants carry its public half, and the gateway accepts
+# a grant only with a fresh proof signed by it.
+PRESENTER_KEY, PRESENTER_PUBLIC_KEY = new_presenter_key()
 
 
 def http_req(url, method="GET", data=None, headers=None):
@@ -56,7 +62,15 @@ def http_req(url, method="GET", data=None, headers=None):
         else:
             body_bytes = data
 
+    bearer = hdrs.get("Authorization", "")
+    grant = bearer[len("Bearer "):] if bearer.startswith("Bearer ") else ""
+    sign = url.startswith(GW_URL + "/") and grant.count(".") == 2
+
     for attempt in range(3):
+        if sign:
+            # A fresh proof each attempt: the gateway refuses a reused nonce as a replay.
+            hdrs.update(presenter_headers(grant, PRESENTER_KEY, method, url, body_bytes or b"",
+                                          content_type=hdrs.get("Content-Type", "")))
         req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
@@ -186,7 +200,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
             "agent_name": "MatrixTestAgent",
             "hostname": "matrix-test-box",
             "binary_hash": cls.binary_hash,
-            "public_key": "matrix-test-ed25519-public-key-sample",
+            "public_key": PRESENTER_PUBLIC_KEY,
             "spiffe_id": f"spiffe://bap.internal/agent/{cls.agent_id}",
         }
         status, resp, _ = http_req(

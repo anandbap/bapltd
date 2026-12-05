@@ -18,6 +18,8 @@ import unittest
 import urllib.error
 import urllib.request
 
+from _presenter import new_presenter_key, presenter_headers
+
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BAPEDGE_BIN = os.path.join(WORKSPACE_ROOT, "bapedge.exe")
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "bapcontrolplane.exe")
@@ -302,11 +304,10 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
     # =========================================================================
     def test_04_bap563_jit_token_brokering_and_single_use_burning(self):
         """Verify Gateway PEP brokers downstream JIT tokens and rejects grant replay attacks."""
-        # 0. Enroll an agent and acquire a grant for exactly this exchange
-        env_edge = dict(os.environ)
-        env_edge["BAP_STATE_DIR"] = os.path.join(self.test_dir, ".bapstate_exchange")
-        creds_path = os.path.join(self.test_dir, "exchange_creds.json")
-        env_edge["BAP_CREDENTIALS"] = creds_path
+        # 0. Enroll an agent with an instance proof key and acquire a grant for exactly this
+        # exchange. The grant carries the key, and the gateway brokers only with a fresh proof
+        # signed by it. `bapedge register` enrolls no proof key, so enroll through the API.
+        presenter_key, presenter_public_key = new_presenter_key()
         admin = {"X-BAP-Admin-Token": TEST_ADMIN_TOKEN}
         pre_reg = {
             "app_id": "deploy-agent-app",
@@ -317,17 +318,20 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         }
         st_pre, body_pre, _ = http_req(f"{CP_URL}/api/v1/agents/pre-register", method="POST", data=pre_reg, headers=admin)
         self.assertIn(st_pre, [200, 201], f"Pre-register failed: {body_pre}")
-        reg_res = subprocess.run(
-            [BAPEDGE_BIN, "register", "--server", CP_URL, "--code", body_pre.get("one_time_code"), "--config", creds_path],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_edge,
-        )
-        self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
-        with open(creds_path, "r", encoding="utf-8") as f:
-            creds = json.load(f)
+        binary_hash = "ab" * 32
+        st_reg, body_reg, _ = http_req(f"{CP_URL}/api/v1/agents/register-edge", method="POST", data={
+            "one_time_code": body_pre.get("one_time_code"),
+            "instance_id": "deploy-agent-workstation",
+            "agent_name": "DeployAgent",
+            "hostname": "deploy-runner",
+            "binary_hash": binary_hash,
+            "public_key": presenter_public_key,
+        })
+        self.assertEqual(st_reg, 200, f"Register failed: {body_reg}")
         acquire_req = {
-            "agent_id": creds["agent_id"],
+            "agent_id": body_pre["agent_id"],
             "app_id": "deploy-agent-app",
-            "binary_hash": creds.get("binary_hash"),
+            "binary_hash": binary_hash,
             "action": "credential.exchange",
             "resource": "credential://railway/staging",
             "session_id": "sess-deploy-42",
@@ -348,7 +352,19 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             "task_id": "task-deploy-42",
             "grant_token": single_use_grant,
         }
-        status, body, _ = http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=exchange_req)
+        exchange_body = json.dumps(exchange_req).encode("utf-8")
+
+        def exchange():
+            # A fresh proof per attempt, so the replay below fails on the burned grant, not on a
+            # reused nonce. The gateway digests the body plus the credential resource it brokers.
+            proof = presenter_headers(single_use_grant, presenter_key, "POST", f"{GW_URL}/api/v1/egress/exchange",
+                                      body=exchange_body, content_type="application/json",
+                                      action="credential.exchange", resource="credential://railway/staging",
+                                      extra=("credential://railway/staging",))
+            return http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=exchange_body,
+                            headers={"Content-Type": "application/json", **proof})
+
+        status, body, _ = exchange()
         self.assertEqual(status, 200, f"Token exchange failed: {body}")
         self.assertEqual(body.get("pep_decision"), "ALLOW")
         cred = body.get("credential", {})
@@ -358,7 +374,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
 
         # 2. Replay attack: Immediate re-exchange using the SAME grant token MUST be rejected. With central
         # consumption the control plane refuses it.
-        status_replay, body_replay, _ = http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=exchange_req)
+        status_replay, body_replay, _ = exchange()
         self.assertIn(status_replay, [401, 403], f"Expected 401/403 for replayed burned token, got {status_replay}: {body_replay}")
         self.assertEqual(body_replay.get("pep_decision"), "DENY")
         self.assertIn("replay blocked", body_replay.get("message", ""))

@@ -179,7 +179,8 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Path "dist\windows-amd64\claude-client" -Force | Out-Null
-          & .\update_binaries.ps1 -AllowDevOverrides "false"
+          # CI builds into the workspace only; installing into the runner's ~\.bap\bin is not a CI step.
+          & .\update_binaries.ps1 -AllowDevOverrides "false" -SkipUserInstall
           Push-Location cchook
           go build -ldflags "-s -w -X 'main.AllowDevOverrides=false'" -o interceptor.exe .
           Copy-Item -Force interceptor.exe ..\interceptor.exe
