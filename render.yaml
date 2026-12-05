@@ -22,6 +22,10 @@ services:
         value: /app/bap-controlplane.db
       - key: BAP_OIDC_PROVIDER
         value: google
+      # Let anyone sign in with a Google or GitHub account. Production refuses social sign-in
+      # without this or BAP_OIDC_ALLOWED_DOMAINS, which limits sign-in to listed email domains.
+      - key: BAP_ALLOW_OPEN_SOCIAL_LOGIN
+        value: "true"
       - key: BAP_POLICY_MAX_AGE
         value: 24h
       - key: BAP_POLICY_SIGNING_SEED
