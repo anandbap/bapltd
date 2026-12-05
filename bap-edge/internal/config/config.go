@@ -31,6 +31,8 @@ type EndpointsConfig struct {
 	Environment     string     `json:"environment,omitempty"`
 	EnforcementMode string     `json:"enforcement_mode,omitempty"`
 	ConfigSource    string     `json:"-"`
+	// ModeSource is where EnforcementMode came from; ConfigSource follows the endpoints instead.
+	ModeSource string `json:"-"`
 	OIDC            OIDCConfig `json:"oidc,omitempty"`
 
 	// LockEndpoints, set in the managed (system-wide) config, makes that file
@@ -72,6 +74,7 @@ func ResolveEndpoints() EndpointsConfig {
 		Environment:     "development",
 		EnforcementMode: "enforce",
 		ConfigSource:    "default_fallback",
+		ModeSource:      "default",
 	}
 
 	// 1. Try configuration files in priority order
@@ -95,6 +98,7 @@ func ResolveEndpoints() EndpointsConfig {
 			}
 			if fileCfg.EnforcementMode != "" {
 				cfg.EnforcementMode = strings.ToLower(strings.TrimSpace(fileCfg.EnforcementMode))
+				cfg.ModeSource = path
 			}
 			cfg.ConfigSource = path
 			break
@@ -131,6 +135,10 @@ func ResolveEndpoints() EndpointsConfig {
 	}
 	if envMode := getFirstEnv("BAP_ENFORCEMENT_MODE", "BAP_MODE"); envMode != "" {
 		cfg.EnforcementMode = strings.ToLower(strings.TrimSpace(envMode))
+		cfg.ModeSource = "environment variable BAP_ENFORCEMENT_MODE"
+		if getFirstEnv("BAP_ENFORCEMENT_MODE") == "" {
+			cfg.ModeSource = "environment variable BAP_MODE"
+		}
 	}
 	if envOIDCProvider := getFirstEnv("BAP_OIDC_PROVIDER"); envOIDCProvider != "" {
 		cfg.OIDC.Provider = envOIDCProvider
