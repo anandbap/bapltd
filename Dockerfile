@@ -9,9 +9,10 @@ WORKDIR /app/bap-controlplane
 ENV GOTOOLCHAIN=auto
 RUN go mod download
 
-# Copy full repository
+# Copy only control-plane source. Workspace secrets/state are also excluded
+# from the build context by .dockerignore, not merely omitted from the runtime.
 WORKDIR /app
-COPY . .
+COPY bap-controlplane/ ./bap-controlplane/
 
 # Compile bapcontrolplane statically with CGO disabled (pure Go SQLite)
 WORKDIR /app/bap-controlplane

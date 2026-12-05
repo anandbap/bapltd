@@ -5,17 +5,24 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"bap-edge/pkg/version"
 )
 
-// Shadow (audit) mode evaluates every operation, records what enforcement would have decided and
-// lets it proceed. The floor below is what it still refuses: credential access, changes to BAP's own
-// policy, configuration, hooks and binaries, and human-only commands, including switching the mode.
-// Revocation, the kill switch and quarantine are checked separately and apply in every mode.
+// Shadow (audit) mode only observes. Every operation is evaluated and what enforcement would have
+// decided is recorded, but the final verdict is always allow: nothing is refused in audit mode,
+// including credential access, changes to BAP itself, human-only commands, revocation and the kill
+// switch. A binary built with `-tags unlinkaudit` has no audit mode and enforces everything.
 //
-// The floor reads command text. It cannot see what a script or program does once it runs.
+// ShadowFloor below names the most serious of those would-be refusals so the record can say so.
+// It reads command text and cannot see what a script or program does once it runs.
 
 // IsShadowMode reports whether an enforcement mode records violations instead of stopping them.
+// It is always false in a `-tags unlinkaudit` build.
 func IsShadowMode(mode string) bool {
+	if !version.AuditModeAvailable() {
+		return false
+	}
 	m := strings.ToLower(strings.TrimSpace(mode))
 	return m == "audit" || m == "shadow"
 }
@@ -57,7 +64,9 @@ func isEnforcementConfigPath(p string) bool {
 
 const protectedChange = "changing BAP policy, configuration, hooks or binaries"
 
-// ShadowFloor returns what a command does that shadow mode still refuses. dir is where it runs.
+// ShadowFloor returns the most serious thing a command does that enforcement always refuses
+// (credential access, changing BAP, human-only commands). Audit mode records it and still allows.
+// dir is where it runs.
 // protectedAllowed is set while a developer override suspends the protection of BAP's own files.
 func ShadowFloor(command, dir, workspaceRoot string, protectedAllowed bool) (string, bool) {
 	if CommandReferencesCredential(command) || canaryRe.MatchString(command) {
@@ -112,7 +121,7 @@ func ShadowFloor(command, dir, workspaceRoot string, protectedAllowed bool) (str
 	return "", false
 }
 
-// NativeShadowFloor is the floor for a native file tool acting on target.
+// NativeShadowFloor is ShadowFloor for a native file tool acting on target.
 func NativeShadowFloor(action, target, workspaceRoot string, protectedAllowed bool) (string, bool) {
 	if target == "" {
 		return "", false

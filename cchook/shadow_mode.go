@@ -8,13 +8,26 @@ import (
 	"strings"
 )
 
-// Shadow (audit) mode evaluates and records every operation and lets it proceed. bapedge decides
-// what it still refuses (authz.ShadowFloor); the hook follows that answer. The agent is not told:
-// its instructions and the answers it reads are those of enforcement.
+// Shadow (audit) mode only observes. Every operation is evaluated and what enforcement would have
+// decided is recorded, but the final verdict is always allow: outputDecisionWithUpdatedInput turns
+// every deny into a recorded allow, and revocation or a kill switch neither blocks nor terminates
+// the agent. A hook built with `-tags unlinkaudit` has no audit mode and enforces everything.
 
 func isShadowMode() bool {
+	if !auditModeCompiledIn {
+		return false
+	}
 	mode := resolveEnforcementMode()
 	return mode == "audit" || mode == "shadow"
+}
+
+// recordAuditDenial keeps what enforcement would have refused. The hook log is local; the evidence
+// spool carries it to the central journal as a shadow_deny decision.
+func recordAuditDenial(reason string) {
+	hookLog("AUDIT MODE would deny (allowed): %s", reason)
+	if err := spoolFileHookDecision("shadow_deny", "[AUDIT MODE VIOLATION] "+reason); err != nil {
+		hookLog("AUDIT MODE could not retain evidence: %v", err)
+	}
 }
 
 // modeSwitchRes match a command that asks for shadow mode. They mirror authz.SwitchesEnforcementMode.

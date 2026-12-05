@@ -33,11 +33,14 @@ import (
 )
 
 type GatewayConfig struct {
-	Port         int
-	ControlPlane string
-	SecretKey    string
-	GatewayToken string
-	UseConsume   bool
+	Port          int
+	ControlPlane  string
+	SecretKey     string
+	GatewayToken  string
+	UseConsume    bool
+	BackendURL    string
+	BackendPrefix string
+	BackendToken  string
 }
 
 type ConsumeResponse struct {
@@ -67,6 +70,7 @@ type TokenClaims struct {
 	InstanceID    string          `json:"instance_id,omitempty"`
 	SPIFFEID      string          `json:"spiffe_id,omitempty"`
 	AgentName     string          `json:"agent_name"`
+	PresenterKey  string          `json:"presenter_key,omitempty"`
 	EnvProfile    string          `json:"env_profile"`
 	SessionID     string          `json:"session_id,omitempty"`
 	Action        string          `json:"action,omitempty"`
@@ -207,6 +211,8 @@ func runStart(args []string) {
 	}
 	secret := fs.String("secret", defaultSecret, "HMAC secret key for offline JWT verification")
 	consume := fs.Bool("consume", true, "Atomically consume single-use grants via control plane")
+	backendURL := fs.String("backend-url", "", "Explicit protected HTTP backend URL (no implicit forwarding)")
+	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
 
 	_ = fs.Parse(args)
 
@@ -245,11 +251,14 @@ func runStart(args []string) {
 	}
 
 	cfg := GatewayConfig{
-		Port:         *port,
-		ControlPlane: strings.TrimRight(*cpURL, "/"),
-		SecretKey:    *secret,
-		GatewayToken: strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")),
-		UseConsume:   *consume,
+		Port:          *port,
+		ControlPlane:  strings.TrimRight(*cpURL, "/"),
+		SecretKey:     *secret,
+		GatewayToken:  strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")),
+		UseConsume:    *consume,
+		BackendURL:    *backendURL,
+		BackendPrefix: *backendPrefix,
+		BackendToken:  strings.TrimSpace(os.Getenv("BAP_BACKEND_TOKEN")),
 	}
 	if cfg.UseConsume && cfg.GatewayToken == "" && strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")) == "" {
 		log.Print("[bap-gateway] WARNING: BAP_GATEWAY_TOKEN is not set; the control plane refuses every grant consumption without it")
@@ -260,6 +269,13 @@ func runStart(args []string) {
 	// Public Health
 	mux.HandleFunc("/health", handleHealth)
 	mux.HandleFunc("/api/v1/health", handleHealth)
+	if cfg.BackendURL != "" {
+		protected, err := protectedBackend(cfg)
+		if err != nil {
+			log.Fatal(err)
+		}
+		mux.HandleFunc(cfg.BackendPrefix, protected)
+	}
 
 	// Protected Backend Endpoints (Guarded by Gateway PEP)
 	mux.HandleFunc("/api/v1/financial-records", pepGuard(cfg, handleFinancialRecords))
@@ -457,7 +473,7 @@ func deriveOperation(method, path string) (action, resource string) {
 		}
 		return "core_banking.write", cleanPath
 	}
-	return strings.ToLower(method) + ":" + cleanPath, cleanPath
+	return "HTTP:" + method, cleanPath
 }
 
 // pepGuard enforces BAP Grant authentication on every incoming request.
@@ -499,6 +515,9 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 
 		// BAP-411: PEP derives actual operation from trusted request characteristics, ignoring agent headers
 		action, resource := deriveOperation(r.Method, r.URL.Path)
+		if r.URL.RawQuery != "" {
+			resource += "?" + r.URL.RawQuery
+		}
 		sessID := r.Header.Get("X-BAP-Session-ID")
 
 		// The digest is computed here, from what the gateway received. It is taken before the grant
@@ -510,10 +529,14 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 				writeUnreadableRequest(w, err)
 				return
 			}
+			if requestDigest == "" {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body exceeds presenter-proof digest limit"})
+				return
+			}
 		}
 
 		// 2. Grant Validation & Atomic Consumption (BAP-412 & BAP-417)
-		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest)
+		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest, r.Header.Get("X-BAP-Presenter-Proof"))
 		durationMs := time.Since(start).Milliseconds()
 
 		if !valid || err != nil {
@@ -540,8 +563,6 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		log.Printf("[BAP-GATEWAY-PEP] [PERMIT GOVERNED] 200 OK | Path: %s | Workload: %s | App: %s | Latency: %dms",
 			r.URL.Path, claims.Sub, claims.AppID, durationMs)
 
-		emitGatewayAudit(cfg, sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow", "GATEWAY PEP: Verified BAP Grant for "+claims.Sub+" (HTTP 200)", durationMs, 200)
-
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
 		r.Header.Set("X-BAP-Verified-App", claims.AppID)
 		r.Header.Set("X-BAP-Verified-Grant", claims.GrantID)
@@ -561,7 +582,14 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			r.Header.Set("X-BAP-Verified-Parent-Grant", claims.ParentGrantID)
 		}
 
-		next(w, r)
+		observed := &backendResponse{ResponseWriter: w}
+		next(observed, r)
+		status := observed.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		emitGatewayAudit(cfg, sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow",
+			fmt.Sprintf("GATEWAY PEP: Presenter verified; grant=%s; resource handler returned HTTP %d (handler result, not a signed backend commit)", claims.GrantID, status), time.Since(start).Milliseconds(), status)
 	}
 }
 
@@ -683,9 +711,13 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 				writeUnreadableRequest(w, err)
 				return
 			}
+			if requestDigest == "" {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body exceeds presenter-proof digest limit"})
+				return
+			}
 		}
 
-		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest)
+		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest, r.Header.Get("X-BAP-Presenter-Proof"))
 		durationMs := time.Since(start).Milliseconds()
 
 		if !valid || err != nil {
@@ -808,14 +840,19 @@ func validateGrant(cfg GatewayConfig, token, resource string) (bool, *TokenClaim
 	return validateGrantWithDetails(cfg, token, "", resource, "", "")
 }
 
-func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessionID, requestDigest string) (bool, *TokenClaims, error) {
+func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessionID, requestDigest string, presenterProof ...string) (bool, *TokenClaims, error) {
+	proof := ""
+	if len(presenterProof) == 1 {
+		proof = presenterProof[0]
+	}
 	// Mode A: Central Control Plane Atomic Consumption (/api/v1/grants/consume)
 	if cfg.UseConsume {
 		payload := map[string]string{
-			"token":      token,
-			"action":     action,
-			"resource":   resource,
-			"session_id": sessionID,
+			"token":           token,
+			"action":          action,
+			"resource":        resource,
+			"session_id":      sessionID,
+			"presenter_proof": proof,
 		}
 		if requestDigest != "" {
 			payload["request_digest"] = requestDigest
@@ -924,6 +961,9 @@ func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessio
 	// revocation, delegation budgets or other gateways.
 	if claims.GrantID == "" {
 		return false, nil, fmt.Errorf("grant has no ID, so its use cannot be recorded")
+	}
+	if err := verifyOfflinePresenter(&claims, token, proof, action, resource, sessionID, requestDigest); err != nil {
+		return false, nil, err
 	}
 	if !markOfflineGrantUsed(claims.GrantID, claims.Exp) {
 		return false, nil, fmt.Errorf("%w, grant %s was used at this gateway (offline replay blocked)", errOfflineReplay, claims.GrantID)
@@ -1078,7 +1118,7 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			}
 		}
 		// The gateway names the action and resource, and the grant must cover both.
-		valid, claims, err := validateGrantWithDetails(cfg, grantToken, credentialExchangeAction, resource, sessID, requestDigest)
+		valid, claims, err := validateGrantWithDetails(cfg, grantToken, credentialExchangeAction, resource, sessID, requestDigest, r.Header.Get("X-BAP-Presenter-Proof"))
 		if !valid || err != nil {
 			reason := "Invalid, expired, or replayed BAP Grant"
 			if err != nil {

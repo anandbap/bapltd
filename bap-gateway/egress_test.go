@@ -12,6 +12,12 @@ import (
 )
 
 func makeTestToken(claims TokenClaims, secret string) string {
+	if claims.PresenterKey == "" {
+		claims.PresenterKey = gatewayTestPublic
+	}
+	if claims.InstanceID == "" {
+		claims.InstanceID = "test-instance"
+	}
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	claimsBytes, _ := json.Marshal(claims)
 	payload := base64.RawURLEncoding.EncodeToString(claimsBytes)
@@ -133,6 +139,7 @@ func TestEgressPepGuard_ApprovedTenantPermitted(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/egress/proxy", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-BAP-Target-URL", "https://api.github.com/repos/corp-org/repo/pulls")
+	addGatewayTestEgressProof(req, token)
 
 	w := httptest.NewRecorder()
 	handler(w, req)

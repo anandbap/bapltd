@@ -58,6 +58,12 @@ func withGitLineEndings(env []string, cmdStr string) []string {
 		envHas(env, "GIT_CONFIG_COUNT") || envHas(env, "GIT_CONFIG_PARAMETERS") {
 		return env
 	}
+	// These inspect repository metadata/objects, never working-tree line
+	// conversion. Status/diff and every mutation retain the existing settings.
+	switch literalGitInspection(cmdStr) {
+	case "rev-parse", "ls-tree", "cat-file", "--version", "version":
+		return env
+	}
 	found := developerLineEndings()
 	count := 0
 	for _, setting := range lineEndingSettings {

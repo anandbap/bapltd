@@ -10,12 +10,11 @@ import (
 
 // resourceWithin reports whether a grant for granted covers requested.
 //
-// A plain resource covers itself, anything beneath it ("/issues/1/comments")
-// and its query strings, but not a sibling that merely shares a prefix
-// ("/issues/10"). Only a trailing "*" matches by raw prefix. Anything other
+// A plain resource covers only itself. Descendants and query strings require
+// an explicit trailing "*". Anything other
 // than an exact match is refused when the requested path has dot segments.
 func resourceWithin(granted, requested string) bool {
-	if granted == "*" || strings.EqualFold(granted, requested) {
+	if granted == "*" || granted == requested {
 		return true
 	}
 	if hasDotSegment(requested) {
@@ -24,8 +23,7 @@ func resourceWithin(granted, requested string) bool {
 	if strings.HasSuffix(granted, "*") {
 		return strings.HasPrefix(requested, strings.TrimSuffix(granted, "*"))
 	}
-	base := strings.TrimSuffix(granted, "/")
-	return strings.HasPrefix(requested, base+"/") || strings.HasPrefix(requested, base+"?")
+	return false
 }
 
 // hasDotSegment reports whether the path part of a resource contains "." or

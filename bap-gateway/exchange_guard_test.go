@@ -17,6 +17,7 @@ const exchangeResource = "credential://railway/staging"
 func exchange(handler http.HandlerFunc, token, service, env string) (int, string) {
 	body, _ := json.Marshal(TokenExchangeRequest{Service: service, TargetEnv: env, TaskID: "task", GrantToken: token})
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/egress/exchange", strings.NewReader(string(body)))
+	r.Header.Set("X-BAP-Presenter-Proof", gatewayTestProof(token, credentialExchangeAction, "credential://"+strings.ToLower(service)+"/"+strings.ToLower(env), "", ""))
 	w := httptest.NewRecorder()
 	handler(w, r)
 	return w.Code, w.Body.String()

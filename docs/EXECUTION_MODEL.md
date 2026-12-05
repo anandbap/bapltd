@@ -38,19 +38,20 @@ A person turns it on with `bapedge config set --mode audit` (or `shadow`). The a
 
 The session review (`bap review`, or `review_session.ps1`) shows two columns for each action: **POLICY**, what was decided (`ALLOW` or `DENY`), and **FINAL**, what happened. An operation audit mode let run reads `DENY` then `ALLOW`, with the verdict as its reason, and the session is marked `[AUDIT]`. The summary counts them as `denied_but_allowed_count`. The control plane's session call summary reports the same `policy_decision`.
 
-Still refused:
+Nothing is refused. Audit mode only observes: the final verdict on the workstation is always allow. That includes what enforcement always refuses, which is recorded as `shadow_deny` and then runs:
 
-| Refused | Notes |
-|---|---|
-| Credential access and canary tokens | |
-| Changes to BAP policy, configuration, hooks, binaries and authority state | A developer override suspends this for protected files, not for authority state or credentials |
-| Human-only `bap` commands, switching the mode and stopping BAP processes | Agents cannot switch the mode in either mode |
-| Searches or changes reaching the filesystem root | They would reach credential stores |
-| Revoked sessions, the kill switch and quarantined egress | As in enforcement |
+- credential access and canary tokens
+- changes to BAP policy, configuration, hooks, binaries and authority state
+- human-only `bap` commands, switching the mode and stopping BAP processes
+- searches or changes reaching the filesystem root
+- revoked sessions, the kill switch and quarantined egress (the hook neither blocks the session nor terminates the agent)
+- policy that cannot be bootstrapped, loaded or evaluated
+
+Under enforcement every item above is still refused, and agents cannot switch the mode.
 
 A locked managed config fixes the mode: environment variables, project files and `--mode` do not change it.
 
-These refusals read command text and expanded arguments. A script or program that runs in shadow mode is not contained, so it can reach protected files or credentials without being refused. Use shadow mode only where that is acceptable.
+Audit mode exists in every build by default. Build with `-tags unlinkaudit` (`update_binaries.ps1 -UnlinkAudit`) to compile it out of `bapedge` and the hook: such a binary treats `audit` and `shadow` as `enforce`. `bapedge version --json` reports `audit_mode`. A workstation in audit mode has no local enforcement, so use a linked build only where that is acceptable.
 
 Windows uses restricted-token and Job Object mechanisms. These reduce privileges and manage child lifetime, but do not establish a comprehensive filesystem allowlist or host-wide network denial. Linux configures namespaces; it does not thereby mount a workspace-only filesystem. The macOS legacy path configures a process group rather than a file/network sandbox.
 
