@@ -32,12 +32,24 @@ var (
 
 // BootstrapResult captures the outcome of the zero-trust cascading control plane discovery.
 type BootstrapResult struct {
+	Cached       bool   `json:"cached,omitempty"`
 	ActiveURL    string `json:"active_url"`
 	Connected    bool   `json:"connected"`
 	DegradedMode bool   `json:"degraded_mode"`
 	PolicyPath   string `json:"policy_path"`
 	PolicyDigest string `json:"policy_digest"`
 	StatusText   string `json:"status_text"`
+}
+
+// BootstrapForExecution avoids network discovery for a freshly verified leased
+// policy. Discovery/enrollment commands retain BootstrapControlPlane semantics.
+func BootstrapForExecution(serverURL string) (BootstrapResult, error) {
+	s := policystore.New("")
+	if path, st, ok := s.FreshExecutionPolicy(serverURL); ok {
+		return BootstrapResult{Cached: true, ActiveURL: serverURL, PolicyPath: path, PolicyDigest: st.Digest,
+			StatusText: "CACHED: verified signed policy within the existing freshness and lease budgets"}, nil
+	}
+	return BootstrapControlPlane(serverURL)
 }
 
 // probeEndpoint tests whether a given control plane URL is alive and responding.
@@ -124,7 +136,12 @@ func BootstrapControlPlane(serverOverride string) (BootstrapResult, error) {
 		retryTimeout = 2 * time.Second
 	}
 
-	if isExplicit {
+	if isExplicit && hasLocalPolicy {
+		// A verified sync is the authoritative connectivity check. A separate
+		// public health probe adds a network round trip without adding trust.
+		activeURL = strings.TrimRight(serverURL, "/")
+		connected = true
+	} else if isExplicit {
 		serverURL = strings.TrimRight(serverURL, "/")
 		isLocal := strings.Contains(serverURL, "localhost") || strings.Contains(serverURL, "127.0.0.1") || strings.Contains(serverURL, "::1")
 		isRemote := !isLocal

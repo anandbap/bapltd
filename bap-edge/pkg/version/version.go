@@ -41,6 +41,12 @@ func HeadlessStepUpAllowed() bool {
 	return headlessStepUpCompiledIn
 }
 
+// AuditModeAvailable reports whether audit (shadow) mode exists in this binary. It does in every
+// build except one compiled with `-tags unlinkaudit`, where audit configuration means enforce.
+func AuditModeAvailable() bool {
+	return auditModeCompiledIn
+}
+
 type Info struct {
 	Component         string `json:"component"`
 	Version           string `json:"version"`
@@ -51,6 +57,7 @@ type Info struct {
 	Arch              string `json:"arch"`
 	AllowDevOverrides bool   `json:"allow_dev_overrides"`
 	HeadlessStepUp    bool   `json:"headless_stepup"`
+	AuditMode         bool   `json:"audit_mode"`
 }
 
 func Get(component string) Info {
@@ -64,12 +71,13 @@ func Get(component string) Info {
 		Arch:              runtime.GOARCH,
 		AllowDevOverrides: DevOverridesAllowed(),
 		HeadlessStepUp:    HeadlessStepUpAllowed(),
+		AuditMode:         AuditModeAvailable(),
 	}
 }
 
 func (i Info) String() string {
-	return fmt.Sprintf("%s %s (commit: %s, built: %s, %s/%s, %s, dev-overrides: %v)",
-		i.Component, i.Version, i.GitCommit, i.BuildDate, i.OS, i.Arch, i.GoVersion, i.AllowDevOverrides)
+	return fmt.Sprintf("%s %s (commit: %s, built: %s, %s/%s, %s, dev-overrides: %v, audit-mode: %v)",
+		i.Component, i.Version, i.GitCommit, i.BuildDate, i.OS, i.Arch, i.GoVersion, i.AllowDevOverrides, i.AuditMode)
 }
 
 func (i Info) JSON() string {

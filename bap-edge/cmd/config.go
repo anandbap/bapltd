@@ -24,7 +24,7 @@ func RunConfig(args []string) error {
 		fmt.Printf("Envoy Container Gateway              : %s\n", cfg.EnvoyURL)
 		fmt.Printf("SPIFFE Trust Domain                  : %s\n", cfg.TrustDomain)
 		fmt.Printf("Active Environment                   : %s\n", cfg.Environment)
-		fmt.Printf("Enforcement Mode                     : %s\n", cfg.EnforcementMode)
+		fmt.Printf("Enforcement Mode                     : %s (from %s)\n", cfg.EnforcementMode, cfg.ModeSource)
 		fmt.Printf("Resolved From Source                 : %s\n", cfg.ConfigSource)
 		if cfg.Locked {
 			fmt.Println("Endpoint Lock                        : LOCKED by managed config (env vars, project and user files are ignored)")

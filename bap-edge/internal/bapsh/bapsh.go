@@ -455,9 +455,20 @@ type Options struct {
 	// Authorization holds the operations the calling broker already spent a grant use on for this
 	// script. Nil means bapsh authorizes every command itself.
 	Authorization *authz.ExecutionAuthorization
-	// Shadow, when set, runs the script in shadow mode: what enforcement would refuse is recorded
-	// and run, except what authz.ShadowFloor names.
+	// Shadow, when set, runs the script in shadow (audit) mode: what enforcement would refuse is
+	// recorded and run. Nothing is refused.
 	Shadow *ShadowMode
+}
+
+// block returns err under enforcement. Shadow mode records it and returns nil: the operation runs.
+func (o Options) block(err error) error {
+	if err == nil || o.Shadow == nil {
+		return err
+	}
+	if o.Shadow.Record != nil {
+		o.Shadow.Record(err.Error())
+	}
+	return nil
 }
 
 // ShadowMode receives what shadow mode let through.
@@ -467,16 +478,15 @@ type ShadowMode struct {
 	ProtectedAllowed bool
 }
 
-// review applies reviewPowerShell. Shadow mode records and runs a script that enforcement would
-// leave to the developer; a protected or credential target is refused in every mode.
+// review applies reviewPowerShell. Shadow mode records whatever enforcement would refuse or leave
+// to the developer, and runs the script.
 func (o Options) review(script, dir, ws string) error {
 	err := reviewPowerShell(script, dir, ws)
 	var manual *ManualRunError
 	if o.Shadow != nil && errors.As(err, &manual) {
-		o.Shadow.Record("BAP MANUAL RUN REQUIRED: " + manual.Reason)
-		return nil
+		return o.block(fmt.Errorf("BAP MANUAL RUN REQUIRED: %s", manual.Reason))
 	}
-	return err
+	return o.block(err)
 }
 
 // ---------------------------------------------------------------------------
@@ -580,10 +590,10 @@ func bapGuard(
 		}
 	}
 
-	// Shadow mode skips the grant flow below, so its floor is checked on the expanded command.
-	if shadow != nil {
+	// Shadow mode skips the grant flow below; record what enforcement always refuses, then allow.
+	if shadow != nil && shadow.Record != nil {
 		if why, blocked := authz.ShadowFloor(fullLine, ws, ws, shadow.ProtectedAllowed); blocked {
-			return fmt.Errorf("BAP POLICY DENIAL: %s is permanently denied", why)
+			shadow.Record(fmt.Sprintf("BAP POLICY DENIAL: %s is permanently denied", why))
 		}
 	}
 
@@ -740,7 +750,7 @@ func runPOSIX(
 	}
 
 	openHandler := func(hCtx context.Context, path string, flags int, perm os.FileMode) (io.ReadWriteCloser, error) {
-		if err := guardRedirection(path, flags, interp.HandlerCtx(hCtx).Dir, ws); err != nil {
+		if err := opts.block(guardRedirection(path, flags, interp.HandlerCtx(hCtx).Dir, ws)); err != nil {
 			return nil, refuse(err)
 		}
 		f, err := interp.DefaultOpenHandler()(hCtx, path, flags, perm)
@@ -777,9 +787,13 @@ func runPOSIX(
 		if rewritten, ok := resolveWindowsArgs(args); ok {
 			// Windows POSIX alias: exec via cmd.exe shim
 			if arg, unsafe := reinterpretedByCmd(args[1:]); unsafe {
-				return refuse(fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: cmd.exe would reinterpret argument %q of %q", arg, args[0]))
+				// Shadow mode records it and runs the program as written, without the cmd.exe shim.
+				if err := opts.block(fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: cmd.exe would reinterpret argument %q of %q", arg, args[0])); err != nil {
+					return refuse(err)
+				}
+			} else {
+				args = rewritten
 			}
-			args = rewritten
 		} else if rewritten, ok, psErr := resolvePowerShellCmdletArgs(args); psErr != nil {
 			// PowerShell cmdlet detected but pwsh is not installed
 			return psErr
@@ -792,15 +806,11 @@ func runPOSIX(
 		}
 
 		// ── BAP policy guard (always against originalArgs) ────────────────
-		if err := guardProtectedCommand(originalArgs, interp.HandlerCtx(hCtx).Dir, ws); err != nil {
+		if err := opts.block(guardProtectedCommand(originalArgs, interp.HandlerCtx(hCtx).Dir, ws)); err != nil {
 			return refuse(err)
 		}
-		if err := bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization, opts.Shadow); err != nil {
-			if opts.Shadow != nil {
-				return refuse(err)
-			}
-			// Read-only? bapGuard returned nil — but we still need to exec.
-			// Non-nil means denied/needs-approval: return the error.
+		// nil means permitted (or, in shadow mode, recorded). Non-nil means denied or needs approval.
+		if err := opts.block(bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization, opts.Shadow)); err != nil {
 			return err
 		}
 
@@ -875,7 +885,7 @@ func runPowerShell(
 		if len(tokens) == 0 {
 			continue
 		}
-		if err := bapGuard(tokens, ws, sess, client, timeout, opts.Authorization, opts.Shadow); err != nil {
+		if err := opts.block(bapGuard(tokens, ws, sess, client, timeout, opts.Authorization, opts.Shadow)); err != nil {
 			return err
 		}
 	}

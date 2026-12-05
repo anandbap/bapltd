@@ -18,6 +18,7 @@ func egressStatus(cfg GatewayConfig, token, method, target string) int {
 	r := httptest.NewRequest(method, "/api/v1/egress/proxy", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("X-BAP-Target-URL", target)
+	addGatewayTestEgressProof(r, token)
 	w := httptest.NewRecorder()
 	pepEgressGuard(cfg, handleEgressProxy)(w, r)
 	return w.Code

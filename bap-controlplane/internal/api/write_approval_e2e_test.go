@@ -79,7 +79,8 @@ func TestDegradedWriteApprovalEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := s.registry.Enroll(pre.AgentID, "hash", "", "ws-1", "linux", "amd64", "ws-1")
+	presenterKey, presenterPrivate := testPresenterKey(t)
+	agent, err := s.registry.Enroll(pre.AgentID, "hash", presenterKey, "ws-1", "linux", "amd64", "ws-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +93,12 @@ func TestDegradedWriteApprovalEndToEnd(t *testing.T) {
 
 	consume := func(digest string) *httptest.ResponseRecorder {
 		return call(s, http.MethodPost, "/api/v1/grants/consume", map[string]string{
-			"token":          token,
-			"action":         "issue.write",
-			"resource":       "/api/issues/1",
-			"session_id":     "sess-1",
-			"request_digest": digest,
+			"token":           token,
+			"action":          "issue.write",
+			"resource":        "/api/issues/1",
+			"session_id":      "sess-1",
+			"request_digest":  digest,
+			"presenter_proof": testPresenterProof(t, presenterPrivate, token, "ws-1", "issue.write", "/api/issues/1", "sess-1", digest),
 		}, map[string]string{"X-BAP-Gateway-Token": "gw-secret-e2e"})
 	}
 

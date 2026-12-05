@@ -116,7 +116,7 @@ func TestTokenMinter_Consume(t *testing.T) {
 
 func TestVerifyAttenuation_MonotonicSubset(t *testing.T) {
 	// 1. Child with subset scopes -> ALLOW
-	err := VerifyAttenuation([]string{"fs:read", "fs:write"}, []string{"fs:read"}, "repo/src", "repo/src/main.go", "read", "read")
+	err := VerifyAttenuation([]string{"fs:read", "fs:write"}, []string{"fs:read"}, "repo/src/*", "repo/src/main.go", "read", "read")
 	if err != nil {
 		t.Fatalf("expected valid subset attenuation to pass, got: %v", err)
 	}
@@ -190,4 +190,3 @@ func TestDelegateAttenuatedChild_LineageAndRevocation(t *testing.T) {
 	}
 	_ = childToken
 }
-

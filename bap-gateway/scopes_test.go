@@ -9,7 +9,7 @@ func TestOfflineGrantIsAcceptedOnce(t *testing.T) {
 	cfg := GatewayConfig{SecretKey: tenantSecret}
 	claims := TokenClaims{GrantID: "grant-once", Sub: "agent", AppID: "app", Scopes: []string{"*"}, Exp: time.Now().Add(time.Minute).Unix()}
 	token := makeTestToken(claims, tenantSecret)
-	if valid, _, err := validateGrantWithDetails(cfg, token, "HTTP:GET", "/api/x", "", ""); !valid {
+	if valid, _, err := validateGrantWithDetails(cfg, token, "HTTP:GET", "/api/x", "", "", gatewayTestProof(token, "HTTP:GET", "/api/x", "", "")); !valid {
 		t.Fatalf("first use: %v", err)
 	}
 	if valid, _, _ := validateGrantWithDetails(cfg, token, "HTTP:GET", "/api/x", "", ""); valid {
@@ -50,7 +50,7 @@ func TestOfflineVerificationEnforcesScopes(t *testing.T) {
 	} {
 		token := makeTestToken(TokenClaims{GrantID: "grant-scope " + tc.name, Sub: "agent", AppID: "app", Scopes: tc.scopes,
 			Action: tc.bound[0], Resource: tc.bound[1], Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret)
-		valid, _, err := validateGrantWithDetails(GatewayConfig{SecretKey: tenantSecret}, token, tc.action, tc.resource, "", "")
+		valid, _, err := validateGrantWithDetails(GatewayConfig{SecretKey: tenantSecret}, token, tc.action, tc.resource, "", "", gatewayTestProof(token, tc.action, tc.resource, "", ""))
 		if valid != tc.allowed || (err == nil) != tc.allowed {
 			t.Errorf("%s: valid %v, %v", tc.name, valid, err)
 		}
