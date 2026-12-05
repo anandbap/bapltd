@@ -165,22 +165,67 @@ if (Test-Path "plugins") {
     }
 }
 
-# 7. Update user PATH bin directory (%USERPROFILE%\bin) if present
-$userBin = Join-Path $env:USERPROFILE "bin"
-if (-not $SkipUserInstall -and (Test-Path $userBin)) {
-    Safe-Copy "bap-edge\bapedge.exe" (Join-Path $userBin "bapedge.exe")
-    Safe-Copy "bap-edge\bapedge.exe" (Join-Path $userBin "bap.exe")
-    Safe-Copy "bap-edge\bapedge.exe" (Join-Path $userBin "bapmcp.exe")
-    Safe-Copy "bap-controlplane\bapcontrolplane.exe" (Join-Path $userBin "bapcontrolplane.exe")
-    Safe-Copy "bap-controlplane\bapdashboard.exe" (Join-Path $userBin "bapdashboard.exe")
-    Safe-Copy "bap-gateway\bapgateway.exe" (Join-Path $userBin "bapgateway.exe")
-    if (Test-Path "cchook\interceptor.exe") {
-        Safe-Copy "cchook\interceptor.exe" (Join-Path $userBin "interceptor.exe")
-        Safe-Copy "cchook\interceptor.exe" (Join-Path $userBin "cchook-interceptor.exe")
+# 7. Update every installed copy, so `bap` on PATH is never left on an older build.
+#    Install locations: %USERPROFILE%\.bap\bin (what `bap install` uses and the agent hooks call),
+#    %USERPROFILE%\bin, and any other PATH directory holding a bapedge build (e.g. a Python
+#    Scripts directory a wheel copied binaries into). In each one, every BAP file already there is
+#    refreshed; the core binaries are always written to %USERPROFILE%\.bap\bin.
+$installSources = [ordered]@{
+    "bap.exe"                 = "bap-edge\bapedge.exe"
+    "bapedge.exe"             = "bap-edge\bapedge.exe"
+    "bapmcp.exe"              = "bap-edge\bapedge.exe"
+    "ltd-agent.exe"           = "bap-edge\bapedge.exe"
+    "bap-hook-adapter.exe"    = "bap-edge\bapedge.exe"
+    "interceptor.exe"         = "cchook\interceptor.exe"
+    "cchook-interceptor.exe"  = "cchook\interceptor.exe"
+    "bapcontrolplane.exe"     = "bap-controlplane\bapcontrolplane.exe"
+    "bapdashboard.exe"        = "bap-controlplane\bapdashboard.exe"
+    "bapgateway.exe"          = "bap-gateway\bapgateway.exe"
+    "review_session.ps1"      = "bap\review_session.ps1"
+    "review_session_impl.ps1" = "bap\review_session_impl.ps1"
+    "session_calls.ps1"       = "bap\session_calls.ps1"
+    "review_session.bat"      = "bap\review_session.bat"
+    "review_session.sh"       = "bap\review_session.sh"
+    "policy.cedar"            = "policy.cedar"
+    "schema.json"             = "schema.json"
+    "bap-config.json"         = "bap-config.json"
+}
+$alwaysInstall = @("bap.exe", "bapedge.exe", "bapmcp.exe", "interceptor.exe")
+
+function Test-IsBapEdgeBuild($exe) {
+    # A wheel may install a Python launcher under the same name; only a bapedge build reports this.
+    try { return ((& $exe version 2>$null | Out-String) -match '^\s*bapedge v') } catch { return $false }
+}
+
+function Remove-StaleCopies($dir) {
+    # Safe-Copy (and older installers) park locked binaries as <name>.old or <name>.old.<pid>.<ms>.
+    Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '\.old(\.\d+\.\d+)?$' } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+}
+
+$installDirs = @()
+if (-not $SkipUserInstall) {
+    $bapHomeBin = Join-Path $env:USERPROFILE ".bap\bin"
+    $installDirs += $bapHomeBin
+    $userBin = Join-Path $env:USERPROFILE "bin"
+    if (Test-Path $userBin) { $installDirs += $userBin }
+    foreach ($cmd in (Get-Command bap, bapedge -All -CommandType Application -ErrorAction SilentlyContinue)) {
+        $dir = Split-Path -Parent $cmd.Source
+        if ($dir -and ($dir -ne $rootDir) -and (Test-IsBapEdgeBuild $cmd.Source)) { $installDirs += $dir }
     }
-    Safe-Copy "policy.cedar" (Join-Path $userBin "policy.cedar")
-    Safe-Copy "schema.json" (Join-Path $userBin "schema.json")
-    Safe-Copy "bap-config.json" (Join-Path $userBin "bap-config.json")
+    $installDirs = @($installDirs | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') } | Select-Object -Unique)
+
+    foreach ($dir in $installDirs) {
+        foreach ($name in $installSources.Keys) {
+            $src = $installSources[$name]
+            $dst = Join-Path $dir $name
+            $wanted = (Test-Path $dst) -or (($dir -eq $bapHomeBin) -and ($alwaysInstall -contains $name))
+            if ($wanted -and (Test-Path $src)) { Safe-Copy $src $dst }
+        }
+        Remove-StaleCopies $dir
+        Write-Host "    updated $dir"
+    }
 }
 
 # 8. Always update Python wheel package staging directory so 'bap install' / wheels never use stale binaries
@@ -197,8 +242,26 @@ Safe-Copy "policy.cedar" "bap\bin\windows-amd64\policy.cedar"
 Safe-Copy "schema.json" "bap\bin\windows-amd64\schema.json"
 Safe-Copy "bap-config.json" "bap\bin\windows-amd64\bap-config.json"
 
-# Purge any stale temporary backup files from root
-Get-ChildItem -Path $rootDir -Filter "*.old" -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+# Purge stale backup copies left beside the binaries this script wrote
+foreach ($dir in @($rootDir, "dist\windows-amd64", "dist\windows-amd64\claude-client", "bap\bin\windows-amd64")) {
+    if (Test-Path $dir) { Remove-StaleCopies $dir }
+}
+
+# 9. Verify: every installed bapedge copy, and whatever `bap` resolves to, must be this build.
+if (-not $SkipUserInstall) {
+    $stale = @()
+    $checked = @($installDirs | ForEach-Object { Join-Path $_ "bap.exe"; Join-Path $_ "bapedge.exe" } | Where-Object { Test-Path $_ })
+    $onPath = Get-Command bap -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath) { $checked += $onPath.Source }
+    foreach ($exe in ($checked | Select-Object -Unique)) {
+        $reported = (& $exe version 2>$null | Out-String).Trim()
+        if ($reported -notmatch [regex]::Escape("commit: $gitCommit,")) { $stale += "$exe -> $reported" }
+    }
+    if ($stale.Count -gt 0) {
+        throw "Installed binaries are not the new build ($gitCommit):`n  $($stale -join "`n  ")"
+    }
+    if ($onPath) { Write-Host "    bap on PATH: $($onPath.Source) ($gitCommit)" }
+}
 
 Write-Host ">>> Binaries successfully compiled and updated to version $Version." -ForegroundColor Green
 
