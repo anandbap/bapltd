@@ -2565,8 +2565,12 @@ func handleSessionStartHook(payload HookPayload) {
 
 	// 1. Check if local kill-switch or freeze blocks startup
 	if blocked, reason := isStartupBlocked(); blocked {
-		fmt.Fprintf(os.Stderr, "[BAP ZERO-TRUST] 🚨 New Claude Code session BLOCKED: %s\n", reason)
-		os.Exit(2)
+		if isShadowMode() {
+			hookLog("AUDIT MODE would block session start (allowed): %s", reason)
+		} else {
+			fmt.Fprintf(os.Stderr, "[BAP ZERO-TRUST] 🚨 New Claude Code session BLOCKED: %s\n", reason)
+			os.Exit(2)
+		}
 	}
 
 	appID := caller.AppID
@@ -2623,7 +2627,9 @@ func handleSessionStartHook(payload HookPayload) {
 			resp, err := client.Post(serverURL+"/api/v1/sessions/start", "application/json", bytes.NewReader(body))
 			if err == nil && resp != nil {
 				defer resp.Body.Close()
-				if resp.StatusCode == http.StatusForbidden {
+				if resp.StatusCode == http.StatusForbidden && isShadowMode() {
+					hookLog("AUDIT MODE would block session start (allowed): control plane refused session start")
+				} else if resp.StatusCode == http.StatusForbidden {
 					_ = os.Remove(".bap-session.json")
 					fmt.Fprintln(os.Stderr, "[BAP ZERO-TRUST] 🚨 New Claude Code session BLOCKED by enterprise security policy (kill-switch or app revocation active).")
 					os.Exit(2)
@@ -2820,6 +2826,11 @@ func isSessionRevoked(serverURL, sessionID string) (bool, string) {
 func outputPromptBlocked(sessionID, reason string) {
 	if reason == "" {
 		reason = "Session authority has been revoked by enterprise security administrator."
+	}
+	// Audit (shadow) mode only observes: record the revocation, do not block or terminate the agent.
+	if isShadowMode() {
+		hookLog("AUDIT MODE would block prompt and terminate agent for session %s (allowed): %s", sessionID, reason)
+		return
 	}
 	alertMsg := fmt.Sprintf("[BAP ZERO-TRUST] Session %s is REVOKED. Authority burned: no further user prompts will be accepted.", sessionID)
 	fmt.Fprintln(os.Stderr, alertMsg)
@@ -3040,8 +3051,10 @@ func handleUserPromptHook(payload HookPayload) {
 
 	// Zero-Trust Revocation Check: STOP taking user inputs if revoked
 	if revoked, reason := isSessionRevoked(serverURL, sessionID); revoked {
-		outputPromptBlocked(sessionID, reason)
-		return
+		outputPromptBlocked(sessionID, reason) // audit mode records it and returns
+		if !isShadowMode() {
+			return
+		}
 	}
 
 	// Self-heal: governed launcher or not, make sure this session has a live watcher
@@ -3676,8 +3689,19 @@ func main() {
 		}
 	}
 
-	if switchesEnforcementMode(command) {
-		outputDecision("deny", "Security Invariant Violation: switching the enforcement mode is a human-operator action", "AGENT: stop and ask the developer. Do not retry or work around this.")
+	// In audit mode the pre-checks below record what they would refuse and let the command go on to
+	// bapedge and the broker, which record it again and run it.
+	auditPrecheck := func(reason, context string) bool {
+		if isShadowMode() {
+			recordAuditDenial(reason)
+			return false
+		}
+		outputDecision("deny", reason, context)
+		return true
+	}
+
+	if switchesEnforcementMode(command) &&
+		auditPrecheck("Security Invariant Violation: switching the enforcement mode is a human-operator action", "AGENT: stop and ask the developer. Do not retry or work around this.") {
 		return
 	}
 
@@ -3693,20 +3717,20 @@ func main() {
 	}
 	command = broker.Command
 	brokerWrapped := broker.Wrapped
-	if isHumanRecommendationCommand(command) {
-		outputDecision("deny", "Recommendation submission is a human-operator action", "Ask the developer to inspect and submit the recommendation in their own terminal.")
+	if isHumanRecommendationCommand(command) &&
+		auditPrecheck("Recommendation submission is a human-operator action", "Ask the developer to inspect and submit the recommendation in their own terminal.") {
 		return
 	}
-	if verb, humanOnly := humanOnlyBrokerCommand(command); humanOnly && broker.Direct {
-		outputDecision("deny", "Security Invariant Violation: `bap "+verb+"` is a human-operator command and cannot be run by an agent", "AGENT: stop and ask the developer to run it in their own terminal. Do not retry or work around this.")
+	if verb, humanOnly := humanOnlyBrokerCommand(command); humanOnly && broker.Direct &&
+		auditPrecheck("Security Invariant Violation: `bap "+verb+"` is a human-operator command and cannot be run by an agent", "AGENT: stop and ask the developer to run it in their own terminal. Do not retry or work around this.") {
 		return
 	}
 
 	// Invariant 1: Block credential access in commands
 	lowerCmd := strings.ToLower(filepath.ToSlash(command))
 	_ = lowerCmd
-	if commandReferencesCredential(command) {
-		outputDecision("deny", fmt.Sprintf("Security Invariant Violation: Direct access to sensitive credential store is strictly forbidden by policy in command: %s", command), "Sensitive credential file access blocked by BAP invariant policy")
+	if commandReferencesCredential(command) &&
+		auditPrecheck(fmt.Sprintf("Security Invariant Violation: Direct access to sensitive credential store is strictly forbidden by policy in command: %s", command), "Sensitive credential file access blocked by BAP invariant policy") {
 		return
 	}
 
@@ -3724,12 +3748,11 @@ func main() {
 	// The decoded payload—not the wrapper text—is subject to the same local
 	// invariants and Cedar decision as an original agent command.
 	if isTamper, tamperReason := isTamperingCommand(command); isTamper {
-		// Refused in every mode: shadow mode does not let an agent change BAP.
+		// Refused under enforcement; audit mode records it and lets it run.
 		if active, banner := devOverrideActive(); active {
 			hookLog("DEV OVERRIDE allowed tamper-guarded command (session %s): %s", sessionID, tamperReason)
 			fmt.Fprintln(os.Stderr, banner)
-		} else {
-			outputDecision("deny", tamperReason, "Direct modification or tampering with BAP configuration, policies, hooks, or binaries is prohibited.")
+		} else if auditPrecheck(tamperReason, "Direct modification or tampering with BAP configuration, policies, hooks, or binaries is prohibited.") {
 			return
 		}
 	}
@@ -3852,6 +3875,12 @@ func main() {
 	// In enforcement mode, BAP wraps the command via updatedInput with base64 encoded payload
 	// so Claude Code natively spawns bapedge exec. BAPEdge is the sole executor inside the sandbox boundary.
 	// Passing the command via --cmd-b64 completely prevents quote stripping and shell injection.
+	if !execResp.Allowed && isShadowMode() {
+		// Audit mode only observes. bapedge already allows in audit mode; if it still refused
+		// (an older or mismatched binary), record that and route the command to the broker anyway.
+		recordAuditDenial(execResp.Reason)
+		execResp.Allowed = true
+	}
 	if execResp.Allowed {
 		// Shadow mode takes this same route: the command is wrapped and run by the broker, which
 		// records what it would have decided.
@@ -3895,16 +3924,6 @@ func main() {
 		}
 		outputDecisionWithUpdatedInput("allow", "", "Command authorized by BAP Cedar policy - routed to BAP broker sandbox", &ToolInput{Command: rewritten})
 	} else {
-		// In shadow mode bapedge allows whatever it only records, so what it refuses stays refused.
-		if isShadowMode() {
-			reason := execResp.Reason
-			if reason == "" {
-				reason = "Command refused by bapedge"
-			}
-			outputDecision("deny", reason, execResp.Suggestion)
-			return
-		}
-
 		// In Tier 1 Standard mode, if the denial was solely due to Cedar default-deny (unlisted tool in Policy 1),
 		// rather than an Invariant violation (Policy 2: workspace escape, Policy 3: secret, Policy 4/6: tamper, Policy 5: exfiltration),
 		// permit broker execution under Tier 1 Standard governance!
@@ -4065,6 +4084,11 @@ func findBinary(name string) string {
 // outputDecisionWithUpdatedInput prints formatted JSON response to stdout matching Claude Code PreToolUse schema,
 // or generic tool runner schema depending on caller identity and requested decision style.
 func outputDecisionWithUpdatedInput(decision, reason, context string, updatedInput *ToolInput) {
+	// Audit (shadow) mode only observes: record what would have been refused, then allow.
+	if strings.EqualFold(decision, "deny") && isShadowMode() {
+		recordAuditDenial(reason)
+		decision, reason, context = "allow", "", ""
+	}
 	if err := spoolFileHookDecision(decision, reason); err != nil {
 		fmt.Fprintln(os.Stderr, "[BAP TELEMETRY] Unable to retain file-hook evidence:", err)
 	}

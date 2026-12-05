@@ -40,6 +40,7 @@ type execContext struct {
 	defenseObservations []types.DefenseObservation
 	authorizerMS        *float64
 	preExecutionMS      *float64
+	phaseTimings        map[string]float64
 	startTime           time.Time
 	source              string
 	sessionID           string
@@ -752,7 +753,12 @@ func generateExecutionReceipt(ec *execContext, result string, exitCode int) *typ
 }
 
 func (ec *execContext) exit(resp types.ExecResponse, code int) {
-	resp.TimingsMS = map[string]float64{"broker_before_reporting": float64(time.Since(ec.startTime).Microseconds()) / 1000}
+	resp.TimingsMS = make(map[string]float64)
+	for key, value := range ec.phaseTimings {
+		resp.TimingsMS[key] = value
+	}
+	resp.TimingsMS["broker_before_reporting"] = float64(time.Since(ec.startTime).Microseconds()) / 1000
+	reportStarted := time.Now()
 	if ec.authorizerMS != nil {
 		resp.TimingsMS["shell_authorizer"] = *ec.authorizerMS
 	}
@@ -884,7 +890,9 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	} else if !resp.Allowed && entry.Reason == "" {
 		entry.Reason = "Blocked by security policy"
 	}
-	_ = audit.Log(&entry, ec.auditLogPath)
+	logStarted := time.Now()
+	logErr := audit.Log(&entry, ec.auditLogPath)
+	resp.TimingsMS["audit_local_write"] = float64(time.Since(logStarted).Microseconds()) / 1000
 	if effect, ok := learn.NormalizeDecision(learn.Decision{ID: entry.EventID, Agent: ec.source, Project: authz.GetWorkspaceRoot(), Session: ec.sessionID, Source: entry.ReportingLayer, Action: entry.CanonicalAction, Resource: entry.CanonicalResource, Verdict: entry.Decision, Grant: entry.GrantID, Time: entry.Timestamp}); ok && ec.auditLogPath != "off" && ec.auditLogPath != "none" {
 		if err := effectLog().Append(effect); err != nil {
 			fmt.Fprintf(os.Stderr, "[bapedge] Effect evidence could not be persisted: %v\n", err)
@@ -892,6 +900,7 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	}
 
 	daemonNotified := false
+	notifyStarted := time.Now()
 	if ds, err := ReadDaemonState(); err == nil && ds != nil {
 		// Only delegate to the background daemon if no explicit server override was passed,
 		// or if the daemon targets the same server instance.
@@ -905,9 +914,13 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 			}
 		}
 	}
-	if !daemonNotified {
-		_, _, _ = audit.Transmit(entry, ec.serverURL, ec.auditLogPath)
+	resp.ReportingStatus = finishAuditDelivery(entry, ec.serverURL, ec.auditLogPath, logErr, daemonNotified)
+	if logErr != nil {
+		resp.Warning = strings.TrimSpace(resp.Warning + " Local audit persistence failed; reporting fallback attempted.")
 	}
+	resp.TimingsMS["daemon_handoff"] = float64(time.Since(notifyStarted).Microseconds()) / 1000
+	resp.TimingsMS["reporting"] = float64(time.Since(reportStarted).Microseconds()) / 1000
+	resp.TimingsMS["broker_total"] = float64(time.Since(ec.startTime).Microseconds()) / 1000
 
 	// Everything above is the record. In shadow mode the caller is answered as if it had been allowed.
 	if ec.shadow() {
@@ -1050,12 +1063,14 @@ func RunExec(args []string) {
 	}
 
 	ppid := os.Getppid()
+	callerStarted := time.Now()
 	var observed agentProcess
 	processes, err := listAgentProcesses()
 	if err == nil {
 		observed, _ = observedCaller(ppid, processes)
 	}
 	discoveredBin, discoveredHash, discoveredAppID := resolveCallerLineage(ppid)
+	callerMS := float64(time.Since(callerStarted).Microseconds()) / 1000
 	if observed.PID > 0 {
 		discoveredAppID = agentApp(observed.Name)
 	}
@@ -1123,7 +1138,15 @@ func RunExec(args []string) {
 
 	applyStepUpFlag(*stepUpFlag)
 
-	bootRes, bootErr := config.BootstrapControlPlane(*serverFlag)
+	bootstrapStarted := time.Now()
+	bootRes, bootErr := config.BootstrapForExecution(*serverFlag)
+	bootstrapMS := float64(time.Since(bootstrapStarted).Microseconds()) / 1000
+	bootFailure := ""
+	if bootErr != nil && authz.IsShadowMode(*modeFlag) {
+		// Audit mode only observes: carry on without the bootstrapped policy and record why.
+		bootFailure = fmt.Sprintf("FATAL: %v", bootErr)
+		bootRes, bootErr = config.BootstrapResult{}, nil
+	}
 	if bootErr != nil {
 		resp := types.ExecResponse{
 			Allowed: false,
@@ -1154,6 +1177,7 @@ func RunExec(args []string) {
 	}
 
 	ec := &execContext{
+		phaseTimings:    map[string]float64{"caller_discovery": callerMS, "bootstrap": bootstrapMS},
 		startTime:       startTime,
 		source:          *sourceFlag,
 		sessionID:       *sessionFlag,
@@ -1173,6 +1197,12 @@ func RunExec(args []string) {
 		reportingLayer:  *reportingLayer,
 		callerBinary:    callerBin,
 		callerHash:      callerHash,
+	}
+	if bootRes.Cached {
+		ec.phaseTimings["policy_cache_hit"] = 1
+	}
+	if bootFailure != "" {
+		ec.recordShadow(bootFailure)
 	}
 
 	// Ensure agent session is registered on Control Plane (Gap 1 auto-session start)
@@ -1205,16 +1235,19 @@ func RunExec(args []string) {
 				resp := types.ExecResponse{Allowed: err == nil, DecisionOnly: true, Mode: ec.enforcementMode}
 				if err != nil {
 					resp.Reason = err.Error()
-					ec.exit(resp, 1)
-					return
+					if ec.refuse(resp) {
+						return
+					}
+					resp = types.ExecResponse{Allowed: true, DecisionOnly: true, Mode: ec.enforcementMode}
 				}
 				ec.exit(resp, 0)
 				return
 			}
 			syncRevocationsFast(ec.serverURL, *policyPath)
 			if err := authz.CheckSessionRevocation(*policyPath, ec.sessionID); err != nil {
-				ec.exit(types.ExecResponse{Allowed: false, Reason: err.Error(), Mode: ec.enforcementMode}, 1)
-				return
+				if ec.refuse(types.ExecResponse{Allowed: false, Reason: err.Error(), Mode: ec.enforcementMode}) {
+					return
+				}
 			}
 			ec.fullCommand = fmt.Sprintf("tool:%s %s", *toolNameFlag, *targetFlag)
 			ec.executable = strings.ToLower(*toolNameFlag)
@@ -1228,16 +1261,14 @@ func RunExec(args []string) {
 					Suggestion: "File and directory inspection must remain inside the authorized workspace.",
 					Mode:       ec.enforcementMode,
 				}
-				ec.exit(resp, 1)
-				return
+				if ec.refuse(resp) {
+					return
+				}
 			}
 
 			if ec.shadow() {
 				overridden, _ := devOverrideActive()
-				if why, blocked := authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden); blocked {
-					ec.exit(deniedByFloor(why), 1)
-					return
-				}
+				ec.recordShadowFloor(authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden))
 			}
 
 			if isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsWorkspaceReadOnlyToolCall(*toolNameFlag, *targetFlag, wsRoot) &&
@@ -1331,22 +1362,21 @@ func RunExec(args []string) {
 	fullCommand = sandbox.CleanCommandString(fullCommand)
 	ec.fullCommand = fullCommand
 	if verb, humanOnly := humanOnlyBAPCommand(fullCommand); humanOnly && (verb == "recommend" || verb == "review recommend") && isAgentEnvironment(ec.source) {
-		ec.exit(types.ExecResponse{Allowed: false, ExitCode: 1, Reason: "Recommendation submission is a human-operator action", Suggestion: "Ask the developer to inspect and submit this recommendation in their own terminal."}, 1)
-		return
+		if ec.refuse(types.ExecResponse{Allowed: false, ExitCode: 1, Reason: "Recommendation submission is a human-operator action", Suggestion: "Ask the developer to inspect and submit this recommendation in their own terminal."}) {
+			return
+		}
 	}
 
-	// Only a person chooses shadow mode, in either mode.
+	// In enforcement only a person chooses shadow mode. Audit mode records the request and allows it.
 	if isAgentEnvironment(ec.source) && authz.SwitchesEnforcementMode(fullCommand) {
-		ec.exit(types.ExecResponse{Allowed: false, Reason: "Security Invariant Violation: switching the enforcement mode is a human-operator action", Suggestion: "AGENT: stop and ask the developer. Do not retry or work around this.", Mode: ec.enforcementMode}, 1)
-		return
+		if ec.refuse(types.ExecResponse{Allowed: false, Reason: "Security Invariant Violation: switching the enforcement mode is a human-operator action", Suggestion: "AGENT: stop and ask the developer. Do not retry or work around this.", Mode: ec.enforcementMode}) {
+			return
+		}
 	}
 	if ec.shadow() {
 		overridden, _ := devOverrideActive()
 		cwd, _ := os.Getwd()
-		if why, blocked := authz.ShadowFloor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden); blocked {
-			ec.exit(deniedByFloor(why), 1)
-			return
-		}
+		ec.recordShadowFloor(authz.ShadowFloor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden))
 	}
 
 	// Pre-flight anti-tampering check:
@@ -1360,8 +1390,9 @@ func RunExec(args []string) {
 				Reason:  tamperReason,
 				Mode:    ec.enforcementMode,
 			}
-			ec.exit(resp, 1)
-			return
+			if ec.refuse(resp) {
+				return
+			}
 		}
 	}
 
@@ -1392,7 +1423,9 @@ func RunExec(args []string) {
 			Reason:  fmt.Sprintf("EXECUTION BLOCKED: %v", revErr),
 			Mode:    ec.enforcementMode,
 		}
-		ec.exit(resp, 1)
+		if ec.refuse(resp) {
+			return
+		}
 	}
 
 	// Pre-flight AIR Content Pinning check (BAP-531):
@@ -1458,12 +1491,20 @@ func RunExec(args []string) {
 				Reason:  fmt.Sprintf("QuarantinedEndpointBlocked: %s (external network egress blocked; only local offline operations permitted)", fimReport.QuarantineReason),
 				Mode:    ec.enforcementMode,
 			}
-			ec.exit(resp, 1)
-			return
+			if ec.refuse(resp) {
+				return
+			}
 		}
 	}
 
-	// 1. Initialize Cedar authorizer
+	// 2. Parse command for Cedar context
+	executable, cmdArguments := sandbox.ParseProgram(fullCommand)
+	ec.executable = executable
+	ec.cmdArguments = cmdArguments
+
+	// 1. Initialize Cedar authorizer and 3. evaluate the command against Cedar policies. In audit
+	// mode a policy that cannot be loaded or evaluated is recorded and the command still runs.
+	allowed, reason := true, ""
 	authorizer, err := authz.NewAuthorizer(*policyPath)
 	if err != nil {
 		resp := types.ExecResponse{
@@ -1471,27 +1512,26 @@ func RunExec(args []string) {
 			Reason:  fmt.Sprintf("Failed to load Cedar policy: %v", err),
 			Mode:    ec.enforcementMode,
 		}
-		ec.exit(resp, 1)
-	}
-	authorizer.SetSessionID(ec.sessionID)
-
-	// 2. Parse command for Cedar context
-	executable, cmdArguments := sandbox.ParseProgram(fullCommand)
-	ec.executable = executable
-	ec.cmdArguments = cmdArguments
-
-	// 3. Evaluate command against Cedar policies
-	authorizerStarted := time.Now()
-	allowed, reason, err := authorizer.Evaluate(executable, fullCommand, cmdArguments)
-	authorizerMS := float64(time.Since(authorizerStarted).Microseconds()) / 1000
-	ec.authorizerMS = &authorizerMS
-	if err != nil {
-		resp := types.ExecResponse{
-			Allowed: false,
-			Reason:  fmt.Sprintf("Error during Cedar policy evaluation: %v", err),
-			Mode:    ec.enforcementMode,
+		if ec.refuse(resp) {
+			return
 		}
-		ec.exit(resp, 1)
+	} else {
+		authorizer.SetSessionID(ec.sessionID)
+		authorizerStarted := time.Now()
+		allowed, reason, err = authorizer.Evaluate(executable, fullCommand, cmdArguments)
+		authorizerMS := float64(time.Since(authorizerStarted).Microseconds()) / 1000
+		ec.authorizerMS = &authorizerMS
+		if err != nil {
+			resp := types.ExecResponse{
+				Allowed: false,
+				Reason:  fmt.Sprintf("Error during Cedar policy evaluation: %v", err),
+				Mode:    ec.enforcementMode,
+			}
+			if ec.refuse(resp) {
+				return
+			}
+			allowed, reason = true, ""
+		}
 	}
 
 	// In Tier 1 Standard Governance (default):
@@ -1531,8 +1571,10 @@ func RunExec(args []string) {
 				ec.manualRunRequired = true
 				suggestion = "AGENT: Ask the developer to run this script in their own terminal and review the results."
 			}
-			ec.exit(types.ExecResponse{Allowed: false, ExitCode: 1, Mode: ec.enforcementMode, Reason: reviewErr.Error(), Suggestion: suggestion}, 1)
-			return
+			if ec.refuse(types.ExecResponse{Allowed: false, ExitCode: 1, Mode: ec.enforcementMode, Reason: reviewErr.Error(), Suggestion: suggestion}) {
+				return
+			}
+			ec.manualRunRequired = false
 		}
 	}
 
@@ -1646,8 +1688,8 @@ func RunExec(args []string) {
 			suggestion = GenerateSuggestion(fullCommand, executable, reason)
 		}
 
-		// A search or change reaching the filesystem root would reach credential stores.
-		if ec.shadow() && !strings.Contains(strings.ToLower(reason), "filesystem root") {
+		// Audit mode only observes: every refusal, filesystem-root reach included, is recorded and run.
+		if ec.shadow() {
 			ec.recordShadow(reason)
 		} else {
 			resp := types.ExecResponse{
@@ -1751,6 +1793,7 @@ func RunExec(args []string) {
 	ec.processPID = execRes.ProcessPID
 	ec.processTree = execRes.ProcessTree
 	output, exitCode, execErr := execRes.Output, execRes.ExitCode, execRes.Error
+	ec.phaseTimings["child_execution"] = float64(time.Since(ec.startTime).Microseconds())/1000 - preExecutionMS
 
 	resp := types.ExecResponse{
 		Allowed:        true,

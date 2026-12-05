@@ -28,6 +28,7 @@ func guardedEgress(resource, target string, headers map[string]string) (int, map
 	for name, value := range headers {
 		r.Header.Add(name, value)
 	}
+	addGatewayTestEgressProof(r, token)
 	w := httptest.NewRecorder()
 	pepEgressGuard(GatewayConfig{SecretKey: tenantSecret}, handleEgressProxy)(w, r)
 	var body map[string]any

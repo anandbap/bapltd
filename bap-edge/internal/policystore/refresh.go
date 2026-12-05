@@ -7,6 +7,23 @@ import (
 	"time"
 )
 
+// FreshExecutionPolicy reuses the short-lived cache budget already used by
+// hooks. It still verifies the signed files, asset, kill state and lease on
+// every call. Unsigned, unleased, foreign, stale and future-dated states never
+// take this path. LastSync schedules refreshes; it does not extend the lease.
+func (s *Store) FreshExecutionPolicy(serverURL string) (string, PolicyState, bool) {
+	pin, managed := s.LoadPin()
+	if !managed || pin.ServerURL == "" || normalizeServerURL(serverURL) != pin.ServerURL {
+		return "", PolicyState{}, false
+	}
+	path, _, st, err := s.Current()
+	age := time.Since(st.LastSync)
+	if err != nil || path == "" || st.ValidUntil == "" || age < 0 || age >= DefaultMaxStaleness {
+		return "", st, false
+	}
+	return path, st, true
+}
+
 // DefaultSyncInterval is how often a running bapedge polls the control plane. A change an
 // admin makes therefore reaches every connected machine within a few seconds.
 const DefaultSyncInterval = 3 * time.Second

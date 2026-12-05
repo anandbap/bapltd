@@ -16,7 +16,8 @@ func TestConsumeRecordsTheRequestDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := s.registry.Enroll(pending.AgentID, "hash", "", "host", "linux", "amd64", "one")
+	presenterKey, presenterPrivate := testPresenterKey(t)
+	agent, err := s.registry.Enroll(pending.AgentID, "hash", presenterKey, "host", "linux", "amd64", "one")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,8 @@ func TestConsumeRecordsTheRequestDigest(t *testing.T) {
 		return token
 	}
 	consume := func(token, resource, digest string) int {
-		body, _ := json.Marshal(map[string]string{"token": token, "action": "post:/report", "resource": resource, "request_digest": digest})
+		body, _ := json.Marshal(map[string]string{"token": token, "action": "post:/report", "resource": resource, "request_digest": digest,
+			"session_id": "sess-digest", "presenter_proof": testPresenterProof(t, presenterPrivate, token, "one", "post:/report", resource, "sess-digest", digest)})
 		return adminWorkspaceRequest(s, "POST", "/api/v1/grants/consume", string(body), "test-admin-digest").Code
 	}
 	recorded := func() []audit.Event {

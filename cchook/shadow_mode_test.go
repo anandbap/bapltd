@@ -33,6 +33,16 @@ func TestHookModeHonorsTheManagedLock(t *testing.T) {
 	}
 }
 
+func TestHookAuditModeFollowsTheBuild(t *testing.T) {
+	original := hookManagedDir
+	hookManagedDir = func() string { return "" }
+	t.Cleanup(func() { hookManagedDir = original })
+	t.Setenv("BAP_ENFORCEMENT_MODE", "audit")
+	if got := isShadowMode(); got != auditModeCompiledIn {
+		t.Fatalf("isShadowMode()=%v, want %v for this build", got, auditModeCompiledIn)
+	}
+}
+
 func TestHookRefusesModeSwitch(t *testing.T) {
 	for _, command := range []string{
 		"bapedge config set --mode audit",
