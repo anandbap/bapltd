@@ -165,6 +165,48 @@ func RunSetup(args []string) error {
 
 // RunStatus provides terminal inspection of active sessions, Cedar policy bundle,
 // layered compliance, degraded operating mode, and offline spool backlog (BAP-472).
+// statusEnforcement is the enforcement mode the broker would apply to a command run from the
+// current directory, and where that mode came from.
+type statusEnforcement struct {
+	Mode           string `json:"mode"`            // "enforce" or "audit": what actually applies
+	Configured     string `json:"configured"`      // the value as set
+	Source         string `json:"source"`          // where the configured value came from
+	Locked         bool   `json:"locked"`          // fixed by a locked managed config
+	AuditAvailable bool   `json:"audit_available"` // false in an -tags unlinkaudit build
+}
+
+func resolveStatusEnforcement() statusEnforcement {
+	cfg := config.ResolveEndpoints()
+	s := statusEnforcement{
+		Mode:           "enforce",
+		Configured:     cfg.EnforcementMode,
+		Source:         cfg.ModeSource,
+		Locked:         cfg.Locked,
+		AuditAvailable: version.AuditModeAvailable(),
+	}
+	if s.Configured == "" {
+		s.Configured = "enforce"
+	}
+	if s.Source == "" {
+		s.Source = "default"
+	}
+	if authz.IsShadowMode(s.Configured) {
+		s.Mode = "audit"
+	}
+	return s
+}
+
+func (s statusEnforcement) describe() string {
+	switch {
+	case s.Mode == "audit":
+		return fmt.Sprintf("AUDIT (records would-be denials, allows everything) [from %s]", s.Source)
+	case !s.AuditAvailable && (s.Configured == "audit" || s.Configured == "shadow"):
+		return fmt.Sprintf("ENFORCE (set to %q, but this build has audit mode compiled out) [from %s]", s.Configured, s.Source)
+	default:
+		return fmt.Sprintf("ENFORCE [from %s]", s.Source)
+	}
+}
+
 func RunStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	serverFlag := fs.String("server", "", "Central BAP control plane URL")
@@ -257,6 +299,8 @@ func RunStatus(args []string) error {
 		operatingMode = "ENTERPRISE_MANAGED"
 		operatingModeDesc = "ENTERPRISE MANAGED (Background Supervisor Daemon Attached: Live V3 telemetry, active heartbeats, and real-time remote sync)"
 	}
+
+	enforcement := resolveStatusEnforcement()
 
 	// 3. Enrolled Identity & Credentials
 	var creds StoredCredentials
@@ -1003,6 +1047,7 @@ func RunStatus(args []string) error {
 				"description":    operatingModeDesc,
 				"admin_required": false,
 			},
+			"enforcement": enforcement,
 			"control_plane": map[string]any{
 				"url":                  serverURL,
 				"connected":            cpConnected,
@@ -1128,6 +1173,7 @@ func RunStatus(args []string) error {
 		fmt.Printf("  Web Dashboard:    %s/dashboard/v3/?token=%s\n", serverURL, adminTok)
 	}
 	fmt.Printf("  Operating Mode:   %s\n", operatingModeDesc)
+	fmt.Printf("  Enforcement:      %s\n", enforcement.describe())
 	fmt.Printf("  Admin Rights Req: NO (100%% unprivileged user-space broker)\n")
 	fmt.Printf("  State Directory:  %s\n", state.Dir())
 	fmt.Printf("  Workspace Root:   %s\n", authz.GetWorkspaceRoot())
