@@ -173,6 +173,13 @@ func Decompose(executable, fullCommand, args string) DecomposedAction {
 }
 
 func decomposeGit(tokens []string) DecomposedAction {
+	if stripped, external := stripGitGlobalOptions(tokens); len(stripped) != len(tokens) {
+		if external {
+			// Acting on a repository outside the workspace is never everyday local work.
+			return DecomposedAction{CanonicalAction: "git:external:exec", CanonicalResource: "repo://external", ActionType: "exec", TargetEntity: "external"}
+		}
+		tokens = stripped
+	}
 	sub := "inspect"
 	if len(tokens) > 1 {
 		sub = strings.ToLower(tokens[1])
@@ -829,6 +836,10 @@ func extractLastFileTarget(tokens []string) string {
 // DecomposePipeline parses a compound or single shell command into an AST
 // and decomposes all atomic commands, subshells, and redirections.
 func DecomposePipeline(fullCommand, workspaceRoot string) ([]DecomposedAction, error) {
+	return decomposePipelineDepth(fullCommand, workspaceRoot, 0)
+}
+
+func decomposePipelineDepth(fullCommand, workspaceRoot string, depth int) ([]DecomposedAction, error) {
 	pipeline, err := ParseAST(fullCommand)
 	if err != nil {
 		return nil, err
@@ -849,7 +860,26 @@ func DecomposePipeline(fullCommand, workspaceRoot string) ([]DecomposedAction, e
 			if len(n.Args) > 1 {
 				args = strings.Join(n.Args[1:], " ")
 			}
-			actions = append(actions, Decompose(exec, fullCmd, args))
+			unwrapped := false
+			if depth < maxWrapperDepth {
+				if inner, ok := unwrapLauncher(n.Args); ok {
+					if sub, subErr := decomposePipelineDepth(inner, workspaceRoot, depth+1); subErr == nil && len(sub) > 0 {
+						actions = append(actions, sub...)
+						unwrapped = true
+					}
+				}
+			}
+			if !unwrapped {
+				if baseProgram(exec) == "cd" || baseProgram(exec) == "pushd" || baseProgram(exec) == "popd" {
+					if a, ok := decomposeCd(n.Args); ok {
+						actions = append(actions, a)
+						unwrapped = true
+					}
+				}
+			}
+			if !unwrapped {
+				actions = append(actions, Decompose(exec, fullCmd, args))
+			}
 		}
 
 		// 2. Decompose redirections

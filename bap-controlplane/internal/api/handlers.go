@@ -386,6 +386,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/policy/pubkey", s.handlePolicyPubKey)
 	s.mux.HandleFunc("/api/v1/admin/policy/settings", s.handlePolicySettings)
 	s.mux.HandleFunc("/api/v1/admin/policy/rotate-key", s.handlePolicyRotateKey)
+	s.mux.HandleFunc("/api/v1/admin/policy/suggestions", s.handlePermissionSuggestions)
 	s.mux.HandleFunc("/api/v1/policy/recommendations", s.handleWorkstationRecommendations)
 	s.mux.HandleFunc("/api/v1/admin/policy/recommendations", s.handleAdminRecommendations)
 	s.mux.HandleFunc("/api/v1/admin/policy/recommendations/", s.handleAdminRecommendations)

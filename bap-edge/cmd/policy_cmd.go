@@ -25,6 +25,7 @@ import (
 //	policy set <toggle> <tier>        allow | approve | deny, fleet-wide
 //	policy preset <name>              balanced | developer | push-only | strict
 //	policy reset                      every switch back to its default
+//	policy suggest [--days N]         what the fleet's history says about the switches (read only)
 //	policy test "<command>"           which rule decides a command on this machine
 //
 // Changing anything needs the control plane administrator token and is refused inside an agent
@@ -39,6 +40,8 @@ func RunPolicy(args []string) error {
 		return policyShow(rest)
 	case "test", "explain":
 		return policyTest(rest)
+	case "suggest", "suggestions":
+		return policySuggest(rest)
 	case "set", "allow", "approve", "deny":
 		if verb != "set" {
 			rest = append([]string{firstOr(rest, ""), verb}, tailFrom(rest, 1)...)
@@ -294,4 +297,101 @@ func policyTest(args []string) error {
 	}
 	fmt.Println("(the policy the engine uses on this machine: shipped rules plus the signed control plane toggles)")
 	return nil
+}
+
+func policySuggest(args []string) error {
+	fs := flag.NewFlagSet("policy suggest", flag.ContinueOnError)
+	days := fs.Int("days", 7, "Look back this many days (1-90)")
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		if (args[i] == "--days" || args[i] == "-days") && i+1 < len(args) {
+			rest = append(rest, args[i], args[i+1])
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+	}
+	_, c, asJSON, _, err := policyFlags("policy suggest", stripDays(rest))
+	if err != nil {
+		return err
+	}
+	_ = fs.Parse(daysArgs(rest))
+	if c.token == "" {
+		return errors.New("the administrator token is required: pass --admin-token or set BAP_ADMIN_TOKEN")
+	}
+	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(c.server, "/")+fmt.Sprintf("/api/v1/admin/policy/suggestions?days=%d", *days), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	resp, err := httptransport.New(30 * time.Second).Do(req)
+	if err != nil {
+		return fmt.Errorf("control plane unreachable at %s: %w", c.server, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("control plane refused (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if *asJSON {
+		fmt.Println(string(raw))
+		return nil
+	}
+	var out struct {
+		WindowDays  int `json:"window_days"`
+		EventsRead  int `json:"events_read"`
+		Suggestions []struct {
+			Toggle, Label, Kind, Current, Suggest, Risk, Reason, Caution string
+			WouldStopPrompting                                           int `json:"would_stop_prompting"`
+		} `json:"suggestions"`
+		Usage []struct {
+			Toggle, Tier string
+			Events       int
+			Pending      int `json:"pending_approval"`
+			Flagged      int `json:"flagged_sessions"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return err
+	}
+	fmt.Printf("Last %d days, %d events read. Suggestions only: nothing changes until you run `bapedge policy set`.\n\n", out.WindowDays, out.EventsRead)
+	if len(out.Suggestions) == 0 {
+		fmt.Println("No suggestions: no switch is costing repeated approvals and no allowed switch looks risky.")
+	}
+	for _, s := range out.Suggestions {
+		fmt.Printf("[%s] %s: %s -> %s (%s risk)\n  %s\n", strings.ToUpper(s.Kind), s.Toggle, s.Current, s.Suggest, s.Risk, s.Reason)
+		if s.WouldStopPrompting > 0 {
+			fmt.Printf("  replay: would have removed %d prompt(s)\n", s.WouldStopPrompting)
+		}
+		if s.Caution != "" {
+			fmt.Printf("  caution: %s\n", s.Caution)
+		}
+		fmt.Printf("  apply:  bapedge policy set %s %s\n", s.Toggle, s.Suggest)
+	}
+	fmt.Printf("\n  %-16s %-9s %7s %9s %8s\n", "TOGGLE", "TIER", "EVENTS", "PROMPTS", "FLAGGED")
+	for _, u := range out.Usage {
+		fmt.Printf("  %-16s %-9s %7d %9d %8d\n", u.Toggle, u.Tier, u.Events, u.Pending, u.Flagged)
+	}
+	return nil
+}
+
+func daysArgs(args []string) []string {
+	for i := 0; i < len(args); i++ {
+		if (args[i] == "--days" || args[i] == "-days") && i+1 < len(args) {
+			return []string{args[i], args[i+1]}
+		}
+	}
+	return nil
+}
+
+func stripDays(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		if (args[i] == "--days" || args[i] == "-days") && i+1 < len(args) {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }

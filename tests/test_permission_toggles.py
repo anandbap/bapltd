@@ -133,6 +133,21 @@ class TestPermissionToggles(unittest.TestCase):
         self.assertIn("human-operator", r.stderr)
         self.assertEqual(self.tiers()[0], before)
 
+    def test_08_suggestions_are_admin_only_and_read_only(self):
+        status, _ = call("GET", self.url + "/api/v1/admin/policy/suggestions", token="wrong")
+        self.assertEqual(status, 401)
+        status, data = call("GET", self.url + "/api/v1/admin/policy/suggestions?days=0")
+        self.assertEqual(status, 400)
+        before = self.tiers()[0]
+        status, data = call("GET", self.url + "/api/v1/admin/policy/suggestions?days=7")
+        self.assertEqual(status, 200, data)
+        self.assertIn("suggestions", data)
+        self.assertEqual(len(data["usage"]), len(self.tiers()[1]["permission_catalog"]))
+        self.assertEqual(self.tiers()[0], before, "reading suggestions must never change policy")
+        r = self.cli("suggest", "--days", "7")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertIn("Suggestions only", r.stdout)
+
     def test_07_policy_test_explains_a_command(self):
         r = self.cli("test", "git checkout main && git push origin main")
         self.assertEqual(r.returncode, 0, r.stderr)
