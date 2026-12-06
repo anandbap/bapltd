@@ -737,6 +737,8 @@ class BAPSession:
         Acquires an ephemeral BAP authority grant (JWT-SVID) from the BAP Control Plane.
         Required when calling protected enterprise API Gateways (Envoy, Kong, bap-gateway).
         """
+        if os.environ.get("BAP_IDENTITY_ADDR"):
+            return self._acquire_instance_grant(action, resource, constraints)
         credentials_path = get_bap_credentials_path()
         try:
             with open(credentials_path, encoding="utf-8") as handle:
@@ -774,6 +776,25 @@ class BAPSession:
                 reason=f"Failed to acquire BAP grant from {url}: {e}",
                 exit_code=1
             )
+
+    def _acquire_instance_grant(self, action, resource, constraints) -> str:
+        """Inside an agent instance (`bapedge identity run`) the grant is requested for this
+        instance's own key through the identity service. The host credentials are not used, so the
+        workstation key can stay retired."""
+        if not action or not resource:
+            raise BAPPolicyViolation("acquire_grant", "Inside an agent instance, pass action= and resource=.")
+        args = [self.bapedge_path, "identity", "grant", "--action", action, "--resource", resource]
+        max_uses = (constraints or {}).get("max_uses")
+        if max_uses:
+            args += ["--max-uses", str(int(max_uses))]
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=15)
+        if proc.returncode != 0:
+            raise BAPPolicyViolation("acquire_grant", f"identity service refused the grant: {proc.stderr.strip()}",
+                                     exit_code=proc.returncode)
+        try:
+            return json.loads(proc.stdout)["grant"]["token"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise BAPPolicyViolation("acquire_grant", f"unexpected reply from bapedge identity grant: {error}") from error
 
     def present_grant(
         self,
