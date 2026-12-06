@@ -60,3 +60,12 @@ func TestPolicyCLIChangesGoToTheAdminEndpointWithTheToken(t *testing.T) {
 		t.Fatal("missing tier is a usage error")
 	}
 }
+
+func TestPolicyCLIRefusesChangesInsideAnAgentSession(t *testing.T) {
+	t.Setenv("BAP_IN_BROKER", "1")
+	var out bytes.Buffer
+	err := policyCLI([]string{"set", "git-push", "allow", "--server", "http://127.0.0.1:1", "--admin-token", "tok"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "human-operator") {
+		t.Fatalf("an agent session must be refused, got %v", err)
+	}
+}
