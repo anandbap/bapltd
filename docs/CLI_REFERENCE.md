@@ -93,6 +93,15 @@ reconciliation. Mandatory managed conflicts remain explicit errors. Network/5xx
 outages retain local session enforcement and queued reporting; revocation, missing
 authority and enrollment failures are not converted into permission to run.
 
+#### `bap client`
+
+| Command | Description |
+|---|---|
+| `bap client login` / `logout` | Authenticate the workstation with the corporate IdP (OIDC device flow), or deregister it and purge credentials. |
+| `bap client status` | Inspect local client sessions and layer compliance. |
+| `bap client list` | List supported AI coding clients and integration status. |
+| `bap client claude\|agy\|codex\|copilot\|opencode` | Launch that CLI in the governed sandbox (same as the top-level launchers above). |
+
 ### 2.3 Daemon & Service Lifecycle
 
 | Command | Arguments / Flags | Description |
@@ -412,10 +421,12 @@ layer never prevents a lower layer from evaluating an independently received req
 File-integrity pinning, the anomaly risk engine and control-plane attestation are
 cross-cutting controls, not layers.
 
-`bap grant present|key` is the presenter side of [ADR-012](adr/ADR-012-Standards-Based-Grants.md):
-`present` signs the DPoP-style proof and request signature with this workstation's
-proof key so a gateway can verify who is presenting a grant; `key` operates on that
-proof key (flags not yet documented here; check `cmd/grant.go`).
+`bap grant` is the presenter side of [ADR-012](adr/ADR-012-Standards-Based-Grants.md):
+
+| Command | Arguments / Flags | Description |
+|---|---|---|
+| `bap grant present` | `--url <full URL>` (required), `--method <M>` (default GET), `--token-file <f>` (default: first line of stdin), `--body-file <f>`, `--header "Name: value"` (repeatable), `--no-token` | Reads a grant and prints the presentation headers as JSON (DPoP proof, plus `Content-Digest` and an RFC 9421 signature for requests with a body or `X-BAP-Target-URL`), signed with this workstation's proof key. `--no-token` signs a token-endpoint DPoP proof only and cannot be combined with `--header` or `--body-file`. It does not authenticate its caller. |
+| `bap grant key` | *(none)* | Prints the proof key's `jkt` and public key as JSON. |
 
 `bap showcase [--client claude-code|codex|antigravity|copilot|opencode]
 [--output <workspace-report.json>] [--without-hooks]` runs isolated diagnostic
