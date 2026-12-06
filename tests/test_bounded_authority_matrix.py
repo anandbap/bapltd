@@ -26,6 +26,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+from _instance import acquire
 from _presenter import new_presenter_key, presenter_headers
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -44,6 +45,9 @@ GW_URL = f"http://127.0.0.1:{GW_PORT}"
 # The enrolled agent's instance proof key. Grants carry its public half, and the gateway accepts
 # a grant only with a fresh proof signed by it.
 PRESENTER_KEY, PRESENTER_PUBLIC_KEY = new_presenter_key()
+
+# Each grant is issued to its own agent instance; its key signs the proofs that present the grant.
+GRANT_KEYS = {}
 
 
 def http_req(url, method="GET", data=None, headers=None):
@@ -69,7 +73,7 @@ def http_req(url, method="GET", data=None, headers=None):
     for attempt in range(3):
         if sign:
             # A fresh proof each attempt: the gateway refuses a reused nonce as a replay.
-            hdrs.update(presenter_headers(grant, PRESENTER_KEY, method, url, body_bytes or b"",
+            hdrs.update(presenter_headers(grant, GRANT_KEYS.get(grant, PRESENTER_KEY), method, url, body_bytes or b"",
                                           content_type=hdrs.get("Content-Type", "")))
         req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method)
         try:
@@ -113,6 +117,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
         env_cp["BAP_SECRET_KEY"] = TEST_SECRET
         env_cp["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
         env_cp["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
+        env_cp["BAP_ISSUER_URL"] = CP_URL
         cls.cp_proc = subprocess.Popen(
             [
                 CONTROL_PLANE_BIN,
@@ -234,27 +239,12 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
             shutil.rmtree(cls.tmp_dir, ignore_errors=True)
 
     def _acquire_grant(self, action, resource, intent=None, max_uses=1):
-        payload = {
-            "agent_id": self.agent_id,
-            "session_id": "matrix-session-1",
-            "binary_hash": self.binary_hash,
-            "scopes": ["financial:read", "financial:write"],
-            "action": action,
-            "resource": resource,
-            "intent": intent or "matrix.test.intent",
-            "constraints": {"max_uses": max_uses},
-        }
-        headers = {
-            "X-BAP-Admin-Token": TEST_ADMIN_TOKEN,
-            "Authorization": f"Bearer {self.session_token}",
-        }
-        status, resp, _ = http_req(
-            f"{CP_URL}/api/v1/grants/acquire",
-            method="POST",
-            data=payload,
-            headers=headers,
-        )
+        status, resp, key = acquire(
+            CP_URL, self.session_token, binary_hash=self.binary_hash, action=action, resource=resource,
+            session_id="matrix-session-1", constraints={"max_uses": max_uses},
+            extra={"scopes": ["financial:read", "financial:write"], "intent": intent or "matrix.test.intent"})
         self.assertEqual(status, 200, f"Acquire grant failed: {resp}")
+        GRANT_KEYS[resp["token"]] = key
         return resp["token"]
 
     # -------------------------------------------------------------------------

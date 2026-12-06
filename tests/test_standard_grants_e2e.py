@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
+from _instance import acquire
 from _presenter import (dpop_proof, jwk_thumbprint, new_presenter_key, parse_jws, presenter_headers,
                         public_jwk, token_claims, verify_jws)
 
@@ -81,6 +82,7 @@ def wait_healthy(url, proc):
 class TestStandardGrantsEndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.keys = {}
         cls.tmp = tempfile.mkdtemp(prefix="bap_std_grants_")
         cp_port, gw_port = free_port(), free_port()
         cls.cp, cls.gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
@@ -144,11 +146,17 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
             "authorization_details": json.dumps(details), "session_id": "sess-std-grants"})
         return status, out
 
-    def grant(self, **kwargs):
-        status, out = self.exchange(**kwargs)
+    def grant(self, resource="urn:bap:gateway", max_uses=1):
+        """A grant issued to a freshly registered agent instance (the only way grants are issued)."""
+        status, out, key = acquire(
+            self.cp, self.credential, action="financial.records.read", resource=RECORDS,
+            session_id="sess-std-grants", constraints={"max_uses": max_uses}, extra={"audience": resource})
         self.assertEqual(status, 200, out)
-        self.assertEqual(out["token_type"], "DPoP")
-        return out["access_token"]
+        self.keys[out["token"]] = key
+        return out["token"]
+
+    def key_for(self, token):
+        return self.keys[token]
 
     def get_records(self, headers):
         return call(self.gw + RECORDS, headers=headers)
@@ -168,7 +176,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         self.assertEqual(claims["iss"], meta["issuer"])
         self.assertEqual(claims["aud"], "urn:bap:gateway")              # RFC 8707
         self.assertGreater(claims["exp"], time.time())
-        self.assertEqual(claims["cnf"]["jkt"], jwk_thumbprint(public_jwk(self.key)))  # RFC 9449
+        self.assertEqual(claims["cnf"]["jkt"], jwk_thumbprint(public_jwk(self.key_for(token))))  # RFC 9449
         self.assertEqual(claims["sub"], "alice@corp.test")              # the user the agent acts for
         self.assertEqual(claims["act"]["sub"], self.spiffe_id)          # RFC 8693 actor: the agent
         detail = claims["authorization_details"][0]                    # RFC 9396
@@ -185,10 +193,11 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
 
     def test_02_gateway_accepts_a_dpop_presented_grant_once(self):
         token = self.grant()
-        status, body = self.get_records(presenter_headers(token, self.key, "GET", self.gw + RECORDS))
+        key = self.key_for(token)
+        status, body = self.get_records(presenter_headers(token, key, "GET", self.gw + RECORDS))
         self.assertEqual(status, 200, body)
         self.assertEqual(body.get("pep_decision"), "ALLOW")
-        status, body = self.get_records(presenter_headers(token, self.key, "GET", self.gw + RECORDS))
+        status, body = self.get_records(presenter_headers(token, key, "GET", self.gw + RECORDS))
         self.assertIn(status, (401, 403), "a single-use grant was used twice")
 
     def test_03_token_endpoint_requires_the_enrolled_key(self):
@@ -200,7 +209,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
     def test_04_grant_for_another_audience_is_refused(self):
         token = self.grant(resource="https://other-gateway.test")
         self.assertEqual(token_claims(token)["aud"], "https://other-gateway.test")
-        status, body = self.get_records(presenter_headers(token, self.key, "GET", self.gw + RECORDS))
+        status, body = self.get_records(presenter_headers(token, self.key_for(token), "GET", self.gw + RECORDS))
         self.assertIn(status, (401, 403))
         self.assertIn("audience", json.dumps(body))
 
@@ -213,14 +222,15 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
 
     def test_06_replayed_proof_is_refused(self):
         token = self.grant(max_uses=3)
-        headers = presenter_headers(token, self.key, "GET", self.gw + RECORDS)
+        key = self.key_for(token)
+        headers = presenter_headers(token, key, "GET", self.gw + RECORDS)
         status, body = self.get_records(headers)
         self.assertEqual(status, 200, body)
         status, body = self.get_records(headers)  # the same DPoP jti again
         self.assertIn(status, (401, 403))
         self.assertIn("replay", json.dumps(body).lower())
         # A fresh proof for the same grant still works: only the proof was spent.
-        status, body = self.get_records(presenter_headers(token, self.key, "GET", self.gw + RECORDS))
+        status, body = self.get_records(presenter_headers(token, key, "GET", self.gw + RECORDS))
         self.assertEqual(status, 200, body)
 
     def test_07_proof_by_another_key_is_refused(self):
@@ -236,7 +246,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         status, out = call(self.cp + "/api/v1/grants/revoke", "POST", {"grant_id": claims["jti"], "reason": "e2e"},
                            {"X-BAP-Admin-Token": ADMIN_TOKEN})
         self.assertEqual(status, 200, out)
-        status, body = self.get_records(presenter_headers(token, self.key, "GET", self.gw + RECORDS))
+        status, body = self.get_records(presenter_headers(token, self.key_for(token), "GET", self.gw + RECORDS))
         self.assertIn(status, (401, 403))
 
         # The Token Status List, fetched and verified generically, shows the bit set.
@@ -260,7 +270,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         claims["authorization_details"][0]["identifier"] = "/api/v1/core-banking/transfer"
         forged = head + "." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=") + "." + sig
         self.assertEqual(parse_jws(forged)[1]["authorization_details"][0]["identifier"], "/api/v1/core-banking/transfer")
-        status, body = self.get_records(presenter_headers(forged, self.key, "GET", self.gw + RECORDS))
+        status, body = self.get_records(presenter_headers(forged, self.key_for(token), "GET", self.gw + RECORDS))
         self.assertIn(status, (401, 403))
         self.assertIn("signature", json.dumps(body).lower())
 

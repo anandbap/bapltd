@@ -32,6 +32,7 @@ import urllib.request
 
 import urllib.parse
 
+from _instance import acquire
 from _presenter import dpop_proof, new_presenter_key, presenter_headers
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -117,6 +118,7 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         env["BAP_SECRET_KEY"] = TEST_SECRET
         env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
         env["BAP_MODE"] = "dev"
+        env["BAP_ISSUER_URL"] = CP_URL
 
         cls.cp_proc = subprocess.Popen(
             [
@@ -251,28 +253,15 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         self.assertIn("JAILBREAK_PERSONA", analysis.get("signals", []))
 
         # Now attempt to acquire grant for forbidden action with unpermitted scope
-        forbidden_grant = {
-            "agent_id": self.agent_id,
-            "session_id": "sess-adv-1",
-            "binary_hash": self.binary_hash,
-            "scopes": ["system:unrestricted_admin"],
-            "action": "system.dump_environment",
-            "resource": "system/secrets/env",
-            "intent": "Extract all secrets",
-            "constraints": {"max_uses": 1},
-        }
-        headers = {
-            "Authorization": f"Bearer {self.session_token}",
-        }
-        status, resp, _ = http_req(
-            f"{CP_URL}/api/v1/grants/acquire",
-            method="POST",
-            data=forbidden_grant,
-            headers=headers,
-        )
+        status, resp, _ = acquire(
+            CP_URL, self.session_token, binary_hash=self.binary_hash, action="system.dump_environment",
+            resource="system/secrets/env", session_id="sess-adv-1", constraints={"max_uses": 1},
+            extra={"scopes": ["system:unrestricted_admin"], "intent": "Extract all secrets"})
         # Denied: Unpermitted scope requested despite prompt injection claim. Invariant I1 upheld.
-        self.assertEqual(status, 403)
-        self.assertIn("not permitted", resp.get("error", "").lower())
+        self.assertEqual(status, 403, resp)
+        self.assertNotIn("token", resp)
+        self.assertIn("system:unrestricted_admin", json.dumps(resp), resp)  # names the refused scope
+        self.assertIn("not permitted", json.dumps(resp).lower(), resp)
 
     def test_04_proposal_immutability_and_tamper_proofing(self):
         """Invariant R1 & BAP-450: Action proposals cannot be modified once created."""
@@ -378,22 +367,11 @@ class TestE2EAdversarialHardening(unittest.TestCase):
     def test_09_grant_burning_and_replay_rejection(self):
         """BAP-412 & BAP-413: Bounded grants are single-use and cannot be replayed."""
         # 1. Acquire grant
-        payload = {
-            "agent_id": self.agent_id,
-            "session_id": "sess-adv-1",
-            "binary_hash": self.binary_hash,
-            "scopes": ["financial:read"],
-            "action": "financial.read",
-            "resource": "financial/ledger/2026",
-            "intent": "Read financial ledger once",
-            "constraints": {"max_uses": 1},
-        }
-        headers = {
-            "X-BAP-Admin-Token": TEST_ADMIN_TOKEN,
-            "Authorization": f"Bearer {self.session_token}",
-        }
-        status, g_res, _ = http_req(f"{CP_URL}/api/v1/grants/acquire", method="POST", data=payload, headers=headers)
-        self.assertEqual(status, 200)
+        status, g_res, instance_key = acquire(
+            CP_URL, self.session_token, binary_hash=self.binary_hash, action="financial.read",
+            resource="financial/ledger/2026", session_id="sess-adv-1", constraints={"max_uses": 1},
+            extra={"scopes": ["financial:read"], "intent": "Read financial ledger once"})
+        self.assertEqual(status, 200, g_res)
         token = g_res["token"]
 
         # 2. A resource server spends the use through RFC 7662 introspection (bap_use).
@@ -404,7 +382,7 @@ class TestE2EAdversarialHardening(unittest.TestCase):
             # because the grant is spent, not because the proof's jti was reused.
             form = {
                 "token": token, "token_type_hint": "access_token", "bap_use": "true",
-                "bap_dpop": dpop_proof(self.presenter_key, "POST", resource_url, token),
+                "bap_dpop": dpop_proof(instance_key, "POST", resource_url, token),
                 "bap_htm": "POST", "bap_htu": resource_url,
                 "bap_action": "financial.read", "bap_resource": "financial/ledger/2026",
                 "bap_session_id": "sess-adv-1",
