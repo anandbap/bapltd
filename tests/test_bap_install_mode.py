@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, REPO_ROOT)
@@ -65,6 +66,33 @@ class TestInstallerMode(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("--portable", proc.stdout + proc.stderr)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "global")))
+
+
+class TestInstallerRebuild(unittest.TestCase):
+    def test_every_rebuild_target_is_a_main_package(self):
+        targets = bap_install.rebuild_targets("windows-amd64", ".exe")
+        self.assertTrue(targets)
+        for mod_dir, pkg, _out, _mirrors in targets:
+            mod_path = os.path.join(REPO_ROOT, mod_dir)
+            if not os.path.isfile(os.path.join(mod_path, "go.mod")):
+                continue
+            pkg_dir = os.path.normpath(os.path.join(mod_path, pkg))
+            mains = [name for name in os.listdir(pkg_dir) if name.endswith(".go") and not name.endswith("_test.go")
+                     and "package main" in open(os.path.join(pkg_dir, name), encoding="utf-8").read()]
+            self.assertTrue(mains, f"go build {pkg} in {mod_dir} has no main package ('no Go files' / not a command)")
+
+    def test_release_manifest_is_not_checked_against_a_local_rebuild(self):
+        def boom(_require):
+            raise AssertionError("inspect_release_sources must not run for a locally rebuilt binary")
+        with unittest.mock.patch.object(bap_install, "inspect_release_sources", boom):
+            manifest, report = bap_install.inspect_release_after_rebuild(["bap-edge"], False)
+        self.assertIsNone(manifest)
+        self.assertEqual(report["status"], "rebuilt_locally")
+        self.assertFalse(report["source_qualified"])
+
+    def test_release_manifest_is_checked_when_nothing_was_rebuilt(self):
+        with unittest.mock.patch.object(bap_install, "inspect_release_sources", lambda require: ("m", {"status": "ok"})) as _:
+            self.assertEqual(bap_install.inspect_release_after_rebuild([], True), ("m", {"status": "ok"}))
 
 
 if __name__ == "__main__":
