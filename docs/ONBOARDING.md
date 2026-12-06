@@ -73,6 +73,28 @@ Whether you are an individual developer testing on our free hosted community pla
 bap login
 ```
 
+### Three ways to enroll
+
+A machine holds **one** enrollment. These are three ways to get it, not three layers.
+
+| Way | For | Who decides you may enroll |
+| :--- | :--- | :--- |
+| `bap login` | A person at a workstation (the default) | The identity provider and the allowed email domains. **No administrator approves each machine.** |
+| `bap register <code>` | CI, servers, machines with no one to sign in | An administrator, who creates the code. The agent shows as `pending_enrollment` until the code is used. A single-use code works once. |
+| `bap register --dev` | Local development of BAP itself | The control plane must run in `--mode dev` (production answers `403`), and you need the administrator token. |
+
+**Self-enrollment on the hosted community plane.** It runs with `BAP_ALLOW_OPEN_SOCIAL_LOGIN=true`, so
+anyone with a Google or GitHub account can enroll a machine with `bap login`, with nothing pending and
+no approval. That is meant for trying BAP, not for protecting an organization. A production control
+plane refuses Google or GitHub sign-in unless you set that variable or limit it with
+`BAP_OIDC_ALLOWED_DOMAINS` / `--oidc-allowed-domains`.
+
+**Changing an existing enrollment (current behavior):**
+- `bap login` refuses unless you pass `--force`.
+- `bap register` replaces it **without asking**.
+- Neither one deregisters the record it replaces; an administrator has to.
+- To switch cleanly, run `bap logout` first.
+
 ---
 
 ### 2.1 Free Community & Beta Testers (Google & GitHub Identity / Render.com)
@@ -166,7 +188,11 @@ To cleanly end your authenticated corporate session and deregister your device:
 ```bash
 bap logout
 ```
-This revokes the session token on the central control plane and erases local credentials (`~/.bapstate/credentials.json`).
+This asks the control plane to revoke the session and erases local credentials (`~/.bapstate/credentials.json`), however you enrolled.
+
+- The credentials are erased even if the control plane could not be reached or refused. The notice then says "unreachable"; check the dashboard and deregister the machine there if it is still listed.
+- The pinned signing key and cached signed policy stay, so hooks keep enforcing. Once the cached policy expires, brokered commands are refused until you enroll again.
+- After `register`, you need a new code to come back (unless it was a fleet code with uses left).
 
 #### Centralized V3 Fleet Management
 Administrators can govern enrolled workstations from the V3 Dashboard (`/dashboard/v3/`):
@@ -485,7 +511,7 @@ bapedge dev-override off
 **A:** BAP is built with **offline-first local resilience**. Once enrolled, `bapedge` caches your corporate claims and the Cedar `policy.cedar` file locally. Agent commands continue to execute and be evaluated at microsecond latency without network connectivity. Telemetry is spooled locally in `.bapstate/audit.jsonl` and synced when reconnected.
 
 ### Q: Why was a self-service registration blocked with `HTTP 403` in production?
-**A:** In production mode (`--mode prod`), anonymous OTC self-service token generation is intentionally disabled to prevent unauthenticated access. Always use `bap login` to authenticate with your enterprise IdP.
+**A:** `bap register --dev` is for development control planes only. In production mode (`--mode prod`) it is refused, and in dev mode it still needs the administrator token. Use `bap login`, or ask an administrator for a one-time code. See [Three ways to enroll](#three-ways-to-enroll).
 
 ### Q: A safe command was unexpectedly denied—what should I do?
 **A:** Run `bapedge why "<command>"` to see the exact Cedar policy and explanation. If it is a safe cross-folder operation, authorize it via:
