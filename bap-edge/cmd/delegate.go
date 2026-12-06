@@ -3,6 +3,8 @@ package cmd
 import (
 	"bap-edge/internal/config"
 	"bap-edge/internal/httptransport"
+	"bap-edge/internal/jose"
+	"bap-edge/internal/proofkey"
 	"bytes"
 	"encoding/json"
 	"flag"
@@ -369,6 +371,16 @@ func callDelegateAPI(serverURL string, payload map[string]any) (*DelegateRespons
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// A grant bound to this workstation's key can only be delegated by proving that key. Without a
+	// proof key (an unenrolled or legacy workstation) the request goes unsigned and the control plane
+	// decides.
+	if parent, _ := payload["parent_token"].(string); parent != "" {
+		if key, kerr := proofkey.Load(); kerr == nil {
+			if proof, perr := jose.NewDPoP(key, http.MethodPost, serverURL+"/api/v1/grants/delegate", parent, time.Now()); perr == nil {
+				req.Header.Set("DPoP", proof)
+			}
+		}
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {

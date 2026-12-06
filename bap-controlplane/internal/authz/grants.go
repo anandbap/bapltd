@@ -562,6 +562,30 @@ func VerifyAttenuation(parentScopes, childScopes []string, parentResource, child
 	return nil
 }
 
+// DelegateOption adjusts how a child grant is issued.
+type DelegateOption func(*delegateOptions)
+
+type delegateOptions struct{ childJKT string }
+
+// WithChildKey binds the child grant to the RFC 7638 thumbprint of the child's own key. The caller
+// must already have verified that the child holds that key.
+func WithChildKey(jkt string) DelegateOption {
+	return func(o *delegateOptions) { o.childJKT = jkt }
+}
+
+// childKeyBinding picks the key a child grant is bound to: the child's proven key, else the key the
+// child agent enrolled, else its parent's. A child of a key-bound grant is never an unbound bearer
+// token, because a stolen bearer child would outlive the proof of possession its parent requires.
+func childKeyBinding(proven, enrolledPublicKey, parent string) string {
+	if proven != "" {
+		return proven
+	}
+	if jkt := PresenterJKT(enrolledPublicKey); jkt != "" {
+		return jkt
+	}
+	return parent
+}
+
 // DelegateAttenuatedChild mints an attenuated child grant (macaroon / caveat-chained JWT-SVID)
 // cryptographically derived from a valid parent grant (BAP-532).
 func (tm *TokenMinter) DelegateAttenuatedChild(
@@ -573,7 +597,12 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 	resource string,
 	constraints *types.GrantConstraints,
 	ttlMins int,
+	opts ...DelegateOption,
 ) (string, time.Time, string, *GrantClaims, error) {
+	var options delegateOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	parentClaims, err := tm.Verify(parentToken)
 	if err != nil {
 		return "", time.Time{}, "", nil, fmt.Errorf("invalid parent grant token: %w", err)
@@ -711,7 +740,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		AgentName:       childAgent.AgentName,
 		EnvProfile:      string(childAgent.EnvProfile),
 		BinaryHash:      childAgent.EnrolledBinaryHash,
-		CnfJKT:          PresenterJKT(childAgent.PublicKey),
+		CnfJKT:          childKeyBinding(options.childJKT, childAgent.PublicKey, parentClaims.CnfJKT),
 		SessionID:       sessionID,
 		Action:          childAction,
 		Resource:        childResource,
