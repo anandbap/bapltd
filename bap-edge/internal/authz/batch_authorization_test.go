@@ -149,6 +149,51 @@ func TestAutomaticBatchCommit(t *testing.T) {
 	}
 }
 
+func TestAutomaticBatchQuotedParentheses(t *testing.T) {
+	_, ws := batchFixture(t)
+	for _, command := range []string{
+		`git commit -m "fix(zsp): allow commit"`, `git commit -m 'feat(x): y'`, `git commit -m "a {b} (c)"`,
+	} {
+		if _, ok := automaticBatchChecks(command, ws, "bash"); !ok {
+			t.Errorf("quoted text rejected: %s", command)
+		}
+	}
+	for _, command := range []string{
+		`git commit -m "$(helper)"`, "git commit -m `helper`", `git commit -m "$HOME"`, `git status; (git push)`,
+		`git status && { git push; }`, `git commit -m fix(zsp)`, `git commit -m "a" (b)`, "git commit -m x\ngit push",
+	} {
+		if _, ok := automaticBatchChecks(command, ws, "bash"); ok {
+			t.Errorf("unsafe syntax accepted: %s", command)
+		}
+	}
+	// cmd does not treat single quotes as quotes, so parentheses inside them stay unsafe there.
+	if _, ok := automaticBatchChecks(`git commit -m 'feat(x): y'`, ws, "cmd"); ok {
+		t.Error("single-quoted parentheses accepted for cmd")
+	}
+}
+
+func TestAutomaticBatchBuildAndTest(t *testing.T) {
+	dir, ws := batchFixture(t)
+	for _, command := range []string{"go test ./...", "go build ./...", "go vet ./...", `go test -C bap-edge ./internal/authz -run "A|B"`} {
+		if _, ok := automaticBatchChecks(command, ws, "bash"); !ok {
+			t.Errorf("build/test not an automatic candidate: %s", command)
+		}
+	}
+	for _, command := range []string{"go install ./...", "npm publish", "python run.py", "curl http://example.com", "go test ./... && git push"} {
+		if _, ok := automaticBatchChecks(command, ws, "bash"); ok {
+			t.Errorf("must stay manual: %s", command)
+		}
+	}
+	command := "go test ./..."
+	derived, ok := automaticBatchChecks(command, ws, "bash")
+	if !ok {
+		t.Fatal("go test not a candidate")
+	}
+	if _, grant, _, err := AuthorizeSessionCommandBatch(dir, "build-session", "test", command, ws, derived, true, nil, "bash"); err != nil || grant.MaxUses != 1 {
+		t.Fatalf("policy-allowed go test was not auto-granted: %v", err)
+	}
+}
+
 // A live workspace_edit grant must not stop an allowed commit from getting its own grant.
 func TestAutomaticBatchCommitWithLiveEditGrant(t *testing.T) {
 	dir, ws := batchFixture(t)

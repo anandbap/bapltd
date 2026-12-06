@@ -53,13 +53,41 @@ func IsAutomaticBatchCandidate(command, workspace string, shell ...string) bool 
 	return ok
 }
 
+// hasUnsafeBatchSyntax reports shell syntax that can run or expand something the parser cannot see.
+// Backticks, `$` and line breaks are never allowed. Parentheses and braces are literal text inside
+// double quotes (every shell), and inside single quotes except where the shell may not treat single
+// quotes as quoting (cmd, or auto on Windows). This lets a message such as "fix(scope): text" pass
+// while `$(...)`, subshells, groups and function bodies outside quotes still fall back to the manual flow.
+func hasUnsafeBatchSyntax(command, shell string) bool {
+	singleIsLiteral := !(shell == "cmd" || (shell == "auto" && runtime.GOOS == "windows"))
+	var quote rune
+	for _, ch := range command {
+		switch ch {
+		case '`', '$', '\r', '\n':
+			return true
+		case '\'', '"':
+			if quote == 0 {
+				quote = ch
+			} else if quote == ch {
+				quote = 0
+			}
+		case '(', ')', '{', '}':
+			if quote == '"' || (quote == '\'' && singleIsLiteral) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
 // automaticBatchChecks is deliberately narrower than manual task authorization.
 // Unrecognized shell syntax/options always fall back to the existing grant flow.
 func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActionCheck, bool) {
 	if workspace == "" || strings.TrimSpace(command) == "" || len(command) > 32768 {
 		return nil, false
 	}
-	if strings.ContainsAny(command, "`$(){}\r\n") {
+	if hasUnsafeBatchSyntax(command, batchShell(shell)) {
 		return nil, false
 	}
 	// The general parser accepts incomplete quotes; auto-authorization must not.
@@ -119,7 +147,11 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 					return nil, false
 				}
 			default:
-				if !approved[action] {
+				// Build, test and similar local development actions are candidates; whether they are
+				// granted is decided by the signed permission policy (the build-test toggle) in
+				// AuthorizeSessionCommandBatch. ApprovableEffect keeps installs, publishing, network,
+				// interpreters and credentials out of this path whatever the policy says.
+				if !approved[action] && (!ApprovableEffect(action) || isInterpreterAction(action)) {
 					return nil, false
 				}
 			}
@@ -135,6 +167,17 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 		checks = append(checks, check)
 	}
 	return checks, true
+}
+
+// isInterpreterAction reports actions that run arbitrary scripts or programs (python, node, go run,
+// package-manager run/exec). They are never automatic candidates, even if a policy toggle allows them.
+// dev:test:exec (a recognised test runner) is the one exec action that is not an interpreter.
+func isInterpreterAction(action string) bool {
+	a := strings.ToLower(action)
+	if a == "dev:test:exec" {
+		return false
+	}
+	return strings.HasSuffix(a, ":exec") || strings.HasSuffix(a, ":run") || strings.HasPrefix(a, "dev:node:")
 }
 
 func automaticNullRedirection(r Redirection, shell string) bool {
