@@ -96,7 +96,7 @@ func RunRecommend(args []string) error {
 	printBlockedDetail(g)
 
 	if !authz.ApprovableEffect(g.Action) {
-		fmt.Printf("\n%q can never be approved from a recommendation (network, deletion, publishing, databases, arbitrary interpreters and credentials always need a task grant).\n", g.Action)
+		fmt.Printf("\n%q can never be approved from a recommendation (network, deletion, publishing, databases, arbitrary interpreters and credentials always need a task permit).\n", g.Action)
 		fmt.Println("Use `bapedge zsp authorize ...` for this call instead.")
 		return nil
 	}
