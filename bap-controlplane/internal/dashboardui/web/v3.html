@@ -460,6 +460,11 @@
             <div id="permPresets" class="btns" role="group" aria-label="Presets"></div>
             <div id="permList"></div>
             <p id="permStatus" role="status" aria-live="polite">Not loaded.</p>
+            <h3>What the fleet's history suggests</h3>
+            <p>Read from this control plane's own audit trail (last 7 days). Suggestions only: nothing changes until you apply one. High-risk switches are shown for review, never recommended.</p>
+            <button class="btn" id="permSuggestRefresh">Refresh suggestions</button>
+            <p id="permSuggestStatus" role="status" aria-live="polite">Not loaded.</p>
+            <div id="permSuggestions"></div>
           </section>
           <section class="panel" aria-labelledby="promptHeading">
             <h2 id="promptHeading">Prompt reporting</h2>

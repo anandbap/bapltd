@@ -9,7 +9,7 @@ const web = path.join(__dirname, '../bap-controlplane/internal/dashboardui/web')
 
 async function main() {
   const html = fs.readFileSync(path.join(web, 'v3.html'), 'utf8');
-  for (const id of ['permPanel', 'permList', 'permPresets', 'permStatus']) assert.match(html, new RegExp('id="' + id + '"'), id + ' must exist in v3.html');
+  for (const id of ['permPanel', 'permList', 'permPresets', 'permStatus', 'permSuggestions', 'permSuggestRefresh']) assert.match(html, new RegExp('id="' + id + '"'), id + ' must exist in v3.html');
 
   const elements = new Map();
   const el = id => {
@@ -25,7 +25,10 @@ async function main() {
   let tiers = {'git-local':'allow', 'git-push':'approve'};
   const settings = () => ({version:9, prompt_capture:'required', permission_catalog:catalog, permission_presets:presets, permission_tiers:{...tiers}});
   const posts = [];
-  let confirmAnswer = true, confirms = [], failSave = false, admin = true;
+  let confirmAnswer = true, confirms = [], failSave = false, admin = true, suggestionLoads = 0;
+  const suggestionData = {window_days:7, events_read:40, suggestions:[
+    {toggle:'git-push', label:'git push and remotes', kind:'review', current:'approve', suggest:'allow', risk:'high', reason:'<img src=x onerror=alert(1)> High-risk switch', prompts:9, would_stop_prompting:9},
+    {toggle:'git-local', label:'Local git', kind:'tighten', current:'allow', suggest:'approve', risk:'low', reason:'1 session flagged', caution:'check'}]};
   const ctx = vm.createContext({console, Promise, Set, Date, Number, JSON, Error,
     document:{getElementById:el, querySelectorAll:() => []},
     confirm:text => { confirms.push(text); return confirmAnswer; }});
@@ -33,7 +36,7 @@ async function main() {
   vm.runInContext(fs.readFileSync(path.join(web, 'admin.js'), 'utf8'), ctx);
   ctx.BAPAdmin.init({
     isAdmin:() => admin, isLive:() => true, requireAdminLogin() {},
-    async getJSON(url) { return url.endsWith('/policy/settings') ? settings() : url.includes('recommendations') ? {recommendations:[]} : url.includes('escalation') ? {escalations:[]} : {version:1, digest:'d', policy_cedar:'', schema_json:'', kill_switch:false}; },
+    async getJSON(url) { if (url.includes('/policy/suggestions')) { suggestionLoads++; return suggestionData; } return url.endsWith('/policy/settings') ? settings() : url.includes('recommendations') ? {recommendations:[]} : url.includes('escalation') ? {escalations:[]} : {version:1, digest:'d', policy_cedar:'', schema_json:'', kill_switch:false}; },
     async apiFetch(url, options) {
       const body = JSON.parse(options.body); posts.push(body);
       if (failSave) throw new Error('HTTP 403: unauthorized');
@@ -88,9 +91,28 @@ async function main() {
   assert.match(el('permStatus').textContent, /Not saved: HTTP 403/);
   assert.match(el('permList').innerHTML, /<option value="approve" selected>/);
 
+  // Suggestions come from the audit trail, are escaped, and are applied only by an explicit click.
+  assert.ok(suggestionLoads >= 1, 'suggestions load with the settings');
+  const sug = el('permSuggestions').innerHTML;
+  assert.doesNotMatch(sug, /<img/, 'untrusted text must be escaped');
+  assert.match(sug, /Replay: would have removed 9 prompt/);
+  assert.match(sug, /data-perm-apply="git-push" data-perm-tier="allow"/);
+  assert.match(sug, /High risk: review/);
+  posts.length = 0;
+  await el('permSuggestRefresh').events.click(); await flush();
+  assert.equal(posts.length, 0, 'loading suggestions must never change policy');
+  failSave = false; confirmAnswer = false; confirms = [];
+  await el('permSuggestions').events.click(target({'data-perm-apply':'git-push', 'data-perm-tier':'allow'})); await flush();
+  assert.equal(confirms.length, 1, 'loosening from a suggestion still asks first');
+  assert.equal(posts.length, 0);
+  confirmAnswer = true;
+  await el('permSuggestions').events.click(target({'data-perm-apply':'git-local', 'data-perm-tier':'approve'})); await flush();
+  assert.deepEqual(posts.pop(), {permission_tier:{id:'git-local', tier:'approve'}});
+
   // Signing out clears the switches.
   admin = false; ctx.BAPAdmin.authChanged();
   assert.equal(el('permList').innerHTML, '');
+  assert.equal(el('permSuggestions').innerHTML, '');
   console.log('V3 permission switches: passed');
 }
 main().catch(err => { console.error(err); process.exit(1); });

@@ -193,6 +193,31 @@ that cannot verify its signed state falls back to the shipped defaults, never to
 editing the cached state locally is detected as tampering. Admin API: `POST /api/v1/admin/policy/settings`
 with `permission_tier`, `permission_preset` or `permission_reset`.
 
+### Shell wrappers are judged by what they run
+
+`bash -c "git checkout main"`, `sh -c`, `pwsh -Command`, `cmd /c`, `env VAR=1 cmd`, `command`, `time`
+and `nohup` are unwrapped (up to three levels) and every command inside is classified on its own; the
+strictest decision wins, so a wrapper never loosens anything: `bash -c "git checkout x && git push"`
+is gated because of the push. A wrapper that cannot be read with certainty (a script file, extra
+words after the script, `$VAR` as a command, `eval`) stays one opaque interpreter run. `cd` inside the
+workspace is inert; `cd ..`, `cd /abs` and `git -C <outside the workspace>` are not.
+
+### Suggestions from the fleet's history
+
+The control plane reads its own audit trail and, for the last N days, reports which switch costs
+repeated approvals (candidates to loosen, with a replay of how many prompts the change would have
+removed) and which allowed switch was used in sessions later blocked for tampering or credential
+access (candidates to tighten). High-risk switches are shown for review and never recommended.
+Suggestions carry canonical action names and counts, never command lines. They are read-only: a
+person applies any change.
+
+```
+bapedge policy suggest --days 7           # also GET /api/v1/admin/policy/suggestions?days=7
+```
+
+The v3 dashboard shows the same list under the switches, with a button per suggestion that asks
+before loosening.
+
 ## Human approval
 
 `approve`-tier asks (and `--oob-approve`) now require a **real terminal on stdin and stderr** and a

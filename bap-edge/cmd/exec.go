@@ -830,6 +830,8 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	}
 	if ec.shadowDenied {
 		decision = "shadow_deny"
+	} else if awaitingHumanApproval(resp) {
+		decision = "pending_approval" // waiting for a person, not a refusal: the control plane reports it separately
 	}
 	resp.Decision = decision
 	uID, uEmail, spiffeID := resolveLocalIdentity()

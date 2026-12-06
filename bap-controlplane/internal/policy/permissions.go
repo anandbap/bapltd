@@ -15,11 +15,12 @@ import (
 
 // PermissionToggle describes one switch.
 type PermissionToggle struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description"`
-	Default     string `json:"default"`
-	Risk        string `json:"risk"` // low | medium | high: how much an "allow" opens
+	ID          string   `json:"id"`
+	Label       string   `json:"label"`
+	Description string   `json:"description"`
+	Default     string   `json:"default"`
+	Risk        string   `json:"risk"`    // low | medium | high: how much an "allow" opens
+	Actions     []string `json:"actions"` // canonical action patterns the toggle governs (matches the edge rules)
 }
 
 // PermissionPreset is a named combination of toggles.
@@ -33,14 +34,14 @@ type PermissionPreset struct {
 var ErrPermissionSetting = errors.New("invalid permission setting")
 
 var permissionCatalog = []PermissionToggle{
-	{"git-local", "Local git", "checkout, switch, merge, rebase, commit, stash, cherry-pick, revert, restore, worktree: nothing leaves the machine", "allow", "low"},
-	{"git-sync", "git fetch / pull", "fetch and pull from a configured remote (a URL or path is always approved)", "allow", "low"},
-	{"git-rewrite", "Discard local work", "git reset --hard, clean, rm, branch -D", "approve", "medium"},
-	{"git-push", "git push and remotes", "git push, changing remotes, editing git config (aliases, hooks)", "approve", "high"},
-	{"workspace-edit", "Edit workspace files", "create and modify files inside the workspace", "allow", "low"},
-	{"build-test", "Build and test", "go, cargo, mvn, gradle, npm test and similar inside the workspace", "allow", "low"},
-	{"interpreters", "Interpreters and unknown programs", "bash, python, node and unclassified binaries: they can do anything", "approve", "high"},
-	{"network-egress", "Network access", "http and other outbound network calls", "approve", "high"},
+	{"git-local", "Local git", "checkout, switch, merge, rebase, commit, stash, cherry-pick, revert, restore, worktree: nothing leaves the machine", "allow", "low", []string{"git:commit:write", "git:branch:write", "git:reset:soft", "git:cherry-pick:write", "git:revert:write", "git:restore:write", "git:worktree:write", "git:mv:write", "git:apply:write", "git:am:write", "git:bisect:write", "git:notes:write"}},
+	{"git-sync", "git fetch / pull", "fetch and pull from a configured remote (a URL or path is always approved)", "allow", "low", []string{"git:pull:read"}},
+	{"git-rewrite", "Discard local work", "git reset --hard, clean, rm, branch -D", "approve", "medium", []string{"git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete"}},
+	{"git-push", "git push and remotes", "git push, changing remotes, editing git config (aliases, hooks)", "approve", "high", []string{"git:push", "git:push:*", "git:remote:write", "git:config:write"}},
+	{"workspace-edit", "Edit workspace files", "create and modify files inside the workspace", "allow", "low", []string{"fs:write", "fs:file:write", "fs:file:edit", "workspace:mutate", "repo:write"}},
+	{"build-test", "Build and test", "go, cargo, mvn, gradle, npm test and similar inside the workspace", "allow", "low", []string{"dev:go:test", "dev:go:build", "dev:go:vet", "dev:go:fmt", "dev:go:mod", "dev:cargo:check", "dev:cargo:test", "dev:cargo:build", "dev:mvn:test", "dev:gradle:test", "dev:test:exec", "dev:package:test"}},
+	{"interpreters", "Interpreters and unknown programs", "bash, python, node and unclassified binaries: they can do anything", "approve", "high", []string{"cli:*:exec", "dev:python:exec", "dev:go:run", "dev:node:*", "dev:package:install", "dev:package:run", "dev:package:exec", "exec:opaque", "exec:unknown"}},
+	{"network-egress", "Network access", "http and other outbound network calls", "approve", "high", []string{"http:*", "net:*", "network:egress"}},
 }
 
 var permissionPresets = []PermissionPreset{
