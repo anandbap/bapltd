@@ -126,10 +126,13 @@ def main():
     ap.add_argument("--verbose", action="store_true", help="do not truncate evidence")
     ap.add_argument("--bin-dir", default=os.environ.get("BAP_DEMO_BIN_DIR"))
     ap.add_argument("--no-build", action="store_true", help="use dist/<platform> instead of building")
+    ap.add_argument("--keep-running", action="store_true",
+                    help="after the matrix, leave the servers up and print steps to try it by hand")
     args = ap.parse_args()
     global VERBOSE
     VERBOSE = args.verbose
 
+    keep = {}
     tmp = tempfile.mkdtemp(prefix="bap_identity_demo_")
     procs = []
     try:
@@ -555,6 +558,7 @@ def main():
                     record(rid, "P1", title, INCONCLUSIVE,
                            "`bapedge identity serve` did not start: " + short(open(id_log, errors="replace").read(), 300))
             else:
+                keep.update(addr=addr, gw=gw, cp=cp, edge=edge_bin, state=edge_state)
                 adir = os.path.join(tmp, "agents")
                 os.makedirs(adir)
                 agent_py = os.path.join(ROOT, "scripts", "identity_demo_agent.py")
@@ -643,6 +647,9 @@ def main():
                         p.kill()
 
         static_probes()
+        if args.keep_running and keep.get("addr"):
+            print_matrix(keep)
+            manual_walkthrough(keep)
     finally:
         if sys.exc_info()[0] is not None:
             for lg in (os.path.join(tmp, n) for n in ("controlplane.log", "gateway.log")):
@@ -658,16 +665,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
 
     # ---- report -------------------------------------------------------------------------------
-    order = {"I": 0, "E": 1, "D": 2, "S": 3, "N": 4, "P": 5, "T": 6}
-    RESULTS.sort(key=lambda r: (order.get(r["id"][0], 9), r["id"]))
-    print("\n" + c("1", "ATTACK MATRIX") + "  (Phase 0 baseline: today's code)")
-    print(f"   {'id':<4}{'result':<14}{'what was tried':<66}")
-    for r in RESULTS:
-        print(f"   {r['id']:<4}{c(COLOR[r['status']], r['status']):<{14 + len(c(COLOR[r['status']], '')) }}"
-              f"{r['title']}")
-        print(f"   {'':<18}{c('2', short(r['evidence'], 4000 if VERBOSE else 110))}")
-    counts = {s: sum(1 for r in RESULTS if r["status"] == s) for s in COLOR}
-    print("\n   " + "   ".join(f"{c(COLOR[s], s)}: {n}" for s, n in counts.items()))
+    counts = print_matrix(keep)
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump({"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "results": RESULTS,
@@ -675,6 +673,88 @@ def main():
         print(f"   results written to {args.json}")
     bad = [r for r in RESULTS if r["status"] not in (PREVENTED, INFO)]
     return 1 if (args.strict and bad) else 0
+
+
+def print_matrix(keep):
+    """Print the attack matrix once; later calls only return the counts."""
+    order = {"I": 0, "E": 1, "D": 2, "S": 3, "N": 4, "P": 5, "T": 6}
+    RESULTS.sort(key=lambda r: (order.get(r["id"][0], 9), r["id"]))
+    counts = {s: sum(1 for r in RESULTS if r["status"] == s) for s in COLOR}
+    if keep.get("printed"):
+        return counts
+    keep["printed"] = True
+    print("\n" + c("1", "ATTACK MATRIX"))
+    print(f"   {'id':<4}{'result':<14}{'what was tried':<66}")
+    for r in RESULTS:
+        print(f"   {r['id']:<4}{c(COLOR[r['status']], r['status']):<{14 + len(c(COLOR[r['status']], '')) }}"
+              f"{r['title']}")
+        print(f"   {'':<18}{c('2', short(r['evidence'], 4000 if VERBOSE else 110))}")
+    print("\n   " + "   ".join(f"{c(COLOR[s], s)}: {n}" for s, n in counts.items()))
+    return counts
+
+
+def manual_walkthrough(k):
+    """Leave everything running and tell the person how to try it with their own hands."""
+    pre = f'$env:BAP_STATE_DIR = "{k["state"]}"; $bap = "{k["edge"]}"; $addr = "{k["addr"]}"'
+    gw_url = k["gw"] + RECORDS
+    print("\n" + c("1", "TRY IT BY HAND") + "  (servers are running on 127.0.0.1 only; Ctrl+C here stops them)")
+    print(f"""
+   control plane  {k['cp']}
+   gateway        {k['gw']}
+   identity svc   {k['addr']}
+
+   Open TWO more PowerShell windows. In EACH one, start an agent instance (it is a shell whose whole
+   process tree is one agent identity). Use a different --definition in each:
+
+     {pre}
+     & $bap identity run --definition claude-code --addr $addr -- powershell -NoExit      # window 1
+     & $bap identity run --definition opencode    --addr $addr -- powershell -NoExit      # window 2
+
+   Then, inside each of those shells:
+
+     $bap = "{k['edge']}"
+     & $bap identity whoami                    # your own instance ID and key; different in each window
+     $t = (& $bap identity grant --action financial.records.read --resource {RECORDS} --max-uses 5 | ConvertFrom-Json).grant.token
+     $t                                        # your grant: copy it, you will need it in the other window
+
+   Use your own grant at the gateway (works, HTTP 200):
+
+     $h = ($t | & $bap grant present --method GET --url {gw_url}) | ConvertFrom-Json
+     $hd = @{{}}; $h.psobject.Properties | % {{ $hd[$_.Name] = $_.Value }}
+     Invoke-RestMethod -Uri {gw_url} -Headers $hd
+
+   Now the attack. In window 2, paste window 1's grant and try to use it:
+
+     $stolen = '<paste window 1 grant here>'
+     $stolen | & $bap grant present --method GET --url {gw_url}
+        -> refused: "that grant is bound to a different key: it belongs to another instance"
+
+   And from THIS window (or any shell that is not inside an instance):
+
+     {pre}
+     & $bap identity whoami                    # -> refused: the caller is not inside a registered agent instance
+
+   Subagent, from inside window 1:
+
+     & $bap identity spawn --definition refactorer -- powershell -NoExit
+     & $bap identity whoami                    # in the new shell: shows "parent": window 1's instance
+
+   See and revoke (from here; the admin token is the demo's throwaway):
+
+     Invoke-RestMethod -Uri {k['cp']}/api/v1/instances -Headers @{{'X-BAP-Admin-Token'='{ADMIN_TOKEN}'}} | ConvertTo-Json -Depth 6
+     Invoke-RestMethod -Method Post -Uri {k['cp']}/api/v1/instances/revoke -ContentType application/json `
+        -Headers @{{'X-BAP-Admin-Token'='{ADMIN_TOKEN}'}} -Body (@{{instance_id='<an instance_id from the list>'}} | ConvertTo-Json)
+""")
+    hold = os.environ.get("BAP_DEMO_HOLD_FILE")  # lets a script keep the servers up without a keyboard
+    try:
+        if hold:
+            sys.stdout.flush()
+            while not os.path.exists(hold):
+                time.sleep(0.5)
+        else:
+            input(c("1", "   Press Enter (or Ctrl+C) to stop the servers and clean up... "))
+    except (EOFError, KeyboardInterrupt):
+        pass
 
 
 def _raw_params():
