@@ -26,6 +26,7 @@ import (
 	"bap-controlplane/internal/attestation"
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
+	"bap-controlplane/pkg/jose"
 	"bap-controlplane/internal/discovery"
 	"bap-controlplane/internal/endpoint"
 	"bap-controlplane/internal/governance"
@@ -2025,6 +2026,40 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A key-bound parent grant can only delegate when the request is signed by that key. Holding the
+	// parent token string is not enough: otherwise any process that reads it could mint children.
+	delegateURI := s.minter.Issuer() + "/api/v1/grants/delegate"
+	var delegateOpts []authz.DelegateOption
+	if parentClaims.CnfJKT != "" {
+		res, perr := jose.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, delegateURI, parentToken, parentClaims.CnfJKT, time.Now(), authz.DPoPWindow)
+		if perr != nil {
+			w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof"`)
+			writeError(w, http.StatusUnauthorized, "Delegation rejected: the parent grant is bound to a key; prove possession with a DPoP header: "+perr.Error())
+			return
+		}
+		if perr := s.minter.MarkDPoPUsed(res.JKT, res.Claims.Jti, res.Claims.Iat); perr != nil {
+			writeError(w, http.StatusUnauthorized, "Delegation rejected: "+perr.Error())
+			return
+		}
+	}
+	if req.ChildPublicKey != "" || req.ChildProof != "" {
+		childJKT := authz.PresenterJKT(req.ChildPublicKey)
+		if childJKT == "" || req.ChildProof == "" {
+			writeError(w, http.StatusBadRequest, "Delegation rejected: child_public_key must be a base64 Ed25519 key and needs a child_proof signed by it")
+			return
+		}
+		cres, cerr := jose.VerifyDPoP(req.ChildProof, http.MethodPost, delegateURI, parentToken, childJKT, time.Now(), authz.DPoPWindow)
+		if cerr != nil {
+			writeError(w, http.StatusUnauthorized, "Delegation rejected: the child does not prove possession of its key: "+cerr.Error())
+			return
+		}
+		if cerr := s.minter.MarkDPoPUsed(cres.JKT, cres.Claims.Jti, cres.Claims.Iat); cerr != nil {
+			writeError(w, http.StatusUnauthorized, "Delegation rejected: "+cerr.Error())
+			return
+		}
+		delegateOpts = append(delegateOpts, authz.WithChildKey(childJKT))
+	}
+
 	requestedScopes := req.RequestedScopes
 	if len(requestedScopes) == 0 {
 		requestedScopes = req.Scopes
@@ -2039,6 +2074,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		req.Resource,
 		req.Constraints,
 		req.TTLMins,
+		delegateOpts...,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "PrivilegeEscalationBlocked") {
@@ -2087,9 +2123,13 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
+	tokenType := "Bearer"
+	if childClaims.CnfJKT != "" {
+		tokenType = "DPoP"
+	}
 	resp := types.DelegateGrantResponse{
 		Token:         token,
-		TokenType:     "Bearer",
+		TokenType:     tokenType,
 		GrantID:       childGrantID,
 		ParentGrantID: childClaims.ParentGrantID,
 		RootGrantID:   childClaims.RootGrantID,
@@ -5132,6 +5172,34 @@ func (s *Server) activeGrantClaims(token string) (*authz.GrantClaims, error) {
 			}
 			if agent.Status != types.StatusActive {
 				return nil, fmt.Errorf("agent is not active")
+			}
+			if err := s.checkGrantRun(claims.SessionID, claims.InstanceID, claims.AppID, claims.UserEmail); err != nil {
+				return nil, err
+			}
+			if claims.ParentSessionID != "" {
+				if err := s.checkGrantRun(claims.ParentSessionID, claims.InstanceID, "", claims.UserEmail); err != nil {
+					return nil, err
+				}
+			}
+			return claims, nil
+		}
+	}
+	// A delegated subagent is not enrolled itself. Its grant is valid for as long as the enrolled agent
+	// it descends from is, on the same workstation, and the sessions it names are live.
+	if claims.Depth > 0 && claims.RootAgentID != "" {
+		for _, agent := range s.registry.List() {
+			subject := agent.AgentID
+			if agent.SPIFFEID != "" {
+				subject = agent.SPIFFEID
+			}
+			if subject != claims.RootAgentID || (agent.InstanceID != "" && claims.InstanceID != "" && agent.InstanceID != claims.InstanceID) {
+				continue
+			}
+			if agent.RecoveryOnly {
+				return nil, fmt.Errorf("reporting-only identity cannot authorize execution")
+			}
+			if agent.Status != types.StatusActive {
+				return nil, fmt.Errorf("the agent this grant was delegated from is not active")
 			}
 			if err := s.checkGrantRun(claims.SessionID, claims.InstanceID, claims.AppID, claims.UserEmail); err != nil {
 				return nil, err

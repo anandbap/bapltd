@@ -179,6 +179,13 @@ type DelegateGrantRequest struct {
 	Resource        string            `json:"resource,omitempty"`
 	Constraints     *GrantConstraints `json:"constraints,omitempty"`
 	TTLMins         int               `json:"ttl_minutes,omitempty"`
+
+	// ChildPublicKey is the child's own Ed25519 key (standard base64, as at enrollment). The child
+	// grant is bound to it. ChildProof is a DPoP proof signed by that key over this request and the
+	// parent grant, so a key cannot be claimed by someone who does not hold it. Without them the
+	// child inherits its parent's key binding: a child is never an unbound bearer token.
+	ChildPublicKey string `json:"child_public_key,omitempty"`
+	ChildProof     string `json:"child_proof,omitempty"`
 }
 
 // DelegateGrantResponse returns the attenuated child grant and delegation lineage (BAP-532).

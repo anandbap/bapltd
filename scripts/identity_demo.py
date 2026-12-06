@@ -44,6 +44,7 @@ except ImportError as exc:  # pragma: no cover
 PREVENTED, EXPOSED, NOT_BUILT, INCONCLUSIVE, INFO = "PREVENTED", "EXPOSED", "NOT BUILT", "INCONCLUSIVE", "INFO"
 COLOR = {PREVENTED: "32", EXPOSED: "1;31", NOT_BUILT: "33", INCONCLUSIVE: "35", INFO: "36"}
 RESULTS = []
+VERBOSE = False
 
 
 def record(rid, principle, title, status, evidence, needs="any"):
@@ -120,9 +121,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--strict", action="store_true", help="exit 1 unless every row is PREVENTED or INFO")
     ap.add_argument("--json", help="write results to this path")
+    ap.add_argument("--verbose", action="store_true", help="do not truncate evidence")
     ap.add_argument("--bin-dir", default=os.environ.get("BAP_DEMO_BIN_DIR"))
     ap.add_argument("--no-build", action="store_true", help="use dist/<platform> instead of building")
     args = ap.parse_args()
+    global VERBOSE
+    VERBOSE = args.verbose
 
     tmp = tempfile.mkdtemp(prefix="bap_identity_demo_")
     procs = []
@@ -270,66 +274,89 @@ def main():
                    INCONCLUSIVE, "bapedge refused to run in the isolated state directory")
 
         # ---- subagent delegation -------------------------------------------------------------
+        delegate_url = cp + "/api/v1/grants/delegate"
         parent = exchange("sess-A", max_uses=5)[1]["access_token"]
         parent_claims = parse_jws(parent)[1]
         parent_id = parent_claims.get("jti")
+        child_key, child_public = new_presenter_key()
 
-        def delegate(**over):
+        def delegate(proved=True, own_key=True, key_for_proof=None, proof_key=None, **over):
+            """One delegation request. proved=False sends no proof from the parent's key."""
             body = {"parent_token": parent, "child_agent_id": "subagent-refactorer", "child_app_id": "subagent",
                     "session_id": "sess-A", "requested_scopes": [], "action": "financial.records.read",
                     "resource": RECORDS, "ttl_mins": 5}
+            if own_key:
+                body["child_public_key"] = child_public
+                body["child_proof"] = dpop_proof(proof_key or child_key, "POST", delegate_url, parent)
             body.update(over)
-            return call(cp + "/api/v1/grants/delegate", "POST", body)
+            hdrs = {"DPoP": dpop_proof(key_for_proof or key, "POST", delegate_url, parent)} if proved else {}
+            return call(delegate_url, "POST", body, hdrs)
+
+        st, _ = delegate(proved=False)
+        record("D2", "P1/P3", "delegation requires proof of the parent's key",
+               PREVENTED if st in (401, 403) else EXPOSED,
+               f"delegating with only the parent token string: HTTP {st}")
+        st, _ = delegate(key_for_proof=other)
+        record("D2b", "P1/P3", "delegation proof signed by another key",
+               PREVENTED if st in (401, 403) else EXPOSED, f"HTTP {st}")
+        replay_hdrs = {"DPoP": dpop_proof(key, "POST", delegate_url, parent)}
+        first_body = {"parent_token": parent, "child_agent_id": "subagent-replay", "child_app_id": "subagent",
+                      "session_id": "sess-A", "action": "financial.records.read", "resource": RECORDS, "ttl_mins": 5}
+        call(delegate_url, "POST", first_body, replay_hdrs)
+        st, _ = call(delegate_url, "POST", first_body, replay_hdrs)
+        record("D2c", "P3", "a delegation proof cannot be replayed",
+               PREVENTED if st in (400, 401, 403) else EXPOSED, f"second use of the same proof: HTTP {st}")
+        thief, thief_public = new_presenter_key()
+        st, _ = delegate(child_public_key=thief_public)  # claims the thief's public key, proves with child_key
+        record("D3b", "P1", "a child cannot claim a key it does not hold",
+               PREVENTED if st in (400, 401, 403) else EXPOSED, f"HTTP {st}")
 
         ctl_status, ctl = delegate()
         control_ok = ctl_status == 200 and isinstance(ctl, dict) and ctl.get("token")
         if not control_ok:
             why = f"HTTP {ctl_status}: {short(json.dumps(ctl) if not isinstance(ctl, str) else ctl, 140)}"
             for rid, pr, title in (("D1", "P1", "subagent cannot widen its parent's scope"),
-                                   ("D2", "P1/P3", "subagent delegation requires proof of the parent's key"),
                                    ("D3", "P1", "subagent has its own key, distinct from its parent"),
-                                   ("D4", "P1", "child grant survives revocation of the parent")):
+                                   ("D4", "P1", "child grant survives revocation of the parent"),
+                                   ("D6", "P1", "child cannot outlive its parent")):
                 record(rid, pr, title, INCONCLUSIVE, "control delegation failed: " + why)
         else:
             st, _ = delegate(action="core_banking.transfer", resource="/api/v1/core-banking/transfer")
             record("D1", "P1", "subagent cannot widen its parent's scope",
                    PREVENTED if st in (400, 403) else EXPOSED, f"delegate wider scope: HTTP {st}")
-            record("D2", "P1/P3", "subagent delegation requires proof of the parent's key",
-                   EXPOSED, "delegation succeeded with only the parent token string: no DPoP, no key proof")
             child = ctl["token"]
-            try:
-                child_claims = parse_jws(child)[1]
-                child_jkt = (child_claims.get("cnf") or {}).get("jkt")
-                parent_jkt = (parent_claims.get("cnf") or {}).get("jkt")
-                if not child_jkt:
-                    record("D3", "P1", "subagent has its own key, distinct from its parent", EXPOSED,
-                           "child grant has no cnf.jkt: it is not bound to any key, so it is a bearer token "
-                           f"(claims: {sorted(child_claims)})")
-                elif child_jkt == parent_jkt:
-                    record("D3", "P1", "subagent has its own key, distinct from its parent", EXPOSED,
-                           "child cnf.jkt equals the parent's: the resource cannot tell them apart")
-                else:
-                    record("D3", "P1", "subagent has its own key, distinct from its parent", PREVENTED,
-                           "child bound to a different key")
-                lineage = (child_claims.get("act") or {}).get("act") or ctl.get("lineage")
-                record("D5", "P1", "child grant carries its lineage",
-                       INFO, f"nested actor chain / lineage present: {bool(lineage)}")
-            except Exception:
-                record("D3", "P1", "subagent has its own key, distinct from its parent", INCONCLUSIVE,
-                       "child grant is not a JWT, so no key binding can be read")
-            headers, how = present(child)
-            before, before_body = call(gw + RECORDS, headers=headers)
+            child_claims = parse_jws(child)[1]
+            child_jkt = (child_claims.get("cnf") or {}).get("jkt")
+            parent_jkt = (parent_claims.get("cnf") or {}).get("jkt")
+            if not child_jkt:
+                record("D3", "P1", "subagent has its own key, distinct from its parent", EXPOSED,
+                       "child grant has no cnf.jkt: it is an unbound bearer token")
+            elif child_jkt == parent_jkt:
+                record("D3", "P1", "subagent has its own key, distinct from its parent", EXPOSED,
+                       "child cnf.jkt equals the parent's: the resource cannot tell them apart")
+            else:
+                record("D3", "P1", "subagent has its own key, distinct from its parent", PREVENTED,
+                       "child bound to its own key")
+            lineage = (child_claims.get("act") or {}).get("act") or ctl.get("lineage")
+            record("D5", "P1", "child grant carries its lineage", INFO, f"lineage present: {bool(lineage)}")
+            long_status, long_out = delegate(ttl_mins=600)
+            if long_status == 200:
+                exp_gap = parse_jws(long_out["token"])[1].get("exp", 0) - parent_claims.get("exp", 0)
+                record("D6", "P1", "child cannot outlive its parent", PREVENTED if exp_gap <= 0 else EXPOSED,
+                       f"asked for 600 min; child exp is {exp_gap:+d}s relative to the parent's")
+            else:
+                record("D6", "P1", "child cannot outlive its parent", PREVENTED, f"HTTP {long_status}")
+            before, before_body = call(gw + RECORDS, headers=presenter_headers(child, child_key, "GET", gw + RECORDS))
             call(cp + "/api/v1/grants/revoke", "POST", {"grant_id": parent_id, "reason": "identity-demo"}, admin)
-            headers, _how = present(child)
-            after = gw_status(headers)
+            after = gw_status(presenter_headers(child, child_key, "GET", gw + RECORDS))
             if before != 200:
                 record("D4", "P1", "child grant survives revocation of the parent", INCONCLUSIVE,
                        f"child grant is not usable at the gateway even before revocation (HTTP {before}: "
-                       f"{short(json.dumps(before_body) if not isinstance(before_body, str) else before_body, 90)})")
+                       f"{short(json.dumps(before_body) if not isinstance(before_body, str) else before_body, 600)})")
             else:
                 record("D4", "P1", "child grant survives revocation of the parent",
                        EXPOSED if after == 200 else PREVENTED,
-                       f"child used after its parent grant was revoked: gateway HTTP {after}")
+                       f"child worked before ({before}); after its parent was revoked: gateway HTTP {after}")
 
         # ---- target features that do not exist yet -------------------------------------------
         has_assurance = any("assurance" in json.dumps(raw[s]) for s in raw)
@@ -369,7 +396,7 @@ def main():
     for r in RESULTS:
         print(f"   {r['id']:<4}{c(COLOR[r['status']], r['status']):<{14 + len(c(COLOR[r['status']], '')) }}"
               f"{r['title']}")
-        print(f"   {'':<18}{c('2', short(r['evidence'], 110))}")
+        print(f"   {'':<18}{c('2', short(r['evidence'], 4000 if VERBOSE else 110))}")
     counts = {s: sum(1 for r in RESULTS if r["status"] == s) for s in COLOR}
     print("\n   " + "   ".join(f"{c(COLOR[s], s)}: {n}" for s, n in counts.items()))
     if args.json:
