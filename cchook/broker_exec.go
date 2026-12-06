@@ -255,6 +255,12 @@ func humanOnlyBrokerCommand(command string) (string, bool) {
 		switch toks[i+1] {
 		case "trust", "untrust", "dev-override", "dev", "egress", "learn", "run", "recommend":
 			return toks[i+1], true
+		case "policy":
+			// Changing the permission toggles is a human decision; show/test are harmless.
+			if i+2 < len(toks) && (toks[i+2] == "set" || toks[i+2] == "preset" || toks[i+2] == "reset" ||
+				toks[i+2] == "allow" || toks[i+2] == "approve" || toks[i+2] == "deny") {
+				return "policy " + toks[i+2], true
+			}
 		case "review":
 			if i+2 < len(toks) && toks[i+2] == "recommend" {
 				return "review recommend", true

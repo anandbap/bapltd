@@ -51,7 +51,7 @@ func TestDecomposer(t *testing.T) {
 			name:             "git clean delete",
 			executable:       "git",
 			fullCommand:      "git clean -fd",
-			expectedAction:   "git:clean:delete",
+			expectedAction:   "git:clean:force",
 			expectedResource: "repo:local",
 			expectedType:     "delete",
 		},

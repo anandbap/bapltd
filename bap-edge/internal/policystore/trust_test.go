@@ -30,6 +30,7 @@ type fakeCP struct {
 	srv     *httptest.Server
 
 	approved []string // administrator-approved effects delivered to enrolled machines
+	permTiers map[string]string // administrator permission toggles delivered to enrolled machines
 
 	// Authenticated-enrollment behaviour: when enrolledAsset is set, a request carrying
 	// "Bearer <token>" is issued a bundle for enrolledAsset (the body is ignored); anyone else
@@ -125,6 +126,10 @@ func (cp *fakeCP) bundleFor(asset string) Bundle {
 		b.ApprovedEffects = cp.approved
 	}
 	payload := canonicalPayload(asset, b.Version, b.Digest, b.KillSwitch, b.StrictToolEnforcement, b.EnforcementTier, b.ZSPReadExempt, b.UpdatedAt, b.ApprovedEffects...)
+	if len(cp.permTiers) > 0 {
+		b.PermissionTiers = cp.permTiers
+		payload = append(payload, []byte("permission_tiers="+encodePermissionTiers(cp.permTiers)+"\n")...)
+	}
 	b.SignatureEd25519 = base64.StdEncoding.EncodeToString(ed25519.Sign(cp.priv, payload))
 	b.KeyChain = cp.chain
 	return b

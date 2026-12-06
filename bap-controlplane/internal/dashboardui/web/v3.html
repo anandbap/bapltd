@@ -454,6 +454,13 @@
         <div id="adminLocked"><p>Verify your admin token to manage policies and review requests.</p><button class="btn" id="adminUnlock">Sign in as admin</button></div>
         <p id="adminModeNotice" role="status" hidden>Administration is available in Live mode. Switch to Live to continue.</p>
         <div id="adminWorkspace" hidden>
+          <section class="panel" aria-labelledby="permHeading" id="permPanel">
+            <h2 id="permHeading">What needs approval</h2>
+            <p>Switch each kind of action to <b>allow</b> (runs freely), <b>approve</b> (a person must approve each time) or <b>deny</b>. Applies to the whole fleet, is signed with the policy bundle, and reaches machines on their next policy sync. Credentials, secrets, policy files and BAP's own settings are never switchable. Same switches as <code>bapedge policy</code>.</p>
+            <div id="permPresets" class="btns" role="group" aria-label="Presets"></div>
+            <div id="permList"></div>
+            <p id="permStatus" role="status" aria-live="polite">Not loaded.</p>
+          </section>
           <section class="panel" aria-labelledby="promptHeading">
             <h2 id="promptHeading">Prompt reporting</h2>
             <p>Controls whether the text of user prompts is reported to this control plane. It applies to the whole fleet, is signed with the policy bundle, and reaches machines on their next policy sync. It cannot be changed from a workstation.</p>

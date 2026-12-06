@@ -262,6 +262,20 @@ func verifyEd25519(pin TrustAnchor, payload []byte, sigB64 string) bool {
 	return ed25519.Verify(ed25519.PublicKey(pub), payload, sig)
 }
 
+// encodePermissionTiers is the canonical signed form: sorted "id:tier" pairs joined by commas.
+// Keep in sync with bap-controlplane/internal/policy.EncodePermissionTiers.
+func encodePermissionTiers(tiers map[string]string) string {
+	if len(tiers) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(tiers))
+	for id, t := range tiers {
+		parts = append(parts, id+":"+t)
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, ",")
+}
+
 // verifyBundleAgainstPin checks algorithm, key id, asset binding and the signature over every
 // enforcement-relevant field.
 func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest string) error {
@@ -278,6 +292,9 @@ func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest st
 	// Same position as the control plane: after approved_effects, before valid_until, and only when set.
 	if b.PromptCapture != "" {
 		payload = append(payload, []byte("prompt_capture="+b.PromptCapture+"\n")...)
+	}
+	if enc := encodePermissionTiers(b.PermissionTiers); enc != "" {
+		payload = append(payload, []byte("permission_tiers="+enc+"\n")...)
 	}
 	if b.ValidUntil != "" {
 		payload = append(payload, []byte("valid_until="+b.ValidUntil+"\n")...)

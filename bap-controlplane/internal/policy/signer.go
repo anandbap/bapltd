@@ -256,6 +256,9 @@ func CanonicalBundlePayload(b Bundle, assetID string) []byte {
 	if b.PromptCapture != "" {
 		payload += "prompt_capture=" + b.PromptCapture + "\n"
 	}
+	if enc := EncodePermissionTiers(normalizePermissionTiers(b.PermissionTiers)); enc != "" {
+		payload += "permission_tiers=" + enc + "\n"
+	}
 	if b.ValidUntil != "" {
 		payload += "valid_until=" + b.ValidUntil + "\n"
 	}

@@ -16,6 +16,7 @@
     ['policyValidate','policySimulate','policyReload','approvalsRefresh','recommendationsRefresh'].forEach(function (id) { $(id).disabled = !allow || busy; });
     $('policyDeploy').disabled = !allow || busy || !bundle || validated !== draftKey() || simulated !== draftKey() || !$('policyReason').value.trim();
     promptControls();
+    permControls();
   }
   function post(url, data) {
     if (!authorized()) return Promise.reject(new Error('Verify your admin token and switch to Live mode.'));
@@ -60,6 +61,7 @@
       if (run === epoch) {
         renderPromptMode(data.prompt_capture || 'required');
         renderWriteApproval(data.write_approval);
+        renderPermissions(data);
       }
     }).catch(function (err) { if (run === epoch) showMessage('promptStatus', 'Could not load prompt reporting setting: ' + err.message); });
   }
@@ -74,6 +76,63 @@
       showMessage('promptStatus', $('promptStatus').textContent + ' Saved; machines pick it up on their next policy sync.');
     }).catch(function (err) { if (run === epoch) { showMessage('promptStatus', 'Not saved: ' + err.message); } })
       .finally(function () { if (run === epoch) { promptBusy = false; promptControls(); } });
+  }
+  var permData = null, permBusy = false;
+  var TIER_LABEL = {allow: 'Allow', approve: 'Needs approval', deny: 'Deny'};
+  function permControls() {
+    var allow = authorized() && !permBusy;
+    ['permList', 'permPresets'].forEach(function (id) {
+      var box = $(id);
+      if (!box || !box.querySelectorAll) return;
+      Array.prototype.forEach.call(box.querySelectorAll('select,button'), function (el) { el.disabled = !allow; });
+    });
+  }
+  function renderPermissions(data) {
+    if (!data || !data.permission_catalog || !$('permList')) return;
+    permData = data;
+    var tiers = data.permission_tiers || {};
+    $('permList').innerHTML = data.permission_catalog.map(function (t) {
+      var current = tiers[t.id] || t.default;
+      return '<div class="perm-row" style="display:flex;gap:12px;align-items:center;justify-content:space-between;margin:8px 0">' +
+        '<span><b>' + esc(t.label) + '</b> <span class="chip">' + esc(t.risk) + ' risk</span><br><small>' + esc(t.description) + '</small></span>' +
+        '<select data-perm-id="' + esc(t.id) + '" aria-label="' + esc(t.label) + '">' +
+        ['allow', 'approve', 'deny'].map(function (v) { return '<option value="' + v + '"' + (v === current ? ' selected' : '') + '>' + TIER_LABEL[v] + (v === t.default ? ' (default)' : '') + '</option>'; }).join('') +
+        '</select></div>';
+    }).join('');
+    $('permPresets').innerHTML = (data.permission_presets || []).map(function (p) {
+      return '<button class="btn" data-perm-preset="' + esc(p.id) + '" title="' + esc(p.description) + '">' + esc(p.label) + '</button>';
+    }).join('') + '<button class="btn" data-perm-reset="1" title="Every switch back to its default">Reset to defaults</button>';
+    showMessage('permStatus', 'Policy version ' + esc(data.version) + '. Changes reach machines on their next sync.');
+    permControls();
+  }
+  function savePermission(body, confirmText) {
+    if (!authorized() || permBusy) return Promise.resolve();
+    if (confirmText && !root.confirm(confirmText)) { renderPermissions(permData); return Promise.resolve(); }
+    var run = epoch;
+    permBusy = true; permControls(); showMessage('permStatus', 'Saving...');
+    return post('/api/v1/admin/policy/settings', body).then(function (data) {
+      if (run !== epoch) return;
+      if (!data || !data.permission_tiers) throw new Error((data && (data.error || data.message)) || 'the control plane did not confirm the change');
+      renderPermissions(data);
+      showMessage('permStatus', $('permStatus').textContent + ' Saved.');
+    }).catch(function (err) { if (run === epoch) { renderPermissions(permData); showMessage('permStatus', 'Not saved: ' + err.message); } })
+      .finally(function () { if (run === epoch) { permBusy = false; permControls(); } });
+  }
+  function onPermChange(event) {
+    var sel = event.target, id = sel && sel.getAttribute && sel.getAttribute('data-perm-id');
+    if (!id || !permData) return Promise.resolve();
+    var t = permData.permission_catalog.filter(function (x) { return x.id === id; })[0];
+    var loosening = t && sel.value === 'allow' && t.default !== 'allow';
+    return savePermission({permission_tier: {id: id, tier: sel.value}},
+      loosening ? 'Allow "' + t.label + '" without approval for every machine in the fleet? (' + t.description + ')' : '');
+  }
+  function onPermClick(event) {
+    var b = event.target && event.target.closest ? event.target.closest('button') : event.target;
+    if (!b || !b.getAttribute) return Promise.resolve();
+    var preset = b.getAttribute('data-perm-preset');
+    if (preset) return savePermission({permission_preset: preset}, 'Apply the "' + preset + '" preset to every machine in the fleet? It replaces the current switches.');
+    if (b.getAttribute('data-perm-reset')) return savePermission({permission_reset: true}, 'Reset every switch to its default for the whole fleet?');
+    return Promise.resolve();
   }
   function changeDraft() { validated = simulated = ''; showMessage('policyResult', 'Draft changed. Validate and simulate again before deployment.'); controls(); }
   function renderRecommendations() {
@@ -236,6 +295,7 @@
     if (!deps) return;
     epoch++; bundle = null; requests = []; validated = simulated = ''; busy = false; deciding.clear();
     promptMode = null; promptBusy = false; showMessage('promptStatus', 'Not loaded.');
+    permData = null; permBusy = false; if ($('permList')) { $('permList').innerHTML = ''; $('permPresets').innerHTML = ''; showMessage('permStatus', 'Not loaded.'); }
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
     ['policyDraft','policySchema','policyReason','approvalReviewer'].forEach(function (id) { $(id).value = ''; });
@@ -249,6 +309,8 @@
       $('adminUnlock').addEventListener('click', deps.requireAdminLogin);
       $('policyReload').addEventListener('click', loadPolicy);
       $('promptSave').addEventListener('click', savePromptMode);
+      if ($('permList')) $('permList').addEventListener('change', onPermChange);
+      if ($('permPresets')) $('permPresets').addEventListener('click', onPermClick);
       if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
       promptRadios().forEach(function (r) { r.addEventListener('change', promptControls); });
       $('approvalsRefresh').addEventListener('click', loadRequests);

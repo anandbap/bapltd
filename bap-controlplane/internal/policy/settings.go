@@ -24,19 +24,24 @@ type AssetOverride struct {
 
 // SettingsSnapshot is the admin-facing view of all enforcement settings.
 type SettingsSnapshot struct {
-	Version         uint64                   `json:"version"`
-	FleetReadExempt bool                     `json:"fleet_zsp_read_exempt"`
-	PromptCapture   string                   `json:"prompt_capture"` // required (default) | user_controlled | off
-	AssetOverrides  map[string]AssetOverride `json:"asset_overrides"`
-	EnrolledAssets  map[string]string        `json:"enrolled_assets"`  // instance id -> asset id (find ids for overrides here)
-	ApprovedEffects map[string][]string      `json:"approved_effects"` // asset id -> effects approved from recommendations
-	WriteApproval   WriteApprovalSettings    `json:"write_approval"`   // who may approve a degraded write
+	Version           uint64                   `json:"version"`
+	FleetReadExempt   bool                     `json:"fleet_zsp_read_exempt"`
+	PromptCapture     string                   `json:"prompt_capture"` // required (default) | user_controlled | off
+	AssetOverrides    map[string]AssetOverride `json:"asset_overrides"`
+	EnrolledAssets    map[string]string        `json:"enrolled_assets"`              // instance id -> asset id (find ids for overrides here)
+	ApprovedEffects   map[string][]string      `json:"approved_effects"`             // asset id -> effects approved from recommendations
+	PermissionTiers   map[string]string        `json:"permission_tiers"`             // every toggle -> effective tier
+	PermissionSet     map[string]string        `json:"permission_changed,omitempty"` // only toggles set away from default
+	PermissionCatalog []PermissionToggle       `json:"permission_catalog"`
+	PermissionPresets []PermissionPreset       `json:"permission_presets"`
+	WriteApproval     WriteApprovalSettings    `json:"write_approval"` // who may approve a degraded write
 }
 
 type persistedSettings struct {
 	Version         uint64                   `json:"version"`
 	FleetReadExempt bool                     `json:"fleet_zsp_read_exempt"`
 	PromptCapture   string                   `json:"prompt_capture,omitempty"`
+	PermissionTiers map[string]string        `json:"permission_tiers,omitempty"`
 	AssetOverrides  map[string]AssetOverride `json:"asset_overrides"`
 	EnrolledAssets  map[string]string        `json:"enrolled_assets,omitempty"`
 	ApprovedEffects map[string][]string      `json:"approved_effects,omitempty"`
@@ -142,6 +147,7 @@ func (s *Store) EnablePersistence(path string) error {
 	}
 	s.bundle.ZSPReadExempt = ps.FleetReadExempt
 	s.bundle.PromptCapture = NormalizePromptCapture(ps.PromptCapture)
+	s.bundle.PermissionTiers = normalizePermissionTiers(ps.PermissionTiers)
 	if ps.AssetOverrides != nil {
 		s.assetOverrides = ps.AssetOverrides
 	}
@@ -196,7 +202,7 @@ func (s *Store) saveSettingsLocked() error {
 	if s.settingsPath == "" {
 		return nil
 	}
-	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
+	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, PermissionTiers: s.bundle.PermissionTiers, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
 		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
@@ -332,6 +338,15 @@ func (s *Store) Settings() SettingsSnapshot {
 	for asset, effects := range s.approvedEffects {
 		out.ApprovedEffects[asset] = append([]string(nil), effects...)
 	}
+	out.PermissionCatalog, out.PermissionPresets = PermissionCatalog()
+	out.PermissionTiers = map[string]string{}
+	for _, t := range permissionCatalog {
+		out.PermissionTiers[t.ID] = t.Default
+	}
+	for id, tier := range s.bundle.PermissionTiers {
+		out.PermissionTiers[id] = tier
+	}
+	out.PermissionSet = copyTiers(s.bundle.PermissionTiers)
 	for inst, a := range s.enrolledAssets {
 		out.EnrolledAssets[inst] = a
 	}
