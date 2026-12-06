@@ -67,6 +67,37 @@ The right-hand column states the assurance level at which each result holds (§3
 | Alice revokes Claude's instance | Blocks the lineage root only | The issuer walks the lineage table and revokes `i-01A` and every descendant. | any (within status-list TTL) |
 | A no-hook program attempts the above | Same as hooked | Same result for the `any` rows. The `isolated` rows need that program to be launched under isolation. | see column |
 
+## 2a. Terms and the common cases
+
+| Term | Meaning | Example |
+|---|---|---|
+| **Delegator** | The human or service the agent works for. Never the actor. | alice |
+| **Agent definition** | *What* the agent is: an approved program or client, matched by name and executable hash in the registry. It sets the policy ceiling. | `claude-code`, `opencode`, `etl-job` |
+| **Instance** | *One running process tree*: own key, own ID, own grants, own revocation. **This is the identity grants and receipts use.** | `i-01A` |
+| **Session** | A conversation or run, as the client defines it. Recorded as an attribute for audit; **not** the identity. | Claude's `session_id` |
+
+The identity follows the **process**, not the conversation. Resuming a Claude session in a new process makes a new instance with the same `session_id` attribute.
+
+| Situation | Definitions | Instances | Notes |
+|---|---|---|---|
+| One Python agent in 3 terminals | 1 (`agent.py`) | **3** | Same policy ceiling, separate keys, grants, approvals and revocation. |
+| 3 Claude Code terminals | 1 (`claude-code`) | **3** | A grant or human approval in terminal 1 does not apply in terminal 2. |
+| Claude plus opencode | 2 | 2 | Different definitions, different ceilings. |
+| Claude with 2 subagents | 1 | 3 (1 parent, 2 children) | Children carry `parent=` and can only narrow the parent's authority. |
+| Threads inside one Python process | 1 | 1 | Same process, same instance. |
+| Worker processes the SDK knows about | 1 | 1 parent + N children | `multiprocessing` workers launched through the SDK become children. |
+| Process BAP did not launch and cannot see | none | none | It has no instance and no credential. If it acts through a parent's credentials, it is reported as the parent at `label`. |
+
+### How an instance identity reaches the agent
+
+The ID is a **handle**, not a secret. The agent never receives a private key.
+
+1. **Launched through BAP** (`bapedge claude`, `bap run python agent.py`, the SDK): the identity daemon creates the instance, then starts the agent with a non-secret `BAP_INSTANCE_ID` and a channel to the daemon (a Unix socket or named pipe). The agent, and Claude's own hook processes that it spawns, ask the daemon to sign or fetch a grant. The daemon identifies the caller **from the OS** (peer credentials and process or namespace membership), not from the environment variable. Copying `BAP_INSTANCE_ID` into another process gets nothing: that process's OS identity does not match. Claude Code itself is not modified.
+2. **Hook-only** (the user types `claude` in a terminal with the plugin installed, no launcher): the daemon cannot create the instance, so it identifies it by walking the process tree from the hook to a root process and recording the binary hash. The broker already records `process_tree` and `caller_hash` in every receipt. That gives `process` assurance at best, and `label` if the tree cannot be resolved. Claude's `session_id` from the hook payload is stored as an attribute.
+3. **Unmanaged** (anything else): no instance; see the last table row.
+
+**What exists today:** the launchers set `BAP_SESSION_ID` (and `LTD_SOURCE`) in the child's environment (`claude_lifecycle.go:455`), hooks read `session_id` from Claude's payload, and `EnsureSessionPrincipal` creates a key file per session ID on demand. So today 3 terminals do already get 3 session principals. What is missing is that nothing verifies the caller: the session ID is an environment variable and the key is a file, so any process that copies them is that agent.
+
 ## 3. Target design
 
 ### 3.1 One identity chain
