@@ -125,9 +125,12 @@ Authenticates and enrolls the developer workstation.
   # Production enrollment with admin-issued OTC:
   bapedge register --server https://bap-controlplane.onrender.com --code BAP-FLEET-XXXX
 
-  # Self-service development enrollment (dev environments only):
-  bapedge register --server https://bap-controlplane.onrender.com --dev
+  # Development control plane only (--mode dev) and needs BAP_ADMIN_TOKEN.
+  # The hosted plane runs in production mode and refuses this.
+  bapedge register --server http://localhost:8080 --dev
   ```
+
+A machine holds one enrollment. See [Three ways to enroll](ONBOARDING.md#three-ways-to-enroll) for which to use and what `logout` leaves behind.
 
 ---
 
