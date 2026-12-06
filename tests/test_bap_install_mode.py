@@ -90,6 +90,25 @@ class TestInstallerRebuild(unittest.TestCase):
         self.assertEqual(report["status"], "rebuilt_locally")
         self.assertFalse(report["source_qualified"])
 
+    def test_source_checkout_build_that_differs_from_the_manifest_is_reported_not_fatal(self):
+        def mismatch(_require):
+            raise ValueError("release component mismatch: edge")
+        with unittest.mock.patch.object(bap_install, "inspect_release_sources", mismatch):
+            manifest, report = bap_install.inspect_release_after_rebuild([], False)
+            self.assertIsNone(manifest)
+            self.assertEqual(report["status"], "source_build_unverified")
+            self.assertFalse(report["source_qualified"])
+            # A verified bundle is still all-or-nothing, and so is any other manifest problem.
+            with self.assertRaises(ValueError):
+                bap_install.inspect_release_after_rebuild([], True)
+
+    def test_other_manifest_errors_are_still_fatal(self):
+        def broken(_require):
+            raise ValueError("release manifest digest mismatch")
+        with unittest.mock.patch.object(bap_install, "inspect_release_sources", broken):
+            with self.assertRaises(ValueError):
+                bap_install.inspect_release_after_rebuild([], False)
+
     def test_release_manifest_is_checked_when_nothing_was_rebuilt(self):
         with unittest.mock.patch.object(bap_install, "inspect_release_sources", lambda require: ("m", {"status": "ok"})) as _:
             self.assertEqual(bap_install.inspect_release_after_rebuild([], True), ("m", {"status": "ok"}))
