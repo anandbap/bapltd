@@ -410,7 +410,7 @@ Unlike cross-folder development, **sensitive credential files can never be autho
 | **`audit` (Shadow)** | Flags policy violations as `shadow_deny` in audit logs, prints warnings, but allows execution to proceed. | Initial onboarding, pilot baselining, zero-friction developer adoption. |
 | **`enforce`** | Strictly blocks prohibited commands (`ExitCode: 1`) and isolates processes in restricted sandboxes. | Production security, hardened enterprise compliance. |
 
-To toggle modes:
+To toggle modes (a human, on the workstation):
 ```bash
 # Switch to audit mode
 bapedge config set --mode audit
@@ -418,6 +418,25 @@ bapedge config set --mode audit
 # Switch to enforce mode
 bapedge config set --mode enforce
 ```
+
+**Where the mode may come from (2026-12-06).** Only workstation-level locations set the mode: the state
+config (`<state dir>/config.json`), the executable's directory, `~/.bap`, `~/.ltd`, `ProgramData` or
+`/etc/bap`, and a managed lock. A `bap-config.json` inside a repository can no longer switch a machine to
+audit. If one asks for anything but `enforce` it is **ignored**, listed under `ignored_sources`, and never
+enables audit. `bapedge status` prints an `Enforcement:` line with the mode, its source and any ignored file.
+The Claude hook (`cchook`) uses the same rule, so edge and hook cannot disagree.
+
+**What audit mode does.** Audit only observes. Every check that enforcement would refuse is recorded as
+`shadow_deny` and the operation runs, in `bapedge exec`, `bapsh`, the MCP server, the plugin adapter and
+the Claude hook. That includes the checks that used to survive audit mode: credential files, BAP's own
+files, human-only commands, mode switches, revocation and policy-load failures. **The rules still apply.**
+Audit mode removes the technical block, not the prohibition, and every action is reviewed as if enforcement
+were on. A build made with `-tags unlinkaudit` (`update_binaries.ps1 -UnlinkAudit`) compiles audit mode
+out of `bapedge` and the hook, so an audit setting means `enforce`; `bapedge version` reports `audit_mode`.
+
+**Testing audit mode without touching the global install.** Use a portable install:
+`bap_install.py --portable --mode audit`. Audit is refused for a non-portable install, and an audit install
+never writes the repository copy of `bap-config.json`.
 
 ### 6.1 Developer Override (`bapedge dev-override`) for BAP Self-Development
 When developing or modifying BAP itself (recompiling `bapedge.exe`, `interceptor.exe`, editing policies, or running test harnesses), BAP's built-in anti-tampering engine will detect modifications to its own binaries.

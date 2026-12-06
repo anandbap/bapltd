@@ -122,7 +122,29 @@ authority and enrollment failures are not converted into permission to run.
 | `bap why` | `"<command>"` | Explain Cedar policy decision directly in terminal with matched rules and remediation advice (alias: `explain`). |
 | `bap sync` | `[--server <url>] [--policy-dir <path>] [--agent-id <id>]` | Synchronize the signed policy cache. |
 | `bap config` | `show` | Display resolved control plane, API gateway, trust domain, and enforcement mode. |
-| `bap config` | `set [--server <url>] [--gateway <url>] [--envoy <url>] [--mode enforce\|audit] [--global]` | Update endpoints/mode locally or in `~/.bap/config.json`. |
+| `bap config` | `set [--server <url>] [--gateway <url>] [--envoy <url>] [--mode enforce\|audit] [--global]` | Update endpoints and mode. Endpoints may be set in a local file. The **mode** is honoured only from workstation-level config (state config, `~/.bap`, `ProgramData`/`/etc/bap`, managed lock); a repository `bap-config.json` that asks for `audit` is ignored and shown under `ignored_sources` in `bap status`. |
+| `bap policy` | `show` · `test "<command>"` | **Read only on a workstation, no administrator token.** `show` prints the signed permission toggles in force here (after a sync). `test` explains which rule decides each part of a command. `set`, `preset`, `reset` and `suggest` are refused here: they are control plane matters. |
+
+#### Policy administration (`bapcontrolplane policy`)
+
+Needs `--admin-token` or `BAP_ADMIN_TOKEN`. Refused inside an agent session (`BAP_IN_BROKER`).
+
+| Command | Description |
+|---|---|
+| `bapcontrolplane policy show` | The switches (`git-local`, `git-sync`, `git-rewrite`, `git-push`, `workspace-edit`, `build-test`, `interpreters`, `network-egress`) and their tiers. |
+| `bapcontrolplane policy set <toggle> allow\|approve\|deny` | Change one switch fleet-wide. Advances the policy version and is audited. |
+| `bapcontrolplane policy preset balanced\|developer\|push-only\|strict` | Apply a preset. |
+| `bapcontrolplane policy reset` | Return to shipped defaults. |
+| `bapcontrolplane policy suggest [--days N]` | Read-only suggestions from the fleet's audit trail: switches to loosen (with a replay of prompts removed), review, or tighten. Counts and action names only. |
+
+Admin API: `POST /api/v1/admin/policy/settings` (`permission_tier`, `permission_preset`, `permission_reset`)
+and `GET /api/v1/admin/policy/suggestions?days=N`. The tiers travel in the Ed25519-signed bundle
+(`permission_tiers=` line). See [Permission policy](PERMISSION_POLICY.md#permission-toggles-control-plane-owned).
+On the reviewed workstation (daemon v1.14.10) `bapedge policy test "git commit -m x"` prints
+`ALLOW git:commit:write repo:local rule=allow-git-local` and states that the engine uses the shipped rules plus
+the signed control plane toggles. Run from an agent session, the Claude hook's `bapedge` argument filter
+rejected `bapedge policy` as an unexpected argument, so an agent cannot read the toggles itself; a human
+terminal can.
 
 Broker defaults: timeout 30 minutes (or `BAP_EXEC_TIMEOUT_SEC`), bounded to 24 hours;
 progress is opt-in. Shells: `auto`, `bash`, `sh`, `zsh`, `cmd`, `powershell`, `pwsh`.

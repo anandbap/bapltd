@@ -1,12 +1,22 @@
 {
   "name": "BAP-ClaudeCode-Plugin",
   "version": "1.0.0",
-  "description": "BAP Zero-Trust Security & Governance Plugin for Claude Code",
-  "author": {
-    "name": "BAP Enterprise Security Team"
-  },
-  "homepage": "https://bap.local",
-  "repository": "https://github.com/bapltd/bap-edge",
-  "license": "Apache-2.0",
-  "hooks": "./hooks/hooks.json"
+  "description": "BAP Zero-Trust Policy Enforcement and Agent Watch Plugin for Anthropic Claude Code CLI",
+  "entrypoint": "hooks/hooks.json",
+  "supportedSurfaces": [
+    "cli",
+    "terminal"
+  ],
+  "capabilities": {
+    "blocking": true,
+    "audit": true,
+    "events": [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PreToolUse",
+      "PostToolUse",
+      "Stop",
+      "SessionEnd"
+    ]
+  }
 }

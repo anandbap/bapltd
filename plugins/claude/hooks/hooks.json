@@ -7,7 +7,12 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/bap-hook-adapter",
-            "args": ["--client", "claude", "--event", "SessionStart"]
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "SessionStart"
+            ]
           }
         ]
       }
@@ -18,7 +23,12 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/bap-hook-adapter",
-            "args": ["--client", "claude", "--event", "UserPromptSubmit"]
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "UserPromptSubmit"
+            ]
           }
         ]
       }
@@ -30,7 +40,12 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/bap-hook-adapter",
-            "args": ["--client", "claude", "--event", "PreToolUse"]
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "PreToolUse"
+            ]
           }
         ]
       }
@@ -42,19 +57,12 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/bap-hook-adapter",
-            "args": ["--client", "claude", "--event", "PostToolUse"]
-          }
-        ]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/bap-hook-adapter",
-            "args": ["--client", "claude", "--event", "PostToolUseFailure"]
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "PostToolUse"
+            ]
           }
         ]
       }
@@ -65,7 +73,12 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/bap-hook-adapter",
-            "args": ["--client", "claude", "--event", "Stop"]
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "Stop"
+            ]
           }
         ]
       }
@@ -76,7 +89,12 @@
           {
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/bap-hook-adapter",
-            "args": ["--client", "claude", "--event", "SessionEnd"]
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "SessionEnd"
+            ]
           }
         ]
       }
