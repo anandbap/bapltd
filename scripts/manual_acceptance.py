@@ -23,6 +23,10 @@ import urllib.request
 import uuid
 
 
+# These exercise grant policy through the legacy host-key flow, which a production-mode control plane
+# now refuses by default. Opt in explicitly; identity behaviour is covered by scripts/identity_demo.py.
+os.environ.setdefault("BAP_RETIRE_HOST_KEY_GRANTS", "0")
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise RuntimeError("Unexpected redirect: verify the exact API endpoint")

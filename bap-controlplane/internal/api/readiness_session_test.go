@@ -19,6 +19,9 @@ type readinessAgent struct {
 
 func readinessSessionFixture(t *testing.T) (*Server, readinessAgent, readinessAgent) {
 	t.Helper()
+	// These tests are about run ownership, so they use the host-key grant flow that a production
+	// server retires by default; opt in explicitly.
+	t.Setenv("BAP_RETIRE_HOST_KEY_GRANTS", "0")
 	s := setupTestServer()
 	s.SetAdminSecurity("readiness-admin", true)
 	s.SetEnvironmentMode("prod")
