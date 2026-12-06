@@ -1,6 +1,6 @@
 # BAP architecture and technical design
 
-Reviewed against the working tree on **2026-11-14**. This document replaces the accumulated epic-by-epic architecture narrative; git history preserves that narrative. It describes the current implementation and its limits, rather than treating the roadmap as delivered behavior.
+Reviewed against the working tree on **2026-11-14**; sections 3 and 4 amended **2026-12-05** for ADR-012 and the canonical layer model. The principle-by-principle assessment is in [VISION_GAP_ANALYSIS.md](docs/VISION_GAP_ANALYSIS.md). This document replaces the accumulated epic-by-epic architecture narrative; git history preserves that narrative. It describes the current implementation and its limits, rather than treating the roadmap as delivered behavior.
 
 The checkout contains unreleased changes. In particular, daemon policy polling, nonce-bound server-directed policy version recovery, hooks-first prompt arbitration, session-separated uploads and explicit-state cleanup fixes require matching builds/deployment. Restarting an older installed binary does not install them.
 
@@ -66,9 +66,13 @@ Local paths: [ZSP engine](bap-edge/internal/authz/zsp_engine.go), [principal/sto
 
 No blanket claim of zero task-grant exemptions is correct: signed read exemptions, per-machine approved effects, configured operating modes and human-activated development overrides affect the local grant gate. Credential/boundary rules are separate checks. Agents must not activate overrides; official release behavior and a development build must be distinguished.
 
-Per-instance workload identity, intent-bound grants and resource-side proof of possession are **proposed**: see [ADR-007](docs/adr/ADR-007-Workload-Identity-And-Managed-Launch.md) and [ADR-008](docs/adr/ADR-008-Managed-Grants-And-Resource-Consumption.md). They exist as libraries with portable tests; no API, gateway or launcher uses them. The grants the product issues today remain bearer tokens.
+Per-instance workload identity and intent-bound grants are **proposed**: see [ADR-007](docs/adr/ADR-007-Workload-Identity-And-Managed-Launch.md) and [ADR-008](docs/adr/ADR-008-Managed-Grants-And-Resource-Consumption.md). They exist as libraries with portable tests; no launcher uses them, and `bap-edge/internal/managed/contract.go` states that no provider implements the managed contract.
+
+[ADR-012](docs/adr/ADR-012-Standards-Based-Grants.md) (accepted; phases 1-4 implemented for control-plane grants) replaces the HS256 shared-secret grant with Ed25519-signed JWT grants, a real JWKS at `/.well-known/jwks.json`, RFC 8414 and AuthZEN discovery metadata, and DPoP-style presenter proof (`bap grant present`). Resource-side proof of possession is therefore available on the control-plane grant path. The edge task grant (HMAC, local authority) and the ADR-008 `bap.grant.v1` envelope keep their own formats. Presenter-key custody for a managed agent is not yet qualified, so a stolen grant plus a stolen key is still usable by a hostile same-user process.
 
 ## 4. Execution paths
+
+BAP does not assume the client cooperates. Five independent interception layers each work without the ones above them: **1** native hooks/plugins, **2** BAP MCP, **3** terminal shims, **4** execution broker and OS boundary, **5** resource gateway PEP. Any layer may deny. Only layer 5 is independent of the agent runtime, so it is the layer that ultimately enforces "every task runs on a grant". A layer is reported only after it produces evidence (`NOT_OBSERVED` otherwise). Reporting precedence differs from enforcement: for prompt evidence, hooks outrank fallbacks (section 7). Do not conflate the two. File pinning, anomaly risk and control-plane attestation are cross-cutting controls ([policy-file protection](docs/DEFENSE_IN_DEPTH_AND_POLICY_PROTECTION.md)), not layers.
 
 | Path | What happens | What it cannot establish |
 |---|---|---|
