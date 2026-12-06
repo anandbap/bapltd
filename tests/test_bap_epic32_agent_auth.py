@@ -18,7 +18,8 @@ import unittest
 import urllib.error
 import urllib.request
 
-from _presenter import token_claims
+from _instance import acquire, delegate
+from _presenter import jwk_thumbprint, presenter_headers, public_jwk, token_claims
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BAPEDGE_BIN = os.path.join(WORKSPACE_ROOT, "bapedge.exe")
@@ -90,6 +91,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         cp_env["BAP_STATE_DIR"] = cls.cp_state
         cp_env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
         cp_env["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
+        cp_env["BAP_ISSUER_URL"] = CP_URL
         cp_env["BAP_SECRET_KEY"] = "bap-test-hmac-secret-key-32bytes-len!"
 
         cls.cp_proc = subprocess.Popen(
@@ -329,21 +331,15 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
         with open(creds_path, "r", encoding="utf-8") as f:
             creds = json.load(f)
-        key_res = subprocess.run([BAPEDGE_BIN, "grant", "key"], capture_output=True, text=True, env=env_edge)
-        self.assertEqual(key_res.returncode, 0, key_res.stderr)
-        enrolled_jkt = json.loads(key_res.stdout)["jkt"]
-        acquire_req = {
-            "agent_id": creds["agent_id"],
-            "app_id": "deploy-agent-app",
-            "binary_hash": creds.get("binary_hash"),
-            "action": "credential.exchange",
-            "resource": "credential://railway/staging",
-            "session_id": "sess-deploy-42",
-        }
-        st_acq, body_acq, _ = http_req(f"{CP_URL}/api/v1/grants/acquire", method="POST", data=acquire_req, headers=admin)
+        # Grants are issued to an agent instance, which holds its own key.
+        st_acq, body_acq, instance_key = acquire(
+            CP_URL, creds["session_token"], binary_hash=creds.get("binary_hash") or "0" * 64,
+            action="credential.exchange", resource="credential://railway/staging", session_id="sess-deploy-42",
+            extra={"app_id": "deploy-agent-app"})
         self.assertEqual(st_acq, 200, f"Acquire grant failed: {body_acq}")
         single_use_grant = body_acq.get("token")
-        self.assertEqual(token_claims(single_use_grant)["cnf"]["jkt"], enrolled_jkt, "grant must be bound to the enrolled key")
+        self.assertEqual(token_claims(single_use_grant)["cnf"]["jkt"], jwk_thumbprint(public_jwk(instance_key)),
+                         "grant must be bound to the instance key")
 
         # A made-up string is not a grant
         forged_req = {"service": "railway", "target_env": "staging", "grant_token": "grant-made-up-1234"}
@@ -361,17 +357,9 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
 
         def exchange():
             # A fresh proof per attempt, so the replay below fails on the burned grant, not on a
-            # reused nonce. The gateway digests the body plus the credential resource it brokers.
-            body_file = os.path.join(self.test_dir, "exchange_body.json")
-            with open(body_file, "wb") as f:
-                f.write(exchange_body)
-            signed = subprocess.run(
-                [BAPEDGE_BIN, "grant", "present", "--method", "POST", "--url", f"{GW_URL}/api/v1/egress/exchange",
-                 "--body-file", body_file],
-                input=single_use_grant + "\n", capture_output=True, text=True, env=env_edge,
-            )
-            self.assertEqual(signed.returncode, 0, signed.stderr)
-            proof = json.loads(signed.stdout)
+            # reused nonce. The instance key signs the DPoP proof and the request.
+            proof = presenter_headers(single_use_grant, instance_key, "POST", f"{GW_URL}/api/v1/egress/exchange",
+                                      exchange_body)
             return http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=exchange_body,
                             headers={"Content-Type": "application/json", **proof})
 
@@ -433,21 +421,19 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             creds = json.load(f)
         parent_agent_id = creds["agent_id"]
 
-        # 2. Acquire parent grant
-        acquire_req = {
-            "agent_id": parent_agent_id,
-            "app_id": "multi-agent-app",
-            "binary_hash": creds.get("binary_hash"),
-            "requested_scopes": ["git:read", "git:write"],
-            "action": "git:read",
-            "resource": "repo/codebase",
-            "session_id": "sess-lead-001",
-        }
-        st_acq, body_acq, _ = http_req(f"{CP_URL}/api/v1/grants/acquire", method="POST", data=acquire_req, headers=headers)
+        # 2. Acquire parent grant as an agent instance
+        st_acq, body_acq, parent_key = acquire(
+            CP_URL, creds["session_token"], binary_hash=creds.get("binary_hash") or "0" * 64,
+            action="git:read", resource="repo/codebase", session_id="sess-lead-001",
+            extra={"app_id": "multi-agent-app", "requested_scopes": ["git:read", "git:write"]})
         self.assertEqual(st_acq, 200, f"Acquire parent grant failed: {body_acq}")
         parent_token = body_acq.get("token")
         parent_grant_id = body_acq.get("grant_id")
+        parent_instance = body_acq["instance"]["instance_id"]
         self.assertTrue(parent_token)
+
+        def delegate_from_parent(request):
+            return delegate(CP_URL, creds["session_token"], parent_instance, parent_key, parent_token, request)
 
         # 3. Delegate attenuated child grant (subset: ["git:read"]) -> ALLOW
         delegate_ok = {
@@ -460,7 +446,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             "session_id": "sess-child-001",
             "ttl_mins": 5,
         }
-        st_del, body_del, _ = http_req(f"{CP_URL}/api/v1/grants/delegate", method="POST", data=delegate_ok)
+        st_del, body_del = delegate_from_parent(delegate_ok)
         self.assertEqual(st_del, 200, f"Delegation failed: {body_del}")
         child_grant_id = body_del.get("grant_id")
         self.assertEqual(body_del.get("parent_grant_id"), parent_grant_id)
@@ -475,7 +461,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
             "requested_scopes": ["git:read", "admin:all"],
             "session_id": "sess-child-002",
         }
-        st_esc, body_esc, _ = http_req(f"{CP_URL}/api/v1/grants/delegate", method="POST", data=delegate_escalate)
+        st_esc, body_esc = delegate_from_parent(delegate_escalate)
         self.assertEqual(st_esc, 403, f"Expected 403 PrivilegeEscalationBlocked, got {st_esc}: {body_esc}")
         self.assertEqual(body_esc.get("error"), "PrivilegeEscalationBlocked")
 

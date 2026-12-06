@@ -47,3 +47,32 @@ def acquire(cp, session_token, binary_hash="0" * 64, action="HTTP:GET", resource
     if st == 200 and isinstance(out.get("grant"), dict):
         out = {**out["grant"], "instance": inst}
     return st, out, key
+
+
+def register_child(cp, session_token, parent_instance, parent_key, definition="test-subagent", claim="process"):
+    """Registers a subagent instance below parent_instance; the parent proves its key.
+
+    Returns (status, instance body or error body, child private key, child public key).
+    """
+    key, pub = new_presenter_key()
+    url = cp.rstrip("/") + "/api/v1/instances/register"
+    st, inst = _post(url, {"definition": definition, "public_key": pub, "assurance_claim": claim,
+                           "parent_instance": parent_instance,
+                           "proof": dpop_proof(key, "POST", url, session_token),
+                           "parent_proof": dpop_proof(parent_key, "POST", url, session_token)},
+                     {"Authorization": "Bearer " + session_token})
+    return st, inst, key, pub
+
+
+def delegate(cp, session_token, parent_instance, parent_key, parent_token, request):
+    """Delegates from parent_token to a freshly registered subagent instance.
+
+    The parent signs the request; the child proves its own key. Returns (status, body).
+    """
+    st, child, child_key, child_pub = register_child(cp, session_token, parent_instance, parent_key)
+    if st != 200:
+        return st, child
+    url = cp.rstrip("/") + "/api/v1/grants/delegate"
+    body = {**request, "parent_token": parent_token, "child_instance": child["instance_id"],
+            "child_public_key": child_pub, "child_proof": dpop_proof(child_key, "POST", url, parent_token)}
+    return _post(url, body, {"DPoP": dpop_proof(parent_key, "POST", url, parent_token)})
