@@ -224,6 +224,33 @@ that cannot verify its signed state falls back to the shipped defaults, never to
 editing the cached state locally is detected as tampering. Admin API: `POST /api/v1/admin/policy/settings`
 with `permission_tier`, `permission_preset` or `permission_reset`.
 
+### Command deny list
+
+An administrator can forbid programs by name, fleet-wide, on top of the shipped policy:
+
+```
+bapcontrolplane policy deny-command certutil bitsadmin
+bapcontrolplane policy allow-command certutil     # take it off the list
+bapcontrolplane policy show                       # lists the denied commands
+bapedge policy show                               # the same list, as this workstation received it
+```
+
+A listed program is refused outright: no approval or permit can run it. The name is matched on the
+program actually run, ignoring path, case and `.exe`/`.cmd`/`.bat`/`.com`/`.ps1`, in every part of a
+pipeline or chain, inside `$(...)`, and inside the shell wrappers described below. `iwr` and `irm`
+count as `invoke-webrequest` and `invoke-restmethod`. The list survives presets and `policy reset`
+and travels in the signed bundle.
+
+The shipped Cedar policy already refuses `curl`, `wget`, `nc`, `ssh`, `certutil`, `bitsadmin`,
+`Invoke-WebRequest` and `Invoke-RestMethod`. The deny list is for what a company wants to add.
+`allow-command` only removes a list entry; it does not lift a shipped refusal.
+
+Limits:
+- It governs shell commands BAP sees. It is not a network or data boundary: a script or another
+  program can do what a listed tool does.
+- `sudo`, `timeout`, `xargs`, `Start-Process` and `find -exec` are not unwrapped.
+- Workstations on an older `bapedge` build ignore the list. Rebuild the control plane and the edge.
+
 ### Shell wrappers are judged by what they run
 
 `bash -c "git checkout main"`, `sh -c`, `pwsh -Command`, `cmd /c`, `env VAR=1 cmd`, `command`, `time`

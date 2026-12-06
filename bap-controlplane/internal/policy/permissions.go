@@ -60,6 +60,9 @@ func PermissionCatalog() ([]PermissionToggle, []PermissionPreset) {
 }
 
 func toggleDefault(id string) (string, bool) {
+	if validDeniedCommandID(id) {
+		return "allow", true // not on the deny list: BAP adds no rule of its own
+	}
 	for _, t := range permissionCatalog {
 		if t.ID == id {
 			return t.Default, true
@@ -150,6 +153,9 @@ func (s *Store) SetPermissionTier(id, tier string) error {
 	if !ValidPermissionTier(tier) {
 		return fmt.Errorf("%w: tier must be allow, approve or deny", ErrPermissionSetting)
 	}
+	if validDeniedCommandID(id) && tier == "approve" {
+		return fmt.Errorf("%w: a command is either denied or not (deny or allow)", ErrPermissionSetting)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := copyTiers(s.bundle.PermissionTiers)
@@ -169,7 +175,7 @@ func (s *Store) SetPermissionPreset(name string) error {
 		if p.ID == name {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			s.bundle.PermissionTiers = normalizePermissionTiers(p.Tiers)
+			s.bundle.PermissionTiers = normalizePermissionTiers(withDeniedCommands(p.Tiers, s.bundle.PermissionTiers))
 			s.bumpLocked()
 			return s.saveSettingsLocked()
 		}
@@ -177,11 +183,11 @@ func (s *Store) SetPermissionPreset(name string) error {
 	return fmt.Errorf("%w: unknown preset %q", ErrPermissionSetting, name)
 }
 
-// ResetPermissionTiers returns every toggle to its default.
+// ResetPermissionTiers returns every toggle to its default. The command deny list stays.
 func (s *Store) ResetPermissionTiers() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.bundle.PermissionTiers = nil
+	s.bundle.PermissionTiers = withDeniedCommands(nil, s.bundle.PermissionTiers)
 	s.bumpLocked()
 	return s.saveSettingsLocked()
 }

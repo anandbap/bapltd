@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -74,6 +75,13 @@ func policyShow(args []string) error {
 		}
 	}
 	catalog := authz.PermissionToggleCatalog()
+	banned := []string{}
+	for id, tier := range tiers {
+		if name, ok := strings.CutPrefix(id, "cmd."); ok && tier == "deny" {
+			banned = append(banned, name)
+		}
+	}
+	sort.Strings(banned)
 	if asJSON {
 		type row struct {
 			ID      string `json:"id"`
@@ -82,10 +90,11 @@ func policyShow(args []string) error {
 			Risk    string `json:"risk"`
 		}
 		out := struct {
-			Enrolled bool   `json:"enrolled"`
-			Version  uint64 `json:"version"`
-			Toggles  []row  `json:"toggles"`
-		}{Enrolled: managed, Version: version}
+			Enrolled       bool     `json:"enrolled"`
+			Version        uint64   `json:"version"`
+			Toggles        []row    `json:"toggles"`
+			DeniedCommands []string `json:"denied_commands"`
+		}{Enrolled: managed, Version: version, DeniedCommands: banned}
 		for _, t := range catalog {
 			tier := t.Default
 			if x, ok := tiers[t.ID]; ok {
@@ -114,6 +123,9 @@ func policyShow(args []string) error {
 			mark = "  *"
 		}
 		fmt.Printf("  %-16s %-9s %-9s %-7s %s%s\n", t.ID, tier, t.Default, t.Risk, t.Description, mark)
+	}
+	if len(banned) > 0 {
+		fmt.Printf("\nDenied commands (administrator deny list): %s\n", strings.Join(banned, ", "))
 	}
 	fmt.Println("\n* set by the control plane. The control plane owns this policy: change it in the dashboard or with `bapcontrolplane policy`.")
 	fmt.Println("Credentials, secrets, policy files and BAP's own configuration are never toggles.")
