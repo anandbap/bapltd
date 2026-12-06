@@ -142,7 +142,7 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 		// ("tool:websearch") for the workspace and is spent like any other; it is not tied to the
 		// call's arguments.
 		if !targetlessGrantableTools[tool] {
-			return nil, nil, nil, fmt.Errorf("%w: %w: native tool %q has no file target, so no grant can cover it", ErrNativeUngrantable, ErrResourceNotGranted, tool)
+			return nil, nil, nil, fmt.Errorf("%w: %w: native tool %q has no file target, so no permit can cover it", ErrNativeUngrantable, ErrResourceNotGranted, tool)
 		}
 	} else if escapes || LooksLikeCredentialPath(target) || isCredentialStorePath(canonical) || IsFilesystemRootTarget(canonical) ||
 		(action == "fs:file:write" && nativeProtectedTarget(canonical)) {

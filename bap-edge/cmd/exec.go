@@ -969,6 +969,7 @@ func isCedarInvariantViolation(reason string) bool {
 		strings.Contains(r, "filesystem root") ||
 		strings.Contains(r, "zero standing") ||
 		strings.Contains(r, "zerostanding") ||
+		strings.Contains(r, "task permit") ||
 		strings.Contains(r, "task grant") ||
 		strings.Contains(r, "taskgrant") ||
 		strings.Contains(r, "exceeds granted") ||

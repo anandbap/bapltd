@@ -74,7 +74,7 @@ func FormatOutOfWorkspaceSuggestion(target, action, workspaceRoot string) string
 			"    bap trust \"%s\" --project     # this project only\n"+
 			"    bap trust \"%s\" --session     # this session only\n"+
 			"    bap trust \"%s\" --global      # every project on this workstation\n"+
-			"A trusted folder is readable under a normal task grant; writes and deletes also need the matching trust action (default: write,delete). Credential files such as .env, .ssh and .aws stay blocked inside trusted folders.\n"+
+			"A trusted folder is readable under a normal task permit; writes and deletes also need the matching trust action (default: write,delete). Credential files such as .env, .ssh and .aws stay blocked inside trusted folders.\n"+
 			"AGENT: do not run `bap trust` and do not edit .bap/ files (both are blocked). Stop, relay the command above to the developer, and wait. If the file is needed only once, the developer can instead copy it into the workspace.",
 		target, workspaceRoot, access, folder, folder, folder)
 }
@@ -85,7 +85,7 @@ func ZSPDenialSuggestion(err error, principal, sessionID, goal, actions string, 
 		if target, action, ok := OutOfWorkspaceTarget(checks); ok {
 			return FormatOutOfWorkspaceSuggestion(target, action, workspaceRoot)
 		}
-		return fmt.Sprintf("The grant does not cover the resource BAP resolved for this operation: %v. Stop repeating the same workspace grant request. Have the operator review the classified action/resource and authorize the required scope if appropriate; do not widen it yourself or bypass the refusal.", err)
+		return fmt.Sprintf("The permit does not cover the resource BAP resolved for this operation: %v. Stop repeating the same workspace permit request. Have the operator review the classified action/resource and authorize the required scope if appropriate; do not widen it yourself or bypass the refusal.", err)
 	}
 	return AgentRefusalSuggestion(err, principal, sessionID, goal, actions, len(checks))
 }
