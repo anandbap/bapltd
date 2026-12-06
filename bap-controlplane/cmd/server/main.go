@@ -43,6 +43,7 @@ Available Commands:
   status    Query status, health, port, uptime, and database metrics
   restart   Restart the running Central Control Plane instance
   enable    Initialize environment, admin tokens, and state stores
+  policy    Show or change the permission toggles (show | set | preset | reset | suggest)
   serve     Run server in foreground (alias for 'start')
   version   Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
   help      Display help and usage information
@@ -113,6 +114,8 @@ func main() {
 		runStatus(args)
 	case "restart":
 		runRestart(args)
+	case "policy":
+		runPolicy(args)
 	case "enable":
 		runEnable(args)
 	case "serve", "run":

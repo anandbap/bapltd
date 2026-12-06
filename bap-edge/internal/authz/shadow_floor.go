@@ -144,6 +144,17 @@ func NativeShadowFloor(action, target, workspaceRoot string, protectedAllowed bo
 // BAP_IN_BROKER so a developer is never locked out.
 func HumanOnlyBAPCommand(command string) (string, bool) {
 	toks := strings.Fields(strings.ToLower(strings.NewReplacer("\"", " ", "'", " ").Replace(command)))
+	// The control plane's own administrator command changes the same toggles.
+	for i := 0; i+2 < len(toks); i++ {
+		base := strings.ReplaceAll(toks[i], "\\", "/")
+		base = base[strings.LastIndex(base, "/")+1:]
+		if (base == "bapcontrolplane" || base == "bapcontrolplane.exe" || base == "bap-controlplane" || base == "bap-controlplane.exe") && toks[i+1] == "policy" {
+			switch toks[i+2] {
+			case "set", "preset", "reset", "allow", "approve", "deny":
+				return "controlplane policy " + toks[i+2], true
+			}
+		}
+	}
 	isBAP := func(t string) bool {
 		t = strings.ReplaceAll(t, "\\", "/")
 		base := t[strings.LastIndex(t, "/")+1:]

@@ -210,3 +210,31 @@ func TestPermissionPolicy_ClampCeiling(t *testing.T) {
 		t.Fatal("in-range request must not be clamped")
 	}
 }
+
+// The edge's read-only catalog must agree with the rules it describes.
+func TestPermissionToggleCatalogMatchesShippedRules(t *testing.T) {
+	p, err := baseDefaultPermissionPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tier := map[string]string{}
+	for _, r := range p.Rules {
+		tier[r.ID] = string(r.Tier)
+	}
+	cat := PermissionToggleCatalog()
+	if len(cat) != len(toggleRules) {
+		t.Fatalf("catalog has %d toggles, rules map has %d", len(cat), len(toggleRules))
+	}
+	for _, c := range cat {
+		ids, ok := toggleRules[c.ID]
+		if !ok {
+			t.Errorf("%s is not a known toggle", c.ID)
+			continue
+		}
+		for _, id := range ids {
+			if tier[id] != c.Default {
+				t.Errorf("%s: catalog default %q but rule %s ships as %q", c.ID, c.Default, id, tier[id])
+			}
+		}
+	}
+}
