@@ -172,6 +172,30 @@ func TestAutomaticBatchQuotedParentheses(t *testing.T) {
 	}
 }
 
+// Policy, not a second list, decides which local git work is granted: everyday local git is a candidate,
+// anything that publishes, destroys, leaves the machine or hides an effect is not.
+func TestAutomaticBatchLocalGitFollowsPolicy(t *testing.T) {
+	_, ws := batchFixture(t)
+	for _, command := range []string{
+		"git checkout main", "git switch -c topic", "git merge topic", "git rebase main", "git restore src.go",
+		"git cherry-pick abc123", "git revert abc123", "git stash", "git pull origin", "git fetch origin", "git reset HEAD~1",
+	} {
+		if _, ok := automaticBatchChecks(command, ws, "bash"); !ok {
+			t.Errorf("local git work not a candidate: %s", command)
+		}
+	}
+	for _, command := range []string{
+		"git push origin main", "git reset --hard HEAD~1", "git clean -fd", "git rm file.go", "git tag v1", "git branch -D x",
+		"git config user.name x", "git remote add o http://x", "git pull https://example.com/r.git", "git clone http://x",
+		"git rebase -i HEAD~3", "git rebase --exec make main", "git diff --output=out.txt", "git log --ext-diff",
+		"git -c core.pager=x log", "git --git-dir=/tmp/x log", "git frobnicate",
+	} {
+		if _, ok := automaticBatchChecks(command, ws, "bash"); ok {
+			t.Errorf("must stay manual: %s", command)
+		}
+	}
+}
+
 func TestAutomaticBatchBuildAndTest(t *testing.T) {
 	dir, ws := batchFixture(t)
 	for _, command := range []string{"go test ./...", "go build ./...", "go vet ./...", `go test -C bap-edge ./internal/authz -run "A|B"`} {
