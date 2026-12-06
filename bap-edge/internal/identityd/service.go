@@ -1,0 +1,408 @@
+// Package identityd is the on-host identity service.
+//
+// Each running agent instance has its own key. The key lives only in this service's memory. A request
+// is attributed to an instance by the operating system's record of which process opened the
+// connection, then by walking up that process's parents to the root process the instance was started
+// for. The service signs only with the caller's own instance key, and only for a grant that is bound
+// to that key. A sibling instance, or a process that belongs to no instance, gets nothing.
+//
+// What this gives: assurance level "process". What it does not give: isolation. A process of the same
+// operating-system user can still read another's memory, so the control plane never certifies more
+// than "process" for an instance registered here.
+package identityd
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"bap-edge/internal/jose"
+	"bap-edge/internal/proofkey"
+)
+
+// Config configures a Service.
+type Config struct {
+	ControlPlane string // base URL, which is also the issuer the proofs are bound to
+	HostToken    func() (string, error)
+	BinaryHash   string
+	HTTP         *http.Client
+}
+
+// Instance is one registered agent instance.
+type Instance struct {
+	ID         string
+	Definition string
+	Assurance  string
+	JKT        string
+	RootPID    int
+	Parent     *Instance
+	key        ed25519.PrivateKey
+}
+
+// Service holds instance keys and answers local requests.
+type Service struct {
+	cfg    Config
+	mu     sync.Mutex
+	byRoot map[int]*Instance
+}
+
+// New returns a Service.
+func New(cfg Config) *Service {
+	if cfg.HTTP == nil {
+		cfg.HTTP = &http.Client{Timeout: 15 * time.Second}
+	}
+	cfg.ControlPlane = strings.TrimRight(cfg.ControlPlane, "/")
+	return &Service{cfg: cfg, byRoot: map[int]*Instance{}}
+}
+
+// Handler returns the HTTP handler. Serve it on a loopback listener only.
+func (s *Service) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/whoami", s.handleWhoami)
+	mux.HandleFunc("/v1/start", s.handleStart)
+	mux.HandleFunc("/v1/spawn", s.handleSpawn)
+	mux.HandleFunc("/v1/grant", s.handleGrant)
+	mux.HandleFunc("/v1/present", s.handlePresent)
+	return mux
+}
+
+var errNotAgent = errors.New("the caller is not inside a registered agent instance")
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, status int, msg string) {
+	reply(w, status, map[string]string{"error": msg})
+}
+
+// callerPID is the operating system's answer to "which process is on the other end of this connection".
+func callerPID(r *http.Request) (int, error) {
+	server, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	sa, ok1 := server.(*net.TCPAddr)
+	ca, err := net.ResolveTCPAddr("tcp", r.RemoteAddr)
+	if !ok1 || err != nil {
+		return 0, errors.New("cannot resolve the connection")
+	}
+	if !ca.IP.IsLoopback() {
+		return 0, errors.New("only local callers are served")
+	}
+	return CallerPID(ca, sa)
+}
+
+// instanceFor finds the instance the calling process belongs to.
+func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
+	pid, err := callerPID(r)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for root := range s.byRoot {
+		if !Alive(root) {
+			delete(s.byRoot, root)
+		}
+	}
+	cur := pid
+	for depth := 0; depth < 64 && cur > 0; depth++ {
+		if inst, ok := s.byRoot[cur]; ok {
+			return inst, pid, nil
+		}
+		parent, err := ParentOf(cur)
+		if err != nil || parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return nil, pid, errNotAgent
+}
+
+// isDescendant reports whether pid is below (or equal to) ancestor in the process tree.
+func isDescendant(pid, ancestor int) bool {
+	for depth := 0; depth < 64 && pid > 0; depth++ {
+		if pid == ancestor {
+			return true
+		}
+		parent, err := ParentOf(pid)
+		if err != nil || parent == pid {
+			return false
+		}
+		pid = parent
+	}
+	return false
+}
+
+func (s *Service) handleWhoami(w http.ResponseWriter, r *http.Request) {
+	inst, pid, err := s.instanceFor(r)
+	if err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	out := map[string]any{"instance_id": inst.ID, "definition": inst.Definition, "assurance": inst.Assurance,
+		"jkt": inst.JKT, "root_pid": inst.RootPID, "caller_pid": pid}
+	if inst.Parent != nil {
+		out["parent"] = inst.Parent.ID
+	}
+	reply(w, http.StatusOK, out)
+}
+
+type startRequest struct {
+	Definition string `json:"definition"`
+	PID        int    `json:"pid"`
+}
+
+// handleStart registers a new top-level instance for a process the caller has just launched.
+func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
+	var req startRequest
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 || req.Definition == "" {
+		fail(w, http.StatusBadRequest, "definition and pid are required")
+		return
+	}
+	caller, err := callerPID(r)
+	if err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if parent, err := ParentOf(req.PID); err != nil || parent != caller {
+		fail(w, http.StatusForbidden, "an instance can only be started for a process the caller launched")
+		return
+	}
+	inst, err := s.register(req.Definition, req.PID, nil)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"instance_id": inst.ID, "assurance": inst.Assurance, "root_pid": inst.RootPID})
+}
+
+// handleSpawn registers a subagent under the caller's instance.
+func (s *Service) handleSpawn(w http.ResponseWriter, r *http.Request) {
+	var req startRequest
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 || req.Definition == "" {
+		fail(w, http.StatusBadRequest, "definition and pid are required")
+		return
+	}
+	parent, caller, err := s.instanceFor(r)
+	if err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if p, err := ParentOf(req.PID); err != nil || !isDescendant(p, caller) {
+		fail(w, http.StatusForbidden, "a subagent can only be started for a process the caller launched")
+		return
+	}
+	inst, err := s.register(req.Definition, req.PID, parent)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"instance_id": inst.ID, "assurance": inst.Assurance, "root_pid": inst.RootPID,
+		"parent": parent.ID})
+}
+
+func (s *Service) hostToken() (string, error) {
+	if s.cfg.HostToken == nil {
+		return "", errors.New("no host credential configured")
+	}
+	return s.cfg.HostToken()
+}
+
+// register creates a key for a new instance and registers it with the control plane.
+func (s *Service) register(definition string, rootPID int, parent *Instance) (*Instance, error) {
+	host, err := s.hostToken()
+	if err != nil {
+		return nil, err
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	_ = pub
+	uri := s.cfg.ControlPlane + "/api/v1/instances/register"
+	proof, err := jose.NewDPoP(key, "POST", uri, host, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{"definition": definition, "public_key": proofkey.PublicKeyB64(key), "proof": proof,
+		"assurance_claim": "process"}
+	if parent != nil {
+		pp, err := jose.NewDPoP(parent.key, "POST", uri, host, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		body["parent_instance"], body["parent_proof"] = parent.ID, pp
+	}
+	var out struct {
+		ID        string `json:"instance_id"`
+		Assurance string `json:"assurance"`
+	}
+	if err := s.post(uri, host, "", body, &out); err != nil {
+		return nil, err
+	}
+	inst := &Instance{ID: out.ID, Definition: definition, Assurance: out.Assurance, JKT: proofkey.JKT(key),
+		RootPID: rootPID, Parent: parent, key: key}
+	s.mu.Lock()
+	s.byRoot[rootPID] = inst
+	s.mu.Unlock()
+	return inst, nil
+}
+
+func (s *Service) post(uri, host, dpop string, body any, out any) error {
+	raw, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, uri, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+host)
+	if dpop != "" {
+		req.Header.Set("DPoP", dpop)
+	}
+	resp, err := s.cfg.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("control plane refused (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	return json.Unmarshal(data, out)
+}
+
+type grantRequest struct {
+	Action    string   `json:"action"`
+	Resource  string   `json:"resource"`
+	SessionID string   `json:"session_id"`
+	Audience  string   `json:"audience,omitempty"`
+	Scopes    []string `json:"scopes,omitempty"`
+	MaxUses   int      `json:"max_uses,omitempty"`
+}
+
+// handleGrant obtains a grant for the caller's own instance. The service proves the instance's key.
+func (s *Service) handleGrant(w http.ResponseWriter, r *http.Request) {
+	inst, _, err := s.instanceFor(r)
+	if err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	var req grantRequest
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.Action == "" || req.Resource == "" {
+		fail(w, http.StatusBadRequest, "action and resource are required")
+		return
+	}
+	if req.SessionID == "" {
+		var raw [6]byte
+		_, _ = rand.Read(raw[:])
+		req.SessionID = "s-" + hex.EncodeToString(raw[:])
+	}
+	host, err := s.hostToken()
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	uri := s.cfg.ControlPlane + "/api/v1/instances/grants"
+	proof, err := jose.NewDPoP(inst.key, "POST", uri, host, time.Now())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	body := map[string]any{"instance_id": inst.ID, "binary_hash": s.cfg.BinaryHash, "session_id": req.SessionID,
+		"action": req.Action, "resource": req.Resource, "scopes": req.Scopes, "audience": req.Audience}
+	if req.MaxUses > 0 {
+		body["constraints"] = map[string]int{"max_uses": req.MaxUses}
+	}
+	var out json.RawMessage
+	if err := s.post(uri, host, proof, body, &out); err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+type presentRequest struct {
+	Method  string            `json:"method"`
+	URL     string            `json:"url"`
+	Token   string            `json:"token"`
+	BodyB64 string            `json:"body_b64,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// grantKeyBinding reads the key a grant is bound to. It does not verify the grant: the resource does.
+func grantKeyBinding(token string) string {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var c struct {
+		Cnf struct {
+			JKT string `json:"jkt"`
+		} `json:"cnf"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	return c.Cnf.JKT
+}
+
+// handlePresent signs a request for a grant, but only with the caller's own instance key and only when
+// the grant is bound to that key.
+func (s *Service) handlePresent(w http.ResponseWriter, r *http.Request) {
+	inst, _, err := s.instanceFor(r)
+	if err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	var req presentRequest
+	if json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req) != nil || req.URL == "" || req.Token == "" {
+		fail(w, http.StatusBadRequest, "url and token are required")
+		return
+	}
+	if bound := grantKeyBinding(req.Token); bound != inst.JKT {
+		fail(w, http.StatusForbidden, "that grant is bound to a different key: it belongs to another instance")
+		return
+	}
+	var body []byte
+	if req.BodyB64 != "" {
+		if body, err = base64.StdEncoding.DecodeString(req.BodyB64); err != nil {
+			fail(w, http.StatusBadRequest, "body_b64 is not base64")
+			return
+		}
+	}
+	method := strings.ToUpper(req.Method)
+	if method == "" {
+		method = http.MethodGet
+	}
+	headers, err := proofkey.Headers(inst.key, method, req.URL, req.Token, body, req.Headers, time.Now())
+	if err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, headers)
+}
+
+// HashFile returns the SHA-256 of a file as hex, for the default binary hash.
+func HashFile(read func() ([]byte, error)) string {
+	b, err := read()
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}

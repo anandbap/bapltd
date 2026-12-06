@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-edge/internal/identityd"
 	"bap-edge/internal/jose"
 	"bap-edge/internal/proofkey"
 )
@@ -70,9 +72,15 @@ func runGrantPresent(args []string, stdin io.Reader, stdout io.Writer) error {
 	if *noToken && (len(headers) > 0 || *bodyFile != "") {
 		return errors.New("--no-token signs a DPoP proof only")
 	}
-	key, err := proofkey.Load()
-	if err != nil {
-		return err
+	// Inside an agent instance the identity service signs, with that instance's own key. There is
+	// no fallback to the host key: that would let any process borrow the host's identity.
+	viaIdentity := identityd.AddrFromEnv()
+	var key ed25519.PrivateKey
+	var err error
+	if viaIdentity == "" || *noToken {
+		if key, err = proofkey.Load(); err != nil {
+			return err
+		}
 	}
 	token := ""
 	if !*noToken {
@@ -98,6 +106,9 @@ func runGrantPresent(args []string, stdin io.Reader, stdout io.Writer) error {
 		if body, err = os.ReadFile(*bodyFile); err != nil {
 			return err
 		}
+	}
+	if viaIdentity != "" && !*noToken {
+		return presentViaIdentity(viaIdentity, strings.ToUpper(*method), *uri, token, body, headers, stdout)
 	}
 	method2 := strings.ToUpper(*method)
 	var out map[string]string

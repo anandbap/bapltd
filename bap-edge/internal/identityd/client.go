@@ -1,0 +1,69 @@
+package identityd
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// AddrEnv names the variable that tells a process where its identity service listens. A process
+// started by `bapedge identity run` inherits it, so everything below that process finds the service.
+const AddrEnv = "BAP_IDENTITY_ADDR"
+
+// AddrFromEnv returns the configured service address, or "".
+func AddrFromEnv() string { return strings.TrimSpace(os.Getenv(AddrEnv)) }
+
+// Call posts (or gets, when in is nil) one request to the service and returns the status and body.
+func Call(addr, path string, in any) (int, []byte, error) {
+	if addr == "" {
+		return 0, nil, errors.New("no identity service address: set " + AddrEnv + " or start the agent with `bapedge identity run`")
+	}
+	method, body := http.MethodGet, io.Reader(nil)
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return 0, nil, err
+		}
+		method, body = http.MethodPost, bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, "http://"+addr+path, body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("identity service not reachable at %s: %w", addr, err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return resp.StatusCode, data, nil
+}
+
+// Do is Call that turns any non-200 reply into an error carrying the service's message.
+func Do(addr, path string, in any) ([]byte, error) {
+	status, data, err := Call(addr, path, in)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		var e struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(data, &e) == nil && e.Error != "" {
+			return nil, fmt.Errorf("identity service refused (HTTP %d): %s", status, e.Error)
+		}
+		return nil, fmt.Errorf("identity service refused (HTTP %d)", status)
+	}
+	return data, nil
+}
+
+// PresentRequest is the body of a /v1/present call.
+type PresentRequest = presentRequest
