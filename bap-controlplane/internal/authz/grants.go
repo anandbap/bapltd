@@ -126,6 +126,12 @@ type GrantClaims struct {
 	Caveats         []string `json:"caveats,omitempty"`
 	Depth           int      `json:"depth,omitempty"`
 
+	// Instance identifies the running agent instance the grant was issued to. Assurance is what the
+	// control plane will vouch for about that instance. A grant with neither is a host-level grant.
+	Instance       string `json:"instance,omitempty"`
+	ParentInstance string `json:"parent_instance,omitempty"`
+	Assurance      string `json:"assurance,omitempty"`
+
 	// ResourceLimits are the registration's resource restrictions. They bind this grant and its
 	// children even when the scopes asked for leave them out.
 	ResourceLimits []string `json:"resource_limits,omitempty"`
@@ -198,9 +204,21 @@ func (tm *TokenMinter) MintGrant(
 	constraints *types.GrantConstraints,
 	policyVersion string,
 	audience string,
+	mods ...ClaimMod,
 ) (string, time.Time, string, error) {
 	expiresAt := time.Now().Add(tm.defaultTTL)
-	return tm.mintWithCustomTTL(agent, candidateHash, requestedScopes, sessionID, action, resource, constraints, policyVersion, expiresAt, "grant", audience)
+	return tm.mintWithCustomTTL(agent, candidateHash, requestedScopes, sessionID, action, resource, constraints, policyVersion, expiresAt, "grant", audience, mods...)
+}
+
+// ClaimMod adjusts a grant's claims after the standard ones are set and before it is signed.
+type ClaimMod func(*GrantClaims)
+
+// ForInstance binds a grant to an agent instance. The instance's key, not the host's, is the one
+// the presenter must prove (the caller passes an agent copy carrying that key).
+func ForInstance(instanceSPIFFE, parentInstanceSPIFFE, assurance string) ClaimMod {
+	return func(c *GrantClaims) {
+		c.Instance, c.ParentInstance, c.Assurance = instanceSPIFFE, parentInstanceSPIFFE, assurance
+	}
 }
 
 func (tm *TokenMinter) mintWithCustomTTL(
@@ -215,6 +233,7 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	expiresAt time.Time,
 	tokenUse string,
 	audience string,
+	mods ...ClaimMod,
 ) (string, time.Time, string, error) {
 	if agent.RecoveryOnly {
 		return "", time.Time{}, "", fmt.Errorf("recovered reporting identity must re-enroll before receiving authority")
@@ -301,6 +320,9 @@ func (tm *TokenMinter) mintWithCustomTTL(
 		Aud:            audience,
 		Iat:            now.Unix(),
 		Exp:            expiresAt.Unix(),
+	}
+	for _, mod := range mods {
+		mod(&claims)
 	}
 	if tokenUse == "workstation" {
 		// Enrollment authenticates the agent to this control plane only.

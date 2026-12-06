@@ -1,0 +1,254 @@
+// Package instances is the registry of running agent instances.
+//
+// An instance is one process tree of one agent. It holds its own key, so a grant bound to it cannot be
+// presented by a sibling that shares the same host credential. Instances form a tree: a subagent is a
+// child of the instance that started it, and revoking an instance revokes its whole subtree.
+//
+// State is held in memory. After a control-plane restart no instance is known, so none can obtain a new
+// grant until it registers again; grants already issued stay valid until their short TTL runs out.
+package instances
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Assurance levels, weakest first. A resource may require a minimum.
+const (
+	AssuranceLabel    = "label"    // the caller said who it is; nothing checks it
+	AssuranceProcess  = "process"  // an on-host identity service tied the key to one OS process tree
+	AssuranceIsolated = "isolated" // the agent runs where it cannot reach a sibling's key (not yet qualified)
+	AssuranceAttested = "attested" // a hardware or platform attestation backs the key (not yet qualified)
+)
+
+// MaxDepth bounds how deep subagents may nest.
+const MaxDepth = 8
+
+var rank = map[string]int{AssuranceLabel: 0, AssuranceProcess: 1, AssuranceIsolated: 2, AssuranceAttested: 3}
+
+// Known reports whether s is an assurance level.
+func Known(s string) bool { _, ok := rank[s]; return ok }
+
+// AtLeast reports whether have meets the minimum. An empty level counts as label.
+func AtLeast(have, min string) bool {
+	if have == "" {
+		have = AssuranceLabel
+	}
+	return rank[have] >= rank[min]
+}
+
+// Cap is the most this control plane will vouch for until a stronger provider is qualified.
+const Cap = AssuranceProcess
+
+// Instance is one registered agent instance.
+type Instance struct {
+	ID         string    `json:"instance_id"` // spiffe://<td>/host/<host>/agent/<definition>/i-<random>
+	Host       string    `json:"host_agent_id"`
+	Definition string    `json:"definition"`
+	Parent     string    `json:"parent,omitempty"`
+	Depth      int       `json:"depth"`
+	JKT        string    `json:"jkt"`
+	PublicKey  string    `json:"public_key"`
+	Assurance  string    `json:"assurance"`
+	Claimed    string    `json:"assurance_claimed,omitempty"`
+	Status     string    `json:"status"` // active | revoked
+	Reason     string    `json:"reason,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	Grants     []string  `json:"grants,omitempty"`
+}
+
+// Registry holds the instances.
+type Registry struct {
+	mu   sync.Mutex
+	byID map[string]*Instance
+	kids map[string][]string
+}
+
+// New returns an empty registry.
+func New() *Registry {
+	return &Registry{byID: map[string]*Instance{}, kids: map[string][]string{}}
+}
+
+// Request describes an instance to register.
+type Request struct {
+	TrustDomain string
+	Host        string // the enrolled host's agent ID
+	HostKey     string // the host's stable identifier used in the instance ID
+	Definition  string
+	Parent      string
+	JKT         string
+	PublicKey   string
+	Claim       string
+}
+
+// Register adds an instance. The claimed assurance is recorded but capped at Cap.
+func (r *Registry) Register(q Request) (*Instance, error) {
+	def := sanitize(q.Definition)
+	if def == "" {
+		return nil, errors.New("definition is required")
+	}
+	if q.JKT == "" || q.PublicKey == "" {
+		return nil, errors.New("an instance key is required")
+	}
+	claim := q.Claim
+	if claim == "" {
+		claim = AssuranceLabel
+	}
+	if !Known(claim) {
+		return nil, fmt.Errorf("unknown assurance level %q", claim)
+	}
+	granted := claim
+	if rank[granted] > rank[Cap] {
+		granted = Cap
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	depth := 0
+	if q.Parent != "" {
+		p, ok := r.byID[q.Parent]
+		if !ok {
+			return nil, errors.New("unknown parent instance")
+		}
+		if p.Status != "active" {
+			return nil, errors.New("parent instance is not active")
+		}
+		if p.Host != q.Host {
+			return nil, errors.New("parent instance belongs to another host")
+		}
+		depth = p.Depth + 1
+		if depth > MaxDepth {
+			return nil, errors.New("subagent nesting is too deep")
+		}
+		// A child is never more trusted than the instance that started it.
+		if rank[granted] > rank[p.Assurance] {
+			granted = p.Assurance
+		}
+	}
+	for _, o := range r.byID {
+		if o.JKT == q.JKT {
+			return nil, errors.New("this key is already registered to an instance")
+		}
+	}
+	var raw [12]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil, err
+	}
+	td := q.TrustDomain
+	if td == "" {
+		td = "bap.internal"
+	}
+	id := fmt.Sprintf("spiffe://%s/host/%s/agent/%s/i-%x", td, sanitize(q.HostKey), def, raw)
+	in := &Instance{
+		ID: id, Host: q.Host, Definition: def, Parent: q.Parent, Depth: depth, JKT: q.JKT,
+		PublicKey: q.PublicKey, Assurance: granted, Status: "active", CreatedAt: time.Now().UTC(),
+	}
+	if claim != granted {
+		in.Claimed = claim
+	}
+	r.byID[id] = in
+	if q.Parent != "" {
+		r.kids[q.Parent] = append(r.kids[q.Parent], id)
+	}
+	cp := *in
+	return &cp, nil
+}
+
+// Get returns a copy of an instance.
+func (r *Registry) Get(id string) (*Instance, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	in, ok := r.byID[id]
+	if !ok {
+		return nil, false
+	}
+	cp := *in
+	cp.Grants = append([]string(nil), in.Grants...)
+	return &cp, true
+}
+
+// Usable reports whether the instance and every ancestor are active.
+func (r *Registry) Usable(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id != "" {
+		in, ok := r.byID[id]
+		if !ok || in.Status != "active" {
+			return false
+		}
+		id = in.Parent
+	}
+	return true
+}
+
+// RecordGrant remembers that a grant was issued to an instance, so revoking the instance can revoke it.
+func (r *Registry) RecordGrant(id, grantID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if in, ok := r.byID[id]; ok {
+		in.Grants = append(in.Grants, grantID)
+	}
+}
+
+// List returns every instance, optionally only those of one host.
+func (r *Registry) List(host string) []Instance {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Instance, 0, len(r.byID))
+	for _, in := range r.byID {
+		if host == "" || in.Host == host {
+			cp := *in
+			cp.Grants = append([]string(nil), in.Grants...)
+			out = append(out, cp)
+		}
+	}
+	return out
+}
+
+// RevokeSubtree revokes an instance and all its descendants. It returns the instances revoked and the
+// grants that were issued to them.
+func (r *Registry) RevokeSubtree(id, reason string) (instances, grants []string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.byID[id]; !ok {
+		return nil, nil, errors.New("unknown instance")
+	}
+	var walk func(string)
+	walk = func(cur string) {
+		in := r.byID[cur]
+		if in == nil {
+			return
+		}
+		if in.Status != "revoked" {
+			in.Status, in.Reason = "revoked", reason
+			instances = append(instances, cur)
+		}
+		grants = append(grants, in.Grants...)
+		for _, k := range r.kids[cur] {
+			walk(k)
+		}
+	}
+	walk(id)
+	return instances, grants, nil
+}
+
+func sanitize(s string) string {
+	var b strings.Builder
+	for _, c := range strings.ToLower(strings.TrimSpace(s)) {
+		switch {
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_', c == '.':
+			b.WriteRune(c)
+		default:
+			b.WriteRune('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
+}

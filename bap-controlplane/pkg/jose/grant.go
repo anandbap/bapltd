@@ -97,7 +97,12 @@ type BAPContext struct {
 	ParentAgentID   string   `json:"parent_agent_id,omitempty"`
 	Lineage         []string `json:"lineage,omitempty"`
 	LineageTree     string   `json:"lineage_tree,omitempty"`
-	Depth           int      `json:"depth,omitempty"`
+	// Instance is the running agent instance this grant belongs to; Assurance is how the control plane
+	// vouches for that instance (label, process, isolated, attested).
+	Instance       string `json:"instance,omitempty"`
+	ParentInstance string `json:"parent_instance,omitempty"`
+	Assurance      string `json:"assurance,omitempty"`
+	Depth          int    `json:"depth,omitempty"`
 }
 
 // GrantToken is the claim set of a BAP access token.
