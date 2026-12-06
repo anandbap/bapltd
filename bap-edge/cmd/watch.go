@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bap-edge/internal/trustdomain"
 	"bap-edge/internal/httptransport"
 	"bytes"
 	"context"
@@ -184,7 +185,7 @@ func RunSessionStart(args []string) error {
 		_, credEmail, _ = resolveLocalIdentity()
 	}
 
-	sessionSVID := fmt.Sprintf("spiffe://bap.internal/workstation/%s/session/%s", instanceID, sessionID)
+	sessionSVID := fmt.Sprintf("spiffe://%s/workstation/%s/session/%s", trustdomain.Domain(), instanceID, sessionID)
 
 	reportingLayer := "plugin"
 	if hooksDisabled {

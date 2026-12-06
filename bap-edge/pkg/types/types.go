@@ -110,7 +110,7 @@ type AgentPrincipal struct {
 	ClientType     string    `json:"client_type"`      // "claude-code", "copilot", "antigravity", "codex", "opencode"
 	HumanOwner     string    `json:"human_owner"`      // Windows user / SSO email
 	WorkstationID  string    `json:"workstation_id"`   // Physical or virtual workstation ID
-	PrincipalSVID  string    `json:"principal_svid"`   // spiffe://bap.internal/principal/<principal_id>
+	PrincipalSVID  string    `json:"principal_svid"`   // spiffe://<trust-domain>/principal/<principal_id>
 	Status         string    `json:"status"`           // "active", "idle", "suspended", "terminated"
 	Permissions    []string  `json:"permissions"`      // Currently granted attenuated permissions
 	CreatedAt      time.Time `json:"created_at"`
@@ -189,7 +189,7 @@ type LLMCallGovernance struct {
 // CryptographicAgentSVID represents a signed workload identity assertion bound to a human owner (BAP-915).
 type CryptographicAgentSVID struct {
 	Issuer          string    `json:"iss"`
-	Subject         string    `json:"sub"` // spiffe://bap.internal/.../principal/<principal_id>
+	Subject         string    `json:"sub"` // spiffe://<trust-domain>/.../principal/<principal_id>
 	HumanOwner      string    `json:"human_owner"`
 	HumanOIDCSUB    string    `json:"human_oidc_sub,omitempty"`
 	WorkstationID   string    `json:"workstation_id"`

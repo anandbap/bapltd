@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bap-controlplane/internal/trustdomain"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -572,7 +573,7 @@ func (s *Store) Start(req SessionStartRequest) (*Session, error) {
 			return GeneratePrincipalID(appID)
 		}(),
 	}
-	sess.PrincipalSVID = fmt.Sprintf("spiffe://bap.internal/principal/%s", sess.PrincipalID)
+	sess.PrincipalSVID = fmt.Sprintf("spiffe://%s/principal/%s", trustdomain.Domain(), sess.PrincipalID)
 
 	if s.principals == nil {
 		s.principals = make(map[string]*types.AgentPrincipal)

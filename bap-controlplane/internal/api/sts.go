@@ -291,8 +291,8 @@ func (s *Server) resolveSessionFromSubjectToken(subjectToken, fallbackSessionID 
 	sessionID = fallbackSessionID
 
 	// Handle SPIFFE SVID URI format:
-	// spiffe://bap.internal/workstation/{ws}/session/{sessionID}
-	// spiffe://bap.local/agent/{appID}/{sessionID}
+	// spiffe://<trust-domain>/workstation/{ws}/session/{sessionID}
+	// spiffe://<trust-domain>/agent/{appID}/{sessionID}
 	if strings.HasPrefix(subjectToken, "spiffe://") {
 		parts := strings.Split(subjectToken, "/")
 		for i, p := range parts {
