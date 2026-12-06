@@ -1,6 +1,6 @@
 # Bounded Authority Plane (BAP)
 
-BAP provides policy checks, bounded grants, brokered execution, signed policy distribution and reporting for coding agents. Enforcement applies to operations that reach a configured BAP boundary. Installing BAP does not make every process, file access or network request on a workstation governed.
+BAP provides policy checks, bounded local permits and gateway grants ([how they differ](docs/GRANTS_AND_PERMITS.md)), brokered execution, signed policy distribution and reporting for coding agents. Enforcement applies to operations that reach a configured BAP boundary. Installing BAP does not make every process, file access or network request on a workstation governed.
 
 **Current position:** Windows pilot candidate. This checkout includes unreleased policy-sync, reporting-recovery and prompt-arbitration changes. Source tests, an installed release and a qualified hosted deployment are different evidence.
 
