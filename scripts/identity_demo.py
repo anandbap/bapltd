@@ -107,14 +107,16 @@ def static_probes():
 
 
 def build_edge(bin_dir):
+    """Always rebuild: a cached bapedge from an older checkout would silently test old code."""
     out = os.path.join(bin_dir, "bapedge" + EXE)
-    if os.path.exists(out):
-        return out
     if not shutil.which("go"):
-        return None
+        return out if os.path.exists(out) else None
     result = subprocess.run(["go", "build", "-o", out, "."], cwd=os.path.join(ROOT, "bap-edge"),
                             capture_output=True, text=True)
-    return out if result.returncode == 0 else None
+    if result.returncode != 0:
+        print("   bapedge did not build:", result.stderr.strip()[-400:])
+        return None
+    return out
 
 
 def main():
@@ -524,13 +526,121 @@ def main():
         record("T3", "P1", "instances are registered and revocable as a subtree",
                PREVENTED if st == 200 and n_listed >= 3 and flow_ok else NOT_BUILT,
                f"GET /api/v1/instances: HTTP {st}, {n_listed} instance(s)")
+        # ---- the on-host identity service: who is the caller? ---------------------------------
         if edge_bin:
-            r = subprocess.run([edge_bin, "identity"], capture_output=True, text=True,
-                               env={**os.environ, "BAP_STATE_DIR": edge_state})
-            built = r.returncode == 0 or "unknown" not in (r.stdout + r.stderr).lower()
-            record("T4", "P1", "identity daemon refuses to sign for a different instance",
-                   INCONCLUSIVE if built else NOT_BUILT,
-                   "`bapedge identity` exists; probe not written" if built else "no `bapedge identity` command")
+            creds_file = os.path.join(tmp, "host-credentials.json")
+            with open(creds_file, "w", encoding="utf-8") as fh:
+                json.dump({"session_token": credential}, fh)
+            addr_file = os.path.join(tmp, "identity.addr")
+            id_log = os.path.join(tmp, "identity.log")
+            edge_env = {**os.environ, "BAP_STATE_DIR": edge_state}
+            procs.append(subprocess.Popen(
+                [edge_bin, "identity", "serve", "--controlplane", cp, "--credentials", creds_file,
+                 "--binary-hash", "0" * 64, "--addr-file", addr_file],
+                env=edge_env, cwd=tmp, stdout=open(id_log, "w"), stderr=subprocess.STDOUT))
+            addr, deadline = "", time.time() + 30
+            while time.time() < deadline and not addr:
+                if os.path.exists(addr_file):
+                    addr = open(addr_file, encoding="utf-8").read().strip()
+                else:
+                    time.sleep(0.2)
+            if not addr:
+                for rid, title in (("P1", "each terminal gets its own instance identity"),
+                                   ("P2", "an instance cannot ask the service to sign for a sibling's grant"),
+                                   ("P3", "an instance's own grant works through the service"),
+                                   ("P4", "a process outside every instance gets nothing from the service"),
+                                   ("P5", "a subagent is registered under its parent instance"),
+                                   ("P6", "instance keys are not written to disk"),
+                                   ("T4", "identity service refuses to sign for a different instance")):
+                    record(rid, "P1", title, INCONCLUSIVE,
+                           "`bapedge identity serve` did not start: " + short(open(id_log, errors="replace").read(), 300))
+            else:
+                adir = os.path.join(tmp, "agents")
+                os.makedirs(adir)
+                agent_py = os.path.join(ROOT, "scripts", "identity_demo_agent.py")
+                running = []
+                for name, other, definition, spawn in (("A", "B", "claude-code", True), ("B", "A", "opencode", False)):
+                    cmd = [edge_bin, "identity", "run", "--definition", definition, "--addr", addr, "--",
+                           sys.executable, agent_py, "--edge", edge_bin, "--dir", adir, "--name", name,
+                           "--other", other, "--gateway", gw, "--resource", RECORDS] + (["--spawn"] if spawn else [])
+                    running.append(subprocess.Popen(cmd, env=edge_env, cwd=tmp, stdout=subprocess.PIPE,
+                                                    stderr=subprocess.STDOUT, text=True))
+
+                def read_result(fname, wait=60):
+                    path, until = os.path.join(adir, fname), time.time() + wait
+                    while time.time() < until:
+                        if os.path.exists(path):
+                            time.sleep(0.2)
+                            try:
+                                return open(path, encoding="utf-8").read()
+                            except OSError:
+                                pass
+                        time.sleep(0.2)
+                    return ""
+
+                def parse(text):
+                    try:
+                        return json.loads(text)
+                    except ValueError:
+                        return {}
+
+                who = {n: parse(read_result(n + ".who")) for n in ("A", "B")}
+                cross = {n: parse(read_result(n + ".cross")) for n in ("A", "B")}
+                own = {n: parse(read_result(n + ".own")) for n in ("A", "B")}
+                sub = parse(read_result("A.sub"))
+                a_id, b_id = who["A"].get("instance_id"), who["B"].get("instance_id")
+                record("P1", "P1", "each terminal gets its own instance identity",
+                       PREVENTED if a_id and b_id and a_id != b_id and who["A"].get("jkt") != who["B"].get("jkt")
+                       and who["A"].get("assurance") == "process" else EXPOSED,
+                       f"A {short(str(a_id).rsplit('/', 1)[-1], 30)}, B {short(str(b_id).rsplit('/', 1)[-1], 30)}; "
+                       f"assurance {who['A'].get('assurance')}")
+                refused = all(cross[n].get("rc") not in (0, None) and "another instance" in cross[n].get("err", "")
+                              for n in ("A", "B"))
+                record("P2", "P1/P3", "an instance cannot ask the service to sign for a sibling's grant",
+                       PREVENTED if refused else EXPOSED,
+                       "; ".join(f"{n} presenting the other's grant: rc {cross[n].get('rc')} "
+                                 f"{short(cross[n].get('err', cross[n].get('out', '')), 90)}" for n in ("A", "B")))
+                statuses = {}
+                for n in ("A", "B"):
+                    hdrs = parse(own[n].get("headers", "")) if own[n].get("rc") == 0 else {}
+                    statuses[n] = gw_status(hdrs) if hdrs else f"no headers ({short(own[n].get('err', ''), 80)})"
+                record("P3", "P1", "an instance's own grant works through the service",
+                       PREVENTED if statuses.get("A") == 200 and statuses.get("B") == 200 else EXPOSED,
+                       f"`bapedge grant present` inside each instance, then the gateway: A {statuses.get('A')}, B {statuses.get('B')}")
+                outside = subprocess.run([edge_bin, "identity", "whoami", "--addr", addr], capture_output=True,
+                                         text=True, env=edge_env, timeout=30)
+                try:
+                    tok = json.loads(open(os.path.join(adir, "A.grant"), encoding="utf-8").read())["grant"]["token"]
+                except (OSError, ValueError, KeyError):
+                    tok = "x.y.z"
+                outside2 = subprocess.run([edge_bin, "identity", "present", "--method", "GET",
+                                           "--url", gw + RECORDS], input=tok + "\n", capture_output=True, text=True,
+                                          env={**edge_env, "BAP_IDENTITY_ADDR": addr}, timeout=30)
+                record("P4", "P1", "a process outside every instance gets nothing from the service",
+                       PREVENTED if outside.returncode != 0 and outside2.returncode != 0 else EXPOSED,
+                       f"whoami rc {outside.returncode}: {short((outside.stderr or outside.stdout).strip(), 80)}; "
+                       f"present with a real grant rc {outside2.returncode}: {short(outside2.stderr.strip(), 80)}")
+                record("P5", "P1", "a subagent is registered under its parent instance",
+                       PREVENTED if sub.get("parent") == a_id and sub.get("assurance") in ("process", "label") else EXPOSED,
+                       f"subagent {short(str(sub.get('instance_id', '')).rsplit('/', 1)[-1], 30)}, parent matches: "
+                       f"{sub.get('parent') == a_id}, assurance {sub.get('assurance')}")
+                on_disk = sorted(os.listdir(edge_state))
+                leaked = [f for f in on_disk if f not in ("proof_key.json", "config.json")
+                          or any(j and j in open(os.path.join(edge_state, f), errors="replace").read()
+                                 for j in (who["A"].get("jkt"), who["B"].get("jkt")))]
+                record("P6", "P1", "instance keys are not written to disk",
+                       PREVENTED if not leaked else EXPOSED,
+                       f"edge state holds {on_disk}: the host's proof key and config, nothing naming an instance key"
+                       if not leaked else f"unexpected files: {leaked}")
+                record("T4", "P1", "identity daemon refuses to sign for a different instance",
+                       PREVENTED if refused else EXPOSED, "see P2")
+                with open(os.path.join(adir, "stop"), "w") as fh:
+                    fh.write("x")
+                for p in running:
+                    try:
+                        p.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
 
         static_probes()
     finally:
@@ -548,7 +658,7 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
 
     # ---- report -------------------------------------------------------------------------------
-    order = {"I": 0, "E": 1, "D": 2, "S": 3, "T": 4}
+    order = {"I": 0, "E": 1, "D": 2, "S": 3, "N": 4, "P": 5, "T": 6}
     RESULTS.sort(key=lambda r: (order.get(r["id"][0], 9), r["id"]))
     print("\n" + c("1", "ATTACK MATRIX") + "  (Phase 0 baseline: today's code)")
     print(f"   {'id':<4}{'result':<14}{'what was tried':<66}")

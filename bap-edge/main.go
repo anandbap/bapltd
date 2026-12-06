@@ -184,6 +184,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error logging out: %v\n", err)
 			os.Exit(1)
 		}
+	case "identity":
+		if err := cmd.RunIdentity(args); err != nil {
+			fmt.Fprintf(os.Stderr, "identity: %v\n", err)
+			os.Exit(1)
+		}
 	case "grant":
 		if err := cmd.RunGrant(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error presenting grant: %v\n", err)
