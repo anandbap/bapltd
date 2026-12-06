@@ -1315,13 +1315,7 @@ func RunExec(args []string) {
 									if refusal := authz.NativeApprovalRefusal(*targetFlag, res, reqResources[0], wsRoot); refusal != nil {
 										suggestion = fmt.Sprintf("BAP BOUNDARY: %v. No approval request was raised for %s. AGENT: stop and tell the developer; do not retry.", refusal, *targetFlag)
 									} else if pending := raiseHITLRequest(ec.sessionID, ec.source, "NATIVE_TOOL", *toolNameFlag+" "+*targetFlag, reqActions, reqResources, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
-										suggestion = fmt.Sprintf(
-											"HUMAN APPROVAL REQUIRED: Native tool action %s on %s requires human approval.\n"+
-												"Pending Request ID: %s\n"+
-												"DEVELOPER ACTION: Run 'bapedge zsp approve %s' in your terminal.\n"+
-												"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; retry once approved.",
-											action, *targetFlag, pending.ID, pending.ID, pending.ID,
-										)
+										suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Native tool action %s on %s requires human approval.", action, *targetFlag), "retry once approved.")
 									}
 								}
 							}
@@ -1636,13 +1630,7 @@ func RunExec(args []string) {
 							} else if authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr) {
 								if pending := raiseHITLRequest(ec.sessionID, ec.source, "TASK_EXECUTION", fullCommand, reqActions, reqResources, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
 									reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
-									suggestion = fmt.Sprintf(
-										"HUMAN APPROVAL REQUIRED: Action(s) %s require verified human approval.\n"+
-											"Pending Request ID: %s\n"+
-											"DEVELOPER ACTION: Run 'bapedge zsp approve %s' in your terminal.\n"+
-											"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; retry your command once the developer approves.",
-										suggestedActions, pending.ID, pending.ID, pending.ID,
-									)
+									suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
 								}
 							}
 						}
