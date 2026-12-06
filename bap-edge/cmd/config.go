@@ -151,7 +151,7 @@ func RunConfig(args []string) error {
 			}
 		}
 
-		// 4. Executable directory if bapedge is running from an installed path (e.g. C:\Users\User\bin)
+		// 4. Executable directory if bapedge is running from an installed path (e.g. %USERPROFILE%\bin)
 		if exe, err := os.Executable(); err == nil {
 			exeDir := filepath.Dir(exe)
 			exeCfg := filepath.Join(exeDir, "bap-config.json")

@@ -256,12 +256,12 @@ bap_doctor.bat
 [*] Timestamp: 2026-09-16 17:35:00 | Host: DEV-WORKSTATION | User: Developer
 
 [1/5] Core BAP Binaries & Client Tools...
-  [PASS] bapedge.exe (Edge Daemon)           : C:\Users\User\bin\bapedge.exe (6.92 MB)
-  [PASS] interceptor.exe (Claude Hook)       : C:\Users\User\bin\interceptor.exe (5.92 MB)
-  [PASS] run_claude_bap.bat (Launcher)       : C:\Users\User\bin\run_claude_bap.bat
+  [PASS] bapedge.exe (Edge Daemon)           : %USERPROFILE%\bin\bapedge.exe (6.92 MB)
+  [PASS] interceptor.exe (Claude Hook)       : %USERPROFILE%\bin\interceptor.exe (5.92 MB)
+  [PASS] run_claude_bap.bat (Launcher)       : %USERPROFILE%\bin\run_claude_bap.bat
 
 [2/5] AI Agent Runtime (Claude Code)...
-  [PASS] Claude Code Executable              : C:\Users\User\.local\bin\claude.exe (v2.1.273)
+  [PASS] Claude Code Executable              : %USERPROFILE%\.local\bin\claude.exe (v2.1.273)
 
 [3/5] Control Plane Connectivity & TLS...
   [PASS] Control Plane (https://localhost:8443) : Reachable (TLS handshake latency: 853 ms)

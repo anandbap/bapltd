@@ -82,9 +82,9 @@ Examples:
   bapedge stop
   bapedge exec "echo hello world"
   bapedge why "rm -rf /"
-  bapedge trust --session --session-id=sess-example --actions=write,delete C:\Users\User\pyprj\other
+  bapedge trust --session --session-id=sess-example --actions=write,delete <path>\other
   bapedge permissions
-  bapedge untrust --path C:\Users\User\pyprj\other
+  bapedge untrust --path <path>\other
   bapedge rollback --checkpoint-id chk-xxx
   bapedge pin verify
   bapedge mcp --stdio
