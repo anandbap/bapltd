@@ -4,7 +4,8 @@ Verifies:
 1. Canonical Action & Resource deduction from HTTP methods and URLs.
 2. BAPResponse wrapper semantics (status_code, json, ok, content, raise_for_status).
 3. Automatic STS Grant acquisition with fine-grained action & resource bindings.
-4. Transparent header injection (Authorization: Bearer <grant>, X-BAP-Grant-Token, X-BAP-Session-ID).
+4. Transparent header injection: the grant presented as Authorization: DPoP with a DPoP proof signed
+   by bapedge (ADR-012), and X-BAP-Session-ID.
 """
 
 import http.server
@@ -47,7 +48,8 @@ class MockTargetServerHandler(http.server.BaseHTTPRequestHandler):
             "method": self.command,
             "path": self.path,
             "auth_header": self.headers.get("Authorization"),
-            "grant_token_header": self.headers.get("X-BAP-Grant-Token"),
+            "dpop_header": self.headers.get("DPoP"),
+            "content_digest": self.headers.get("Content-Digest"),
             "session_id_header": self.headers.get("X-BAP-Session-ID"),
             "body": body,
         }
@@ -124,6 +126,17 @@ class TestBAPHttpClient(unittest.TestCase):
 
         session.acquire_grant = mock_acquire_grant
 
+        # bapedge signs with the workstation key; stand in for it and record what it was asked.
+        presented = []
+        def mock_present_grant(token, method, url, body=None, signed_headers=None):
+            presented.append((token, method, url, body))
+            headers = {"Authorization": "DPoP " + token, "DPoP": f"proof-{method}"}
+            if body:
+                headers["Content-Digest"] = "sha-256=:stub:"
+            return headers
+
+        session.present_grant = mock_present_grant
+
         # 1. Execute GET request via session client
         client = session.client()
         target_url = f"{self.server_url}/v1/customers/cust_987"
@@ -143,8 +156,9 @@ class TestBAPHttpClient(unittest.TestCase):
         last_req = MockTargetServerHandler.last_request
         self.assertEqual(last_req["method"], "GET")
         self.assertEqual(last_req["path"], "/v1/customers/cust_987")
-        self.assertEqual(last_req["auth_header"], "Bearer mock-sts-grant-token-http:get")
-        self.assertEqual(last_req["grant_token_header"], "mock-sts-grant-token-http:get")
+        self.assertEqual(last_req["auth_header"], "DPoP mock-sts-grant-token-http:get")
+        self.assertEqual(last_req["dpop_header"], "proof-GET")
+        self.assertEqual(presented[0][:3], ("mock-sts-grant-token-http:get", "GET", target_url))
         self.assertEqual(last_req["session_id_header"], session.session_id)
 
         # 2. Execute POST request via session.post helper
@@ -162,7 +176,11 @@ class TestBAPHttpClient(unittest.TestCase):
 
         last_post_req = MockTargetServerHandler.last_request
         self.assertEqual(last_post_req["method"], "POST")
-        self.assertEqual(last_post_req["auth_header"], "Bearer mock-sts-grant-token-http:post")
+        self.assertEqual(last_post_req["auth_header"], "DPoP mock-sts-grant-token-http:post")
+        self.assertEqual(last_post_req["dpop_header"], "proof-POST")
+        self.assertEqual(last_post_req["content_digest"], "sha-256=:stub:")
+        # The signed body is exactly the body sent.
+        self.assertEqual(json.loads(presented[1][3]), post_payload)
         self.assertEqual(json.loads(last_post_req["body"]), post_payload)
 
 

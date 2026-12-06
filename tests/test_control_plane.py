@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import urllib.error
 import uuid
@@ -66,7 +67,9 @@ def main():
     root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     
     # Resolve bapcontrolplane (alias ltd-service)
-    service_candidates = [
+    # BAP_TEST_BIN_DIR names freshly built binaries, as for the pytest modules (conftest.py).
+    bin_dir = os.environ.get("BAP_TEST_BIN_DIR")
+    service_candidates = ([os.path.join(bin_dir, "bapcontrolplane.exe")] if bin_dir else []) + [
         os.path.join(root_dir, "dist", "windows-amd64", "controlplane", "bapcontrolplane.exe"),
         os.path.join(root_dir, "dist", "windows-amd64", "bapcontrolplane.exe"),
         os.path.join(root_dir, "bap-controlplane", "bapcontrolplane.exe"),
@@ -78,7 +81,7 @@ def main():
         sys.exit(1)
 
     # Resolve bapedge (LTD) (alias ltd-agent)
-    agent_candidates = [
+    agent_candidates = ([os.path.join(bin_dir, "bapedge.exe")] if bin_dir else []) + [
         os.path.join(root_dir, "dist", "windows-amd64", "claude-client", "bapedge.exe"),
         os.path.join(root_dir, "dist", "windows-amd64", "bapedge.exe"),
         os.path.join(root_dir, "bap-edge", "bapedge.exe"),
@@ -113,6 +116,7 @@ def main():
         [
             service_exe,
             "-port", str(port),
+            "-mode", "dev",
             "-secret", "integration-test-secret-key-32b!",
             "-admin-token", admin_token,
             "-allow-remote-admin",
@@ -221,12 +225,14 @@ def main():
             legit_otc = legit_resp["one_time_code"]
             legit_agent_id = legit_resp["agent_id"]
 
+            # Its own state directory: registration creates the proof key grants are bound to.
+            legit_env = {**os.environ, "BAP_STATE_DIR": tempfile.mkdtemp(prefix="bap_cp_legit_")}
             run_legit = subprocess.run([
                 agent_exe, "register",
                 "--server", base_url,
                 "--code", legit_otc,
                 "--config", tmp_creds_path + ".legit"
-            ], capture_output=True, text=True)
+            ], capture_output=True, text=True, env=legit_env)
             assert run_legit.returncode == 0, f"Registration failed with valid hash: {run_legit.stderr}"
             print("[PASS] 5b. Binary attestation authorized approved binary hash in production")
 
@@ -238,25 +244,33 @@ def main():
             })
             assert status == 200, f"Failed to acquire grant: {grant_resp}"
             assert grant_resp["token"], "Missing grant token"
-            assert grant_resp["token_type"] == "Bearer"
+            assert grant_resp["token_type"] == "DPoP", grant_resp
             assert grant_resp["expires_in"] > 0
             print(f"[PASS] 6. Short-lived authority grant acquired (TTL: {grant_resp['expires_in']}s)")
 
-            # 7. Grant Atomic Consumption (STS PEP Interface)
-            status, consume_resp = http_post_json(f"{base_url}/api/v1/grants/consume", {
-                "token": grant_resp["token"],
-                "resource": "cli:exec"
-            })
-            assert status == 200, f"Failed to consume grant: {consume_resp}"
-            assert consume_resp["consumed"] is True
-            assert consume_resp["grant_id"], "Missing consumed grant ID"
+            # 7. Grant use through RFC 7662 introspection (bap_use), as a resource server spends it.
+            # The DPoP proof comes from `bapedge grant present`, which holds the enrolled key.
+            def use_grant():
+                resource_url = "https://resource.test/cli"
+                signed = subprocess.run(
+                    [agent_exe, "grant", "present", "--method", "POST", "--url", resource_url],
+                    input=grant_resp["token"] + "\n", capture_output=True, text=True, env=legit_env)
+                assert signed.returncode == 0, signed.stderr
+                form = urllib.parse.urlencode({
+                    "token": grant_resp["token"], "bap_use": "true", "bap_resource": "cli:exec",
+                    "bap_dpop": json.loads(signed.stdout)["DPoP"], "bap_htm": "POST", "bap_htu": resource_url,
+                }).encode()
+                req = urllib.request.Request(f"{base_url}/oauth2/introspect", data=form, headers={
+                    "Content-Type": "application/x-www-form-urlencoded", "X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
+                with urllib.request.urlopen(req) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            consume_resp = use_grant()
+            assert consume_resp.get("active") is True, f"Failed to use grant: {consume_resp}"
+            assert consume_resp["jti"], "Missing used grant ID"
 
-            # Replay consumption must fail
-            status, replay_consume = http_post_json(f"{base_url}/api/v1/grants/consume", {
-                "token": grant_resp["token"],
-                "resource": "cli:exec"
-            })
-            assert status == 403, "Replay consumption of grant should fail"
+            # Replay must fail
+            replay_consume = use_grant()
+            assert replay_consume.get("active") is False, "Replay of a used grant should fail"
             print("[PASS] 7. Grant atomically consumed; replay consumption blocked")
 
             # 8. Central Policy Bundle & Remote Edge Sync
@@ -281,7 +295,7 @@ def main():
                 "installed_digest": bundle_resp["digest"]
             })
             assert status == 200
-            assert sync_current["directive"] == "CURRENT"
+            assert sync_current["directive"] == "CURRENT", sync_current
             print("[PASS] 8. Central policy bundle distribution and remote sync verified")
 
             # 9. Central Audit Ingestion & Cryptographic Chain Verification

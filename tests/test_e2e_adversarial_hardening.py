@@ -30,7 +30,9 @@ import unittest
 import urllib.error
 import urllib.request
 
-from _presenter import new_presenter_key, presenter_headers
+import urllib.parse
+
+from _presenter import dpop_proof, new_presenter_key, presenter_headers
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
@@ -394,28 +396,31 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         self.assertEqual(status, 200)
         token = g_res["token"]
 
-        # 2. First consumption succeeds
-        def consume_payload():
-            # A fresh, correctly signed proof every time, so the replay below is refused because
-            # the grant is burned, not because the proof's nonce was reused.
-            proof = presenter_headers(token, self.presenter_key, "POST", CP_URL + "/api/v1/grants/consume",
-                                      action="financial.read", resource="financial/ledger/2026", consume=False)
-            return {
-                "token": token,
-                "action": "financial.read",
-                "resource": "financial/ledger/2026",
-                "session_id": "sess-adv-1",
-                "presenter_proof": proof["X-BAP-Presenter-Proof"],
-            }
-        status, c_res1, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload(), headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
-        self.assertEqual(status, 200, c_res1)
-        self.assertTrue(c_res1.get("consumed"))
+        # 2. A resource server spends the use through RFC 7662 introspection (bap_use).
+        resource_url = "https://resource.test/ledger"
 
-        # 3. Second consumption (replay attack) MUST FAIL
-        status, c_res2, _ = http_req(f"{CP_URL}/api/v1/grants/consume", method="POST", data=consume_payload(), headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN})
-        self.assertEqual(status, 403)
-        self.assertFalse(c_res2.get("consumed", False))
-        self.assertNotIn("presenter", json.dumps(c_res2).lower(), "the replay must fail on the burned grant")
+        def use():
+            # A fresh, correctly signed DPoP proof every time, so the replay below is refused
+            # because the grant is spent, not because the proof's jti was reused.
+            form = {
+                "token": token, "token_type_hint": "access_token", "bap_use": "true",
+                "bap_dpop": dpop_proof(self.presenter_key, "POST", resource_url, token),
+                "bap_htm": "POST", "bap_htu": resource_url,
+                "bap_action": "financial.read", "bap_resource": "financial/ledger/2026",
+                "bap_session_id": "sess-adv-1",
+            }
+            return http_req(f"{CP_URL}/oauth2/introspect", method="POST", data=urllib.parse.urlencode(form),
+                            headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN,
+                                     "Content-Type": "application/x-www-form-urlencoded"})
+        status, c_res1, _ = use()
+        self.assertEqual(status, 200, c_res1)
+        self.assertTrue(c_res1.get("active"), c_res1)
+
+        # 3. Second use (replay attack) MUST FAIL
+        status, c_res2, _ = use()
+        self.assertEqual(status, 200)
+        self.assertFalse(c_res2.get("active", True), c_res2)
+        self.assertNotIn("dpop", c_res2.get("bap_reason", "").lower(), "the replay must fail on the spent grant")
 
     def test_10_tampered_audit_chain_and_worm_integrity(self):
         """BAP-458, BAP-1301 & BAP-1302: Audit events are tamper-evident and WORM archives enforce legal holds."""

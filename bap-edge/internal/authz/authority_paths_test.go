@@ -23,6 +23,7 @@ func TestIsBAPAuthorityPath(t *testing.T) {
 		`pepper.key`,
 		`PEPPER.KEY.`,
 		`somewhere/autoapprove.json::$DATA`,
+		`C:\Users\dev\bin\.bapstate\proof_key.json`,
 		`"C:\Users\dev\bin\.bapstate\zsp\native-invocations\x.json"`,
 		`C:\Users\dev\AppData\Local\Temp\bapstate\zsp\pepper.key`,
 		zsp,

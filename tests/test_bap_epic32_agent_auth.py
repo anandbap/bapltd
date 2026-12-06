@@ -18,7 +18,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from _presenter import new_presenter_key, presenter_headers
+from _presenter import token_claims
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BAPEDGE_BIN = os.path.join(WORKSPACE_ROOT, "bapedge.exe")
@@ -304,10 +304,14 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
     # =========================================================================
     def test_04_bap563_jit_token_brokering_and_single_use_burning(self):
         """Verify Gateway PEP brokers downstream JIT tokens and rejects grant replay attacks."""
-        # 0. Enroll an agent with an instance proof key and acquire a grant for exactly this
-        # exchange. The grant carries the key, and the gateway brokers only with a fresh proof
-        # signed by it. `bapedge register` enrolls no proof key, so enroll through the API.
-        presenter_key, presenter_public_key = new_presenter_key()
+        # 0. Enroll with `bapedge register`, which creates the workstation proof key and enrolls its
+        # public half, then acquire a grant for exactly this exchange. The grant is bound to that
+        # key (cnf.jkt), and the gateway brokers only with a fresh DPoP proof and request signature
+        # by it, which `bapedge grant present` makes: the test never holds the key.
+        env_edge = dict(os.environ)
+        env_edge["BAP_STATE_DIR"] = os.path.join(self.test_dir, ".bapstate_exchange")
+        creds_path = os.path.join(self.test_dir, "exchange_creds.json")
+        env_edge["BAP_CREDENTIALS"] = creds_path
         admin = {"X-BAP-Admin-Token": TEST_ADMIN_TOKEN}
         pre_reg = {
             "app_id": "deploy-agent-app",
@@ -318,20 +322,20 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         }
         st_pre, body_pre, _ = http_req(f"{CP_URL}/api/v1/agents/pre-register", method="POST", data=pre_reg, headers=admin)
         self.assertIn(st_pre, [200, 201], f"Pre-register failed: {body_pre}")
-        binary_hash = "ab" * 32
-        st_reg, body_reg, _ = http_req(f"{CP_URL}/api/v1/agents/register-edge", method="POST", data={
-            "one_time_code": body_pre.get("one_time_code"),
-            "instance_id": "deploy-agent-workstation",
-            "agent_name": "DeployAgent",
-            "hostname": "deploy-runner",
-            "binary_hash": binary_hash,
-            "public_key": presenter_public_key,
-        })
-        self.assertEqual(st_reg, 200, f"Register failed: {body_reg}")
+        reg_res = subprocess.run(
+            [BAPEDGE_BIN, "register", "--server", CP_URL, "--code", body_pre.get("one_time_code"), "--config", creds_path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_edge,
+        )
+        self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
+        with open(creds_path, "r", encoding="utf-8") as f:
+            creds = json.load(f)
+        key_res = subprocess.run([BAPEDGE_BIN, "grant", "key"], capture_output=True, text=True, env=env_edge)
+        self.assertEqual(key_res.returncode, 0, key_res.stderr)
+        enrolled_jkt = json.loads(key_res.stdout)["jkt"]
         acquire_req = {
-            "agent_id": body_pre["agent_id"],
+            "agent_id": creds["agent_id"],
             "app_id": "deploy-agent-app",
-            "binary_hash": binary_hash,
+            "binary_hash": creds.get("binary_hash"),
             "action": "credential.exchange",
             "resource": "credential://railway/staging",
             "session_id": "sess-deploy-42",
@@ -339,6 +343,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         st_acq, body_acq, _ = http_req(f"{CP_URL}/api/v1/grants/acquire", method="POST", data=acquire_req, headers=admin)
         self.assertEqual(st_acq, 200, f"Acquire grant failed: {body_acq}")
         single_use_grant = body_acq.get("token")
+        self.assertEqual(token_claims(single_use_grant)["cnf"]["jkt"], enrolled_jkt, "grant must be bound to the enrolled key")
 
         # A made-up string is not a grant
         forged_req = {"service": "railway", "target_env": "staging", "grant_token": "grant-made-up-1234"}
@@ -357,10 +362,16 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         def exchange():
             # A fresh proof per attempt, so the replay below fails on the burned grant, not on a
             # reused nonce. The gateway digests the body plus the credential resource it brokers.
-            proof = presenter_headers(single_use_grant, presenter_key, "POST", f"{GW_URL}/api/v1/egress/exchange",
-                                      body=exchange_body, content_type="application/json",
-                                      action="credential.exchange", resource="credential://railway/staging",
-                                      extra=("credential://railway/staging",))
+            body_file = os.path.join(self.test_dir, "exchange_body.json")
+            with open(body_file, "wb") as f:
+                f.write(exchange_body)
+            signed = subprocess.run(
+                [BAPEDGE_BIN, "grant", "present", "--method", "POST", "--url", f"{GW_URL}/api/v1/egress/exchange",
+                 "--body-file", body_file],
+                input=single_use_grant + "\n", capture_output=True, text=True, env=env_edge,
+            )
+            self.assertEqual(signed.returncode, 0, signed.stderr)
+            proof = json.loads(signed.stdout)
             return http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=exchange_body,
                             headers={"Content-Type": "application/json", **proof})
 

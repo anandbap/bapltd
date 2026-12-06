@@ -26,7 +26,7 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 	t.Setenv("BAP_TELEMETRY_TOKEN", strings.Repeat("t", 40))
 
 	events := make(chan string, 4)
-	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	controlPlane := httptest.NewServer(issuerHandler(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/audit/ingest" {
 			raw, _ := io.ReadAll(r.Body)
 			events <- string(raw)
@@ -62,18 +62,17 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 		{name: "address without a scheme", target: "example.test/path-secret?key=query-secret", status: 403, kept: "[target withheld]"},
 	} {
 		logged.Reset()
-		cfg := GatewayConfig{ControlPlane: controlPlane.URL, SecretKey: tenantSecret, UseConsume: tc.consume}
+		cfg := withIssuer(GatewayConfig{ControlPlane: controlPlane.URL, SecretKey: tenantSecret, UseConsume: tc.consume})
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/egress/proxy", nil)
 		r.Header.Set("X-BAP-Target-URL", tc.target)
 		if tc.scopes == nil {
 			tc.scopes = []string{"*"}
 		}
 		if !tc.anonymous {
-			r.Header.Set("Authorization", "Bearer "+makeTestToken(TokenClaims{GrantID: "grant-record " + tc.name, Sub: "agent", AppID: "app",
+			authorize(r, makeTestToken(TokenClaims{GrantID: "grant-record " + tc.name, Sub: "agent", AppID: "app",
 				Scopes: tc.scopes, Resource: tc.resource, Exp: time.Now().Add(time.Minute).Unix()}, tenantSecret))
 		}
 		w := httptest.NewRecorder()
-		addGatewayTestEgressProof(r, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		pepEgressGuard(cfg, handleEgressProxy)(w, r)
 		if w.Code != tc.status {
 			t.Fatalf("%s: status %d, want %d: %s", tc.name, w.Code, tc.status, w.Body.String())

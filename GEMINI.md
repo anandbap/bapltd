@@ -28,6 +28,12 @@ This workspace is actively governed by the BAP Zero-Trust Local Trusted Daemon (
 6. **Identity & Audit Logging**:
    - LTD_SOURCE=antigravity
    - BAP_SESSION_ID=$SessionId
+7. **Enforcement Modes (enforce / audit)**:
+   - BAP runs in one of two modes; check it with `bap status` (the `Enforcement:` line).
+     - **enforce**: refusals are blocked.
+     - **audit**: nothing is blocked. Would-be refusals are logged as `shadow_deny` and reported.
+   - The rules in this file apply in every mode. Audit mode removes the technical block, not the rule: an agent must not read credential files, alter policy files, run `bapedge dev-override on`, or self-approve requests because BAP did not stop it.
+   - Every action in audit mode is recorded and reviewed as if enforcement were on.
 
 ## BAP task authorization workflow
 

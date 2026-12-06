@@ -1,9 +1,8 @@
 package main
 
 import (
-	"encoding/json"
-	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -16,9 +15,8 @@ const (
 
 func egressStatus(cfg GatewayConfig, token, method, target string) int {
 	r := httptest.NewRequest(method, "/api/v1/egress/proxy", nil)
-	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("X-BAP-Target-URL", target)
-	addGatewayTestEgressProof(r, token)
+	authorize(r, token)
 	w := httptest.NewRecorder()
 	pepEgressGuard(cfg, handleEgressProxy)(w, r)
 	return w.Code
@@ -38,7 +36,7 @@ var egressCases = []egressCase{
 
 func TestEgressKeepsGrantBindingOffline(t *testing.T) {
 	secret := "test-secret-key-egress-32-bytes!"
-	cfg := GatewayConfig{SecretKey: secret}
+	cfg := withIssuer(GatewayConfig{SecretKey: secret})
 	for _, tc := range egressCases {
 		token := makeTestToken(TokenClaims{GrantID: "grant-bound", Sub: "agent", AppID: "app",
 			Action: tc.action, Resource: tc.resource, Exp: time.Now().Add(time.Minute).Unix()}, secret)
@@ -52,30 +50,21 @@ func TestEgressKeepsGrantBindingOffline(t *testing.T) {
 // compared. The gateway must therefore never send either empty, nor ask a second time.
 func TestEgressKeepsGrantBindingWhenConsuming(t *testing.T) {
 	for _, tc := range egressCases {
-		var asked []map[string]string
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/api/v1/grants/consume" {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			var payload map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Error(err)
-			}
-			asked = append(asked, payload)
+		var asked []url.Values
+		server := fakeControlPlane(t, func(form url.Values) map[string]any {
+			asked = append(asked, form)
 			differs := func(got, granted string) bool { return got != "" && !strings.EqualFold(got, granted) }
-			if differs(payload["action"], tc.action) || differs(payload["resource"], tc.resource) {
-				writeJSON(w, http.StatusForbidden, map[string]any{"error": "mismatch"})
-				return
+			if differs(form.Get("bap_action"), tc.action) || differs(form.Get("bap_resource"), tc.resource) {
+				return map[string]any{"active": false, "bap_reason": "mismatch"}
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"consumed": true, "grant_id": "grant-bound", "agent_id": "agent", "app_id": "app"})
-		}))
-		got := egressStatus(GatewayConfig{ControlPlane: server.URL, UseConsume: true}, "token", "POST", boundTarget)
-		server.Close()
+			return activeFor("grant-bound", "agent", "app")
+		})
+		token := makeTestToken(TokenClaims{GrantID: "grant-bound", Sub: "agent", AppID: "app", Action: tc.action, Resource: tc.resource}, tenantSecret)
+		got := egressStatus(withIssuer(GatewayConfig{ControlPlane: server.URL, UseConsume: true}), token, "POST", boundTarget)
 		if got != tc.want {
 			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
 		}
-		if len(asked) != 1 || asked[0]["action"] != "HTTP:POST" || asked[0]["resource"] != boundResource {
+		if len(asked) != 1 || asked[0].Get("bap_action") != "HTTP:POST" || asked[0].Get("bap_resource") != boundResource {
 			t.Errorf("%s: consume requests %v", tc.name, asked)
 		}
 	}

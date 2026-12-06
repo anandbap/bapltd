@@ -140,6 +140,9 @@ type AcquireGrantRequest struct {
 	ParentToken   string            `json:"parent_token,omitempty"`
 	ParentGrantID string            `json:"parent_grant_id,omitempty"`
 	Lineage       []string          `json:"lineage,omitempty"`
+	// Audience is the resource server the grant is for (RFC 8707). Empty
+	// means the control plane's default grant audience.
+	Audience string `json:"audience,omitempty"`
 }
 
 type AcquireGrantResponse struct {
@@ -160,6 +163,7 @@ type AcquireGrantResponse struct {
 	Lineage       []string          `json:"lineage,omitempty"`
 	LineageTree   string            `json:"lineage_tree,omitempty"`
 	Depth         int               `json:"depth,omitempty"`
+	Audience      string            `json:"audience,omitempty"`
 }
 
 // DelegateGrantRequest models requests to mint an attenuated child grant (BAP-532).
@@ -228,6 +232,9 @@ type OIDCDeviceCodeRequest struct {
 	OS         string `json:"os,omitempty"`
 	Arch       string `json:"arch,omitempty"`
 	IPAddress  string `json:"ip_address,omitempty"`
+	// PublicKey is the workstation's proof key (standard base64 of a raw
+	// Ed25519 key). Grants are bound to it (RFC 9449 cnf.jkt).
+	PublicKey string `json:"public_key,omitempty"`
 }
 
 type OIDCDeviceCodeResponse struct {

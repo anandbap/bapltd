@@ -24,6 +24,7 @@ import (
 var authorityBaseNames = map[string]bool{
 	"pepper.key":       true,
 	"autoapprove.json": true,
+	"proof_key.json":   true, // the workstation key grants are bound to (ADR-012)
 }
 
 // authorityDirMarkers identify the default state locations without consulting the filesystem

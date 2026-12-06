@@ -74,7 +74,17 @@ func runClaudeStartupFixture() bool {
 }
 
 func TestClaudeLaunchesChildWithDuplicateHooksAndUserPreferences(t *testing.T) {
+	// Claude loads settings from every ancestor of the workspace. t.TempDir()
+	// lives under the real user profile, so the ancestor walk would reach the
+	// developer's real ~/.claude/settings.json and make this test depend on
+	// their machine. Root the fixture at the volume root instead.
 	root := t.TempDir()
+	if vol := filepath.VolumeName(root); vol != "" {
+		if dir, err := os.MkdirTemp(vol+string(os.PathSeparator), "bap-claude-startup-"); err == nil {
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			root = dir
+		}
+	}
 	workspace := filepath.Join(root, "workspace")
 	home := filepath.Join(root, "home")
 	for _, dir := range []string{workspace, filepath.Join(home, ".claude")} {

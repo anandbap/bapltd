@@ -12,7 +12,7 @@ import (
 // the tests. BAP's authority state (signing key, auto-approve window, approvals, grants) must never be
 // nameable by an agent tool call. No filesystem access is performed.
 
-var authorityBaseNames = map[string]bool{"pepper.key": true, "autoapprove.json": true}
+var authorityBaseNames = map[string]bool{"pepper.key": true, "autoapprove.json": true, "proof_key.json": true}
 
 var authorityDirMarkers = []string{"/.bapstate/zsp/", "/bapstate/zsp/"}
 

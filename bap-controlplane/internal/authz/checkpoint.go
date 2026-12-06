@@ -7,7 +7,7 @@ import (
 )
 
 func (s *TokenMinter) CheckpointIdentity() string {
-	return fmt.Sprintf("%x", sha256.Sum256(s.signingKey))
+	return fmt.Sprintf("%x", sha256.Sum256(s.legacySecret))
 }
 
 // Checkpoint excludes signing material. Execution-grant epochs intentionally change on restart.

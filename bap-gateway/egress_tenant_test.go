@@ -28,9 +28,9 @@ func guardedEgress(resource, target string, headers map[string]string) (int, map
 	for name, value := range headers {
 		r.Header.Add(name, value)
 	}
-	addGatewayTestEgressProof(r, token)
+	authorize(r, token)
 	w := httptest.NewRecorder()
-	pepEgressGuard(GatewayConfig{SecretKey: tenantSecret}, handleEgressProxy)(w, r)
+	pepEgressGuard(withIssuer(GatewayConfig{SecretKey: tenantSecret}), handleEgressProxy)(w, r)
 	var body map[string]any
 	_ = json.NewDecoder(w.Body).Decode(&body)
 	return w.Code, body
@@ -86,7 +86,7 @@ func TestEgressSecondOwnerHeaderIsRefused(t *testing.T) {
 	r.Header.Add("x-amz-expected-bucket-owner", "123456789012")
 	r.Header.Add("x-amz-expected-bucket-owner", "999999999999")
 	w := httptest.NewRecorder()
-	pepEgressGuard(GatewayConfig{SecretKey: tenantSecret}, handleEgressProxy)(w, r)
+	pepEgressGuard(withIssuer(GatewayConfig{SecretKey: tenantSecret}), handleEgressProxy)(w, r)
 	if w.Code != 403 {
 		t.Fatalf("two owner headers: %d %s", w.Code, w.Body.String())
 	}

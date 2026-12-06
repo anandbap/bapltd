@@ -30,28 +30,10 @@ METRICS = []
 
 
 def presenter_header(token, key, method, url, body=b"", headers=None):
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
-    parts = urlsplit(url)
-    resource = parts.path + ("?" + parts.query if parts.query else "")
-    action = "HTTP:" + method
-    if parts.path == "/api/v1/financial-records":
-        action = "financial.records.read" if method == "GET" else "financial.records.write"
-    digest = ""
-    if url.startswith(PROOF_GATEWAY + "/"):
-        hdr = headers or {}
-        values = [b"bap-operation-v1", method.encode(), parts.path.encode(), parts.query.encode(),
-                  hdr.get("Content-Type", "").encode(), hdr.get("Content-Encoding", "").encode(), body]
-        raw = b"".join(len(value).to_bytes(8, "big") + value for value in values)
-        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
-    proof = {"grant_digest": "sha256:" + hashlib.sha256(token.encode()).hexdigest(),
-             "instance_id": claims["instance_id"], "action": action, "resource": resource,
-             "session_id": claims.get("session_id", ""), "request_digest": digest,
-             "nonce": secrets.token_hex(16), "issued_at": int(time.time())}
-    encoded = base64.urlsafe_b64encode(json.dumps(proof, separators=(",", ":")).encode()).rstrip(b"=")
-    signature = key.sign(b"bap.presenter.v1." + encoded)
-    return {"X-BAP-Presenter-Proof": (encoded + b"." + base64.urlsafe_b64encode(signature).rstrip(b"=")).decode(),
-            "X-BAP-Session-ID": claims.get("session_id", "")}
+    """Presents a standard grant (ADR-012): DPoP proof plus, with a body, a request signature."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
+    from _presenter import presenter_headers
+    return presenter_headers(token, key, method, url, body)
 
 
 def request(url, method="GET", body=None, token=None, headers=None, sign=True):

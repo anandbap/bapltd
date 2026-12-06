@@ -29,9 +29,7 @@ func TestConsumeRecordsTheRequestDigest(t *testing.T) {
 		return token
 	}
 	consume := func(token, resource, digest string) int {
-		body, _ := json.Marshal(map[string]string{"token": token, "action": "post:/report", "resource": resource, "request_digest": digest,
-			"session_id": "sess-digest", "presenter_proof": testPresenterProof(t, presenterPrivate, token, "one", "post:/report", resource, "sess-digest", digest)})
-		return adminWorkspaceRequest(s, "POST", "/api/v1/grants/consume", string(body), "test-admin-digest").Code
+		return testUse(s.Handler(), map[string]string{"Authorization": "Bearer test-admin-digest"}, testDPoP(t, presenterPrivate, token), token, "post:/report", resource, "sess-digest", digest).Code
 	}
 	recorded := func() []audit.Event {
 		var found []audit.Event
