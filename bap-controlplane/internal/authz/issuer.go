@@ -1,0 +1,357 @@
+package authz
+
+import (
+	"bytes"
+	"compress/zlib"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"bap-controlplane/pkg/jose"
+	"bap-controlplane/pkg/types"
+)
+
+// DefaultGrantAudience is the audience of a grant whose request names none.
+// A deployment sets BAP_GRANT_AUDIENCE (control plane) and
+// BAP_GATEWAY_AUDIENCE (gateway) to the gateway's URL instead.
+const DefaultGrantAudience = "urn:bap:gateway"
+
+// issuerSeed derives the grant issuer's Ed25519 seed from the control plane's
+// stable secret, so production needs no new key file. The label separates it
+// from every other use of the secret.
+func issuerSeed(secret string) []byte {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("bap.grant-issuer.v1"))
+	return mac.Sum(nil)
+}
+
+// SetIssuer sets the issuer identifier (RFC 8414): the control plane's public
+// base URL. It is the "iss" of every token and the base of status list URIs.
+func (tm *TokenMinter) SetIssuer(issuer string) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.issuer = strings.TrimRight(issuer, "/")
+}
+
+// Issuer returns the issuer identifier.
+func (tm *TokenMinter) Issuer() string {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.issuer
+}
+
+// SetDefaultAudience sets the audience of grants whose request names none.
+func (tm *TokenMinter) SetDefaultAudience(aud string) {
+	if aud == "" {
+		return
+	}
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.defaultAudience = aud
+}
+
+// DefaultAudience returns the default grant audience.
+func (tm *TokenMinter) DefaultAudience() string {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	return tm.defaultAudience
+}
+
+// JWKS returns the public keys that verify this issuer's tokens.
+func (tm *TokenMinter) JWKS() jose.JWKS {
+	k := tm.publicJWK
+	k.Use = "sig"
+	return jose.JWKS{Keys: []jose.JWK{k}}
+}
+
+// KeyID returns the kid of the current signing key.
+func (tm *TokenMinter) KeyID() string { return tm.publicJWK.Kid }
+
+// AuthorityEpoch identifies this control-plane run. Grants of an earlier run
+// are refused, because their use counts were not kept.
+func (tm *TokenMinter) AuthorityEpoch() string { return tm.authorityEpoch }
+
+// StatusListURI is where this run's Token Status List is published.
+func (tm *TokenMinter) StatusListURI() string {
+	return tm.Issuer() + "/oauth2/status/" + tm.authorityEpoch
+}
+
+// sign serializes and signs claims as an RFC 9068 access token.
+func (tm *TokenMinter) sign(c *GrantClaims) (string, error) {
+	return jose.SignJSON(tm.issuerKey, map[string]any{"typ": jose.TypAccessToken, "kid": tm.publicJWK.Kid}, c.wire())
+}
+
+// assignStatusLocked gives a newly minted grant its status list entry. The
+// caller holds tm.mu.
+func (tm *TokenMinter) assignStatusLocked(c *GrantClaims) {
+	c.StatusIdx = tm.nextStatusIdx
+	c.StatusURI = tm.issuer + "/oauth2/status/" + tm.authorityEpoch
+	tm.statusIdx[c.GrantID] = tm.nextStatusIdx
+	tm.nextStatusIdx++
+}
+
+// parse verifies the signature and issuer of a token and decodes its claims.
+// Expiry, epoch and revocation are checked by Verify.
+func (tm *TokenMinter) parse(token string) (*GrantClaims, error) {
+	j, err := jose.Parse(token)
+	if err != nil {
+		return nil, fmt.Errorf("malformed token structure")
+	}
+	if j.HeaderString("alg") == "HS256" {
+		return tm.parseLegacyWorkstation(token)
+	}
+	if typ := j.HeaderString("typ"); typ != jose.TypAccessToken {
+		return nil, fmt.Errorf("token type %q is not an access token", typ)
+	}
+	if _, err := j.VerifyWithSet(tm.JWKS()); err != nil {
+		return nil, fmt.Errorf("invalid token signature (tampering detected)")
+	}
+	var w jose.GrantToken
+	if err := json.Unmarshal(j.Payload, &w); err != nil {
+		return nil, fmt.Errorf("failed to parse claims JSON: %w", err)
+	}
+	if w.Iss != tm.Issuer() {
+		return nil, fmt.Errorf("token issuer %q is not this control plane", w.Iss)
+	}
+	return fromWire(&w), nil
+}
+
+// parseLegacyWorkstation accepts workstation enrollment credentials minted
+// before grants moved to EdDSA (December 2026), so enrolled machines need not
+// log in again. They stay verifiable only here, at the control plane, and
+// only as workstation identity: a legacy execution grant is refused.
+func (tm *TokenMinter) parseLegacyWorkstation(token string) (*GrantClaims, error) {
+	parts := strings.Split(token, ".")
+	mac := hmac.New(sha256.New, tm.legacySecret)
+	mac.Write([]byte(parts[0] + "." + parts[1]))
+	if !hmac.Equal([]byte(parts[2]), []byte(base64.RawURLEncoding.EncodeToString(mac.Sum(nil)))) {
+		return nil, fmt.Errorf("invalid token signature (tampering detected)")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode claims: %w", err)
+	}
+	var legacy struct {
+		TokenUse    string   `json:"token_use"`
+		AgentID     string   `json:"agent_id"`
+		GrantID     string   `json:"jti"`
+		Sub         string   `json:"sub"`
+		AppID       string   `json:"app_id"`
+		InstanceID  string   `json:"instance_id"`
+		SPIFFEID    string   `json:"spiffe_id"`
+		AgentName   string   `json:"agent_name"`
+		SessionID   string   `json:"session_id"`
+		Action      string   `json:"action"`
+		Resource    string   `json:"resource"`
+		Scopes      []string `json:"scopes"`
+		UserEmail   string   `json:"user_email"`
+		Department  string   `json:"department"`
+		Groups      []string `json:"groups"`
+		AuthMode    string   `json:"auth_mode"`
+		IdPProvider string   `json:"idp_provider"`
+		Iss         string   `json:"iss"`
+		Iat         int64    `json:"iat"`
+		Exp         int64    `json:"exp"`
+	}
+	if err := json.Unmarshal(raw, &legacy); err != nil {
+		return nil, fmt.Errorf("failed to parse claims JSON: %w", err)
+	}
+	c := &GrantClaims{
+		TokenUse: legacy.TokenUse, AgentID: legacy.AgentID, GrantID: legacy.GrantID, Sub: legacy.Sub,
+		AppID: legacy.AppID, InstanceID: legacy.InstanceID, SPIFFEID: legacy.SPIFFEID, AgentName: legacy.AgentName,
+		SessionID: legacy.SessionID, Action: legacy.Action, Resource: legacy.Resource, Scopes: legacy.Scopes,
+		UserEmail: legacy.UserEmail, Department: legacy.Department, Groups: legacy.Groups,
+		AuthMode: legacy.AuthMode, IdPProvider: legacy.IdPProvider,
+		Iss: tm.Issuer(), Aud: tm.Issuer(), Iat: legacy.Iat, Exp: legacy.Exp, Legacy: true,
+	}
+	if legacy.Iss != "bap-controlplane" || !IsWorkstationCredential(c) {
+		return nil, fmt.Errorf("legacy HS256 tokens are accepted only as workstation enrollment; acquire a new grant")
+	}
+	return c, nil
+}
+
+// wire converts claims to the standard token claim set.
+func (c *GrantClaims) wire() *jose.GrantToken {
+	w := &jose.GrantToken{
+		Iss: c.Iss, Aud: c.Aud, Iat: c.Iat, Nbf: c.Iat, Exp: c.Exp, Jti: c.GrantID,
+		ClientID: c.AgentID, Scope: strings.Join(c.Scopes, " "), Sid: c.SessionID,
+	}
+	if w.ClientID == "" {
+		w.ClientID = c.Sub
+	}
+	ctx := &jose.BAPContext{
+		TokenUse: c.TokenUse, AuthorityEpoch: c.AuthorityEpoch, AgentID: c.AgentID, AppID: c.AppID,
+		InstanceID: c.InstanceID, SPIFFEID: c.SPIFFEID, AgentName: c.AgentName, EnvProfile: c.EnvProfile,
+		BinaryHash: c.BinaryHash, Department: c.Department, Groups: c.Groups,
+		AuthMode: c.AuthMode, IdPProvider: c.IdPProvider,
+		ParentGrantID: c.ParentGrantID, ParentSessionID: c.ParentSessionID, RootGrantID: c.RootGrantID,
+		RootAgentID: c.RootAgentID, ParentAgentID: c.ParentAgentID, Lineage: c.Lineage,
+		LineageTree: c.LineageTree, Depth: c.Depth,
+	}
+	if raw, err := json.Marshal(c.Containment); err == nil {
+		ctx.Containment = raw
+	}
+	// RFC 8693: an execution grant is issued to an agent acting for a person.
+	// The person is the subject and the agent the actor; the delegation chain
+	// nests below it. Workstation enrollment is the agent's own identity.
+	if c.TokenUse != "workstation" && c.UserEmail != "" {
+		w.Sub = c.UserEmail
+		w.Act = &jose.Actor{Sub: c.Sub}
+		tail := w.Act
+		for i := len(c.Lineage) - 2; i >= 0; i-- {
+			tail.Act = &jose.Actor{Sub: c.Lineage[i]}
+			tail = tail.Act
+		}
+	} else {
+		w.Sub = c.Sub
+		ctx.UserEmail = c.UserEmail
+	}
+	w.BAP = ctx
+	if c.CnfJKT != "" {
+		w.Cnf = &jose.Confirmation{JKT: c.CnfJKT}
+	}
+	if c.TokenUse != "workstation" {
+		d := jose.OperationDetail{
+			Type: jose.OperationDetailType, Locations: []string{c.Aud}, Identifier: c.Resource,
+			ResourceLimits: c.ResourceLimits, PolicyVersion: c.PolicyVersion, Caveats: c.Caveats,
+		}
+		if c.Action != "" {
+			d.Actions = []string{c.Action}
+		}
+		if c.Constraints != nil {
+			d.Limits = &jose.Limits{MaxUses: c.Constraints.MaxUses, MaxAmount: c.Constraints.MaxAmount}
+		}
+		for _, b := range c.UseBudgets {
+			d.UseBudgets = append(d.UseBudgets, jose.UseBudget{GrantID: b.GrantID, MaxUses: b.MaxUses})
+		}
+		w.AuthorizationDetails = []jose.OperationDetail{d}
+	}
+	if c.StatusURI != "" {
+		w.Status = &jose.StatusRef{StatusList: jose.StatusListRef{Idx: c.StatusIdx, URI: c.StatusURI}}
+	}
+	return w
+}
+
+// fromWire converts a standard claim set back to GrantClaims.
+func fromWire(w *jose.GrantToken) *GrantClaims {
+	c := &GrantClaims{
+		GrantID: w.Jti, Sub: w.Sub, Iss: w.Iss, Aud: w.Aud, Iat: w.Iat, Exp: w.Exp, SessionID: w.Sid,
+		Scopes: strings.Fields(w.Scope),
+	}
+	if c.Scopes == nil {
+		c.Scopes = []string{}
+	}
+	if ctx := w.BAP; ctx != nil {
+		c.TokenUse, c.AuthorityEpoch, c.AgentID, c.AppID = ctx.TokenUse, ctx.AuthorityEpoch, ctx.AgentID, ctx.AppID
+		c.InstanceID, c.SPIFFEID, c.AgentName, c.EnvProfile = ctx.InstanceID, ctx.SPIFFEID, ctx.AgentName, ctx.EnvProfile
+		c.BinaryHash, c.UserEmail, c.Department, c.Groups = ctx.BinaryHash, ctx.UserEmail, ctx.Department, ctx.Groups
+		c.AuthMode, c.IdPProvider = ctx.AuthMode, ctx.IdPProvider
+		c.ParentGrantID, c.ParentSessionID, c.RootGrantID = ctx.ParentGrantID, ctx.ParentSessionID, ctx.RootGrantID
+		c.RootAgentID, c.ParentAgentID, c.Lineage = ctx.RootAgentID, ctx.ParentAgentID, ctx.Lineage
+		c.LineageTree, c.Depth = ctx.LineageTree, ctx.Depth
+		if len(ctx.Containment) > 0 {
+			var containment types.Containment
+			if json.Unmarshal(ctx.Containment, &containment) == nil {
+				c.Containment = containment
+			}
+		}
+	}
+	if w.Act != nil {
+		c.UserEmail = w.Sub
+		c.Sub = w.Act.Sub
+	}
+	if w.Cnf != nil {
+		c.CnfJKT = w.Cnf.JKT
+	}
+	if d := w.Operation(); d != nil {
+		if len(d.Actions) > 0 {
+			c.Action = d.Actions[0]
+		}
+		c.Resource, c.ResourceLimits, c.PolicyVersion, c.Caveats = d.Identifier, d.ResourceLimits, d.PolicyVersion, d.Caveats
+		if d.Limits != nil {
+			c.Constraints = &types.GrantConstraints{MaxUses: d.Limits.MaxUses, MaxAmount: d.Limits.MaxAmount}
+		}
+		for _, b := range d.UseBudgets {
+			c.UseBudgets = append(c.UseBudgets, UseBudget{GrantID: b.GrantID, MaxUses: b.MaxUses})
+		}
+	}
+	if w.Status != nil {
+		c.StatusIdx, c.StatusURI = w.Status.StatusList.Idx, w.Status.StatusList.URI
+	}
+	return c
+}
+
+// PresenterJKT returns the RFC 9449 thumbprint of an enrolled agent's public
+// key (standard base64 of a raw Ed25519 key), or "" when it has none.
+func PresenterJKT(publicKey string) string {
+	raw, err := base64.StdEncoding.Strict().DecodeString(strings.TrimSpace(publicKey))
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return ""
+	}
+	jwk, err := jose.PublicJWK(ed25519.PublicKey(raw))
+	if err != nil {
+		return ""
+	}
+	return jwk.Kid
+}
+
+// StatusListToken returns this run's Token Status List as a signed JWT, with
+// one bit per grant (1 = revoked). epoch must be this run's; a list of an
+// earlier run is gone, and a verifier that cannot fetch a list refuses the
+// grants on it.
+func (tm *TokenMinter) StatusListToken(epoch string, now time.Time) (string, error) {
+	if epoch != tm.authorityEpoch {
+		return "", errors.New("unknown status list")
+	}
+	tm.mu.Lock()
+	size := tm.nextStatusIdx
+	bits := make([]byte, (size+7)/8+1)
+	for grantID, idx := range tm.statusIdx {
+		if tm.revokedLocked(grantID) {
+			bits[idx/8] |= 1 << (idx % 8)
+		}
+	}
+	uri := tm.issuer + "/oauth2/status/" + tm.authorityEpoch
+	tm.mu.Unlock()
+
+	var buf bytes.Buffer
+	zw, _ := zlib.NewWriterLevel(&buf, zlib.BestCompression)
+	_, _ = zw.Write(bits)
+	_ = zw.Close()
+	claims := map[string]any{
+		"sub": uri,
+		"iat": now.Unix(),
+		"exp": now.Add(5 * time.Minute).Unix(),
+		"ttl": 30,
+		"status_list": map[string]any{
+			"bits": 1,
+			"lst":  base64.RawURLEncoding.EncodeToString(buf.Bytes()),
+		},
+	}
+	return jose.SignJSON(tm.issuerKey, map[string]any{"typ": jose.TypStatusList, "kid": tm.publicJWK.Kid}, claims)
+}
+
+// revokedLocked reports whether a grant or an ancestor is revoked. The caller
+// holds tm.mu.
+func (tm *TokenMinter) revokedLocked(grantID string) bool {
+	if _, ok := tm.revokedGrants[grantID]; ok {
+		return true
+	}
+	if p := tm.grantParent[grantID]; p != "" {
+		if _, ok := tm.revokedGrants[p]; ok {
+			return true
+		}
+	}
+	if r := tm.grantRoot[grantID]; r != "" {
+		if _, ok := tm.revokedGrants[r]; ok {
+			return true
+		}
+	}
+	return false
+}

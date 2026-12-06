@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -161,15 +162,31 @@ def main():
             record("Public agent ID/hash cannot mint grants", True)
             grant = request("/api/v1/grants/acquire", grant_payload, token=creds["session_token"])["token"]
             record("Enrolled credential acquires bounded grant", bool(grant))
+            def present(url, method="GET"):
+                # The enrolled edge signs the DPoP proof (ADR-012); this script never holds the key.
+                signed = subprocess.run([str(edge), "grant", "present", "--method", method, "--url", url], input=grant + "\n",
+                                        cwd=work, env=test_env, capture_output=True, text=True, timeout=10)
+                if signed.returncode != 0:
+                    raise AssertionError("bapedge grant present: " + signed.stderr)
+                return json.loads(signed.stdout)
             if gateway:
+                records_url = gateway.rstrip("/") + "/api/v1/financial-records"
                 request("/api/v1/financial-records", base=gateway, expected=401)
-                request("/api/v1/financial-records", base=gateway, token=grant)
-                request("/api/v1/financial-records", base=gateway, token=grant, expected=403)
-                record("Gateway rejects anonymous access and grant replay", True)
+                request("/api/v1/financial-records", base=gateway, token=grant, expected=401)  # bearer use is refused
+                request("/api/v1/financial-records", base=gateway, headers=present(records_url))
+                request("/api/v1/financial-records", base=gateway, headers=present(records_url), expected=403)
+                record("Gateway rejects anonymous access, bearer use and grant replay", True)
             else:
-                request("/api/v1/grants/consume", {"token": grant, "resource": "api:read"})
-                request("/api/v1/grants/consume", {"token": grant, "resource": "api:read"}, expected=403)
-                record("Direct grant consumption and replay", True, "Gateway not configured; gateway path not tested")
+                def use():
+                    url = "https://resource.test/api"
+                    form = urllib.parse.urlencode({"token": grant, "bap_use": "true", "bap_resource": "api:read",
+                                                   "bap_dpop": present(url, "POST")["DPoP"], "bap_htm": "POST", "bap_htu": url}).encode()
+                    req = urllib.request.Request(server.rstrip("/") + "/oauth2/introspect", data=form, headers={
+                        "Content-Type": "application/x-www-form-urlencoded", "Authorization": "Bearer " + admin})
+                    with opener.open(req, timeout=10) as response:
+                        return json.loads(response.read())
+                record("Grant use and replay through introspection", use().get("active") is True and use().get("active") is False,
+                       "Gateway not configured; gateway path not tested")
 
             cache = work / "policy"
             synced = subprocess.run([str(edge), "sync", "--server", server, "--agent-id", creds["agent_id"], "--policy-dir", str(cache)], cwd=work, env=test_env, capture_output=True, text=True, timeout=15)

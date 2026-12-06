@@ -1,99 +1,89 @@
 package authz
 
 import (
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
+	"crypto"
 	"fmt"
-	"strings"
 	"time"
+
+	"bap-controlplane/pkg/jose"
 )
 
-// PresenterProof binds a fresh resource request to the enrolled instance key.
-// The wire format is base64url(JSON) + "." + base64url(Ed25519 signature),
-// signed over "bap.presenter.v1." + the encoded JSON. No caller-supplied key
-// is trusted: the verification key comes from the issuer-signed grant.
-type PresenterProof struct {
-	GrantDigest   string `json:"grant_digest"`
-	InstanceID    string `json:"instance_id"`
-	Action        string `json:"action"`
-	Resource      string `json:"resource"`
-	SessionID     string `json:"session_id"`
-	RequestDigest string `json:"request_digest"`
-	Nonce         string `json:"nonce"`
-	IssuedAt      int64  `json:"issued_at"`
+// DPoPWindow bounds how old a DPoP proof or message signature may be.
+const DPoPWindow = 60 * time.Second
+
+// PresentedRequest is what a resource server observed about one request
+// carrying a grant: the DPoP proof and the method and URI it must be bound to
+// (RFC 9449).
+type PresentedRequest struct {
+	DPoP   string
+	Method string
+	URI    string
 }
 
-func SignPresenterProof(key ed25519.PrivateKey, token, instanceID, action, resource, sessionID, digest, nonce string) (string, error) {
-	if len(key) != ed25519.PrivateKeySize {
-		return "", fmt.Errorf("invalid presenter signing key")
+// VerifyPresenter checks that the request was sent by the holder of the key
+// the grant is bound to (cnf.jkt), and records the proof's jti so it cannot
+// be replayed. It returns the verified proof.
+func (tm *TokenMinter) VerifyPresenter(claims *GrantClaims, token string, req PresentedRequest) (*jose.DPoPResult, error) {
+	if claims.CnfJKT == "" {
+		return nil, fmt.Errorf("grant is not bound to a key (no cnf.jkt); enroll an instance proof key before resource access")
 	}
-	hash := sha256.Sum256([]byte(token))
-	p := PresenterProof{"sha256:" + hex.EncodeToString(hash[:]), instanceID, action, resource, sessionID, digest, nonce, time.Now().Unix()}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	body := base64.RawURLEncoding.EncodeToString(raw)
-	sig := ed25519.Sign(key, []byte("bap.presenter.v1."+body))
-	return body + "." + base64.RawURLEncoding.EncodeToString(sig), nil
-}
-
-// ConsumePresentedWithDetails is the resource-facing entry point. The older
-// Consume methods are issuer-internal operations, never presenter authentication.
-func (tm *TokenMinter) ConsumePresentedWithDetails(token, proof, action, resource, sessionID, digest string) (*GrantClaims, error) {
-	claims, err := tm.Verify(token)
+	now := time.Now()
+	res, err := jose.VerifyDPoP(req.DPoP, req.Method, req.URI, token, claims.CnfJKT, now, DPoPWindow)
 	if err != nil {
 		return nil, err
 	}
-	key, err := base64.StdEncoding.Strict().DecodeString(claims.PresenterKey)
-	if err != nil || len(key) != ed25519.PublicKeySize || claims.InstanceID == "" {
-		return nil, fmt.Errorf("presenter key missing; enroll an instance proof key before resource access")
+	if err := tm.markDPoPUsed(res.JKT, res.Claims.Jti, res.Claims.Iat); err != nil {
+		return nil, err
 	}
-	parts := strings.Split(proof, ".")
-	if len(parts) != 2 || len(proof) > 16384 {
-		return nil, fmt.Errorf("presenter proof required")
-	}
-	sig, err := base64.RawURLEncoding.Strict().DecodeString(parts[1])
-	if err != nil || !ed25519.Verify(ed25519.PublicKey(key), []byte("bap.presenter.v1."+parts[0]), sig) {
-		return nil, fmt.Errorf("presenter signature mismatch")
-	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(parts[0])
-	if err != nil {
-		return nil, fmt.Errorf("invalid presenter payload")
-	}
-	var p PresenterProof
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return nil, fmt.Errorf("invalid presenter payload")
-	}
-	hash := sha256.Sum256([]byte(token))
-	if p.GrantDigest != "sha256:"+hex.EncodeToString(hash[:]) || p.InstanceID != claims.InstanceID ||
-		p.Action != action || p.Resource != resource || p.SessionID != sessionID || p.RequestDigest != digest ||
-		(claims.SessionID != "" && claims.SessionID != sessionID) {
-		return nil, fmt.Errorf("presenter proof does not match this grant and request")
-	}
+	return res, nil
+}
+
+// MarkDPoPUsed records a DPoP proof's jti, for endpoints that verify proofs
+// themselves (the token endpoint). A second use is a replay (RFC 9449 §11.1).
+func (tm *TokenMinter) MarkDPoPUsed(jkt, jti string, iat int64) error {
+	return tm.markDPoPUsed(jkt, jti, iat)
+}
+
+// markDPoPUsed records a proof's jti; a second use is a replay.
+func (tm *TokenMinter) markDPoPUsed(jkt, jti string, iat int64) error {
 	now := time.Now().Unix()
-	if p.IssuedAt < now-60 || p.IssuedAt > now+5 || len(p.Nonce) < 16 || len(p.Nonce) > 128 {
-		return nil, fmt.Errorf("presenter proof is stale or has an invalid nonce")
-	}
 	tm.mu.Lock()
+	defer tm.mu.Unlock()
 	if now-tm.presenterLastPrune >= 5 {
-		for nonce, issued := range tm.presenterNonces {
-			if issued < now-60 {
-				delete(tm.presenterNonces, nonce)
+		for k, issued := range tm.presenterNonces {
+			if issued < now-int64(DPoPWindow/time.Second)-5 {
+				delete(tm.presenterNonces, k)
 			}
 		}
 		tm.presenterLastPrune = now
 	}
-	nonce := claims.InstanceID + "\x00" + p.Nonce
-	_, used := tm.presenterNonces[nonce]
-	if used || len(tm.presenterNonces) >= 100000 {
-		tm.mu.Unlock()
-		return nil, fmt.Errorf("presenter proof replayed or replay ledger full")
+	key := jkt + "\x00" + jti
+	if _, used := tm.presenterNonces[key]; used || len(tm.presenterNonces) >= 100000 {
+		return fmt.Errorf("DPoP proof replayed (jti already used) or replay ledger full")
 	}
-	tm.presenterNonces[nonce] = p.IssuedAt
-	tm.mu.Unlock()
+	tm.presenterNonces[key] = iat
+	return nil
+}
+
+// ConsumePresentedWithDetails is the resource-facing entry point: it verifies
+// the grant, the presenter's DPoP proof, then matches and spends one use. The
+// Consume methods without a presenter are issuer-internal.
+func (tm *TokenMinter) ConsumePresentedWithDetails(token string, req PresentedRequest, action, resource, sessionID string) (*GrantClaims, error) {
+	claims, err := tm.Verify(token)
+	if err != nil {
+		return nil, err
+	}
+	if claims.SessionID != "" && sessionID != "" && claims.SessionID != sessionID {
+		return nil, fmt.Errorf("session mismatch: grant bound to %s, caller presented %s", claims.SessionID, sessionID)
+	}
+	if _, err := tm.VerifyPresenter(claims, token, req); err != nil {
+		return nil, err
+	}
 	return tm.ConsumeWithDetails(token, action, resource, sessionID)
+}
+
+// SignDPoP creates a DPoP proof with key. It exists for tests and tools in
+// this module; agents sign with their own enrolled key.
+func SignDPoP(key crypto.Signer, method, uri, token string) (string, error) {
+	return jose.NewDPoP(key, method, uri, token, time.Now())
 }

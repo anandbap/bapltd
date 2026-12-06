@@ -26,7 +26,8 @@ The current contract is specified in [session identity and recovery](docs/SESSIO
 | `POST` | `/api/v1/agents/register` | Edge LTD enrollment, binary attestation & SPIFFE SVID | One-Time Code / Fleet Token |
 | `GET` | `/api/v1/agents` | List all registered agents and attestation status | None |
 | `POST` | `/api/v1/grants/acquire` | Mint short-lived OBO JWT authority grants (with SPIFFE ID) | Attested Agent ID |
-| `POST` | `/api/v1/grants/consume` | Downstream PEP atomic grant consumption | Admin or Gateway Token |
+| `POST` | `/oauth2/token` | RFC 8693 token exchange for a DPoP-bound grant (see 3.6) | Workstation credential + DPoP |
+| `POST` | `/oauth2/introspect` | RFC 7662 introspection; spends one use with `bap_use=true` | Admin or Gateway Token |
 | `GET` | `/api/v1/policy/bundle` | Get current authoritative Cedar policy & schema | None |
 | `POST` | `/api/v1/policy/sync` | Edge LTD policy synchronization & directives | None |
 | `POST` | `/api/v1/audit/ingest` | Central ingestion for edge audit logs | Workstation, scoped collector, or administrative credential |
@@ -262,7 +263,7 @@ Lists all registered agents in the control plane state store.
 ---
 
 ### 3.5. Acquire Short-Lived Authority Grant
-Edge agent requests a signed, short-lived OBO JWT authority token (TTL 15–60 mins) bound to its attested binary hash and allowed scopes.
+Edge agent requests a short-lived grant bound to its attested binary hash and allowed scopes. The grant is the same RFC 9068 access token that `/oauth2/token` issues (see 3.6), bound to the agent's enrolled key; `token_type` is `DPoP` when the agent enrolled a key. An optional `audience` names the gateway (default `urn:bap:gateway`).
 - **Method**: `POST`
 - **Path**: `/api/v1/grants/acquire`
 - **Request Body**:
@@ -276,8 +277,9 @@ Edge agent requests a signed, short-lived OBO JWT authority token (TTL 15–60 m
 - **Example Response** (`200 OK`):
   ```json
   {
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJncmFudC03ZmQ5YjJkMSIsInN1YiI6ImFnZW50LXBheW1lbnRzLXdvcmtlci05ZmExYjQwMiIsImFwcF9pZCI6InBheW1lbnRzLXdvcmtlciIsInNjb3BlcyI6WyJjbGk6ZXhlYyJdLCJleHAiOjE3ODkxODA2NjB9...",
-    "token_type": "Bearer",
+    "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6Ii4uLiJ9...",
+    "token_type": "DPoP",
+    "audience": "urn:bap:gateway",
     "expires_at": "2026-09-12T11:01:00Z",
     "expires_in": 1800,
     "scopes": ["cli:exec"]
@@ -286,32 +288,38 @@ Edge agent requests a signed, short-lived OBO JWT authority token (TTL 15–60 m
 
 ---
 
-### 3.6. Consume Grant (Resource PEP / API Gateway Interface)
-Downstream API Gateways or resource PEPs validate and atomically consume a short-lived grant to prevent replay attacks and verify the target resource.
-- **Method**: `POST`
-- **Path**: `/api/v1/grants/consume`
-- **Request Body**:
-  ```json
-  {
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "resource": "cli:exec"
-  }
-  ```
-- **Example Response** (`200 OK`):
-  ```json
-  {
-    "consumed": true,
-    "grant_id": "grant-7fd9b2d1",
-    "agent_id": "agent-payments-worker-9fa1b402",
-    "app_id": "payments-worker",
-    "scopes": ["cli:exec"],
-    "expires_at": 1789180660
-  }
-  ```
-- **Replay Protection**: Subsequent consumption of the same grant ID returns `403 Forbidden`:
-  ```json
-  {"error": "Grant consumption failed: grant grant-7fd9b2d1 has already been consumed (replay blocked)"}
-  ```
+### 3.6. Standard Grant Endpoints (OAuth, ADR-012)
+Grants are RFC 9068 access tokens (`typ: at+jwt`, EdDSA), bound to the agent's enrolled key (`cnf.jkt`, RFC 9449). Any verifier can check them with the published metadata and key set. See [ADR-012](docs/adr/ADR-012-Standards-Based-Grants.md).
+
+| Method | Path | Purpose | Auth |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/.well-known/oauth-authorization-server` | RFC 8414 metadata: `issuer`, `jwks_uri`, `token_endpoint`, `introspection_endpoint` | None |
+| `GET` | `/.well-known/jwks.json` | The issuer's public key (OKP, Ed25519; `kid` = RFC 7638 thumbprint) | None |
+| `POST` | `/oauth2/token` | RFC 8693 token exchange for one operation | Workstation credential + DPoP proof |
+| `POST` | `/oauth2/introspect` | RFC 7662 introspection; with `bap_use=true`, spends one use | Admin or Gateway Token |
+| `GET` | `/oauth2/status/<epoch>` | Token Status List (`application/statuslist+jwt`); a set bit is a revoked grant | None |
+| `POST` | `/access/v1/evaluation` | OpenID AuthZEN 1.0 decision; `context.use=true` spends one use | Admin or Gateway Token |
+| `GET` | `/.well-known/authzen-configuration` | AuthZEN PDP metadata | None |
+
+**Token exchange** (`application/x-www-form-urlencoded`). The `DPoP` header is a proof signed by the agent's enrolled key, with `htm=POST` and `htu` set to the metadata's `token_endpoint`:
+```
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+subject_token=<workstation session_token>
+subject_token_type=urn:ietf:params:oauth:token-type:jwt
+resource=urn:bap:gateway
+authorization_details=[{"type":"urn:bap:operation:v1","actions":["financial.records.read"],"identifier":"/api/v1/financial-records","limits":{"max_uses":1}}]
+session_id=sess-42
+```
+Response: `{"access_token": "...", "issued_token_type": "urn:ietf:params:oauth:token-type:access_token", "token_type": "DPoP", "expires_in": 900}`. Errors use the OAuth error form, for example `{"error": "invalid_dpop_proof"}`.
+
+**Presenting a grant to a gateway.** Send `Authorization: DPoP <grant>` and a fresh `DPoP` proof for the request's method and URL; each proof is accepted once. A request with a body, or with `X-BAP-Target-URL`, also needs `Content-Digest` (RFC 9530, sha-256) and an RFC 9421 signature by the same key (`Signature-Input: sig1=("@method" "@target-uri" "authorization" "content-digest" ...);created=...;keyid="<jkt>";alg="ed25519"`). Agents never hold the key: `bapedge grant present --method POST --url <url> --body-file <file>` reads the grant on stdin and prints these headers as JSON. A grant sent as `Bearer` is refused.
+
+**Introspection with use.** A resource server that cannot count uses itself spends one at the control plane:
+```
+token=<grant>&bap_use=true&bap_dpop=<the request's DPoP proof>&bap_htm=GET&bap_htu=https://gw.example.com/api/v1/financial-records
+&bap_action=financial.records.read&bap_resource=/api/v1/financial-records&bap_session_id=sess-42&bap_request_digest=sha256:...
+```
+An active response carries the grant's claims and `"bap_used": true`. A refused, replayed or spent grant returns `{"active": false, "bap_reason": "..."}` with HTTP 200, as RFC 7662 requires.
 
 ---
 
@@ -1266,7 +1274,7 @@ Approver sign-in settings:
 An ID token with `email_verified: false`, or an email outside the configured allowed domains, is refused. Under `other_person`, a request that names no requesting person cannot be approved.
 
 ### 5.4. Caller Credentials and Scope Bounds
-- `/api/v1/grants/consume` needs the administrator or `BAP_GATEWAY_TOKEN`. Set the same value on the control plane and on every gateway.
+- `/oauth2/introspect` and `/access/v1/evaluation` need the administrator or `BAP_GATEWAY_TOKEN`. Set the same value on the control plane and on every gateway. (`/api/v1/grants/consume` was removed; see 3.6.)
 - A workstation may request from the token service only scopes it is permitted. A new sign-in permits `cli:exec` and `mcp:access`, so a request that relies on the default `repo:read` scope is refused until the agent is given it.
 - A registration's resource restrictions apply to every grant and delegated grant made from it, whichever scopes are requested.
 - With `--consume=false` a gateway process accepts each grant once.

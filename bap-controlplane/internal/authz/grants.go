@@ -1,17 +1,15 @@
 package authz
 
 import (
-	"crypto/hmac"
+	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
 
@@ -22,7 +20,13 @@ type grantUsage struct {
 
 type TokenMinter struct {
 	authorityEpoch     string
-	signingKey         []byte
+	issuerKey          ed25519.PrivateKey
+	publicJWK          jose.JWK
+	legacySecret       []byte // verifies pre-EdDSA workstation credentials only
+	issuer             string
+	defaultAudience    string
+	statusIdx          map[string]int // grant -> status list index
+	nextStatusIdx      int
 	defaultTTL         time.Duration
 	mu                 sync.Mutex
 	consumedGrants     map[string]*grantUsage
@@ -39,8 +43,18 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 	if defaultTTL <= 0 {
 		defaultTTL = 30 * time.Minute
 	}
+	issuerKey := ed25519.NewKeyFromSeed(issuerSeed(secretKey))
+	publicJWK, err := jose.PublicJWK(issuerKey.Public())
+	if err != nil {
+		panic("cannot derive grant issuer key: " + err.Error())
+	}
 	tm := &TokenMinter{
-		signingKey:        []byte(secretKey),
+		issuerKey:         issuerKey,
+		publicJWK:         publicJWK,
+		legacySecret:      []byte(secretKey),
+		issuer:            "http://localhost:8080",
+		defaultAudience:   DefaultGrantAudience,
+		statusIdx:         make(map[string]int),
 		defaultTTL:        defaultTTL,
 		consumedGrants:    make(map[string]*grantUsage),
 		revokedGrants:     make(map[string]string),
@@ -89,7 +103,7 @@ type GrantClaims struct {
 	AgentName      string                  `json:"agent_name"`
 	EnvProfile     string                  `json:"env_profile"`
 	BinaryHash     string                  `json:"binary_hash"`
-	PresenterKey   string                  `json:"presenter_key,omitempty"`
+	CnfJKT         string                  `json:"cnf_jkt,omitempty"` // RFC 9449 key the presenter must prove
 	SessionID      string                  `json:"session_id,omitempty"`
 	Action         string                  `json:"action,omitempty"`
 	Resource       string                  `json:"resource,omitempty"`
@@ -122,6 +136,12 @@ type GrantClaims struct {
 	Aud        string      `json:"aud"`
 	Iat        int64       `json:"iat"`
 	Exp        int64       `json:"exp"`
+
+	// StatusIdx and StatusURI locate the grant in a Token Status List.
+	StatusIdx int    `json:"-"`
+	StatusURI string `json:"-"`
+	// Legacy marks a pre-EdDSA workstation credential.
+	Legacy bool `json:"-"`
 }
 
 // Mint maintains backward compatibility with legacy calls.
@@ -139,7 +159,7 @@ func (tm *TokenMinter) Mint(agent *types.RegisteredAgent, candidateHash string, 
 func (tm *TokenMinter) MintWorkstationSession(agent *types.RegisteredAgent, candidateHash string) (string, time.Time, error) {
 	now := time.Now()
 	expiresAt := now.Add(365 * 24 * time.Hour)
-	token, exp, grantID, err := tm.mintWithCustomTTL(agent, candidateHash, agent.PermittedScopes, "", "", "", nil, "", expiresAt, "workstation")
+	token, exp, grantID, err := tm.mintWithCustomTTL(agent, candidateHash, agent.PermittedScopes, "", "", "", nil, "", expiresAt, "workstation", "")
 	if err == nil && agent.InstanceID != "" {
 		tm.mu.Lock()
 		key := agent.AppID + "\x00" + agent.InstanceID
@@ -163,9 +183,24 @@ func (tm *TokenMinter) MintWithDetails(
 	constraints *types.GrantConstraints,
 	policyVersion string,
 ) (string, time.Time, string, error) {
-	now := time.Now()
-	expiresAt := now.Add(tm.defaultTTL)
-	return tm.mintWithCustomTTL(agent, candidateHash, requestedScopes, sessionID, action, resource, constraints, policyVersion, expiresAt, "grant")
+	return tm.MintGrant(agent, candidateHash, requestedScopes, sessionID, action, resource, constraints, policyVersion, "")
+}
+
+// MintGrant mints a grant for one audience (RFC 8707). An empty audience
+// means the default grant audience.
+func (tm *TokenMinter) MintGrant(
+	agent *types.RegisteredAgent,
+	candidateHash string,
+	requestedScopes []string,
+	sessionID string,
+	action string,
+	resource string,
+	constraints *types.GrantConstraints,
+	policyVersion string,
+	audience string,
+) (string, time.Time, string, error) {
+	expiresAt := time.Now().Add(tm.defaultTTL)
+	return tm.mintWithCustomTTL(agent, candidateHash, requestedScopes, sessionID, action, resource, constraints, policyVersion, expiresAt, "grant", audience)
 }
 
 func (tm *TokenMinter) mintWithCustomTTL(
@@ -179,6 +214,7 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	policyVersion string,
 	expiresAt time.Time,
 	tokenUse string,
+	audience string,
 ) (string, time.Time, string, error) {
 	if agent.RecoveryOnly {
 		return "", time.Time{}, "", fmt.Errorf("recovered reporting identity must re-enroll before receiving authority")
@@ -226,13 +262,6 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	}
 	grantID := fmt.Sprintf("grant-%x", idBytes)
 
-	header := map[string]string{
-		"alg": "HS256",
-		"typ": "JWT",
-	}
-	headerJSON, _ := json.Marshal(header)
-	headerB64 := base64.RawURLEncoding.EncodeToString(headerJSON)
-
 	sub := agent.AgentID
 	if agent.SPIFFEID != "" {
 		sub = agent.SPIFFEID
@@ -255,7 +284,7 @@ func (tm *TokenMinter) mintWithCustomTTL(
 		AgentName:      agent.AgentName,
 		EnvProfile:     string(agent.EnvProfile),
 		BinaryHash:     candidateHash,
-		PresenterKey:   agent.PublicKey,
+		CnfJKT:         PresenterJKT(agent.PublicKey),
 		SessionID:      sessionID,
 		Action:         action,
 		Resource:       resource,
@@ -268,48 +297,36 @@ func (tm *TokenMinter) mintWithCustomTTL(
 		Groups:         agent.Groups,
 		AuthMode:       agent.AuthMode,
 		IdPProvider:    agent.IdPProvider,
-		Iss:            "bap-controlplane",
-		Aud:            "bap-edge-broker",
+		Iss:            tm.Issuer(),
+		Aud:            audience,
 		Iat:            now.Unix(),
 		Exp:            expiresAt.Unix(),
 	}
-	claimsJSON, _ := json.Marshal(claims)
-	claimsB64 := base64.RawURLEncoding.EncodeToString(claimsJSON)
-
-	unsignedToken := headerB64 + "." + claimsB64
-	mac := hmac.New(sha256.New, tm.signingKey)
-	mac.Write([]byte(unsignedToken))
-	sigB64 := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-
-	jwtToken := unsignedToken + "." + sigB64
+	if tokenUse == "workstation" {
+		// Enrollment authenticates the agent to this control plane only.
+		claims.Aud = claims.Iss
+	} else {
+		if claims.Aud == "" {
+			claims.Aud = tm.DefaultAudience()
+		}
+		tm.mu.Lock()
+		tm.assignStatusLocked(&claims)
+		tm.mu.Unlock()
+	}
+	jwtToken, err := tm.sign(&claims)
+	if err != nil {
+		return "", time.Time{}, "", fmt.Errorf("failed to sign token: %w", err)
+	}
 	return jwtToken, expiresAt, grantID, nil
 }
 
 // Verify verifies the cryptographic signature (BAP-408) and expiration of the token.
 func (tm *TokenMinter) Verify(tokenStr string) (*GrantClaims, error) {
-	parts := strings.Split(tokenStr, ".")
-	if len(parts) != 3 {
-		return nil, fmt.Errorf("malformed token structure")
-	}
-
-	unsignedToken := parts[0] + "." + parts[1]
-	mac := hmac.New(sha256.New, tm.signingKey)
-	mac.Write([]byte(unsignedToken))
-	expectedSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-
-	if !hmac.Equal([]byte(parts[2]), []byte(expectedSig)) {
-		return nil, fmt.Errorf("invalid token signature (tampering detected)")
-	}
-
-	claimsBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	parsed, err := tm.parse(tokenStr)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode claims: %w", err)
+		return nil, err
 	}
-
-	var claims GrantClaims
-	if err := json.Unmarshal(claimsBytes, &claims); err != nil {
-		return nil, fmt.Errorf("failed to parse claims JSON: %w", err)
-	}
+	claims := *parsed
 
 	if claims.Exp > 0 && time.Now().Unix() >= claims.Exp {
 		return nil, fmt.Errorf("token has expired")
@@ -694,7 +711,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		AgentName:       childAgent.AgentName,
 		EnvProfile:      string(childAgent.EnvProfile),
 		BinaryHash:      childAgent.EnrolledBinaryHash,
-		PresenterKey:    childAgent.PublicKey,
+		CnfJKT:          PresenterJKT(childAgent.PublicKey),
 		SessionID:       sessionID,
 		Action:          childAction,
 		Resource:        childResource,
@@ -717,28 +734,18 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		Caveats:         caveats,
 		Depth:           parentClaims.Depth + 1,
 		UseBudgets:      parentBudgets,
-		Iss:             "bap-controlplane",
-		Aud:             "bap-edge-broker",
+		Iss:             tm.Issuer(),
+		Aud:             parentClaims.Aud, // a child is never valid at a resource its parent was not
 		Iat:             now.Unix(),
 		Exp:             expiresAt.Unix(),
 	}
-
-	header := map[string]string{
-		"alg": "HS256",
-		"typ": "JWT",
+	tm.mu.Lock()
+	tm.assignStatusLocked(&claims)
+	tm.mu.Unlock()
+	jwtToken, err := tm.sign(&claims)
+	if err != nil {
+		return "", time.Time{}, "", nil, fmt.Errorf("failed to sign token: %w", err)
 	}
-	headerJSON, _ := json.Marshal(header)
-	headerB64 := base64.RawURLEncoding.EncodeToString(headerJSON)
-
-	claimsJSON, _ := json.Marshal(claims)
-	claimsB64 := base64.RawURLEncoding.EncodeToString(claimsJSON)
-
-	unsignedToken := headerB64 + "." + claimsB64
-	mac := hmac.New(sha256.New, tm.signingKey)
-	mac.Write([]byte(unsignedToken))
-	sigB64 := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-
-	jwtToken := unsignedToken + "." + sigB64
 
 	// Track hierarchy in minter
 	tm.mu.Lock()

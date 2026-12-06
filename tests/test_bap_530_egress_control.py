@@ -78,6 +78,7 @@ class TestBAP530EgressControl(unittest.TestCase):
 
         env = os.environ.copy()
         env["BAP_TEST_MODE"] = "1"
+        env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
         env["BAP_GATEWAY_TOKEN"] = "bap-530-gateway-token-test-secret"
 
         # 1. Start Control Plane
@@ -135,6 +136,24 @@ class TestBAP530EgressControl(unittest.TestCase):
         if not gw_healthy:
             cls.tearDownClass()
             raise RuntimeError("Gateway PEP failed to become healthy")
+
+    def _enrolled_grant(self, permitted_scopes, action, resource):
+        """Enrolls an agent with a fresh proof key and returns (key, grant) for one operation."""
+        key, public_key = new_presenter_key()
+        st, pre, _ = http_req(f"{CP_URL}/api/v1/agents/pre-register", method="POST", headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN},
+                              data={"app_id": "egress-530", "owner_email": "egress@corp.test", "agent_name": "Egress530",
+                                    "env_profile": "test", "permitted_scopes": permitted_scopes})
+        self.assertEqual(st, 201, pre)
+        st, reg, _ = http_req(f"{CP_URL}/api/v1/agents/register-edge", method="POST",
+                              data={"one_time_code": pre.get("one_time_code") or pre.get("code"), "instance_id": "egress-530-ws",
+                                    "hostname": "egress-530", "binary_hash": "0" * 64, "public_key": public_key})
+        self.assertEqual(st, 200, reg)
+        st, grant, _ = http_req(f"{CP_URL}/api/v1/grants/acquire", method="POST",
+                                headers={"Authorization": "Bearer " + reg["session_token"]},
+                                data={"agent_id": pre["agent_id"], "session_id": "sess-530", "binary_hash": "0" * 64,
+                                      "action": action, "resource": resource, "intent": "egress test"})
+        self.assertEqual(st, 200, grant)
+        return key, grant["token"]
 
     @classmethod
     def tearDownClass(cls):
@@ -199,26 +218,10 @@ class TestBAP530EgressControl(unittest.TestCase):
 
     def test_bap_530_gateway_pep_tenant_mismatch_and_approval(self):
         """Verify Gateway PEP blocks unapproved tenant with 403 TenantMismatchBlocked and permits approved tenant."""
-        import base64
-        import hashlib
-        import hmac
-
-        secret = "test-secret-key-egress-32-bytes!"
-        # An offline grant is bound to the enrolled instance key; the gateway needs a proof from it.
-        presenter_key, presenter_public_key = new_presenter_key()
-        header = base64.urlsafe_b64encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode()).decode().rstrip("=")
-        claims = {
-            "jti": "grant-live-test",
-            "sub": "agent-egress-tester",
-            "app_id": "test-app",
-            "scopes": ["HTTP:*", "github://corp-org/*"],
-            "exp": int(time.time()) + 600,
-            "instance_id": "egress-test-workstation",
-            "presenter_key": presenter_public_key,
-        }
-        payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-        sig = base64.urlsafe_b64encode(hmac.new(secret.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()).decode().rstrip("=")
-        valid_token = f"{header}.{payload}.{sig}"
+        # A real grant from the control plane (an RFC 9068 access token bound to the enrolled key).
+        # This gateway verifies it offline with the issuer's published keys and status list.
+        presenter_key, valid_token = self._enrolled_grant(
+            ["HTTP:*", "github://corp-org/*"], "HTTP:POST", "github://corp-org/repos/corp-org/repo/pulls")
 
         # 1. Block outbound GitHub request to attacker org
         st, data, _ = http_req(
@@ -256,18 +259,14 @@ class TestBAP530EgressControl(unittest.TestCase):
         # 3. Permit outbound request targeting approved enterprise organization. The gateway names
         # the operation (HTTP:POST on the canonical destination); this gateway does not consume
         # centrally, so it takes no request digest.
-        proof = presenter_headers(valid_token, presenter_key, "POST", f"{GW_URL}/api/v1/egress/proxy",
-                                  action="HTTP:POST",
-                                  resource="github://corp-org/repos/corp-org/repo/pulls", consume=False)
+        body = json.dumps({"body": "corporate pr"}).encode()
+        proof = presenter_headers(valid_token, presenter_key, "POST", f"{GW_URL}/api/v1/egress/proxy", body,
+                                  signed_headers={"X-BAP-Target-URL": "https://api.github.com/repos/corp-org/repo/pulls"})
         st, data, _ = http_req(
             f"{GW_URL}/api/v1/egress/proxy",
             method="POST",
-            data={"body": "corporate pr"},
-            headers={
-                "Authorization": f"Bearer {valid_token}",
-                "X-BAP-Target-URL": "https://api.github.com/repos/corp-org/repo/pulls",
-                **proof,
-            },
+            data=body,
+            headers={"Content-Type": "application/json", **proof},
         )
         self.assertEqual(st, 200, data)
         self.assertEqual(data.get("pep_decision"), "ALLOW")

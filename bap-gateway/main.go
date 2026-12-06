@@ -2,13 +2,9 @@ package main
 
 import (
 	"bap-gateway/internal/egress"
-	"bap-gateway/internal/httptransport"
 	"bap-gateway/internal/tokenexchange"
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -33,9 +29,22 @@ import (
 )
 
 type GatewayConfig struct {
-	Port          int
-	ControlPlane  string
-	SecretKey     string
+	Port         int
+	ControlPlane string
+	// SecretKey signs the downstream credentials this gateway brokers. It is
+	// never used to verify grants: those verify with the issuer's public keys.
+	SecretKey string
+	// Issuer is the expected grant issuer; empty means the control plane's
+	// RFC 8414 metadata. IssuerJWKS is a file or URL of the issuer's keys;
+	// empty means <ControlPlane>/.well-known/jwks.json.
+	Issuer     string
+	IssuerJWKS string
+	// Audience is this gateway's resource identifier (RFC 8707): grants for
+	// any other audience are refused.
+	Audience string
+	// PublicURL is the scheme and host clients use, for DPoP htu checks
+	// behind a proxy.
+	PublicURL     string
 	GatewayToken  string
 	UseConsume    bool
 	BackendURL    string
@@ -43,41 +52,30 @@ type GatewayConfig struct {
 	BackendToken  string
 }
 
-type ConsumeResponse struct {
-	Consumed      bool     `json:"consumed"`
-	GrantID       string   `json:"grant_id"`
-	AgentID       string   `json:"agent_id"`
-	AppID         string   `json:"app_id"`
-	SessionID     string   `json:"session_id,omitempty"`
-	Action        string   `json:"action,omitempty"`
-	Resource      string   `json:"resource,omitempty"`
-	PolicyVersion string   `json:"policy_version,omitempty"`
-	Scopes        []string `json:"scopes"`
-	ExpiresAt     int64    `json:"expires_at"`
-	Lineage       []string `json:"lineage,omitempty"`
-	LineageTree   string   `json:"lineage_tree,omitempty"`
-	RootAgentID   string   `json:"root_agent_id,omitempty"`
-	ParentGrantID string   `json:"parent_grant_id,omitempty"`
-}
-
+// TokenClaims is the gateway's view of a verified grant (see claimsFromWire).
 type TokenClaims struct {
-	TokenUse      string          `json:"token_use,omitempty"`
-	Iat           int64           `json:"iat,omitempty"`
-	Constraints   json.RawMessage `json:"constraints,omitempty"`
-	GrantID       string          `json:"jti"`
-	Sub           string          `json:"sub"`
-	AppID         string          `json:"app_id"`
-	InstanceID    string          `json:"instance_id,omitempty"`
-	SPIFFEID      string          `json:"spiffe_id,omitempty"`
-	AgentName     string          `json:"agent_name"`
-	PresenterKey  string          `json:"presenter_key,omitempty"`
-	EnvProfile    string          `json:"env_profile"`
-	SessionID     string          `json:"session_id,omitempty"`
-	Action        string          `json:"action,omitempty"`
-	Resource      string          `json:"resource,omitempty"`
-	PolicyVersion string          `json:"policy_version,omitempty"`
-	Scopes        []string        `json:"scopes"`
-	Exp           int64           `json:"exp"`
+	Iss                string          `json:"iss"`
+	Aud                string          `json:"aud"`
+	TokenUse           string          `json:"token_use,omitempty"`
+	Iat                int64           `json:"iat,omitempty"`
+	Constraints        json.RawMessage `json:"constraints,omitempty"`
+	HasAncestorBudgets bool            `json:"-"`
+	GrantID            string          `json:"jti"`
+	Sub                string          `json:"sub"` // the acting agent
+	AppID              string          `json:"app_id"`
+	InstanceID         string          `json:"instance_id,omitempty"`
+	SPIFFEID           string          `json:"spiffe_id,omitempty"`
+	AgentName          string          `json:"agent_name"`
+	CnfJKT             string          `json:"-"`
+	EnvProfile         string          `json:"env_profile"`
+	SessionID          string          `json:"session_id,omitempty"`
+	Action             string          `json:"action,omitempty"`
+	Resource           string          `json:"resource,omitempty"`
+	PolicyVersion      string          `json:"policy_version,omitempty"`
+	Scopes             []string        `json:"scopes"`
+	Exp                int64           `json:"exp"`
+	StatusIdx          int             `json:"-"`
+	StatusURI          string          `json:"-"`
 	// ResourceLimits are the registration's resource restrictions.
 	ResourceLimits []string `json:"resource_limits,omitempty"`
 	// Delegation Lineage & Attenuation (BAP-532)
@@ -112,9 +110,14 @@ Common Flags for 'start' / 'serve':
   --port <p>           Port for Gateway PEP server (default: 9090 or $BAP_GATEWAY_PORT)
   --detach, -d         Run as detached background process
   --controlplane <url> BAP Control Plane base URL (default: http://localhost:8080)
-  --secret <key>       HMAC secret key for offline JWT verification
-  --consume            Atomically consume single-use grants via control plane (default: true)
-                       With --consume=false each gateway process accepts a grant once
+  --audience <uri>     This gateway's resource identifier; grants for another audience are refused
+                       (default: $BAP_GATEWAY_AUDIENCE or urn:bap:gateway)
+  --issuer <url>       Trusted grant issuer (default: from <controlplane>/.well-known/oauth-authorization-server)
+  --issuer-jwks <src>  File or URL of the issuer's keys (default: <controlplane>/.well-known/jwks.json)
+  --public-url <url>   Scheme and host clients use, for DPoP checks behind a proxy
+  --secret <key>       Signing secret for brokered downstream credentials (never used for grants)
+  --consume            Spend grant uses at the control plane via RFC 7662 introspection (default: true)
+                       With --consume=false the gateway verifies offline and accepts each grant once
 
 Environment:
   BAP_GATEWAY_TOKEN    Credential for grant consumption; set the same value on the control plane
@@ -209,7 +212,11 @@ func runStart(args []string) {
 	if envSec := os.Getenv("BAP_SECRET_KEY"); envSec != "" {
 		defaultSecret = envSec
 	}
-	secret := fs.String("secret", defaultSecret, "HMAC secret key for offline JWT verification")
+	secret := fs.String("secret", defaultSecret, "Signing secret for brokered downstream credentials")
+	audience := fs.String("audience", os.Getenv("BAP_GATEWAY_AUDIENCE"), "This gateway's resource identifier (RFC 8707)")
+	issuer := fs.String("issuer", os.Getenv("BAP_GRANT_ISSUER"), "Trusted grant issuer (default: control plane metadata)")
+	issuerJWKS := fs.String("issuer-jwks", os.Getenv("BAP_GRANT_ISSUER_JWKS"), "File or URL of the issuer's JWKS")
+	publicURL := fs.String("public-url", os.Getenv("BAP_GATEWAY_PUBLIC_URL"), "Scheme and host clients use to reach this gateway")
 	consume := fs.Bool("consume", true, "Atomically consume single-use grants via control plane")
 	backendURL := fs.String("backend-url", "", "Explicit protected HTTP backend URL (no implicit forwarding)")
 	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
@@ -246,14 +253,14 @@ func runStart(args []string) {
 		return
 	}
 
-	if !*consume && (*secret == "" || *secret == "ltd-service-bounded-authority-secret-key-32b!") {
-		log.Fatal("Offline verification requires an explicitly configured private signing secret")
-	}
-
 	cfg := GatewayConfig{
 		Port:          *port,
 		ControlPlane:  strings.TrimRight(*cpURL, "/"),
 		SecretKey:     *secret,
+		Issuer:        strings.TrimSpace(*issuer),
+		IssuerJWKS:    strings.TrimSpace(*issuerJWKS),
+		Audience:      strings.TrimSpace(*audience),
+		PublicURL:     strings.TrimSpace(*publicURL),
 		GatewayToken:  strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")),
 		UseConsume:    *consume,
 		BackendURL:    *backendURL,
@@ -269,6 +276,7 @@ func runStart(args []string) {
 	// Public Health
 	mux.HandleFunc("/health", handleHealth)
 	mux.HandleFunc("/api/v1/health", handleHealth)
+	mux.HandleFunc("/.well-known/oauth-protected-resource", protectedResourceMetadata(cfg))
 	if cfg.BackendURL != "" {
 		protected, err := protectedBackend(cfg)
 		if err != nil {
@@ -482,33 +490,24 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		dropVerifiedHeaders(r.Header)
-		authHeader := r.Header.Get("Authorization")
+		token := grantToken(r)
 
 		// 1. Rogue Detection: Missing or malformed Authorization header
-		if authHeader == "" || !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+		if token == "" {
 			durationMs := time.Since(start).Milliseconds()
-			log.Printf("[BAP-GATEWAY-PEP] [BLOCKED ROGUE AGENT] 401 Unauthorized | Path: %s | Source: %s | Latency: %dms | Reason: Missing BAP Grant Bearer Token",
+			log.Printf("[BAP-GATEWAY-PEP] [BLOCKED ROGUE AGENT] 401 Unauthorized | Path: %s | Source: %s | Latency: %dms | Reason: Missing BAP Grant",
 				r.URL.Path, r.RemoteAddr, durationMs)
 
-			emitGatewayAudit(cfg, "", "rogue-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED ROGUE AGENT: Missing BAP Grant Bearer Token at Gateway PEP (HTTP 401)", durationMs, 401)
+			emitGatewayAudit(cfg, "", "rogue-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED ROGUE AGENT: Missing BAP Grant at Gateway PEP (HTTP 401)", durationMs, 401)
 
+			challenge(cfg, w, r, "")
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"error":         "AccessDenied",
 				"gateway":       "bap-gateway-pep",
 				"pep_decision":  "DENY",
-				"message":       "Blocked by Zero-Trust Gateway PEP: Rogue agent request lacking BAP Bearer Grant.",
+				"message":       "Blocked by Zero-Trust Gateway PEP: Rogue agent request lacking a BAP grant.",
 				"security_note": "Internal microservice was NEVER contacted. Access requires a valid BAP Grant from bapcontrolplane.",
-				"required_auth": "Bearer <bap_grant_token>",
-			})
-			return
-		}
-
-		token := strings.TrimSpace(authHeader[7:])
-		if token == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error":        "AccessDenied",
-				"pep_decision": "DENY",
-				"message":      "Empty Bearer token provided.",
+				"required_auth": "Authorization: DPoP <bap_grant> with a DPoP proof (RFC 9449)",
 			})
 			return
 		}
@@ -536,7 +535,7 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// 2. Grant Validation & Atomic Consumption (BAP-412 & BAP-417)
-		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest, r.Header.Get("X-BAP-Presenter-Proof"))
+		valid, claims, err := validateGrantWithDetails(cfg, r, token, action, resource, sessID, requestDigest)
 		durationMs := time.Since(start).Milliseconds()
 
 		if !valid || err != nil {
@@ -589,7 +588,7 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			status = http.StatusOK
 		}
 		emitGatewayAudit(cfg, sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow",
-			fmt.Sprintf("GATEWAY PEP: Presenter verified; grant=%s; resource handler returned HTTP %d (handler result, not a signed backend commit)", claims.GrantID, status), time.Since(start).Milliseconds(), status)
+			fmt.Sprintf("GATEWAY PEP: DPoP presenter verified; grant=%s; resource handler returned HTTP %d (handler result, not a signed backend commit)", claims.GrantID, status), time.Since(start).Milliseconds(), status)
 	}
 }
 
@@ -609,7 +608,7 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		dropVerifiedHeaders(r.Header)
-		authHeader := r.Header.Get("Authorization")
+		token := grantToken(r)
 
 		// Determine target destination URL/host
 		targetURL := r.Header.Get("X-BAP-Target-URL")
@@ -628,30 +627,21 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		recorded := recordedTarget(targetURL, extraction)
 
 		// 1. Rogue Detection: Missing or malformed Authorization header
-		if authHeader == "" || !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+		if token == "" {
 			durationMs := time.Since(start).Milliseconds()
 			log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED ROGUE] 401 Unauthorized | Target: %s | Source: %s | Reason: Missing BAP Grant",
 				recorded, r.RemoteAddr)
 
-			emitGatewayAuditWithTenant(cfg, sessID, "rogue-agent", "unknown", recorded, r.Method, "deny", "BLOCKED ROGUE AGENT: Missing BAP Grant Bearer Token at Gateway Egress PEP (HTTP 401)", "", recorded, durationMs, 401)
+			emitGatewayAuditWithTenant(cfg, sessID, "rogue-agent", "unknown", recorded, r.Method, "deny", "BLOCKED ROGUE AGENT: Missing BAP Grant at Gateway Egress PEP (HTTP 401)", "", recorded, durationMs, 401)
 
+			challenge(cfg, w, r, "")
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"error":         "AccessDenied",
 				"gateway":       "bap-gateway-pep",
 				"pep_decision":  "DENY",
-				"message":       "Blocked by Zero-Trust Gateway Egress PEP: Rogue agent request lacking BAP Bearer Grant.",
+				"message":       "Blocked by Zero-Trust Gateway Egress PEP: Rogue agent request lacking a BAP grant.",
 				"security_note": "Outbound egress destination was NEVER contacted. Access requires a valid BAP Grant.",
-				"required_auth": "Bearer <bap_grant_token>",
-			})
-			return
-		}
-
-		token := strings.TrimSpace(authHeader[7:])
-		if token == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error":        "AccessDenied",
-				"pep_decision": "DENY",
-				"message":      "Empty Bearer token provided.",
+				"required_auth": "Authorization: DPoP <bap_grant> with a DPoP proof (RFC 9449)",
 			})
 			return
 		}
@@ -717,7 +707,7 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 
-		valid, claims, err := validateGrantWithDetails(cfg, token, action, resource, sessID, requestDigest, r.Header.Get("X-BAP-Presenter-Proof"))
+		valid, claims, err := validateGrantWithDetails(cfg, r, token, action, resource, sessID, requestDigest, "X-BAP-Target-URL")
 		durationMs := time.Since(start).Milliseconds()
 
 		if !valid || err != nil {
@@ -836,115 +826,33 @@ func markOfflineGrantUsed(grantID string, exp int64) bool {
 	return true
 }
 
-func validateGrant(cfg GatewayConfig, token, resource string) (bool, *TokenClaims, error) {
-	return validateGrantWithDetails(cfg, token, "", resource, "", "")
-}
-
-func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessionID, requestDigest string, presenterProof ...string) (bool, *TokenClaims, error) {
-	proof := ""
-	if len(presenterProof) == 1 {
-		proof = presenterProof[0]
-	}
-	// Mode A: Central Control Plane Atomic Consumption (/api/v1/grants/consume)
-	if cfg.UseConsume {
-		payload := map[string]string{
-			"token":           token,
-			"action":          action,
-			"resource":        resource,
-			"session_id":      sessionID,
-			"presenter_proof": proof,
-		}
-		if requestDigest != "" {
-			payload["request_digest"] = requestDigest
-		}
-		body, _ := json.Marshal(payload)
-		url := fmt.Sprintf("%s/api/v1/grants/consume", cfg.ControlPlane)
-
-		client := httptransport.New(2 * time.Second)
-		req, reqErr := http.NewRequest(http.MethodPost, url, bytes.NewBuffer(body))
-		if reqErr == nil {
-			req.Header.Set("Content-Type", "application/json")
-			tok := cfg.GatewayToken
-			if tok == "" {
-				tok = strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN"))
-			}
-			if tok == "" {
-				tok = strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN"))
-			}
-			if tok != "" {
-				req.Header.Set("X-BAP-Gateway-Token", tok)
-				req.Header.Set("Authorization", "Bearer "+tok)
-			}
-		}
-		resp, err := client.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				var consumeResp ConsumeResponse
-				if err := json.NewDecoder(resp.Body).Decode(&consumeResp); err == nil && consumeResp.Consumed {
-					claims := &TokenClaims{
-						GrantID:       consumeResp.GrantID,
-						Sub:           consumeResp.AgentID,
-						AppID:         consumeResp.AppID,
-						SessionID:     consumeResp.SessionID,
-						Action:        consumeResp.Action,
-						Resource:      consumeResp.Resource,
-						PolicyVersion: consumeResp.PolicyVersion,
-						Scopes:        consumeResp.Scopes,
-						Exp:           consumeResp.ExpiresAt,
-						Lineage:       consumeResp.Lineage,
-						LineageTree:   consumeResp.LineageTree,
-						RootAgentID:   consumeResp.RootAgentID,
-						ParentGrantID: consumeResp.ParentGrantID,
-					}
-					return true, claims, nil
-				}
-			} else {
-				respBody, _ := io.ReadAll(resp.Body)
-				return false, nil, fmt.Errorf("control plane rejected grant (HTTP %d): %s", resp.StatusCode, string(respBody))
-			}
-		}
-		return false, nil, fmt.Errorf("central grant consumption unavailable or returned an invalid response; access denied")
-	}
-
-	// Mode B: Local Cryptographic Fallback (Decentralized HMAC verification)
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return false, nil, fmt.Errorf("malformed JWT token")
-	}
-
-	unsigned := parts[0] + "." + parts[1]
-	mac := hmac.New(sha256.New, []byte(cfg.SecretKey))
-	mac.Write([]byte(unsigned))
-	expectedSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-
-	if !hmac.Equal([]byte(parts[2]), []byte(expectedSig)) {
-		return false, nil, fmt.Errorf("cryptographic signature mismatch")
-	}
-
-	claimsBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+// validateGrantWithDetails verifies a grant and its presenter for this
+// request, matches the operation, and spends one use: at the control plane
+// (RFC 7662 introspection) by default, or in this process when offline.
+// extraSigned names request headers the caller acts on; when present they
+// must be covered by the request's message signature.
+func validateGrantWithDetails(cfg GatewayConfig, r *http.Request, token, action, resource, sessionID, requestDigest string, extraSigned ...string) (bool, *TokenClaims, error) {
+	v, err := verifyGrantRequest(cfg, r, token, extraSigned...)
 	if err != nil {
-		return false, nil, fmt.Errorf("failed to decode claims base64")
+		return false, nil, err
 	}
-
-	var claims TokenClaims
-	if err := json.Unmarshal(claimsBytes, &claims); err != nil {
-		return false, nil, fmt.Errorf("failed to parse claims JSON")
-	}
-	if claims.TokenUse == "workstation" || (claims.TokenUse == "" && claims.Iat > 0 && claims.Exp-claims.Iat >= 300*24*60*60) {
-		return false, nil, fmt.Errorf("workstation identity is not an execution grant")
-	}
-	if len(claims.Constraints) > 0 && string(claims.Constraints) != "null" {
-		return false, nil, fmt.Errorf("constrained grants require central atomic consumption")
-	}
-
-	if time.Now().Unix() >= claims.Exp {
-		return false, nil, fmt.Errorf("BAP grant expired at %s", time.Unix(claims.Exp, 0).Format(time.RFC3339))
-	}
-
-	// BAP-412: Operation matching checks
+	claims := v.Claims
 	if claims.SessionID != "" && sessionID != "" && !strings.EqualFold(claims.SessionID, sessionID) {
 		return false, nil, fmt.Errorf("session mismatch: grant bound to %s, caller presented %s", claims.SessionID, sessionID)
+	}
+
+	// Mode A: the control plane matches and spends the use atomically.
+	if cfg.UseConsume {
+		used, err := introspectUse(cfg, token, v, r.Method, action, resource, sessionID, requestDigest)
+		if err != nil {
+			return false, nil, err
+		}
+		return true, used, nil
+	}
+
+	// Mode B: offline. Uses are counted in this process only.
+	if len(claims.Constraints) > 0 || claims.HasAncestorBudgets {
+		return false, nil, fmt.Errorf("constrained grants require central atomic consumption")
 	}
 	if claims.Action != "" && action != "" && claims.Action != "*" && !strings.EqualFold(claims.Action, action) {
 		return false, nil, fmt.Errorf("action mismatch: grant authorized %s, requested %s", claims.Action, action)
@@ -952,24 +860,26 @@ func validateGrantWithDetails(cfg GatewayConfig, token, action, resource, sessio
 	if claims.Resource != "" && resource != "" && claims.Resource != "*" && !strings.EqualFold(claims.Resource, resource) {
 		return false, nil, fmt.Errorf("resource mismatch: grant authorized %s, requested %s", claims.Resource, resource)
 	}
-	if err := checkScopes(&claims, action, resource); err != nil {
+	if err := checkScopes(claims, action, resource); err != nil {
 		return false, nil, err
 	}
-
-	// A grant without a use limit is single-use, and limited grants were refused above, so each grant
-	// is accepted here once. The record lasts as long as this process; offline mode still cannot see
-	// revocation, delegation budgets or other gateways.
 	if claims.GrantID == "" {
 		return false, nil, fmt.Errorf("grant has no ID, so its use cannot be recorded")
 	}
-	if err := verifyOfflinePresenter(&claims, token, proof, action, resource, sessionID, requestDigest); err != nil {
-		return false, nil, err
+	if claims.StatusURI == "" {
+		return false, nil, fmt.Errorf("grant has no status list entry, so its revocation cannot be checked offline")
+	}
+	isRevoked, err := revoked(cfg, claims.StatusURI, claims.StatusIdx)
+	if err != nil {
+		return false, nil, fmt.Errorf("revocation status unavailable: %v", err)
+	}
+	if isRevoked {
+		return false, nil, fmt.Errorf("grant %s is revoked", claims.GrantID)
 	}
 	if !markOfflineGrantUsed(claims.GrantID, claims.Exp) {
 		return false, nil, fmt.Errorf("%w, grant %s was used at this gateway (offline replay blocked)", errOfflineReplay, claims.GrantID)
 	}
-
-	return true, &claims, nil
+	return true, claims, nil
 }
 
 func handleFinancialRecords(w http.ResponseWriter, r *http.Request) {
@@ -1064,12 +974,9 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			return
 		}
 
-		grantToken := req.GrantToken
+		grantToken := grantToken(r)
 		if grantToken == "" {
-			authHeader := r.Header.Get("Authorization")
-			if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
-				grantToken = strings.TrimSpace(authHeader[7:])
-			}
+			grantToken = req.GrantToken
 		}
 
 		sessID := r.Header.Get("X-BAP-Session-ID")
@@ -1080,8 +987,8 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			writeJSON(w, http.StatusUnauthorized, map[string]any{
 				"error":         "AccessDenied",
 				"pep_decision":  "DENY",
-				"message":       "Missing BAP Grant Bearer Token or grant_token for JIT credential exchange",
-				"required_auth": "Bearer <bap_grant_token>",
+				"message":       "Missing BAP grant for JIT credential exchange",
+				"required_auth": "Authorization: DPoP <bap_grant> with a DPoP proof (RFC 9449)",
 			})
 			return
 		}
@@ -1118,7 +1025,8 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			}
 		}
 		// The gateway names the action and resource, and the grant must cover both.
-		valid, claims, err := validateGrantWithDetails(cfg, grantToken, credentialExchangeAction, resource, sessID, requestDigest, r.Header.Get("X-BAP-Presenter-Proof"))
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		valid, claims, err := validateGrantWithDetails(cfg, r, grantToken, credentialExchangeAction, resource, sessID, requestDigest)
 		if !valid || err != nil {
 			reason := "Invalid, expired, or replayed BAP Grant"
 			if err != nil {

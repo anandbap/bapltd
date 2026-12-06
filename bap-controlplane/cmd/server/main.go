@@ -339,6 +339,23 @@ func runStart(args []string) {
 	regStore := registry.NewStore(*trustDomain)
 	otcStore := otc.NewStore()
 	minter := authz.NewTokenMinter(*secretKey, time.Duration(*grantTTL)*time.Minute)
+	// ADR-012: the issuer identifier is the public base URL (RFC 8414). It is
+	// the "iss" of every grant, so set BAP_ISSUER_URL wherever the control
+	// plane is reached under another name.
+	issuerURL := strings.TrimSpace(os.Getenv("BAP_ISSUER_URL"))
+	if issuerURL == "" {
+		issuerURL = strings.TrimSpace(os.Getenv("RENDER_EXTERNAL_URL"))
+	}
+	if issuerURL == "" {
+		scheme := "http"
+		if *useTLS || *autoTLS {
+			scheme = "https"
+		}
+		issuerURL = fmt.Sprintf("%s://localhost:%d", scheme, *port)
+	}
+	minter.SetIssuer(issuerURL)
+	minter.SetDefaultAudience(strings.TrimSpace(os.Getenv("BAP_GRANT_AUDIENCE")))
+	log.Printf("[bapcontrolplane] Grant issuer %s (kid %s), default audience %s", minter.Issuer(), minter.KeyID(), minter.DefaultAudience())
 
 	resolvedPolicy := *policyPath
 	if resolvedPolicy == "" {

@@ -1,9 +1,6 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,31 +8,12 @@ import (
 	"time"
 )
 
-func makeTestToken(claims TokenClaims, secret string) string {
-	if claims.PresenterKey == "" {
-		claims.PresenterKey = gatewayTestPublic
-	}
-	if claims.InstanceID == "" {
-		claims.InstanceID = "test-instance"
-	}
-	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	claimsBytes, _ := json.Marshal(claims)
-	payload := base64.RawURLEncoding.EncodeToString(claimsBytes)
-	unsigned := header + "." + payload
-
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(unsigned))
-	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-
-	return unsigned + "." + sig
-}
-
 func TestEgressPepGuard_UnapprovedGitHubOrgBlocked(t *testing.T) {
 	secret := "test-secret-key-egress-32-bytes!"
-	cfg := GatewayConfig{
+	cfg := withIssuer(GatewayConfig{
 		UseConsume: false,
 		SecretKey:  secret,
-	}
+	})
 
 	handler := pepEgressGuard(cfg, handleEgressProxy)
 
@@ -75,10 +53,10 @@ func TestEgressPepGuard_UnapprovedGitHubOrgBlocked(t *testing.T) {
 
 func TestEgressPepGuard_UnapprovedS3BucketOwnerBlocked(t *testing.T) {
 	secret := "test-secret-key-egress-32-bytes!"
-	cfg := GatewayConfig{
+	cfg := withIssuer(GatewayConfig{
 		UseConsume: false,
 		SecretKey:  secret,
-	}
+	})
 
 	handler := pepEgressGuard(cfg, handleEgressProxy)
 
@@ -119,10 +97,10 @@ func TestEgressPepGuard_UnapprovedS3BucketOwnerBlocked(t *testing.T) {
 
 func TestEgressPepGuard_ApprovedTenantPermitted(t *testing.T) {
 	secret := "test-secret-key-egress-32-bytes!"
-	cfg := GatewayConfig{
+	cfg := withIssuer(GatewayConfig{
 		UseConsume: false,
 		SecretKey:  secret,
-	}
+	})
 
 	handler := pepEgressGuard(cfg, handleEgressProxy)
 
@@ -139,7 +117,7 @@ func TestEgressPepGuard_ApprovedTenantPermitted(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/egress/proxy", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-BAP-Target-URL", "https://api.github.com/repos/corp-org/repo/pulls")
-	addGatewayTestEgressProof(req, token)
+	authorize(req, token)
 
 	w := httptest.NewRecorder()
 	handler(w, req)

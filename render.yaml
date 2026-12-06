@@ -15,9 +15,13 @@ services:
         generateValue: true
       - key: BAP_SECRET_KEY
         generateValue: true
-      # Gateways present this to consume grants; give each the same value.
+      # Gateways present this to introspect and spend grants; give each the same value.
       - key: BAP_GATEWAY_TOKEN
         sync: false
+      # Grants (ADR-012) carry iss = BAP_ISSUER_URL, else RENDER_EXTERNAL_URL, which Render sets.
+      # Set BAP_ISSUER_URL only if clients use a custom domain. The issuer key is derived from
+      # BAP_SECRET_KEY, so keep that value stable across deploys.
+      # BAP_GRANT_AUDIENCE changes the default grant audience (urn:bap:gateway).
       - key: BAP_DB_PATH
         value: /app/bap-controlplane.db
       - key: BAP_OIDC_PROVIDER

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ const exchangeResource = "credential://railway/staging"
 func exchange(handler http.HandlerFunc, token, service, env string) (int, string) {
 	body, _ := json.Marshal(TokenExchangeRequest{Service: service, TargetEnv: env, TaskID: "task", GrantToken: token})
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/egress/exchange", strings.NewReader(string(body)))
-	r.Header.Set("X-BAP-Presenter-Proof", gatewayTestProof(token, credentialExchangeAction, "credential://"+strings.ToLower(service)+"/"+strings.ToLower(env), "", ""))
+	authorize(r, token)
 	w := httptest.NewRecorder()
 	handler(w, r)
 	return w.Code, w.Body.String()
@@ -37,7 +38,7 @@ func keepGatewayState(t *testing.T) {
 
 func TestExchangeVerifiesTheGrantOffline(t *testing.T) {
 	keepGatewayState(t)
-	cfg := GatewayConfig{SecretKey: tenantSecret}
+	cfg := withIssuer(GatewayConfig{SecretKey: tenantSecret})
 	handler := handleTokenExchange(cfg, tokenexchange.NewTokenExchangeGateway(cfg.SecretKey))
 	grant := func(change func(*TokenClaims)) TokenClaims {
 		claims := TokenClaims{GrantID: "grant-exchange", Sub: "agent", AppID: "app", Action: credentialExchangeAction,
@@ -74,46 +75,43 @@ func TestExchangeVerifiesTheGrantOffline(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "jit-railway-staging-") || strings.Contains(body, good) {
 		t.Fatalf("granted exchange: %d %s", code, body)
 	}
-	if code, body := exchange(handler, good, "railway", "staging"); code != 401 || !strings.Contains(body, "GrantAlreadyBurned") {
+	if code, body := exchange(handler, good, "railway", "staging"); code != 401 || !strings.Contains(body, "replay") {
 		t.Fatalf("replay: %d %s", code, body)
 	}
 }
 
 func TestExchangeConsumesTheGrantCentrally(t *testing.T) {
 	keepGatewayState(t)
-	var asked []map[string]string
-	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/grants/consume" {
-			w.WriteHeader(http.StatusNotFound)
-			return
+	issued := makeTestToken(TokenClaims{GrantID: "grant-1", Sub: "agent", AppID: "app", Action: credentialExchangeAction, Resource: exchangeResource}, tenantSecret)
+	other := makeTestToken(TokenClaims{GrantID: "grant-2", Sub: "agent", AppID: "app", Action: credentialExchangeAction, Resource: exchangeResource}, tenantSecret)
+	var asked []url.Values
+	controlPlane := fakeControlPlane(t, func(form url.Values) map[string]any {
+		asked = append(asked, form)
+		if form.Get("token") != issued {
+			return map[string]any{"active": false, "bap_reason": "grant already used"}
 		}
-		var payload map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
-		}
-		asked = append(asked, payload)
-		if payload["token"] != "issued-grant" {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "Grant consumption failed"})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"consumed": true, "grant_id": "grant-1", "agent_id": "agent", "app_id": "app"})
-	}))
-	t.Cleanup(controlPlane.Close)
-	cfg := GatewayConfig{ControlPlane: controlPlane.URL, UseConsume: true}
+		return activeFor("grant-1", "agent", "app")
+	})
+	cfg := withIssuer(GatewayConfig{ControlPlane: controlPlane.URL, UseConsume: true})
 	handler := handleTokenExchange(cfg, tokenexchange.NewTokenExchangeGateway(""))
 
 	if code, body := exchange(handler, "grant-made-up-1234", "railway", "staging"); code != 403 || strings.Contains(body, "jit-") {
 		t.Fatalf("made-up grant: %d %s", code, body)
 	}
-	if code, body := exchange(handler, "issued-grant", "railway", "staging"); code != 200 {
+	if code, body := exchange(handler, other, "railway", "staging"); code != 403 || !strings.Contains(body, "already used") {
+		t.Fatalf("inactive grant: %d %s", code, body)
+	}
+	if code, body := exchange(handler, issued, "railway", "staging"); code != 200 {
 		t.Fatalf("issued grant: %d %s", code, body)
 	}
+	// A made-up grant never reaches the control plane.
 	if len(asked) != 2 {
-		t.Fatalf("consume requests: %v", asked)
+		t.Fatalf("introspection requests: %v", asked)
 	}
-	for _, payload := range asked {
-		if payload["action"] != credentialExchangeAction || payload["resource"] != exchangeResource || payload["request_digest"] == "" {
-			t.Errorf("consume request: %v", payload)
+	for _, form := range asked {
+		if form.Get("bap_use") != "true" || form.Get("bap_action") != credentialExchangeAction || form.Get("bap_resource") != exchangeResource ||
+			form.Get("bap_request_digest") == "" || form.Get("bap_dpop") == "" || form.Get("bap_htm") != "POST" {
+			t.Errorf("introspection request: %v", form)
 		}
 	}
 }

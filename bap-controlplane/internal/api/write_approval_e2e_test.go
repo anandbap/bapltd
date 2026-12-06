@@ -92,14 +92,7 @@ func TestDegradedWriteApprovalEndToEnd(t *testing.T) {
 	digestB := "sha256:" + strings.Repeat("b2", 32)
 
 	consume := func(digest string) *httptest.ResponseRecorder {
-		return call(s, http.MethodPost, "/api/v1/grants/consume", map[string]string{
-			"token":           token,
-			"action":          "issue.write",
-			"resource":        "/api/issues/1",
-			"session_id":      "sess-1",
-			"request_digest":  digest,
-			"presenter_proof": testPresenterProof(t, presenterPrivate, token, "ws-1", "issue.write", "/api/issues/1", "sess-1", digest),
-		}, map[string]string{"X-BAP-Gateway-Token": "gw-secret-e2e"})
+		return testUse(s.Handler(), map[string]string{"X-BAP-Gateway-Token": "gw-secret-e2e"}, testDPoP(t, presenterPrivate, token), token, "issue.write", "/api/issues/1", "sess-1", digest)
 	}
 
 	// 1. Unapproved degraded write is refused without burning the grant.

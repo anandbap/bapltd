@@ -240,7 +240,9 @@ with BAPSession(app_id="financial-analytics") as bap:
 ```
 
 ### 3. API Gateway PEP (`bapgateway` or `envoy`)
-The Gateway PEP reads `controlplane_url` from `bap-config.json` by default. When agents present grants, the Gateway calls the central control plane at `/api/v1/grants/consume` to validate and burn the token.
+The Gateway PEP reads `controlplane_url` from `bap-config.json` by default. It verifies each grant itself with the control plane's published keys (`/.well-known/jwks.json`) and issuer metadata, checks the DPoP proof, and, in central mode, spends the use through `/oauth2/introspect` (ADR-012).
+
+If the gateway reaches the control plane by a different name than clients do, set `BAP_ISSUER_URL` on the control plane to the public URL, and on the gateway pass `--issuer` (the same URL) and `--public-url` (the gateway's own public scheme and host, used to check DPoP proofs behind a proxy). A gateway that should accept grants for a different audience than `urn:bap:gateway` needs `--audience`, matching `BAP_GRANT_AUDIENCE` or the agents' token-exchange `resource`.
 
 ---
 

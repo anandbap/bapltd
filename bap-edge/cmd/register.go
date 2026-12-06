@@ -19,6 +19,7 @@ import (
 	"bap-edge/internal/config"
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/policystore"
+	"bap-edge/internal/proofkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/version"
 )
@@ -172,7 +173,13 @@ func RunRegister(args []string) error {
 
 	hostname, _ := os.Hostname()
 
+	// The proof key grants are bound to (ADR-012); kept across re-enrollment.
+	proofKey, err := proofkey.LoadOrCreate()
+	if err != nil {
+		return fmt.Errorf("proof key: %w", err)
+	}
 	reqBody := RegisterRequest{
+		PublicKey:       proofkey.PublicKeyB64(proofKey),
 		Code:            *code,
 		BinaryHash:      binHash,
 		Hostname:        hostname,

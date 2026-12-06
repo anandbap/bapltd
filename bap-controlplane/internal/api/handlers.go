@@ -123,6 +123,7 @@ type deviceAuthSession struct {
 	ClientID     string
 	Hostname     string
 	BinaryHash   string
+	PublicKey    string
 	AppID        string
 	DeviceType   string
 	OS           string
@@ -349,8 +350,9 @@ func (s *Server) registerRoutes() {
 	// Public and Agent Endpoints
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/api/v1/health", s.handleHealth)
-	s.mux.HandleFunc("/.well-known/jwks.json", s.handleJWKS)
-	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleJWKS)
+	s.mux.HandleFunc("/.well-known/jwks.json", s.handleGrantJWKS)
+	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
+	s.registerOAuthRoutes()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
 	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
@@ -362,7 +364,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/auth/logout", s.handleDeregisterAgent)
 	s.mux.HandleFunc("/api/v1/grants/acquire", s.handleAcquireGrant)
 	s.mux.HandleFunc("/api/v1/grants/delegate", s.handleDelegateGrant)
-	s.mux.HandleFunc("/api/v1/grants/consume", s.requireGatewayOrAdmin(s.handleConsumeGrant))
 	s.mux.HandleFunc("/api/v1/grants/revoke", s.requireAdminAuth(s.handleRevokeGrant))
 	s.mux.HandleFunc("/api/v1/instances/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/control/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
@@ -991,6 +992,10 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
+	if req.PublicKey != "" && authz.PresenterJKT(req.PublicKey) == "" {
+		writeError(w, http.StatusBadRequest, "public_key must be a standard base64 raw Ed25519 public key")
+		return
+	}
 
 	oidcCfg := s.GetOIDCConfig()
 
@@ -1078,6 +1083,7 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 		ClientID:   req.ClientID,
 		Hostname:   req.Hostname,
 		BinaryHash: req.BinaryHash,
+		PublicKey:  strings.TrimSpace(req.PublicKey),
 		AppID:      req.AppID,
 		DeviceType: devType,
 		OS:         osName,
@@ -1334,7 +1340,7 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 		AppID: appID, AgentName: agentName, UserEmail: email,
 		Hostname: session.Hostname, OS: session.OS, Arch: session.Arch,
 		DeviceType: devType, IPAddress: session.IPAddress,
-		EnrolledBinaryHash: session.BinaryHash, Department: dept,
+		EnrolledBinaryHash: session.BinaryHash, PublicKey: session.PublicKey, Department: dept,
 		Groups: groups, IdPProvider: provider, PermittedScopes: scopes,
 	})
 	if err != nil {
@@ -1858,24 +1864,41 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	resp, status, msg := s.issueGrant(r, agent, req)
+	if status != http.StatusOK {
+		if msg == "" {
+			return
+		}
+		if strings.HasPrefix(msg, "{") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(msg))
+			return
+		}
+		writeError(w, status, msg)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// issueGrant applies grant policy for an authenticated agent and mints the
+// grant. It returns the response, or an HTTP status and message.
+func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req types.AcquireGrantRequest) (types.AcquireGrantResponse, int, string) {
 	owner := agent.UserEmail
 	if owner == "" {
 		owner = agent.OwnerEmail
 	}
 	if err := s.checkGrantRun(req.SessionID, agent.InstanceID, agent.AppID, owner); err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
-		return
+		return types.AcquireGrantResponse{}, http.StatusForbidden, err.Error()
 	}
 	if s.policyStore.GetBundle().KillSwitch {
-		writeError(w, http.StatusForbidden, "Fleet is frozen")
-		return
+		return types.AcquireGrantResponse{}, http.StatusForbidden, "Fleet is frozen"
 	}
 	// Verify binary hash hasn't drifted or been modified
 	imageErr := attestation.VerifyBinaryImage(agent, req.BinaryHash)
 	s.recordImageAttestation(agent, req.SessionID, imageErr)
 	if err := imageErr; err != nil {
-		writeError(w, http.StatusForbidden, "Binary image attestation failed on grant request: "+err.Error())
-		return
+		return types.AcquireGrantResponse{}, http.StatusForbidden, "Binary image attestation failed on grant request: " + err.Error()
 	}
 
 	// Verify attenuation if requested under a parent grant (BAP-532)
@@ -1883,22 +1906,23 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 	if parentToken != "" {
 		parentClaims, pErr := s.minter.Verify(parentToken)
 		if pErr != nil {
-			writeError(w, http.StatusUnauthorized, "Invalid parent grant token: "+pErr.Error())
-			return
+			return types.AcquireGrantResponse{}, http.StatusUnauthorized, "Invalid parent grant token: " + pErr.Error()
 		}
 		if isRev, reason := s.minter.IsGrantRevoked(parentClaims.GrantID); isRev {
-			writeError(w, http.StatusForbidden, "Parent grant is revoked: "+reason)
-			return
+			return types.AcquireGrantResponse{}, http.StatusForbidden, "Parent grant is revoked: " + reason
 		}
 		if attErr := authz.VerifyAttenuation(parentClaims.Scopes, req.Scopes, parentClaims.Resource, req.Resource, parentClaims.Action, req.Action); attErr != nil {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			raw, _ := json.Marshal(map[string]any{
 				"error":   "PrivilegeEscalationBlocked",
 				"message": attErr.Error(),
 				"status":  "forbidden",
 			})
-			return
+			return types.AcquireGrantResponse{}, http.StatusForbidden, string(raw)
+		}
+		if req.Audience == "" {
+			req.Audience = parentClaims.Aud
+		} else if req.Audience != parentClaims.Aud {
+			return types.AcquireGrantResponse{}, http.StatusForbidden, "a child grant must have its parent's audience"
 		}
 	}
 
@@ -1906,7 +1930,7 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 	bundle := s.policyStore.GetBundle()
 	policyVersion := fmt.Sprintf("v%d-%s", bundle.Version, bundle.Digest)
 
-	token, expiresAt, grantID, err := s.minter.MintWithDetails(
+	token, expiresAt, grantID, err := s.minter.MintGrant(
 		agent,
 		req.BinaryHash,
 		req.Scopes,
@@ -1915,17 +1939,21 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 		req.Resource,
 		req.Constraints,
 		policyVersion,
+		req.Audience,
 	)
 	if err != nil {
-		writeError(w, http.StatusForbidden, "Failed to mint authority token: "+err.Error())
-		return
+		return types.AcquireGrantResponse{}, http.StatusForbidden, "Failed to mint authority token: " + err.Error()
+	}
+	tokenType := "Bearer"
+	if issued, err := s.minter.Verify(token); err == nil && issued.CnfJKT != "" {
+		tokenType = "DPoP"
 	}
 
 	s.registry.RecordGrant(agent.AgentID)
 
 	resp := types.AcquireGrantResponse{
 		Token:         token,
-		TokenType:     "Bearer",
+		TokenType:     tokenType,
 		GrantID:       grantID,
 		ExpiresAt:     expiresAt,
 		TTLSecs:       int(time.Until(expiresAt).Seconds()),
@@ -1935,8 +1963,9 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 		Resource:      req.Resource,
 		PolicyVersion: policyVersion,
 		Constraints:   req.Constraints,
+		Audience:      firstNonEmpty(req.Audience, s.minter.DefaultAudience()),
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return resp, http.StatusOK, ""
 }
 
 // BAP-532: handleDelegateGrant mints an attenuated child grant from a parent grant
@@ -2306,71 +2335,14 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleConsumeGrant(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req struct {
-		Token     string `json:"token"`
-		Action    string `json:"action,omitempty"`
-		Resource  string `json:"resource,omitempty"`
-		SessionID string `json:"session_id,omitempty"`
-		// RequestDigest identifies the exact request being authorized. The gateway computes it.
-		RequestDigest  string `json:"request_digest,omitempty"`
-		PresenterProof string `json:"presenter_proof,omitempty"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
-		writeError(w, http.StatusBadRequest, "token is required")
-		return
-	}
-	if req.RequestDigest != "" && !requestDigestPattern.MatchString(req.RequestDigest) {
-		writeError(w, http.StatusBadRequest, "request_digest must be sha256: followed by 64 lowercase hex digits")
-		return
-	}
-
-	if !s.checkDegradedWriteApproval(w, req.Token, req.Action, req.Resource, req.RequestDigest) {
-		return
-	}
-
-	claims, err := s.consumePresentedGrant(req.Token, req.PresenterProof, req.Action, req.Resource, req.SessionID, req.RequestDigest)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "Grant consumption failed: "+err.Error())
-		return
-	}
-	if req.RequestDigest != "" {
-		s.recordConsumedRequest(claims, req.Action, req.Resource, req.RequestDigest)
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"consumed":        true,
-		"containment":     claims.Containment,
-		"grant_id":        claims.GrantID,
-		"agent_id":        claims.Sub,
-		"app_id":          claims.AppID,
-		"session_id":      claims.SessionID,
-		"action":          claims.Action,
-		"resource":        claims.Resource,
-		"policy_version":  claims.PolicyVersion,
-		"scopes":          claims.Scopes,
-		"expires_at":      claims.Exp,
-		"lineage":         claims.Lineage,
-		"lineage_tree":    claims.LineageTree,
-		"root_agent_id":   claims.RootAgentID,
-		"parent_grant_id": claims.ParentGrantID,
-	})
-}
-
 func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
-	authHeader := r.Header.Get("Authorization")
-	if authHeader == "" || !strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+	token := accessToken(r)
+	if token == "" {
 		w.Header().Set("X-BAP-Decision", "DENY")
-		writeError(w, http.StatusUnauthorized, "Blocked by BAP Gateway PEP: Missing or malformed BAP Bearer Grant")
+		w.Header().Set("WWW-Authenticate", `DPoP algs="EdDSA ES256"`)
+		writeError(w, http.StatusUnauthorized, "Blocked by BAP Gateway PEP: missing or malformed BAP grant (Authorization: DPoP <grant>)")
 		return
 	}
-
-	token := strings.TrimSpace(authHeader[7:])
 	resource := r.Header.Get("X-Original-Uri")
 	if resource == "" {
 		resource = r.Header.Get("X-Forwarded-Uri")
@@ -2393,7 +2365,15 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	claims, err := s.consumePresentedGrant(token, r.Header.Get("X-BAP-Presenter-Proof"), action, resource, sessionID, r.Header.Get("X-BAP-Request-Digest"))
+	host := r.Header.Get("X-Forwarded-Host")
+	if host == "" {
+		host = r.Host
+	}
+	scheme := r.Header.Get("X-Forwarded-Proto")
+	if scheme == "" {
+		scheme = "http"
+	}
+	claims, err := s.consumePresentedGrant(token, authz.PresentedRequest{DPoP: r.Header.Get("DPoP"), Method: action, URI: scheme + "://" + host + resource}, action, resource, sessionID, r.Header.Get("X-BAP-Request-Digest"))
 	if err != nil {
 		w.Header().Set("X-BAP-Decision", "DENY")
 		writeError(w, http.StatusForbidden, "BAP Grant authorization failed: "+err.Error())
@@ -4898,8 +4878,8 @@ func drainSmallRequestBody(r *http.Request) {
 	}
 }
 
-// requireGatewayOrAdmin protects /api/v1/grants/consume so only the gateway PEP or administrator
-// can consume a grant and record its request digest (Gap #6).
+// requireGatewayOrAdmin protects /oauth2/introspect and /access/v1/evaluation so only the gateway
+// PEP or administrator can spend a grant's use and record its request digest (Gap #6).
 func (s *Server) requireGatewayOrAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		gwToken := strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN"))
@@ -5118,11 +5098,11 @@ func (s *Server) consumeActiveGrantWithDetails(token, action, resource, sessionI
 	return s.minter.ConsumeWithDetails(token, action, resource, sessionID)
 }
 
-func (s *Server) consumePresentedGrant(token, proof, action, resource, sessionID, digest string) (*authz.GrantClaims, error) {
+func (s *Server) consumePresentedGrant(token string, presented authz.PresentedRequest, action, resource, sessionID, digest string) (*authz.GrantClaims, error) {
 	claims, err := s.activeGrantClaims(token)
 	if err == nil {
 		var consumed *authz.GrantClaims
-		consumed, err = s.minter.ConsumePresentedWithDetails(token, proof, action, resource, sessionID, digest)
+		consumed, err = s.minter.ConsumePresentedWithDetails(token, presented, action, resource, sessionID)
 		if err == nil {
 			claims = consumed
 		}
