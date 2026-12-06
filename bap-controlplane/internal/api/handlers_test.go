@@ -123,10 +123,20 @@ func TestAPIFullLifecycle(t *testing.T) {
 		BinaryHash: "known-good-binary-sha256",
 	}
 	grantBody, _ := json.Marshal(grantReq)
+	// The host-key route is closed: a grant must belong to an agent instance.
 	resp, err = client.Post(ts.URL+"/api/v1/grants/acquire", "application/json", bytes.NewReader(grantBody))
-	assertStatus(t, resp, err, http.StatusOK, "grant acquisition")
-	var grantAcqResp types.AcquireGrantResponse
-	_ = json.NewDecoder(resp.Body).Decode(&grantAcqResp)
+	assertStatus(t, resp, err, http.StatusForbidden, "host-key grant acquisition is retired")
+	agentRec, gerr := srv.registry.Get(preRegResp.AgentID)
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	lifecycleInst := testInstance(t, srv, agentRec, agentRec.PublicKey, "")
+	lifecycleTok, _, _, merr := srv.minter.MintGrant(agentRec, "known-good-binary-sha256", nil, "", "", "", nil, "", "",
+		authz.ForInstance(lifecycleInst.ID, lifecycleInst.Parent, lifecycleInst.Assurance))
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	grantAcqResp := types.AcquireGrantResponse{Token: lifecycleTok}
 
 	// 6b. Consume Grant (Single-use) -> Expect 200 OK (authenticated as gateway/admin)
 	t.Setenv("BAP_GATEWAY_TOKEN", "test-gateway-token")

@@ -1892,13 +1892,12 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 // issueGrant applies grant policy for an authenticated agent and mints the
 // grant. It returns the response, or an HTTP status and message.
 func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req types.AcquireGrantRequest, mods ...authz.ClaimMod) (types.AcquireGrantResponse, int, string) {
-	// A grant minted without an instance is bound to the workstation's shared proof key, which every
-	// process of the same OS user can read. In production mode, or with BAP_RETIRE_HOST_KEY_GRANTS=1, the control plane
-	// refuses to mint those, so a stolen host key buys nothing; agents get grants through
-	// `bapedge identity run`, bound to a key only the identity service holds.
-	if len(mods) == 0 && s.retireHostKeyGrants() {
+	// Every grant belongs to one agent instance. A grant minted without one would be bound to the
+	// workstation's shared proof key, which every process of the same OS user can read, so the issuer
+	// does not mint them. Agents get grants as an instance (`bapedge identity run`).
+	if len(mods) == 0 {
 		return types.AcquireGrantResponse{}, http.StatusForbidden,
-			"grants bound to the workstation key are retired on this control plane: run the agent with `bapedge identity run` and request grants as an instance"
+			"grants bound to the workstation key are no longer issued: run the agent with `bapedge identity run` and request grants as an instance"
 	}
 	owner := agent.UserEmail
 	if owner == "" {
@@ -2075,6 +2074,31 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		}
 		delegateOpts = append(delegateOpts, authz.WithChildKey(childJKT))
 	}
+
+	// Delegation is between agent instances. The parent grant must belong to one, and the child must be
+	// a registered instance started by it that proves its own key (`bapedge identity spawn`).
+	if parentClaims.Instance == "" {
+		writeError(w, http.StatusForbidden, "Delegation rejected: the parent grant is not bound to an agent instance")
+		return
+	}
+	if req.ChildInstance == "" || req.ChildProof == "" {
+		writeError(w, http.StatusBadRequest, "Delegation rejected: child_instance and child_proof are required; register the subagent with `bapedge identity spawn`")
+		return
+	}
+	childInst, found := s.instances.Get(req.ChildInstance)
+	if !found || !s.instances.Usable(req.ChildInstance) {
+		writeError(w, http.StatusForbidden, "Delegation rejected: the child instance is not registered or is revoked")
+		return
+	}
+	if childInst.Parent != parentClaims.Instance {
+		writeError(w, http.StatusForbidden, "Delegation rejected: the child instance was not started by the parent grant's instance")
+		return
+	}
+	if authz.PresenterJKT(req.ChildPublicKey) != childInst.JKT {
+		writeError(w, http.StatusForbidden, "Delegation rejected: the child key is not the key registered for that instance")
+		return
+	}
+	delegateOpts = append(delegateOpts, authz.WithChildInstance(childInst.ID, childInst.Parent, childInst.Assurance))
 
 	requestedScopes := req.RequestedScopes
 	if len(requestedScopes) == 0 {

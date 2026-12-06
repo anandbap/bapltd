@@ -29,10 +29,7 @@ func TestDelegationStaysOnTheParentsWorkstation(t *testing.T) {
 	parent, other := agentOf(mineToken), agentOf(theirsToken)
 	granting := *parent
 	granting.PermittedScopes = []string{"fs:read", "exec"}
-	grant, _, _, err := s.minter.MintWithDetails(&granting, "good-hash", []string{"fs:read"}, "sess-parent", "exec", "/workspace/*", nil, "v1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	grant, _, gInst, gKey := mintInstanceGrant(t, s, &granting, []string{"fs:read"}, "sess-parent", "exec", "/workspace/*", nil)
 	for id, instance := range map[string]string{"sess-mine": "workstation-a", "sess-closed": "workstation-a", "sess-theirs": "workstation-b"} {
 		if _, err := s.sessionStore.Start(session.SessionStartRequest{SessionID: id, AppID: "claude-code", InstanceID: instance, AgentName: "original"}); err != nil {
 			t.Fatal(err)
@@ -42,8 +39,8 @@ func TestDelegationStaysOnTheParentsWorkstation(t *testing.T) {
 		t.Fatal(err)
 	}
 	delegate := func(child, sessionID string) int {
-		return call(s, http.MethodPost, "/api/v1/grants/delegate", types.DelegateGrantRequest{ParentToken: grant,
-			ChildAgentID: child, SessionID: sessionID, RequestedScopes: []string{"fs:read"}}, nil).Code
+		return delegateAs(t, s, &granting, gInst, gKey, grant, types.DelegateGrantRequest{
+			ChildAgentID: child, SessionID: sessionID, RequestedScopes: []string{"fs:read"}}).Code
 	}
 
 	for name, child := range map[string]string{"agent ID": other.AgentID, "instance ID": "workstation-b", "SPIFFE ID": other.SPIFFEID} {
