@@ -398,6 +398,12 @@ func verifyGrantRequest(cfg GatewayConfig, r *http.Request, token string, extraS
 		return nil, errors.New("grant is not bound to a key (cnf.jkt); re-enroll with an instance proof key")
 	}
 
+	// Every grant belongs to one agent instance. A grant with no instance was bound to the workstation's
+	// shared key, so any process of that OS user could use it; the issuer no longer mints those, and this
+	// gateway refuses any that were minted before.
+	if claims.Instance == "" {
+		return nil, errors.New("grant is not bound to an agent instance: run the agent with `bapedge identity run`")
+	}
 	if err := checkAssurance(cfg.MinAssurance, claims.Assurance); err != nil {
 		return nil, err
 	}

@@ -30,7 +30,7 @@ func TestGrantRequiresProofAndStopsAfterRevocation(t *testing.T) {
 	for _, tc := range []struct {
 		token string
 		want  int
-	}{{"", 401}, {"forged", 401}, {token, 200}} {
+	}{{"", 401}, {"forged", 401}, {token, 403}} { // authenticated, but host-key grants are retired
 		r := httptest.NewRequest("POST", "/api/v1/grants/acquire", bytes.NewReader(body))
 		if tc.token != "" {
 			r.Header.Set("Authorization", "Bearer "+tc.token)

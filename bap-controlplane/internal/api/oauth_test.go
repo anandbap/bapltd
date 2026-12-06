@@ -176,24 +176,11 @@ func TestTokenExchangeIssuesDPoPBoundGrant(t *testing.T) {
 		t.Fatalf("exchange with another key: %d %s", w.Code, w.Body.String())
 	}
 	proof, _ := jose.NewDPoP(priv, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
+	// A valid host credential and a valid proof still do not buy a grant: grants belong to an agent
+	// instance (`/api/v1/instances/grants`), never to the workstation key.
 	w := exchange(proof)
-	if w.Code != http.StatusOK {
-		t.Fatalf("exchange: %d %s", w.Code, w.Body.String())
-	}
-	if replay := exchange(proof); replay.Code != http.StatusBadRequest || !strings.Contains(replay.Body.String(), "replayed") {
-		t.Fatalf("replayed token-endpoint proof: %d %s", replay.Code, replay.Body.String())
-	}
-	var out map[string]any
-	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	if out["token_type"] != "DPoP" || out["issued_token_type"] != types.RFC8693TokenTypeAccessToken {
-		t.Fatalf("response = %v", out)
-	}
-	claims, err := s.minter.Verify(out["access_token"].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if claims.Aud != "https://gw.test" || claims.Action != "HTTP:GET" || claims.Resource != "/orders/7" || claims.Constraints == nil || claims.Constraints.MaxUses != 2 {
-		t.Fatalf("issued claims = %+v", claims)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "access_denied") {
+		t.Fatalf("host-key exchange should be refused: %d %s", w.Code, w.Body.String())
 	}
 }
 

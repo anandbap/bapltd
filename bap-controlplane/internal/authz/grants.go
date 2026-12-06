@@ -587,7 +587,16 @@ func VerifyAttenuation(parentScopes, childScopes []string, parentResource, child
 // DelegateOption adjusts how a child grant is issued.
 type DelegateOption func(*delegateOptions)
 
-type delegateOptions struct{ childJKT string }
+type delegateOptions struct {
+	childJKT                         string
+	instance, parentInst, assurance string
+}
+
+// WithChildInstance makes the child grant belong to a registered agent instance. The caller must
+// already have checked that the instance is active, is a child of the parent's instance and holds the key.
+func WithChildInstance(id, parent, assurance string) DelegateOption {
+	return func(o *delegateOptions) { o.instance, o.parentInst, o.assurance = id, parent, assurance }
+}
 
 // WithChildKey binds the child grant to the RFC 7638 thumbprint of the child's own key. The caller
 // must already have verified that the child holds that key.
@@ -785,6 +794,9 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		Caveats:         caveats,
 		Depth:           parentClaims.Depth + 1,
 		UseBudgets:      parentBudgets,
+		Instance:        options.instance,
+		ParentInstance:  options.parentInst,
+		Assurance:       options.assurance,
 		Iss:             tm.Issuer(),
 		Aud:             parentClaims.Aud, // a child is never valid at a resource its parent was not
 		Iat:             now.Unix(),

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bap-controlplane/internal/session"
+	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 	"bytes"
 	"crypto/ed25519"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 type readinessAgent struct {
@@ -19,9 +21,6 @@ type readinessAgent struct {
 
 func readinessSessionFixture(t *testing.T) (*Server, readinessAgent, readinessAgent) {
 	t.Helper()
-	// These tests are about run ownership, so they use the host-key grant flow that a production
-	// server retires by default; opt in explicitly.
-	t.Setenv("BAP_RETIRE_HOST_KEY_GRANTS", "0")
 	s := setupTestServer()
 	s.SetAdminSecurity("readiness-admin", true)
 	s.SetEnvironmentMode("prod")
@@ -50,11 +49,26 @@ func readinessSessionFixture(t *testing.T) (*Server, readinessAgent, readinessAg
 
 func readinessAcquire(t *testing.T, s *Server, agent readinessAgent, run string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, _ := json.Marshal(types.AcquireGrantRequest{AgentID: agent.agent.AgentID, BinaryHash: "hash", SessionID: run, Action: "HTTP:GET", Resource: "/orders/101/shipment-status"})
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/grants/acquire", bytes.NewReader(body))
+	// Grants are issued to an instance: register one that holds the agent's key and ask for the grant
+	// through the instance route, proving that key.
+	pub := agent.agent.PublicKey
+	in := testInstance(t, s, agent.agent, pub, "")
+	body, _ := json.Marshal(map[string]any{"instance_id": in.ID, "agent_id": agent.agent.AgentID, "binary_hash": "hash",
+		"session_id": run, "action": "HTTP:GET", "resource": "/orders/101/shipment-status"})
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/instances/grants", bytes.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+agent.credential)
+	proof, _ := jose.NewDPoP(agent.key, http.MethodPost, s.minter.Issuer()+"/api/v1/instances/grants", agent.credential, time.Now())
+	r.Header.Set("DPoP", proof)
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
+	if w.Code == http.StatusOK { // unwrap {"grant": {...}} so callers read the grant directly
+		var wrapped struct {
+			Grant json.RawMessage `json:"grant"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &wrapped) == nil && len(wrapped.Grant) > 0 {
+			w.Body = bytes.NewBuffer(wrapped.Grant)
+		}
+	}
 	return w
 }
 

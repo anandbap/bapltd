@@ -22,19 +22,7 @@ func TestAPIDelegateGrant_SuccessAndPrivilegeEscalationBlocked(t *testing.T) {
 		AgentName:       "root-orchestrator",
 		PermittedScopes: []string{"fs:read", "fs:write", "api:read", "exec"},
 	}
-	parentToken, _, parentGrantID, err := srv.minter.MintWithDetails(
-		rootAgent,
-		"bin-hash-1",
-		[]string{"fs:read", "fs:write", "api:read"},
-		"sess-root",
-		"exec",
-		"/workspace/*",
-		nil,
-		"v1",
-	)
-	if err != nil {
-		t.Fatalf("failed to mint parent token: %v", err)
-	}
+	parentToken, parentGrantID, parentInst, parentKey := mintInstanceGrant(t, srv, rootAgent, []string{"fs:read", "fs:write", "api:read"}, "sess-root", "exec", "/workspace/*", nil)
 
 	// 1. Success: child requests attenuated subset ["fs:read"]
 	delReqValid := types.DelegateGrantRequest{
@@ -47,10 +35,7 @@ func TestAPIDelegateGrant_SuccessAndPrivilegeEscalationBlocked(t *testing.T) {
 		Resource:        "/workspace/src/*",
 		TTLMins:         10,
 	}
-	body, _ := json.Marshal(delReqValid)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/grants/delegate", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
+	w := delegateAs(t, srv, rootAgent, parentInst, parentKey, parentToken, delReqValid)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK for valid delegation, got %d: %s", w.Code, w.Body.String())
@@ -81,10 +66,7 @@ func TestAPIDelegateGrant_SuccessAndPrivilegeEscalationBlocked(t *testing.T) {
 		Action:          "exec",
 		Resource:        "/workspace/src/*",
 	}
-	bodyEsc, _ := json.Marshal(delReqEscalated)
-	reqEsc := httptest.NewRequest(http.MethodPost, "/api/v1/grants/delegate", bytes.NewReader(bodyEsc))
-	wEsc := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(wEsc, reqEsc)
+	wEsc := delegateAs(t, srv, rootAgent, parentInst, parentKey, parentToken, delReqEscalated)
 
 	if wEsc.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden for escalation, got %d: %s", wEsc.Code, wEsc.Body.String())
@@ -105,16 +87,7 @@ func TestAPIRootRevocation_CascadesToDescendants(t *testing.T) {
 		PermittedScopes: []string{"fs:read", "fs:write", "exec"},
 	}
 	srv.registry.EnsureSessionAgent("claude-code", "root-orchestrator", "", "", "", "root-orchestrator")
-	parentToken, _, parentGrantID, _ := srv.minter.MintWithDetails(
-		rootAgent,
-		"bin-hash-1",
-		[]string{"fs:read", "fs:write"},
-		"sess-root-1",
-		"exec",
-		"/workspace/*",
-		nil,
-		"v1",
-	)
+	parentToken, parentGrantID, parentInst, parentKey := mintInstanceGrant(t, srv, rootAgent, []string{"fs:read", "fs:write"}, "sess-root-1", "exec", "/workspace/*", nil)
 
 	// Register root session in sessionStore before delegation
 	if srv.sessionStore != nil {
@@ -134,10 +107,7 @@ func TestAPIRootRevocation_CascadesToDescendants(t *testing.T) {
 		SessionID:       "sess-worker-1",
 		RequestedScopes: []string{"fs:read"},
 	}
-	body, _ := json.Marshal(delReq)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/grants/delegate", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
+	w := delegateAs(t, srv, rootAgent, parentInst, parentKey, parentToken, delReq)
 	if w.Code != http.StatusOK {
 		t.Fatalf("delegation failed: %s", w.Body.String())
 	}
@@ -204,16 +174,7 @@ func TestAPILineageAndTopology(t *testing.T) {
 		AgentName:       "root-orchestrator",
 		PermittedScopes: []string{"fs:read", "fs:write", "exec"},
 	}
-	parentToken, _, _, _ := srv.minter.MintWithDetails(
-		rootAgent,
-		"bin-hash-1",
-		[]string{"fs:read", "fs:write"},
-		"sess-top-root",
-		"exec",
-		"/workspace/*",
-		nil,
-		"v1",
-	)
+	parentToken, _, parentInst, parentKey := mintInstanceGrant(t, srv, rootAgent, []string{"fs:read", "fs:write"}, "sess-top-root", "exec", "/workspace/*", nil)
 
 	// Delegate to child
 	delReq := types.DelegateGrantRequest{
@@ -222,10 +183,7 @@ func TestAPILineageAndTopology(t *testing.T) {
 		SessionID:       "sess-top-child",
 		RequestedScopes: []string{"fs:read"},
 	}
-	body, _ := json.Marshal(delReq)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/grants/delegate", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(w, req)
+	w := delegateAs(t, srv, rootAgent, parentInst, parentKey, parentToken, delReq)
 	if w.Code != http.StatusOK {
 		t.Fatalf("delegation failed: %s", w.Body.String())
 	}
