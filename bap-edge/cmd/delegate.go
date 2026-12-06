@@ -2,15 +2,10 @@ package cmd
 
 import (
 	"bap-edge/internal/config"
-	"bap-edge/internal/httptransport"
-	"bap-edge/internal/jose"
-	"bap-edge/internal/proofkey"
-	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -359,54 +354,9 @@ func runDelegateStatus(args []string) error {
 	return nil
 }
 
+// callDelegateAPI used to present the parent grant signed with the workstation key. Delegation is now
+// between agent instances: the parent proves its own instance key and the child is a registered subagent
+// instance, so a command that holds neither cannot make the request.
 func callDelegateAPI(serverURL string, payload map[string]any) (*DelegateResponse, error) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("failed to encode request: %w", err)
-	}
-
-	client := httptransport.New(5 * time.Second)
-	req, err := http.NewRequest(http.MethodPost, serverURL+"/api/v1/grants/delegate", bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	// A grant bound to this workstation's key can only be delegated by proving that key. Without a
-	// proof key (an unenrolled or legacy workstation) the request goes unsigned and the control plane
-	// decides.
-	if parent, _ := payload["parent_token"].(string); parent != "" {
-		if key, kerr := proofkey.Load(); kerr == nil {
-			if proof, perr := jose.NewDPoP(key, http.MethodPost, serverURL+"/api/v1/grants/delegate", parent, time.Now()); perr == nil {
-				req.Header.Set("DPoP", proof)
-			}
-		}
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("connection to control plane failed (%s): %w", serverURL, err)
-	}
-	defer resp.Body.Close()
-
-	respBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		var errData struct {
-			Error   string `json:"error"`
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(respBytes, &errData)
-		if errData.Error == "PrivilegeEscalationBlocked" {
-			return nil, fmt.Errorf("PrivilegeEscalationBlocked: %s", errData.Message)
-		}
-		if errData.Message != "" {
-			return nil, fmt.Errorf("server error (HTTP %d): %s", resp.StatusCode, errData.Message)
-		}
-		return nil, fmt.Errorf("server returned error (HTTP %d): %s", resp.StatusCode, string(respBytes))
-	}
-
-	var delResp DelegateResponse
-	if err := json.Unmarshal(respBytes, &delResp); err != nil {
-		return nil, fmt.Errorf("failed to parse response JSON: %w", err)
-	}
-	return &delResp, nil
+	return nil, errors.New("`bapedge delegate` cannot sign for an agent instance yet: start the subagent with `bapedge identity spawn` and request its grant with `bapedge identity grant`")
 }
