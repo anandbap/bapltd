@@ -6,6 +6,7 @@ BAP provides policy checks, bounded grants, brokered execution, signed policy di
 
 ## Start here
 
+- [Vision gap analysis](docs/VISION_GAP_ANALYSIS.md): the five principles (own agent identity, zero standing privileges, grant for every task, intent is never authority, runtime-agnostic), the five interception layers, a scorecard, and open-source readiness.
 - [Architecture and limitations](ARCHITECTURE.md): current components, trust boundaries, source evidence and outstanding work.
 - [Execution model](docs/EXECUTION_MODEL.md): decision-only hooks, broker execution and native sandbox providers.
 - [Network contracts](docs/NETWORK_ARCHITECTURE.md): actual channels, credentials, policy polling and failure behavior.
