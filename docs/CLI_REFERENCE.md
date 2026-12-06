@@ -454,6 +454,26 @@ do not manufacture another session to evade policy.
 | `bap attest` | `[--socket <path>] [--timeout <seconds>]`; client for local attestation/OBO transport, default timeout 5 seconds. Distinct from control-plane binary-image verification evidence. |
 | `bap help` | Top-level usage. Aliases: `-h`, `--help`. |
 
+### 2.14 Agent Instance Identity (`bapedge identity`)
+
+Every agent process tree gets its own identity, its own Ed25519 key and its own
+grants. See [IDENTITY_BRIDGE_PLAN.md](IDENTITY_BRIDGE_PLAN.md). Instance keys live
+only in the memory of `identity serve`. The service attributes each caller from the
+operating system's connection table, not from anything the caller sends. Assurance is
+`process` (same OS user, no isolation); Linux support is built but untested.
+
+| Command | Purpose |
+|---|---|
+| `bapedge identity serve` | `[--addr 127.0.0.1:0] [--control-plane <url>]`; run the on-host identity service. Prints its address. |
+| `bapedge identity run` | `--definition <name> [--addr <host:port>] -- <command...>`; register a new instance and run the command as its root process. Every descendant is that instance. Sets `BAP_IDENTITY_ADDR`. |
+| `bapedge identity spawn` | `--definition <name> -- <command...>`; from inside an instance, register a subagent whose parent is the caller's instance. A child is never above its parent's assurance. |
+| `bapedge identity whoami` | `[--wait <duration>]`; print the caller's instance ID, definition, key thumbprint and assurance. Refuses a caller that is not inside an instance. |
+| `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N]`; request a grant bound to the caller's own key. |
+| `bapedge identity present` | Sign a proof for a grant with the caller's key (also used by `bapedge grant present` inside an instance). Refuses a grant bound to another instance's key. |
+
+Gateway option: `bapgateway --min-assurance label|process|isolated|attested` rejects grants below that level.
+Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes the instance, its subtree and their grants). Instance state is in memory and is lost on control-plane restart.
+
 Other aliases: `clean-sweep` → `sweep`, `subagent` → `delegate`, `dev` →
 `dev-override`, `explain` → `why`, `deregister` → `logout`, `-v`/`--version` →
 `version`. `__shim` is the internal in-sandbox egress relay, not a user entry point.

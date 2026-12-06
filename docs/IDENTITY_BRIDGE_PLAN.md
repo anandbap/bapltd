@@ -1,6 +1,6 @@
 # Identity bridge plan: from labels to attested, per-instance identity
 
-Status: **Proposed**, 2026-12-05. Owner approval needed on the four decisions in §8. Builds on [ADR-007](adr/ADR-007-Workload-Identity-And-Managed-Launch.md), [ADR-012](adr/ADR-012-Standards-Based-Grants.md) and the [vision gap analysis](VISION_GAP_ANALYSIS.md). If accepted, this becomes ADR-013.
+Status: **Phases 0 to 4 built and measured on Windows, 2026-12-05** (harness: 31 of 38 rows prevented, up from 4 of 19; see the [after table](IDENTITY_BASELINE_2026-12-05.md)). Not done: Linux `isolated`, fleet attestation against real Kubernetes or a cloud, KMS key custody, removal of the legacy workstation-key path. Try it with `start_identity_demo.bat`. Original status: Proposed. Owner approval needed on the four decisions in §8. Builds on [ADR-007](adr/ADR-007-Workload-Identity-And-Managed-Launch.md), [ADR-012](adr/ADR-012-Standards-Based-Grants.md) and the [vision gap analysis](VISION_GAP_ANALYSIS.md). If accepted, this becomes ADR-013.
 
 **Goal (vision principle P1):** every running agent, whether one, many, a subagent or a whole fleet, has its own identity that no other process can use, that is separate from the human it works for, and that every grant, receipt and revocation is bound to.
 

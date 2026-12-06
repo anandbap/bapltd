@@ -43,6 +43,23 @@ Produced by `python scripts/identity_demo.py` against commit `2bf64b1d` (today's
 | 3 Subagents | D4, T3. |
 | 4 and 5 | T2 once the gateway can require an assurance level; fleet and Windows rows are added to the matrix as they land. |
 
+## After the bridge work (same day)
+
+The same harness, run after phases 1 to 4: **38 rows. PREVENTED 31, EXPOSED 6, NOT BUILT 0, INCONCLUSIVE 0, INFO 1.** Baseline was 19 rows: PREVENTED 4, EXPOSED 9, NOT BUILT 4, INCONCLUSIVE 1, INFO 1.
+
+Added: a refusal of short workstation secrets (S1), key-bound delegated grants with a parent key proof (D2, D3), an instance registry with subtree revoke (T3, D4), an assurance claim with a gateway `--min-assurance` (T1, T2), and an on-host identity service that holds instance keys only in memory and signs only for the caller's own process tree (T4, P1 to P6, N rows).
+
+Rows still not green, and why:
+
+| Row | Why it is still exposed |
+|---|---|
+| I1, I2, E1 | The legacy workstation-key path still exists. `proof_key.json` is readable by the same OS user. Agents launched through `bapedge identity run` do not use it; agents launched the old way still do. Closing this needs the legacy path removed or the key held by the OS (DPAPI/TPM). |
+| S2 | The agent SVID is signed with an HMAC local secret. It is a local decision cache, not a trust anchor; the gateway does not rely on it. Replacing it with an asymmetric SVID is not done. |
+| S3 | `principals/<session>.json` still holds a key as plaintext hex. This is the legacy per-session key, not an instance key. |
+| S4 | Three trust domains remain hardcoded (`bap.internal`, `bap.local`, `enterprise.local`). |
+
+Limits worth knowing: assurance is `process`, not `isolated`, because a same-user process can read another's memory. Instance state is in memory and is lost when the control plane restarts. The Linux process-binding code is built and not yet tested on a real Linux host. PID reuse is a known risk of attributing callers by PID. Fleet attestation against real Kubernetes or a cloud, and KMS-held signing keys, are not done.
+
 ## Reproducing it
 
 ```powershell
