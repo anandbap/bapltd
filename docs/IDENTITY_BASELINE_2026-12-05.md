@@ -51,14 +51,14 @@ Added: a refusal of short workstation secrets (S1), key-bound delegated grants w
 
 **Update: the workstation key is gone from grants.** The control plane mints only instance-bound grants, delegation requires an instance-bound parent and a registered child, the gateway rejects a grant with no `instance` claim, and `bapedge grant present` will not sign with the workstation key. The harness was rebuilt on the instance flow: **29 rows, PREVENTED 26, EXPOSED 3 (S2, S3, S4).** The old legacy-mode rows (I1, I2, E1, the legacy D rows) no longer apply because no host-key grant exists to share, present or delegate; R1 to R3 now check that the minting and presenting paths are closed. Instances persist across a control-plane restart.
 
-Rows still not green, and why:
+Rows still not green, and why. **Reconciled 2026-12-06:** an earlier version of this table still listed I1, I2 and E1 as exposed, contradicting the paragraph above. The paragraph is right for grants: the control plane mints only instance-bound grants and `grant present` will not sign with the workstation key, so those rows no longer apply. What remains of the old concern is *local* (broker) authority, not gateway grants; see S2/S3 and the next paragraph.
 
 | Row | Why it is still exposed |
 |---|---|
-| I1, I2, E1 | The legacy workstation-key path still exists. `proof_key.json` is readable by the same OS user. Agents launched through `bapedge identity run` do not use it; agents launched the old way still do. Closing this needs the legacy path removed or the key held by the OS (DPAPI/TPM). |
+| I1, I2, E1 | Not applicable to gateway grants since the workstation key stopped minting and presenting them. Residual: `proof_key.json` is still readable by the same OS user, and a **local broker ZSP grant** for an agent not launched through `bapedge identity run` is still issued to the legacy per-session principal (`.../workstation/<id>/principal/agent-<client>-<id>`), not to an instance. Closing this needs the legacy local path removed or the key held by the OS (DPAPI/TPM). |
 | S2 | The agent SVID is signed with an HMAC local secret. It is a local decision cache, not a trust anchor; the gateway does not rely on it. Replacing it with an asymmetric SVID is not done. |
 | S3 | `principals/<session>.json` still holds a key as plaintext hex. This is the legacy per-session key, not an instance key. |
-| S4 | Three trust domains remain hardcoded (`bap.internal`, `bap.local`, `enterprise.local`). |
+| S4 | **Likely closed by commit `3932d036` (2026-12-06), harness not rerun.** Commit message: one SPIFFE trust domain (`BAP_TRUST_DOMAIN`) for every identity the edge and control plane build. A grep of `bap-edge` Go code on 2026-12-06 finds `bap.local` only in two test fixtures, and `enterprise.local` only in a placeholder email in `internal/mcp/server.go`; the SPIFFE ID there uses `trustdomain.Domain()`. The control plane was not grepped. Receipts on the reviewed workstation show `bap.internal`. Do not mark PREVENTED until `scripts/identity_demo.py --strict` passes. |
 
 Limits worth knowing: assurance is `process`, not `isolated`, because a same-user process can read another's memory. Instance state is stored in the control plane database and survives when the control plane restarts. The Linux process-binding code is built and not yet tested on a real Linux host. PID reuse is a known risk of attributing callers by PID. Fleet attestation against real Kubernetes or a cloud, and KMS-held signing keys, are not done.
 
