@@ -1,0 +1,226 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"bap-controlplane/internal/authz"
+	"bap-controlplane/internal/instances"
+	"bap-controlplane/pkg/jose"
+	"bap-controlplane/pkg/types"
+)
+
+// hostFromBearer authenticates the enrolled host from its workstation credential. The host credential
+// proves which machine is asking; it is not what authorizes work. Each instance proves its own key.
+func (s *Server) hostFromBearer(r *http.Request) (*types.RegisteredAgent, string, int, string) {
+	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	claims, err := s.minter.Verify(token)
+	if err != nil || !authz.IsWorkstationCredential(claims) || claims.TokenUse != "workstation" {
+		return nil, "", http.StatusUnauthorized, "Enrolled host bearer credential required"
+	}
+	agent, err := s.registry.Get(claims.AgentID)
+	if err != nil {
+		return nil, "", http.StatusNotFound, "Host is not enrolled"
+	}
+	subject := agent.AgentID
+	if agent.SPIFFEID != "" {
+		subject = agent.SPIFFEID
+	}
+	if claims.Sub != subject || claims.AppID != agent.AppID || claims.InstanceID != agent.InstanceID {
+		return nil, "", http.StatusUnauthorized, "Enrolled host bearer credential required"
+	}
+	if agent.Status != types.StatusActive || agent.RecoveryOnly {
+		return nil, "", http.StatusForbidden, "Host is not active"
+	}
+	if s.policyStore.GetBundle().KillSwitch {
+		return nil, "", http.StatusForbidden, "Fleet is frozen"
+	}
+	return agent, token, 0, ""
+}
+
+func (s *Server) trustDomainOf(agent *types.RegisteredAgent) string {
+	if u, err := url.Parse(agent.SPIFFEID); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "bap.internal"
+}
+
+// proveKey verifies a DPoP proof made by the key with the given thumbprint, bound to this endpoint and
+// to the host credential, and marks it used.
+func (s *Server) proveKey(proof, path, hostToken, jkt string) error {
+	res, err := jose.VerifyDPoP(proof, http.MethodPost, s.minter.Issuer()+path, hostToken, jkt, time.Now(), authz.DPoPWindow)
+	if err != nil {
+		return err
+	}
+	return s.minter.MarkDPoPUsed(res.JKT, res.Claims.Jti, res.Claims.Iat)
+}
+
+// handleRegisterInstance registers one running agent instance under an enrolled host. The instance
+// proves it holds its own key. A subagent also names its parent and the parent proves its key, so a
+// process that only has the host credential cannot attach itself to someone else's tree.
+func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	agent, hostToken, status, msg := s.hostFromBearer(r)
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var req struct {
+		Definition     string `json:"definition"`
+		PublicKey      string `json:"public_key"`
+		Proof          string `json:"proof"`
+		ParentInstance string `json:"parent_instance,omitempty"`
+		ParentProof    string `json:"parent_proof,omitempty"`
+		AssuranceClaim string `json:"assurance_claim,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
+		return
+	}
+	jkt := authz.PresenterJKT(req.PublicKey)
+	if jkt == "" || req.Proof == "" {
+		writeError(w, http.StatusBadRequest, "public_key must be a base64 Ed25519 key and needs a proof signed by it")
+		return
+	}
+	if err := s.proveKey(req.Proof, "/api/v1/instances/register", hostToken, jkt); err != nil {
+		writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
+		return
+	}
+	if req.ParentInstance != "" {
+		parent, ok := s.instances.Get(req.ParentInstance)
+		if !ok || parent.Host != agent.AgentID {
+			writeError(w, http.StatusForbidden, "Unknown parent instance for this host")
+			return
+		}
+		if req.ParentProof == "" {
+			writeError(w, http.StatusUnauthorized, "A subagent must be registered with a proof from its parent's key")
+			return
+		}
+		if err := s.proveKey(req.ParentProof, "/api/v1/instances/register", hostToken, parent.JKT); err != nil {
+			writeError(w, http.StatusUnauthorized, "The parent does not prove possession of its key: "+err.Error())
+			return
+		}
+	}
+	hostKey := agent.InstanceID
+	if hostKey == "" {
+		hostKey = agent.AgentID
+	}
+	in, err := s.instances.Register(instances.Request{
+		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID, HostKey: hostKey,
+		Definition: req.Definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
+		Claim: req.AssuranceClaim,
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, in)
+}
+
+// handleInstanceGrant issues a grant to a registered instance. The grant is bound to the instance's
+// key, so only that instance can present it.
+func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	agent, hostToken, status, msg := s.hostFromBearer(r)
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	var req struct {
+		types.AcquireGrantRequest
+		InstanceID string `json:"instance_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
+		return
+	}
+	inst, ok := s.instances.Get(req.InstanceID)
+	if !ok || inst.Host != agent.AgentID {
+		writeError(w, http.StatusForbidden, "Unknown instance for this host")
+		return
+	}
+	if !s.instances.Usable(inst.ID) {
+		writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
+		return
+	}
+	if err := s.proveKey(r.Header.Get("DPoP"), "/api/v1/instances/grants", hostToken, inst.JKT); err != nil {
+		w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof"`)
+		writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
+		return
+	}
+	scoped := *agent
+	scoped.PublicKey = inst.PublicKey
+	acquire := req.AcquireGrantRequest
+	acquire.AgentID = agent.AgentID
+	resp, st, m := s.issueGrant(r, &scoped, acquire, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance))
+	if st != http.StatusOK {
+		if m == "" {
+			return
+		}
+		if strings.HasPrefix(m, "{") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(st)
+			_, _ = w.Write([]byte(m))
+			return
+		}
+		writeError(w, st, m)
+		return
+	}
+	s.instances.RecordGrant(inst.ID, resp.GrantID)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"grant": resp, "instance_id": inst.ID, "assurance": inst.Assurance,
+	})
+}
+
+func (s *Server) handleListInstances(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	list := s.instances.List(r.URL.Query().Get("host"))
+	writeJSON(w, http.StatusOK, map[string]any{"instances": list, "count": len(list)})
+}
+
+// handleRevokeInstance revokes an instance, every instance below it, and all their grants.
+func (s *Server) handleRevokeInstance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var req struct {
+		InstanceID string `json:"instance_id"`
+		Reason     string `json:"reason,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "instance_id is required")
+		return
+	}
+	reason := req.Reason
+	if reason == "" {
+		reason = "Instance revoked by administrator"
+	}
+	revoked, grants, err := s.instances.RevokeSubtree(req.InstanceID, reason)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	var revokedGrants []string
+	for _, g := range grants {
+		revokedGrants = append(revokedGrants, s.minter.RevokeGrant(g, reason)...)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"instance_id": req.InstanceID, "revoked_instances": revoked, "revoked_grants": revokedGrants, "status": "revoked",
+	})
+}

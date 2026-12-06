@@ -358,18 +358,172 @@ def main():
                        EXPOSED if after == 200 else PREVENTED,
                        f"child worked before ({before}); after its parent was revoked: gateway HTTP {after}")
 
-        # ---- target features that do not exist yet -------------------------------------------
-        has_assurance = any("assurance" in json.dumps(raw[s]) for s in raw)
-        record("T1", "P5", "grant and receipt state an assurance level",
-               PREVENTED if has_assurance else NOT_BUILT,
-               "claim present" if has_assurance else "no 'assurance' claim in any grant")
-        gw_help = subprocess.run([gw_bin, "-h"], capture_output=True, text=True).stderr
-        record("T2", "P5", "resource can require a minimum assurance level",
-               PREVENTED if "assurance" in gw_help.lower() else NOT_BUILT,
-               "gateway flag present" if "assurance" in gw_help.lower() else "gateway has no such option")
-        st, _ = call(cp + "/api/v1/instances", headers=admin)
+        # ---- instances: one key per running agent -------------------------------------------
+        reg_url, igrant_url = cp + "/api/v1/instances/register", cp + "/api/v1/instances/grants"
+        host_hdr = {"Authorization": "Bearer " + credential}
+
+        def register(definition, ikey, ipub, parent=None, parent_key=None, claim=None, proof_key=None,
+                     headers=None, proof=None):
+            body = {"definition": definition, "public_key": ipub,
+                    "proof": proof or dpop_proof(proof_key or ikey, "POST", reg_url, credential)}
+            if parent:
+                body["parent_instance"] = parent["instance_id"]
+                if parent_key:
+                    body["parent_proof"] = dpop_proof(parent_key, "POST", reg_url, credential)
+            if claim:
+                body["assurance_claim"] = claim
+            return call(reg_url, "POST", body, host_hdr if headers is None else headers)
+
+        def instance_grant(inst, ikey, session, proof_key=None, max_uses=3):
+            body = {"instance_id": inst["instance_id"], "binary_hash": "0" * 64, "session_id": session,
+                    "action": "financial.records.read", "resource": RECORDS,
+                    "constraints": {"max_uses": max_uses}}
+            return call(igrant_url, "POST", body, {
+                **host_hdr, "DPoP": dpop_proof(proof_key or ikey, "POST", igrant_url, credential)})
+
+        def bapc(claims):
+            return claims.get("urn:bap:claims") or {}
+
+        def jtxt(v):
+            return short(json.dumps(v) if not isinstance(v, str) else v, 200)
+
+        inst_defs = [("claude-code", "isess-A"), ("claude-code", "isess-B"), ("opencode", "isess-C")]
+        insts, ikeys, igrants, iraw = [], [], [], []
+        why = ""
+        for definition, sess in inst_defs:
+            k, pub = new_presenter_key()
+            st, inst = register(definition, k, pub, claim="process")
+            if st != 200:
+                why = f"register HTTP {st}: {jtxt(inst)}"
+                break
+            st, g = instance_grant(inst, k, sess)
+            if st != 200:
+                why = f"grant HTTP {st}: {jtxt(g)}"
+                break
+            insts.append(inst)
+            ikeys.append(k)
+            igrants.append(g["grant"]["token"])
+            iraw.append(parse_jws(g["grant"]["token"])[1])
+        flow_ok = not why
+        if not flow_ok:
+            for rid, pr, title in (("N1", "P1", "3 agents on one workstation have 3 distinct instance identities"),
+                                   ("N2", "P1/P3", "one instance cannot use a sibling's grant"),
+                                   ("N7", "P1", "a subagent cannot be attached to a parent without the parent's proof"),
+                                   ("N8", "P1", "revoking an instance revokes its subagents and their grants"),
+                                   ("T1", "P5", "grant and receipt state an assurance level"),
+                                   ("T2", "P5", "resource can require a minimum assurance level")):
+                record(rid, pr, title, INCONCLUSIVE, "instance flow failed: " + why)
+        else:
+            print("\n" + c("1", "WHAT THE RESOURCE SEES WITH INSTANCES") + "  (same workstation, same host credential)")
+            print(f"   {'agent':<13}{'instance':<30}{'cnf.jkt (key)':<18}{'assurance':<10}")
+            for (definition, sess), inst, rw in zip(inst_defs, insts, iraw):
+                print(f"   {definition:<13}{short(inst['instance_id'].rsplit('/', 1)[-1], 28):<30}"
+                      f"{short((rw.get('cnf') or {}).get('jkt', ''), 16):<18}{bapc(rw).get('assurance', ''):<10}")
+            ids = {bapc(rw).get("instance") for rw in iraw}
+            keys = {(rw.get("cnf") or {}).get("jkt") for rw in iraw}
+            record("N1", "P1", "3 agents on one workstation have 3 distinct instance identities",
+                   PREVENTED if len(ids) == 3 and len(keys) == 3 else EXPOSED,
+                   f"{len(inst_defs)} agents -> {len(ids)} instance ID(s), {len(keys)} key(s)")
+            own = gw_status(presenter_headers(igrants[0], ikeys[0], "GET", gw + RECORDS))
+            sib = gw_status(presenter_headers(igrants[0], ikeys[1], "GET", gw + RECORDS))
+            record("N2", "P1/P3", "one instance cannot use a sibling's grant",
+                   PREVENTED if own == 200 and sib != 200 else EXPOSED,
+                   f"owner HTTP {own}; sibling holding the same grant string: HTTP {sib}")
+            record("T1", "P5", "grant and receipt state an assurance level",
+                   PREVENTED if all(bapc(rw).get("assurance") for rw in iraw) else NOT_BUILT,
+                   "instance grants carry `assurance` and `instance` claims")
+
+        # registration attacks (these work whether or not the flow above did)
+        k1, pub1 = new_presenter_key()
+        st, _ = register("claude-code", k1, pub1, headers={})
+        record("N3", "P1", "registering an instance without the host credential",
+               PREVENTED if st in (401, 403) else EXPOSED, f"HTTP {st}")
+        st, _ = register("claude-code", k1, pub1, proof_key=other)
+        record("N4", "P1", "registering a key the caller cannot prove it holds",
+               PREVENTED if st in (400, 401, 403) else EXPOSED, f"proof signed by a different key: HTTP {st}")
+        replay_proof = dpop_proof(k1, "POST", reg_url, credential)
+        st1, _ = register("claude-code", k1, pub1, proof=replay_proof)
+        st2, _ = register("claude-code", k1, pub1, proof=replay_proof)
+        record("N5", "P3", "a registration proof cannot be replayed",
+               PREVENTED if st1 == 200 and st2 != 200 else EXPOSED, f"first HTTP {st1}, replay HTTP {st2}")
+        k2, pub2 = new_presenter_key()
+        st, claimed = register("claude-code", k2, pub2, claim="isolated")
+        if st == 200:
+            record("N6", "P5", "an instance cannot claim more assurance than the control plane allows",
+                   PREVENTED if claimed.get("assurance") in ("label", "process") else EXPOSED,
+                   f"claimed isolated, granted {claimed.get('assurance')}")
+        else:
+            record("N6", "P5", "an instance cannot claim more assurance than the control plane allows",
+                   INCONCLUSIVE, f"HTTP {st}: {jtxt(claimed)}")
+
+        if flow_ok:
+            # a subagent needs its parent's proof and is never more trusted than the parent
+            ck, cpub = new_presenter_key()
+            st, _ = register("refactorer", ck, cpub, parent=insts[0])
+            record("N7", "P1", "a subagent cannot be attached to a parent without the parent's proof",
+                   PREVENTED if st in (400, 401, 403) else EXPOSED, f"no parent proof: HTTP {st}")
+            st, _ = register("refactorer", ck, cpub, parent=insts[0], parent_key=ikeys[1])
+            record("N7b", "P1", "a sibling cannot attach a subagent under another instance",
+                   PREVENTED if st in (400, 401, 403) else EXPOSED, f"proof from the sibling's key: HTTP {st}")
+            st, child_inst = register("refactorer", ck, cpub, parent=insts[0], parent_key=ikeys[0], claim="process")
+            child_ok = st == 200
+            if child_ok:
+                _, cg = instance_grant(child_inst, ck, "isess-D")
+                child_token = cg["grant"]["token"]
+                child_before = gw_status(presenter_headers(child_token, ck, "GET", gw + RECORDS))
+                par_before = gw_status(presenter_headers(igrants[0], ikeys[0], "GET", gw + RECORDS))
+
+            # a second gateway that only accepts process-level instances
+            gw2_port = free_port()
+            gw2 = f"http://127.0.0.1:{gw2_port}"
+            gw2_log = os.path.join(tmp, "gateway2.log")
+            procs.append(subprocess.Popen(
+                [gw_bin, "-port", str(gw2_port), "-controlplane", cp, "-consume=true", "-min-assurance", "process"],
+                env=env, cwd=tmp, stdout=open(gw2_log, "w"), stderr=subprocess.STDOUT))
+            wait_healthy(gw2 + "/health", procs[-1], "gateway (min-assurance)", gw2_log)
+            kl, publ = new_presenter_key()
+            _, label_inst = register("claude-code", kl, publ)  # no claim: label
+            _, lg = instance_grant(label_inst, kl, "isess-L")
+            label_tok = lg["grant"]["token"]
+            legacy_tok = exchange("sess-LEG")[1]["access_token"]
+
+            gw2_last = {}
+
+            def gw2_status(tok, k):
+                st_, body_ = call(gw2 + RECORDS, headers=presenter_headers(tok, k, "GET", gw2 + RECORDS))
+                gw2_last[tok] = body_
+                return st_
+
+            proc_ok = gw2_status(igrants[1], ikeys[1])
+            label_refused = gw2_status(label_tok, kl)
+            legacy_refused = gw2_status(legacy_tok, key)
+            record("T2", "P5", "resource can require a minimum assurance level",
+                   PREVENTED if proc_ok == 200 and label_refused != 200 and legacy_refused != 200 else EXPOSED,
+                   f"gateway --min-assurance process: process-level instance HTTP {proc_ok}, "
+                   f"label-level instance HTTP {label_refused}, host-level grant HTTP {legacy_refused}; process-level reply: {jtxt(gw2_last.get(igrants[1]))}")
+
+            # revoking one instance takes its subtree with it and leaves siblings alone
+            if child_ok:
+                call(cp + "/api/v1/instances/revoke", "POST",
+                     {"instance_id": insts[0]["instance_id"], "reason": "identity-demo"}, admin)
+                child_after = gw_status(presenter_headers(child_token, ck, "GET", gw + RECORDS))
+                par_after = gw_status(presenter_headers(igrants[0], ikeys[0], "GET", gw + RECORDS))
+                sib_after = gw_status(presenter_headers(igrants[1], ikeys[1], "GET", gw + RECORDS))
+                st_new, _ = instance_grant(insts[0], ikeys[0], "isess-A2")
+                record("N8", "P1", "revoking an instance revokes its subagents and their grants",
+                       PREVENTED if (child_before == 200 and par_before == 200 and child_after != 200
+                                     and par_after != 200 and sib_after == 200 and st_new != 200) else EXPOSED,
+                       f"before: parent {par_before}, child {child_before}; after revoking the parent: "
+                       f"parent {par_after}, child {child_after}, unrelated sibling {sib_after}; "
+                       f"new grant for the revoked instance: HTTP {st_new}")
+            else:
+                record("N8", "P1", "revoking an instance revokes its subagents and their grants",
+                       INCONCLUSIVE, "could not register the subagent: " + jtxt(child_inst))
+        st, listing = call(cp + "/api/v1/instances", headers=admin)
+        n_listed = len(listing.get("instances", [])) if isinstance(listing, dict) else 0
         record("T3", "P1", "instances are registered and revocable as a subtree",
-               PREVENTED if st == 200 else NOT_BUILT, f"GET /api/v1/instances: HTTP {st}")
+               PREVENTED if st == 200 and n_listed >= 3 and flow_ok else NOT_BUILT,
+               f"GET /api/v1/instances: HTTP {st}, {n_listed} instance(s)")
         if edge_bin:
             r = subprocess.run([edge_bin, "identity"], capture_output=True, text=True,
                                env={**os.environ, "BAP_STATE_DIR": edge_state})
@@ -380,6 +534,11 @@ def main():
 
         static_probes()
     finally:
+        if sys.exc_info()[0] is not None:
+            for lg in (os.path.join(tmp, n) for n in ("controlplane.log", "gateway.log")):
+                if os.path.exists(lg):
+                    print("---- " + os.path.basename(lg) + " (tail) ----")
+                    print("".join(open(lg, errors="replace").readlines()[-25:]))
         for proc in reversed(procs):
             proc.terminate()
             try:
