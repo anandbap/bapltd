@@ -765,6 +765,22 @@ def inspect_release_sources(require_qualified=False):
     return manifest, bap_release.verify_manifest(manifest, paths, platform_id, require_qualified)
 
 
+def inspect_release_after_rebuild(rebuilt, require_qualified=False):
+    """The release manifest pins the hashes of the shipped binaries, so it cannot describe a binary just
+    rebuilt from source: report that instead of failing the install on a hash it can never match."""
+    if rebuilt:
+        return None, {"status": "rebuilt_locally", "source_qualified": False, "rebuilt": list(rebuilt)}
+    try:
+        return inspect_release_sources(require_qualified)
+    except ValueError as exc:
+        # In a source checkout the binaries stay locally built after the install that built them, so
+        # later installs see a hash the manifest never pinned. Only a required manifest is all-or-nothing.
+        in_checkout = os.path.isfile(os.path.join(REPO_ROOT, "bap-edge", "go.mod"))
+        if require_qualified or not in_checkout or not str(exc).startswith("release component mismatch"):
+            raise
+        return None, {"status": "source_build_unverified", "source_qualified": False, "detail": str(exc)}
+
+
 def install_core_binaries(target_dir: str, portable: bool = False):
     """Copies BAP executables and configuration assets into the user-mode directory."""
     global _LAST_LOCKED_BINARIES
@@ -2423,29 +2439,35 @@ def _latest_source_mtime(dir_path: str) -> float:
     return latest
 
 
-def rebuild_stale_repo_binaries_if_needed():
-    """Rebuilds stale Go binaries when 'bap install' runs inside a source checkout with the Go toolchain."""
-    if "unittest" in sys.modules or os.environ.get("BAP_TEST_ENV") == "1":
-        return
-    if not os.path.isfile(os.path.join(REPO_ROOT, "bap-edge", "go.mod")):
-        return
-    go_bin = shutil.which("go")
-    if not go_bin:
-        return
-
-    plat_id = get_platform_id()
-    ext = ".exe" if sys.platform == "win32" else ""
-    targets = [
+def rebuild_targets(plat_id, ext):
+    """(module dir, go package to build, primary output, mirror copies) for each binary built from source."""
+    return [
         ("bap-edge", ".", os.path.join(REPO_ROOT, "bap-edge", f"bapedge{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, f"bapedge{ext}"), os.path.join(REPO_ROOT, "dist", plat_id, "claude-client", f"bapedge{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"bapedge{ext}")]),
         ("cchook", ".", os.path.join(REPO_ROOT, "cchook", f"interceptor{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, "claude-client", "cchook", f"interceptor{ext}"), os.path.join(REPO_ROOT, "dist", plat_id, f"interceptor{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"interceptor{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"cchook-interceptor{ext}")]),
         ("bap-gateway", ".", os.path.join(REPO_ROOT, "bap-gateway", f"bapgateway{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, f"bapgateway{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"bapgateway{ext}")]),
-        ("bap-controlplane", ".", os.path.join(REPO_ROOT, "bap-controlplane", f"bapcontrolplane{ext}"),
+        ("bap-controlplane", "./cmd/server", os.path.join(REPO_ROOT, "bap-controlplane", f"bapcontrolplane{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, "controlplane", f"bapcontrolplane{ext}"), os.path.join(REPO_ROOT, "dist", plat_id, f"bapcontrolplane{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"bapcontrolplane{ext}")]),
     ]
 
+
+def rebuild_stale_repo_binaries_if_needed():
+    """Rebuilds stale Go binaries when 'bap install' runs inside a source checkout with the Go toolchain."""
+    if "unittest" in sys.modules or os.environ.get("BAP_TEST_ENV") == "1":
+        return []
+    if not os.path.isfile(os.path.join(REPO_ROOT, "bap-edge", "go.mod")):
+        return []
+    go_bin = shutil.which("go")
+    if not go_bin:
+        return []
+
+    plat_id = get_platform_id()
+    ext = ".exe" if sys.platform == "win32" else ""
+    targets = rebuild_targets(plat_id, ext)
+
+    rebuilt = []
     for mod_dir, pkg, primary_out, mirrors in targets:
         mod_path = os.path.join(REPO_ROOT, mod_dir)
         if not os.path.isfile(os.path.join(mod_path, "go.mod")):
@@ -2464,6 +2486,7 @@ def rebuild_stale_repo_binaries_if_needed():
             ldflags.append(f"-X bap-edge/pkg/version.GitCommit={sha}")
         try:
             subprocess.run([go_bin, "build", "-ldflags", " ".join(ldflags), "-o", primary_out, pkg], cwd=mod_path, check=True)
+            rebuilt.append(mod_dir)
             for m in mirrors:
                 try:
                     os.makedirs(os.path.dirname(m), exist_ok=True)
@@ -2472,9 +2495,10 @@ def rebuild_stale_repo_binaries_if_needed():
                     pass
         except Exception as exc:
             print(f"  {TermColor.YELLOW}[!] Auto-rebuild warning for {mod_dir}: {exc}{TermColor.RESET}")
+    return rebuilt
 
 
-def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, is_offline: bool = False, write_workspace: bool = False, portable: bool = False):
+def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, is_offline: bool = False, write_workspace: bool = False, portable: bool = False, mode: str = "enforce"):
     """Writes the active bap-config.json with the chosen server URL to installation target and user state dirs."""
     effective_url = "http://localhost:8080" if is_offline else server_url.strip().rstrip("/")
     is_render = "onrender.com" in effective_url
@@ -2486,7 +2510,7 @@ def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, 
         "envoy_url": "http://localhost:10000",
         "trust_domain": "bap.internal",
         "environment": "development" if (is_offline or is_local) else "production",
-        "enforcement_mode": "enforce",
+        "enforcement_mode": mode,
         "capture_user_prompt": True,
         "capture_agent_response": True,
         "developer_features": True,
@@ -2509,7 +2533,8 @@ def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, 
             os.path.expanduser("~/.bap/config.json"),
             os.path.expanduser("~/.bap/bap-config.json"),
         ])
-    if write_workspace:
+    # A repository file must never carry audit: every checkout that finds it would run unenforced.
+    if write_workspace and mode == "enforce":
         destinations.extend([
             os.path.join(workspace_root, "bap-config.json"),
             os.path.join(workspace_root, ".bap", "bap-config.json"),
@@ -2593,10 +2618,15 @@ def main():
     parser.add_argument("--no-path", action="store_true", help="Skip updating User environment PATH")
     parser.add_argument("--no-startup", action="store_true", help="Disable this installation's per-user logon startup")
     parser.add_argument("--require-release-manifest", action="store_true", help="Require a complete, internally consistent traceable pilot bundle before changing the installation")
+    parser.add_argument("--mode", choices=("enforce", "audit"), default="enforce", help="Enforcement mode written to the config. audit is only allowed with --portable (a sandbox install), so it can be tested without changing the global install")
     parser.add_argument("--non-interactive", action="store_true", help="Bypass interactive prompts and use defaults")
     parser.add_argument("--uninstall", action="store_true", help="Cleanly uninstall BAP binaries and restore original agent hooks")
     parser.add_argument("--debug", action="store_true", help="Install diagnostic, profiling, and debugging scripts (bap review, watch_session, verify_sts, check_stale_copies, etc.)")
     args = parser.parse_args()
+
+    if args.mode == "audit" and not args.portable:
+        print(f"{TermColor.RED}[!] --mode audit requires --portable --dir <path>: audit is for sandbox installs only, the global install stays enforce.{TermColor.RESET}")
+        sys.exit(1)
 
     if args.portable and not args.dir:
         print(f"{TermColor.RED}[!] --portable/--isolated requires --dir <path> so all binaries, plugins, and .bapstate remain self-contained in one directory.{TermColor.RESET}")
@@ -2678,12 +2708,14 @@ def main():
             sys.exit(1)
 
     # 1.5 Ensure any stale Go binaries inside a source checkout are rebuilt before staging/copying
-    if not args.no_rebuild:
-        rebuild_stale_repo_binaries_if_needed()
+    # A verified release bundle is installed as shipped, so --require-release-manifest never rebuilds.
+    rebuilt = []
+    if not args.no_rebuild and not args.require_release_manifest:
+        rebuilt = rebuild_stale_repo_binaries_if_needed()
 
     # 2. Deploy core binaries
     # Validate before stopping or replacing the existing installation.
-    release_manifest, release_report = inspect_release_sources(args.require_release_manifest)
+    release_manifest, release_report = inspect_release_after_rebuild(rebuilt, args.require_release_manifest)
     print(f"[*] Release provenance: {release_report['status']} (publisher signature not checked)")
     deployed_count = install_core_binaries(target_dir, portable=args.portable)
     binary_lock_failed = len(_LAST_LOCKED_BINARIES) > 0
@@ -2710,7 +2742,7 @@ def main():
         json.dump(release_report, stream, indent=2)
 
     # 2.5 Configure Central Control Plane Endpoints & write bap-config.json
-    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks, portable=args.portable)
+    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks, portable=args.portable, mode=args.mode)
 
     # 3. Update User PATH
     if not args.no_path:
