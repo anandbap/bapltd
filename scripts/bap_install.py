@@ -2474,7 +2474,7 @@ def rebuild_stale_repo_binaries_if_needed():
             print(f"  {TermColor.YELLOW}[!] Auto-rebuild warning for {mod_dir}: {exc}{TermColor.RESET}")
 
 
-def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, is_offline: bool = False, write_workspace: bool = False, portable: bool = False):
+def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, is_offline: bool = False, write_workspace: bool = False, portable: bool = False, mode: str = "enforce"):
     """Writes the active bap-config.json with the chosen server URL to installation target and user state dirs."""
     effective_url = "http://localhost:8080" if is_offline else server_url.strip().rstrip("/")
     is_render = "onrender.com" in effective_url
@@ -2486,7 +2486,7 @@ def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, 
         "envoy_url": "http://localhost:10000",
         "trust_domain": "bap.internal",
         "environment": "development" if (is_offline or is_local) else "production",
-        "enforcement_mode": "enforce",
+        "enforcement_mode": mode,
         "capture_user_prompt": True,
         "capture_agent_response": True,
         "developer_features": True,
@@ -2509,7 +2509,8 @@ def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, 
             os.path.expanduser("~/.bap/config.json"),
             os.path.expanduser("~/.bap/bap-config.json"),
         ])
-    if write_workspace:
+    # A repository file must never carry audit: every checkout that finds it would run unenforced.
+    if write_workspace and mode == "enforce":
         destinations.extend([
             os.path.join(workspace_root, "bap-config.json"),
             os.path.join(workspace_root, ".bap", "bap-config.json"),
@@ -2593,10 +2594,15 @@ def main():
     parser.add_argument("--no-path", action="store_true", help="Skip updating User environment PATH")
     parser.add_argument("--no-startup", action="store_true", help="Disable this installation's per-user logon startup")
     parser.add_argument("--require-release-manifest", action="store_true", help="Require a complete, internally consistent traceable pilot bundle before changing the installation")
+    parser.add_argument("--mode", choices=("enforce", "audit"), default="enforce", help="Enforcement mode written to the config. audit is only allowed with --portable (a sandbox install), so it can be tested without changing the global install")
     parser.add_argument("--non-interactive", action="store_true", help="Bypass interactive prompts and use defaults")
     parser.add_argument("--uninstall", action="store_true", help="Cleanly uninstall BAP binaries and restore original agent hooks")
     parser.add_argument("--debug", action="store_true", help="Install diagnostic, profiling, and debugging scripts (bap review, watch_session, verify_sts, check_stale_copies, etc.)")
     args = parser.parse_args()
+
+    if args.mode == "audit" and not args.portable:
+        print(f"{TermColor.RED}[!] --mode audit requires --portable --dir <path>: audit is for sandbox installs only, the global install stays enforce.{TermColor.RESET}")
+        sys.exit(1)
 
     if args.portable and not args.dir:
         print(f"{TermColor.RED}[!] --portable/--isolated requires --dir <path> so all binaries, plugins, and .bapstate remain self-contained in one directory.{TermColor.RESET}")
@@ -2710,7 +2716,7 @@ def main():
         json.dump(release_report, stream, indent=2)
 
     # 2.5 Configure Central Control Plane Endpoints & write bap-config.json
-    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks, portable=args.portable)
+    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks, portable=args.portable, mode=args.mode)
 
     # 3. Update User PATH
     if not args.no_path:
