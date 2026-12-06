@@ -14,7 +14,7 @@ func TestApprovalNoticeLeadsWithRequestIDAndCommand(t *testing.T) {
 	if len(first) > 120 {
 		t.Fatalf("first line should stay short, got %d chars", len(first))
 	}
-	for _, want := range []string{"Pending Request ID: req-1a2b3c4d", "cli:bash:exec", "Do NOT run bapedge zsp authorize"} {
+	for _, want := range []string{"Pending Request ID: req-1a2b3c4d", "cli:bash:exec", "Do NOT run bapedge zsp authorize", "bapedge zsp autoapprove on"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("missing %q in %q", want, msg)
 		}
