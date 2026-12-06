@@ -465,6 +465,12 @@ func RunZSP(args []string) error {
 			return err
 		}
 		inBroker := strings.TrimSpace(os.Getenv("BAP_IN_BROKER")) != ""
+		if inBroker && authz.BrokerMediated() {
+			// Agents do not request permits: the broker issues them where policy allows and raises a
+			// numbered approval request where it does not. `zsp authorize` is a human tool, and the
+			// manual flow (BAP_ZSP_AUTO_GRANTS=0) is the only place an agent used it.
+			return fmt.Errorf("%w: `bapedge zsp authorize` is for humans. Run your command normally: BAP issues a permit itself when policy allows it, or raises a request (req-...) that your developer approves with `bapedge zsp approve <request-id>`", authz.ErrHighRiskApprovalRequired)
+		}
 		if *oobApproveFlag && inBroker {
 			return fmt.Errorf("%w: --oob-approve cannot be invoked from inside an agent broker sandbox; a human operator must approve out-of-band", authz.ErrHighRiskApprovalRequired)
 		}

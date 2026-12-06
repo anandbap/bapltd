@@ -152,9 +152,28 @@ func TestSyncBinaryAndStandaloneHookDetection(t *testing.T) {
 	}
 }
 
+// Agents never request permits: inside a broker `zsp authorize` points at the normal flow, and the
+// manual flow (BAP_ZSP_AUTO_GRANTS=0) is unchanged.
+func TestZSPAuthorizeIsForHumansInsideABroker(t *testing.T) {
+	t.Setenv("BAP_ZSP_DIR", t.TempDir())
+	t.Setenv("BAP_IN_BROKER", "1")
+	t.Setenv("BAP_ZSP_AUTO_GRANTS", "1")
+	err := RunZSP([]string{"authorize", "--session-id", "s", "--actions", "git:status"})
+	if err == nil || !strings.Contains(err.Error(), "for humans") {
+		t.Fatalf("authorize inside a broker was not refused with guidance: %v", err)
+	}
+	t.Setenv("BAP_ZSP_AUTO_GRANTS", "0")
+	err = RunZSP([]string{"authorize", "--session-id", "s", "--actions", "git:status"})
+	if err != nil && strings.Contains(err.Error(), "for humans") {
+		t.Fatalf("manual flow must keep working: %v", err)
+	}
+}
+
 func TestRunZSPValidationDefaultMaxUsesAndAncestorPIDSession(t *testing.T) {
 	zspDir := t.TempDir()
 	t.Setenv("BAP_ZSP_DIR", zspDir)
+	// `zsp authorize` is a human command: run as one, whatever broker this test process was started in.
+	t.Setenv("BAP_IN_BROKER", "")
 
 	// 1. Space-separated action must fail fast with canonical colon syntax hint.
 	err := RunZSP([]string{
