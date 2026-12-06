@@ -151,7 +151,7 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 				// granted is decided by the signed permission policy (the build-test toggle) in
 				// AuthorizeSessionCommandBatch. ApprovableEffect keeps installs, publishing, network,
 				// interpreters and credentials out of this path whatever the policy says.
-				if !approved[action] && (!ApprovableEffect(action) || isInterpreterAction(action)) {
+				if !approved[action] && !autoGrantCeiling(action) {
 					return nil, false
 				}
 			}
@@ -161,7 +161,8 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 			return nil, false
 		}
 		check := atomic[0]
-		if check.EscapesWorkspace || IsHighRiskEscalationAction(check.Action) || isCredentialStorePath(check.CanonicalResource) {
+		if check.EscapesWorkspace || IsHighRiskEscalationAction(check.Action) || isCredentialStorePath(check.CanonicalResource) ||
+				((executable == "git" || executable == "git.exe") && !autoGrantCeiling(check.Action)) {
 			return nil, false
 		}
 		checks = append(checks, check)
@@ -191,11 +192,31 @@ func automaticNullRedirection(r Redirection, shell string) bool {
 	return runtime.GOOS == "windows" && (shell == "cmd" || shell == "auto" || shell == "powershell" || shell == "pwsh") && strings.EqualFold(r.Target, "NUL")
 }
 
+// automaticGitInspection answers one question: can the classifier see every effect of this git
+// command? It does not decide allow versus approve; the signed policy does that, and the action
+// ceiling (autoGrantCeiling) removes actions that never ride an automatic grant. Subcommands the
+// classifier knows (checkout, merge, rebase, restore, stash, cherry-pick, pull, ...) are therefore
+// candidates, and the policy toggles (git-local, git-sync, ...) decide whether they are granted.
 func automaticGitInspection(args []string) bool {
-	if len(args) < 2 {
+	if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 		return false
 	}
+	// Flags that make git run another program or write somewhere the classifier cannot see.
+	for _, arg := range args[2:] {
+		lower := strings.ToLower(arg)
+		for _, bad := range []string{"--output", "--ext-diff", "--textconv", "--exec", "--upload-pack", "--receive-pack", "--git-dir", "--work-tree", "--config-env", "--editor", "--open-files-in-pager"} {
+			if lower == bad || strings.HasPrefix(lower, bad+"=") {
+				return false
+			}
+		}
+		if arg == "-O" || strings.HasPrefix(arg, "-O") && args[1] != "commit" || arg == "-x" && args[1] == "rebase" || arg == "-i" && args[1] == "rebase" {
+			return false
+		}
+	}
 	switch args[1] {
+	case "tag":
+		// The classifier reads `git tag` as an inspection, but creating a tag writes a ref.
+		return false
 	case "add", "stage":
 		for _, arg := range args[2:] {
 			if strings.HasPrefix(arg, "-") && arg != "-A" && arg != "--all" && arg != "-u" && arg != "--update" {
@@ -316,9 +337,32 @@ func automaticGitInspection(args []string) bool {
 			}
 		}
 	default:
-		return false
+		// Not a subcommand with a special flag guard above. Whether it may ride an automatic grant
+		// is decided by the action the classifier gives it (autoGrantCeiling) and then by policy.
+		return true
 	}
 	return true
+}
+
+// autoGrantCeiling lists what may ever ride an automatic grant, whatever the policy says: effects the
+// classifier cannot fully see or that leave the machine or destroy work. Everything else is decided by
+// the signed permission policy alone (allow, approve or deny). This is the only code-level limit on
+// the automatic path besides syntax and interpreters.
+func autoGrantCeiling(action string) bool {
+	a := strings.ToLower(strings.TrimSpace(action))
+	if a == "" || isInterpreterAction(a) {
+		return false
+	}
+	if strings.HasPrefix(a, "git:") {
+		for _, never := range []string{":delete", ":push", ":hard", ":force", ":url", ":exec", ":clone", "git:config", "git:remote", "git:symbolic-ref", "git:external", "git:rm"} {
+			if strings.Contains(a, never) {
+				return false
+			}
+		}
+		// Action names vary (git:status, git:commit:write, git:pull:read); the list above is the limit.
+		return true
+	}
+	return ApprovableEffect(a)
 }
 
 // AuthorizeSessionCommandBatch reuses existing authority before trying an exact,
