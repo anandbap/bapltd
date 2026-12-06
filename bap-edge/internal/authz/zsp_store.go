@@ -382,7 +382,10 @@ func EnsureSessionPrincipal(zspDir, sessionID, clientType string) (*types.Crypto
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
-	minter := identity.NewWorkstationIdentityMinter(pepSecret, "bap.local")
+	minter, err := identity.NewWorkstationIdentityMinter(pepSecret, "bap.local")
+	if err != nil {
+		return nil, nil, nil, "", err
+	}
 
 	principalsDir := filepath.Join(zspDir, "principals")
 	if err := os.MkdirAll(principalsDir, 0700); err != nil {

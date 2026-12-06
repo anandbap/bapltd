@@ -13,7 +13,7 @@ import (
 // TestBAP915_CryptographicAgentIdentityMintingAndVerification verifies that an agent
 // receives an ephemeral keypair and an authentic, signed SVID tied to human identity (BAP-915).
 func TestBAP915_CryptographicAgentIdentityMintingAndVerification(t *testing.T) {
-	minter := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
+	minter, _ := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
 
 	kp, err := identity.GenerateAgentKeypair()
 	if err != nil {
@@ -59,7 +59,7 @@ func TestBAP915_CryptographicAgentIdentityMintingAndVerification(t *testing.T) {
 // TestBAP916_Atomic4TupleTaskAuthorizationEnvelope verifies that the 4-tuple envelope
 // (Who, AuthorizedBy, Intent, PermissionAsk) is signed by the agent's keypair (BAP-916).
 func TestBAP916_Atomic4TupleTaskAuthorizationEnvelope(t *testing.T) {
-	minter := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
+	minter, _ := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
 	kp, _ := identity.GenerateAgentKeypair()
 	svid, _ := minter.MintAgentSVID(kp, "alice@corp.com", "entra|123", "ws-01", "sess-01", "claude-code", time.Hour)
 
@@ -110,7 +110,7 @@ func TestBAP916_Atomic4TupleTaskAuthorizationEnvelope(t *testing.T) {
 // TestBAP917_ZeroStandingPrivilegesAndJITTaskGrants verifies that starting permissions
 // are strictly zero, grants are attenuated, single-use, and burned upon execution (BAP-917).
 func TestBAP917_ZeroStandingPrivilegesAndJITTaskGrants(t *testing.T) {
-	minter := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
+	minter, _ := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
 	engine := NewZSPEngine(minter, "pep-secret-key-test")
 
 	// 1. Starting permissions = 0: Execution without grant MUST FAIL
@@ -175,7 +175,7 @@ func TestBAP917_ZeroStandingPrivilegesAndJITTaskGrants(t *testing.T) {
 // TestBAP918_CryptographicAuditLineageAndNonRepudiation verifies that the execution
 // receipt mathematically proves Human -> Agent Key -> Intent -> Grant -> Execution (BAP-918).
 func TestBAP918_CryptographicAuditLineageAndNonRepudiation(t *testing.T) {
-	minter := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
+	minter, _ := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
 	engine := NewZSPEngine(minter, "pep-secret-key-test")
 
 	kp, _ := identity.GenerateAgentKeypair()
