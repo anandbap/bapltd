@@ -4,12 +4,16 @@
 // presented by a sibling that shares the same host credential. Instances form a tree: a subagent is a
 // child of the instance that started it, and revoking an instance revokes its whole subtree.
 //
-// State is held in memory. After a control-plane restart no instance is known, so none can obtain a new
-// grant until it registers again; grants already issued stay valid until their short TTL runs out.
+// State is held in memory and, when a database is attached with Persist, written through to it, so a
+// control-plane restart or redeploy does not orphan running agents. Without a database, none is known
+// after a restart and every agent must register again; grants already issued stay valid until their
+// short TTL runs out.
 package instances
 
 import (
 	"crypto/rand"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -66,6 +70,58 @@ type Registry struct {
 	mu   sync.Mutex
 	byID map[string]*Instance
 	kids map[string][]string
+	db   *sql.DB
+}
+
+// Persist attaches a database: it creates the table, loads every stored instance, and from then on
+// writes each change through. A nil database leaves the registry in memory only.
+func (r *Registry) Persist(db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS agent_instances (id TEXT PRIMARY KEY, body TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	rows, err := db.Query(`SELECT body FROM agent_instances`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			return err
+		}
+		var in Instance
+		if err := json.Unmarshal([]byte(body), &in); err != nil {
+			return err
+		}
+		r.byID[in.ID] = &in
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, in := range r.byID {
+		if in.Parent != "" {
+			r.kids[in.Parent] = append(r.kids[in.Parent], id)
+		}
+	}
+	r.db = db
+	return nil
+}
+
+// save writes one instance through to the database. The caller holds r.mu.
+func (r *Registry) save(in *Instance) {
+	if r.db == nil || in == nil {
+		return
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return
+	}
+	_, _ = r.db.Exec(`INSERT INTO agent_instances (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body`, in.ID, string(body))
 }
 
 // New returns an empty registry.
@@ -154,6 +210,7 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	if q.Parent != "" {
 		r.kids[q.Parent] = append(r.kids[q.Parent], id)
 	}
+	r.save(in)
 	cp := *in
 	return &cp, nil
 }
@@ -191,6 +248,7 @@ func (r *Registry) RecordGrant(id, grantID string) {
 	defer r.mu.Unlock()
 	if in, ok := r.byID[id]; ok {
 		in.Grants = append(in.Grants, grantID)
+		r.save(in)
 	}
 }
 
@@ -226,6 +284,7 @@ func (r *Registry) RevokeSubtree(id, reason string) (instances, grants []string,
 		if in.Status != "revoked" {
 			in.Status, in.Reason = "revoked", reason
 			instances = append(instances, cur)
+			r.save(in)
 		}
 		grants = append(grants, in.Grants...)
 		for _, k := range r.kids[cur] {

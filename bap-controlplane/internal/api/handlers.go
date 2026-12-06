@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"html"
 	"io"
 	"net"
@@ -200,6 +201,10 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		},
 		mux:         http.NewServeMux(),
 		serverEpoch: session.GenerateSessionID("cp"),
+	}
+	// Agent instances outlive a restart: without this a redeploy would orphan every running agent.
+	if err := s.instances.Persist(sessStore.PersistenceDB()); err != nil {
+		log.Printf("[WARN] agent instance registry is in memory only: %v", err)
 	}
 	s.initActivityEngine()
 	s.registerRoutes()
