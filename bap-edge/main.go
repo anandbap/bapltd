@@ -402,6 +402,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error starting session: %v\n", err)
 			os.Exit(1)
 		}
+	case "policy":
+		if err := cmd.RunPolicy(args); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			os.Exit(1)
+		}
 	case "policy-setting":
 		if err := cmd.RunPolicySetting(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)

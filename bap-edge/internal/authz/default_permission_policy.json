@@ -15,9 +15,21 @@
       {
         "id": "inspection",
         "match": [
-          "inspect:read", "git:status", "git:log", "git:branch", "git:diff", "git:show",
-          "git:inspect:read", "git:read", "fs:read", "fs:list", "fs:search",
-          "fs:file:read", "fs:dir:read", "repo:read", "repo:status"
+          "inspect:read",
+          "git:status",
+          "git:log",
+          "git:branch",
+          "git:diff",
+          "git:show",
+          "git:inspect:read",
+          "git:read",
+          "fs:read",
+          "fs:list",
+          "fs:search",
+          "fs:file:read",
+          "fs:dir:read",
+          "repo:read",
+          "repo:status"
         ],
         "max_uses_per_grant": 10,
         "max_ttl_seconds": 300
@@ -50,9 +62,24 @@
       "id": "approve-destructive-and-admin",
       "tier": "approve",
       "scope": "any",
-      "match": ["git:push", "git:push:*", "*:delete", "*:drop", "*:admin"],
+      "match": ["*:delete", "*:drop", "*:admin"],
       "no_auto_approve": true,
-      "reason": "destructive, publishing or administrative effect requires human approval"
+      "reason": "destructive or administrative effect requires human approval"
+    },
+    {
+      "id": "approve-git-push",
+      "tier": "approve",
+      "scope": "any",
+      "match": ["git:push", "git:push:*", "git:remote:write", "git:config:write"],
+      "no_auto_approve": true,
+      "reason": "publishing code (git push), changing remotes, or rewriting git config (aliases, hooks, url rewrites) requires human approval"
+    },
+    {
+      "id": "approve-git-rewrite",
+      "tier": "approve",
+      "scope": "any",
+      "match": ["git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete"],
+      "reason": "discarding local work (reset --hard, clean, rm, branch -D) requires human approval"
     },
     {
       "id": "approve-interpreters-and-unknown-exec",
@@ -97,23 +124,44 @@
         "fs:file:read",
         "fs:dir:read",
         "repo:read",
-        "repo:status"
+        "repo:status",
+        "git:blame:read",
+        "git:reflog:read"
       ],
       "reason": "non-mutating inspection inside the workspace (inspect:read archetype)"
     },
     {
       "id": "allow-workspace-mutate",
       "tier": "allow",
-      "match": [
-        "workspace:mutate",
-        "fs:write",
-        "fs:file:write",
-        "fs:file:edit",
-        "repo:write",
-        "git:commit:write",
-        "git:branch:write"
-      ],
+      "match": ["workspace:mutate", "fs:write", "fs:file:write", "fs:file:edit", "repo:write"],
       "reason": "project-scoped modification inside the workspace (workspace:mutate archetype)"
+    },
+    {
+      "id": "allow-git-local",
+      "tier": "allow",
+      "scope": "any",
+      "match": [
+        "git:commit:write",
+        "git:branch:write",
+        "git:reset:soft",
+        "git:cherry-pick:write",
+        "git:revert:write",
+        "git:restore:write",
+        "git:worktree:write",
+        "git:mv:write",
+        "git:apply:write",
+        "git:am:write",
+        "git:bisect:write",
+        "git:notes:write"
+      ],
+      "reason": "local git work: commit, checkout/switch, merge, rebase, cherry-pick, revert, restore, stash, worktree (nothing leaves the machine)"
+    },
+    {
+      "id": "allow-git-sync",
+      "tier": "allow",
+      "scope": "any",
+      "match": ["git:pull:read"],
+      "reason": "git fetch/pull from a named remote; a URL remote is classified separately and needs approval"
     },
     {
       "id": "allow-build-and-test",

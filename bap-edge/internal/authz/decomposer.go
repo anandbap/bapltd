@@ -179,9 +179,24 @@ func decomposeGit(tokens []string) DecomposedAction {
 	}
 
 	switch sub {
+	case "config":
+		return decomposeGitConfig(tokens)
 	case "status", "log", "diff", "show", "branch", "rev-parse", "describe", "tag",
 		"remote", "symbolic-ref", "merge-base", "rev-list", "cat-file", "ls-remote",
-		"ls-files", "ls-tree", "check-ref-format", "var", "name-rev":
+		"ls-files", "ls-tree", "check-ref-format", "var", "name-rev",
+		"blame", "grep", "reflog", "shortlog", "show-branch", "for-each-ref", "diff-tree", "whatchanged":
+		if sub == "branch" {
+			for _, t := range tokens[2:] {
+				if t == "-D" || t == "-fd" || t == "-df" {
+					return DecomposedAction{
+						CanonicalAction:   "git:branch:delete",
+						CanonicalResource: "repo:local",
+						ActionType:        "write",
+						TargetEntity:      "branch",
+					}
+				}
+			}
+		}
 		if sub == "remote" && len(tokens) > 2 {
 			remoteVerb := strings.ToLower(tokens[2])
 			switch remoteVerb {
@@ -218,8 +233,20 @@ func decomposeGit(tokens []string) DecomposedAction {
 		}
 	case "fetch", "pull":
 		remote := "origin"
-		if len(tokens) > 2 && !strings.HasPrefix(tokens[2], "-") {
-			remote = tokens[2]
+		for _, t := range tokens[2:] {
+			if !strings.HasPrefix(t, "-") {
+				remote = t
+				break
+			}
+		}
+		if !isNamedGitRemote(remote) {
+			// A URL or path can carry data in itself and is not a remote the developer configured.
+			return DecomposedAction{
+				CanonicalAction:   "git:fetch:url",
+				CanonicalResource: "git://" + remote,
+				ActionType:        "read",
+				TargetEntity:      remote,
+			}
 		}
 		return DecomposedAction{
 			CanonicalAction:   "git:pull:read",
@@ -273,17 +300,34 @@ func decomposeGit(tokens []string) DecomposedAction {
 		}
 		return DecomposedAction{
 			CanonicalAction:   "git:branch:write",
-			CanonicalResource: "git://local/" + target,
+			CanonicalResource: "repo:local",
 			ActionType:        "write",
 			TargetEntity:      target,
 		}
-	case "reset", "clean", "rm":
-		return DecomposedAction{
-			CanonicalAction:   "git:clean:delete",
-			CanonicalResource: "repo:local",
-			ActionType:        "delete",
-			TargetEntity:      sub,
+	case "reset":
+		action := "git:reset:soft"
+		for _, t := range tokens[2:] {
+			if t == "--hard" {
+				action = "git:reset:hard"
+			}
 		}
+		return DecomposedAction{CanonicalAction: action, CanonicalResource: "repo:local", ActionType: "write", TargetEntity: sub}
+	case "clean":
+		for _, t := range tokens[2:] {
+			if t == "-n" || t == "--dry-run" {
+				return DecomposedAction{CanonicalAction: "git:inspect:read", CanonicalResource: "repo:local", ActionType: "read", TargetEntity: sub}
+			}
+		}
+		return DecomposedAction{CanonicalAction: "git:clean:force", CanonicalResource: "repo:local", ActionType: "delete", TargetEntity: sub}
+	case "rm":
+		return DecomposedAction{CanonicalAction: "git:rm:write", CanonicalResource: "repo:local", ActionType: "delete", TargetEntity: sub}
+	case "cherry-pick", "revert", "restore", "mv", "apply", "am", "bisect", "notes":
+		return DecomposedAction{CanonicalAction: "git:" + sub + ":write", CanonicalResource: "repo:local", ActionType: "write", TargetEntity: sub}
+	case "worktree":
+		if len(tokens) > 2 && strings.ToLower(tokens[2]) == "list" {
+			return DecomposedAction{CanonicalAction: "git:inspect:read", CanonicalResource: "repo:local", ActionType: "read", TargetEntity: sub}
+		}
+		return DecomposedAction{CanonicalAction: "git:worktree:write", CanonicalResource: "repo:local", ActionType: "write", TargetEntity: sub}
 	default:
 		return DecomposedAction{
 			CanonicalAction:   "git:" + sub + ":exec",
@@ -292,6 +336,43 @@ func decomposeGit(tokens []string) DecomposedAction {
 			TargetEntity:      sub,
 		}
 	}
+}
+
+// isNamedGitRemote reports whether s looks like a configured remote name (origin, upstream) rather
+// than a URL, scp-style address or filesystem path.
+func isNamedGitRemote(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return !strings.HasPrefix(s, ".")
+}
+
+// decomposeGitConfig separates reading git config from writing it. Writing can plant an alias, a
+// hook path or a URL rewrite that later publishes code, so it is gated with push.
+func decomposeGitConfig(tokens []string) DecomposedAction {
+	nonFlags := 0
+	write := false
+	for _, t := range tokens[2:] {
+		switch strings.ToLower(t) {
+		case "--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section", "--edit", "-e":
+			write = true
+		}
+		if !strings.HasPrefix(t, "-") {
+			nonFlags++
+		}
+	}
+	if nonFlags >= 2 {
+		write = true
+	}
+	if write {
+		return DecomposedAction{CanonicalAction: "git:config:write", CanonicalResource: "repo:local", ActionType: "write", TargetEntity: "config"}
+	}
+	return DecomposedAction{CanonicalAction: "git:inspect:read", CanonicalResource: "repo:local", ActionType: "read", TargetEntity: "config"}
 }
 
 func decomposeGH(tokens []string) DecomposedAction {
