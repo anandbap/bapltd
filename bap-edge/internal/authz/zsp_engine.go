@@ -17,9 +17,9 @@ import (
 )
 
 var (
-	ErrZeroStandingPrivilegeViolation = errors.New("zero standing privileges violation: execution blocked without valid task grant")
-	ErrGrantExpired                   = errors.New("task grant has expired")
-	ErrGrantBurned                    = errors.New("task grant already burned (max uses exceeded)")
+	ErrZeroStandingPrivilegeViolation = errors.New("zero standing privileges violation: execution blocked without valid task permit")
+	ErrGrantExpired                   = errors.New("task permit has expired")
+	ErrGrantBurned                    = errors.New("task permit already burned (max uses exceeded)")
 	ErrActionNotGranted               = errors.New("attempted action exceeds granted task scope")
 	ErrResourceNotGranted             = errors.New("attempted resource target exceeds granted task boundaries")
 	ErrInvalidEnvelope                = errors.New("invalid task authorization envelope")
@@ -172,7 +172,7 @@ func (e *ZSPEngine) AuthorizeTaskEnvelope(env *types.TaskAuthorizationEnvelope, 
 		maxUses, ttl = cu, ct
 		narrowed = true
 		if narrowingReason == "" {
-			narrowingReason = fmt.Sprintf("Monotonic scope attenuation: uses/TTL clamped to the %q grant class ceiling (max uses %d, max TTL %ds)",
+			narrowingReason = fmt.Sprintf("Monotonic scope attenuation: uses/TTL clamped to the %q permit class ceiling (max uses %d, max TTL %ds)",
 				grantClass, cu, int(ct.Seconds()))
 		}
 	}
@@ -237,7 +237,7 @@ func (e *ZSPEngine) ConsumeTaskGrant(
 
 	grant, exists := e.grants[grantID]
 	if !exists {
-		return nil, fmt.Errorf("%w: unrecognized grant ID %s", ErrZeroStandingPrivilegeViolation, grantID)
+		return nil, fmt.Errorf("%w: unrecognized permit ID %s", ErrZeroStandingPrivilegeViolation, grantID)
 	}
 	if grant.CommandHash != "" && grant.CommandHash != batchCommandHash(commandExecuted) {
 		return nil, fmt.Errorf("%w: command differs from authorized batch", ErrActionNotGranted)
@@ -322,7 +322,7 @@ func (e *ZSPEngine) LoadGrant(g *types.TaskGrant) error {
 	}
 	expected := e.signGrant(g)
 	if !hmac.Equal([]byte(expected), []byte(g.AuthoritySignature)) {
-		return fmt.Errorf("%w: forged or tampered task grant %s", ErrZeroStandingPrivilegeViolation, g.GrantID)
+		return fmt.Errorf("%w: forged or tampered task permit %s", ErrZeroStandingPrivilegeViolation, g.GrantID)
 	}
 	e.mu.Lock()
 	copy := *g
@@ -341,7 +341,7 @@ func (e *ZSPEngine) CheckTaskGrant(grantID, attemptedAction, targetResource stri
 	}
 	grant, exists := e.grants[grantID]
 	if !exists {
-		return nil, fmt.Errorf("%w: unrecognized grant ID %s", ErrZeroStandingPrivilegeViolation, grantID)
+		return nil, fmt.Errorf("%w: unrecognized permit ID %s", ErrZeroStandingPrivilegeViolation, grantID)
 	}
 	now := time.Now().UTC()
 	if now.After(grant.ExpiresAt) {

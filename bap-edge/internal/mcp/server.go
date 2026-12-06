@@ -90,7 +90,7 @@ type ServerConfig struct {
 
 func (c ServerConfig) grantsEnforced() bool { return c.GrantsEnforced == nil || c.GrantsEnforced() }
 
-const useBrokerSuggestion = `AGENT: run it with your shell tool as bapedge exec --shell <shell> "<command>", which checks task grants and asks the developer to approve.`
+const useBrokerSuggestion = `AGENT: run it with your shell tool as bapedge exec --shell <shell> "<command>", which checks task permits and asks the developer to approve.`
 
 // beyondInspection returns why bap_execute must not run command, or "" if the command only inspects
 // the workspace. bap_execute spends no task grant, so it may run only what needs none.
@@ -179,7 +179,7 @@ func handleRequest(w *bufio.Writer, req JSONRPCRequest, authorizer *authz.Author
 			{
 				Name: "bap_execute",
 				Description: "Runs a command that only inspects the workspace (for example git status or a file listing). " +
-					"Anything else is refused: run it with your shell tool through bapedge exec, which handles task grants and approvals. " +
+					"Anything else is refused: run it with your shell tool through bapedge exec, which handles task permits and approvals." +
 					"Every command is evaluated against enterprise Cedar security invariants and recorded.",
 				InputSchema: InputSchema{
 					Type: "object",

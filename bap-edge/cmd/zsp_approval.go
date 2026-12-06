@@ -180,7 +180,7 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 		emitApprovalLifecycle(req, "approval_denied")
 	}
 	if approve {
-		fmt.Printf("[BAP ZERO-TRUST] Request %s APPROVED. Grant %s minted for session %s (%d uses, expires %s). Tell the agent to retry.\n",
+		fmt.Printf("[BAP ZERO-TRUST] Request %s APPROVED. Permit %s issued for session %s (%d uses, expires %s). Tell the agent to retry.\n",
 			req.ID, grant.GrantID, req.SessionID, grant.MaxUses, grant.ExpiresAt.Local().Format("15:04:05"))
 	} else {
 		fmt.Printf("[BAP ZERO-TRUST] Request %s DENIED.\n", req.ID)

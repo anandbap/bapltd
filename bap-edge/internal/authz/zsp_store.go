@@ -606,7 +606,7 @@ func submitTaskEnvelopeBound(
 
 	if err := withZSPStoreLock(zspDir, "grants-"+sessionID, func() error {
 		if n := countSessionGrants(zspDir, sessionID); n >= pol.Ceiling.MaxMintsPerSession {
-			return fmt.Errorf("%w: %d grants already minted for session (cap %d)", ErrMintCapExceeded, n, pol.Ceiling.MaxMintsPerSession)
+			return fmt.Errorf("%w: %d permits already minted for session (cap %d)", ErrMintCapExceeded, n, pol.Ceiling.MaxMintsPerSession)
 		}
 		if err := saveSessionGrant(zspDir, sessionID, grant); err != nil {
 			return err
@@ -963,7 +963,7 @@ func VerifyOrConsumeSessionZSPChecks(
 		checkGrantCoversAll := func(g *types.TaskGrant) (*types.TaskGrant, error) {
 			sessionMatches := isGrantSessionMatched(g, sessionID)
 			if !sessionMatches && g.PrincipalSVID != svid.Subject {
-				return nil, fmt.Errorf("%w: grant belongs to a different session or principal", ErrZeroStandingPrivilegeViolation)
+				return nil, fmt.Errorf("%w: permit belongs to a different session or principal", ErrZeroStandingPrivilegeViolation)
 			}
 			var checked *types.TaskGrant
 			for _, chk := range checks {
@@ -986,7 +986,7 @@ func VerifyOrConsumeSessionZSPChecks(
 					return nil, err
 				}
 				if g.PolicyHash != batchPolicyHash(policy) {
-					return nil, fmt.Errorf("%w: batch grant policy has changed", ErrActionNotGranted)
+					return nil, fmt.Errorf("%w: batch permit policy has changed", ErrActionNotGranted)
 				}
 			}
 			return checked, nil
@@ -1021,7 +1021,7 @@ func VerifyOrConsumeSessionZSPChecks(
 						if persistErr := persistGrantEverywhere(zspDir, sessionID, updated); persistErr != nil {
 							// An unrecorded consumption could be replayed: fail closed.
 							if firstErr == nil {
-								firstErr = fmt.Errorf("%w: could not record grant consumption: %v", ErrZeroStandingPrivilegeViolation, persistErr)
+								firstErr = fmt.Errorf("%w: could not record permit consumption: %v", ErrZeroStandingPrivilegeViolation, persistErr)
 							}
 							return false
 						}

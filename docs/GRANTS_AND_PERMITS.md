@@ -34,6 +34,6 @@ It prints the rule for each effect and a final line: `AUTO-PERMIT`, `NEEDS-APPRO
 
 ## Names that did not change
 
-The code, wire formats and stored records still say "grant" for local permits (`TaskGrant`, `grant_id` in receipts, `bapedge zsp grants`, `/api/v1/sts/tokens`, dashboard fields, audit JSON). Renaming them would break parsers and history, so the user-facing words and the documents change first and the stored names follow later behind aliases. When you read "task grant" in an older document or a receipt, read "permit".
+The command line says "permit" in its messages, and `bapedge zsp permits` lists them (`zsp grants` still works). The code, wire formats and stored records still say "grant" for local permits (`TaskGrant`, `grant_id` in receipts and JSON output, `--grant-id`, `/api/v1/sts/tokens`, dashboard fields, audit entries). Renaming those would break parsers and history, so they follow later behind aliases. When you read "task grant" in an older document or a receipt, read "permit".
 
 `bapedge zsp authorize` is a human command. Agents do not run it: they run their command, and BAP issues a permit or raises a request.

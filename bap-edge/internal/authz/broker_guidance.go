@@ -43,9 +43,9 @@ func RaisesApprovalRequest(policy *PermissionPolicy, checks []ZSPActionCheck, re
 func ApprovalRefusalReason(decision PolicyEvaluation, actions string, err error) string {
 	need := FormatPairs(decision.NeedsApproval)
 	if len(decision.NeedsApproval) == 0 {
-		need = actions + " has no usable grant and is not granted automatically"
+		need = actions + " has no usable permit and is not permitted automatically"
 	}
-	return fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s (current grants refused this call: %v)", need, err)
+	return fmt.Sprintf("ZeroStandingPrivilegeViolation: HumanApprovalRequired: %s (current permits refused this call: %v)", need, err)
 }
 
 // UngrantableNativeSuggestion is the guidance for ErrNativeUngrantable, in either grant mode.

@@ -32,8 +32,8 @@ import (
 var (
 	ErrActionDenied            = errors.New("permission policy denies this action: it is never grantable to an agent")
 	ErrWildcardNotPermitted    = errors.New("wildcard permission is not permitted")
-	ErrMintCapExceeded         = errors.New("per-session grant mint cap exceeded")
-	ErrSigningSecretMissing    = errors.New("grant signing secret is not configured; refusing to operate (fail-closed)")
+	ErrMintCapExceeded         = errors.New("per-session permit mint cap exceeded")
+	ErrSigningSecretMissing    = errors.New("permit signing secret is not configured; refusing to operate (fail-closed)")
 	ErrPermissionPolicyInvalid = errors.New("permission policy is invalid")
 	ErrPolicySignature         = errors.New("permission policy override signature missing or invalid")
 )

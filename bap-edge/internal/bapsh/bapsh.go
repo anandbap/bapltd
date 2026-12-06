@@ -656,7 +656,7 @@ func bapGuard(
 				Reason: authz.ApprovalRefusalReason(decision, authz.SummarizeZSPActions(zspChecks), zspErr),
 			})
 			if rErr == nil && p != nil {
-				return fmt.Errorf("%s\nCurrent grants refused this call: %w", authz.ApprovalNotice(p.ID, "Action(s) require verified human approval.", "retry once approved."), zspErr)
+				return fmt.Errorf("%s\nCurrent permits refused this call: %w", authz.ApprovalNotice(p.ID, "Action(s) require verified human approval.", "retry once approved."), zspErr)
 			}
 			return fmt.Errorf("HUMAN APPROVAL REQUIRED: the action requires interactive human approval, but no request could be recorded: %w", zspErr)
 		}

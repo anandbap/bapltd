@@ -126,7 +126,7 @@ func TestRetryAfterApproval_PluginHookUnrecognizedExecutable(t *testing.T) {
 	f := newRetryFixture(t)
 	const session, command = "sess-retry-plugin", "fixture-unknown-tool --check"
 	first := evaluateWithBapedgeTool(session, "claude-code", "PowerShell", command, "")
-	if !strings.Contains(first.Reason, "current grants refused this call") {
+	if !strings.Contains(first.Reason, "current permits refused this call") {
 		t.Errorf("refusal must keep the grant error, got %q", first.Reason)
 	}
 	f.approveOnlyRequest(t, first)

@@ -209,13 +209,13 @@ func RunZSP(args []string) error {
 		fmt.Printf("  Standing Privileges: NONE (Starting Permission Set: ZERO / ZSP Active)\n")
 		return nil
 
-	case "status", "list", "grants":
+	case "status", "list", "permits", "grants":
 		fs := flag.NewFlagSet("zsp status", flag.ContinueOnError)
 		sessFlag := fs.String("session-id", "", "Session ID")
 		clientFlag := fs.String("client", "claude-code", "Agent client type")
 		jsonFlag := fs.Bool("json", false, "JSON output")
-		allFlag := fs.Bool("all", false, "Show all grants including burned/used and expired")
-		allSessionsFlag := fs.Bool("all-sessions", false, "Show grants across all sessions on this workstation")
+		allFlag := fs.Bool("all", false, "Show all permits including burned/used and expired")
+		allSessionsFlag := fs.Bool("all-sessions", false, "Show permits across all sessions on this workstation")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -236,9 +236,9 @@ func RunZSP(args []string) error {
 				return nil
 			}
 			fmt.Println("================================================================================")
-			fmt.Println("  [BAP ZERO-TRUST] Workstation ZSP Task Grant Ledger (All Sessions)")
+			fmt.Println("  [BAP ZERO-TRUST] Workstation ZSP Task Permit Ledger (All Sessions)")
 			fmt.Println("================================================================================")
-			fmt.Printf("  Total Recorded Grants: %d\n", len(allG))
+			fmt.Printf("  Total Recorded Permits: %d\n", len(allG))
 			for idx, g := range allG {
 				mode := "AUTOMATIC (Cedar Policy)"
 				if strings.Contains(strings.ToLower(g.DelegationType), "oob") ||
@@ -296,7 +296,7 @@ func RunZSP(args []string) error {
 			return nil
 		}
 		fmt.Println("================================================================================")
-		fmt.Println("  [BAP ZERO-TRUST] Agent Principal & ZSP Task Grant Ledger")
+		fmt.Println("  [BAP ZERO-TRUST] Agent Principal & ZSP Task Permit Ledger")
 		fmt.Println("================================================================================")
 		if rep.Principal != nil {
 			fmt.Printf("  Agent Principal SVID: %s\n", rep.Principal.Subject)
@@ -306,7 +306,7 @@ func RunZSP(args []string) error {
 		}
 		fmt.Printf("  Session ID:           %s\n", rep.SessionID)
 		fmt.Printf("  Standing Privileges:  %s\n", rep.StandingPrivileges)
-		fmt.Printf("  Active JIT Grants:    %d\n", len(rep.ActiveGrants))
+		fmt.Printf("  Active JIT Permits:   %d\n", len(rep.ActiveGrants))
 		for _, g := range rep.ActiveGrants {
 			mode := "AUTOMATIC (Cedar Policy)"
 			if strings.Contains(strings.ToLower(g.DelegationType), "oob") ||
@@ -330,9 +330,9 @@ func RunZSP(args []string) error {
 			}
 		}
 
-		showHistory := *allFlag || sub == "grants" || len(rep.ActiveGrants) == 0
+		showHistory := *allFlag || sub == "permits" || sub == "grants" || len(rep.ActiveGrants) == 0
 		if showHistory && len(burnedGrants) > 0 {
-			fmt.Printf("  Used & Burned Grants: %d (Zero Standing Privilege Expended)\n", len(burnedGrants))
+			fmt.Printf("  Used & Burned Permits: %d (Zero Standing Privilege Expended)\n", len(burnedGrants))
 			for _, g := range burnedGrants {
 				mode := "AUTOMATIC (Cedar Policy)"
 				if strings.Contains(strings.ToLower(g.DelegationType), "oob") ||
@@ -361,7 +361,7 @@ func RunZSP(args []string) error {
 		}
 
 		if showHistory && len(expiredGrants) > 0 {
-			fmt.Printf("  Expired Unused Grants:%d\n", len(expiredGrants))
+			fmt.Printf("  Expired Unused Permits:%d\n", len(expiredGrants))
 			for _, g := range expiredGrants {
 				fmt.Printf("    - %s [EXPIRED UNUSED] actions=%v exp=%s\n", g.GrantID, g.AllowedActions, g.ExpiresAt.Format("15:04:05Z"))
 			}
@@ -373,7 +373,7 @@ func RunZSP(args []string) error {
 
 	case "playback":
 		fs := flag.NewFlagSet("zsp playback", flag.ContinueOnError)
-		limitFlag := fs.Int("limit", 50, "Max grants to playback")
+		limitFlag := fs.Int("limit", 50, "Max permits to playback")
 		jsonFlag := fs.Bool("json", false, "Output playback in JSON format")
 		if err := fs.Parse(rest); err != nil {
 			return err
@@ -394,10 +394,10 @@ func RunZSP(args []string) error {
 			return nil
 		}
 		fmt.Println("================================================================================")
-		fmt.Println("  [BAP ZERO-TRUST] 🎬 ZSP Grant Lifecycle Playback & Policy Tuning Feed")
+		fmt.Println("  [BAP ZERO-TRUST] 🎬 ZSP Permit Lifecycle Playback & Policy Tuning Feed")
 		fmt.Println("================================================================================")
 		if len(grants) == 0 {
-			fmt.Println("  (No ZSP task grants recorded on this workstation yet)")
+			fmt.Println("  (No ZSP task permits recorded on this workstation yet)")
 			fmt.Println("================================================================================")
 			return nil
 		}
@@ -438,10 +438,10 @@ func RunZSP(args []string) error {
 		}
 		fmt.Println("--------------------------------------------------------------------------------")
 		fmt.Printf("  PLAYBACK SUMMARY FOR POLICY TUNING:\n")
-		fmt.Printf("    Total Grants Replayed: %d (%d Automatic, %d Step-Up HITL)\n", total, autoCount, manualCount)
+		fmt.Printf("    Total Permits Replayed: %d (%d Automatic, %d Step-Up HITL)\n", total, autoCount, manualCount)
 		fmt.Printf("    Automation Velocity:   %.1f%% automated by Cedar invariants\n", autoPct)
 		if autoCount > 3 {
-			fmt.Printf("    Policy Recommendation: Recurring safe routine grants qualify for permanent Cedar rules.\n")
+			fmt.Printf("    Policy Recommendation: Recurring safe routine permits qualify for permanent Cedar rules.\n")
 		}
 		fmt.Println("================================================================================")
 		return nil
@@ -457,8 +457,8 @@ func RunZSP(args []string) error {
 		actionsFlag := fs.String("actions", "", "Comma-separated canonical actions requested (e.g. git:status,git:log)")
 		resourcesFlag := fs.String("resources", "workspace://current", "Comma-separated resource scopes (default: workspace://current)")
 		authByFlag := fs.String("authorized-by", "", "Approver/human owner email")
-		maxUsesFlag := fs.Int("max-uses", 1, "Maximum ephemeral execution uses before grant burns")
-		ttlFlag := fs.Duration("ttl", 300*time.Second, "Grant TTL (e.g. 300s)")
+		maxUsesFlag := fs.Int("max-uses", 1, "Maximum ephemeral execution uses before the permit burns")
+		ttlFlag := fs.Duration("ttl", 300*time.Second, "Permit TTL (e.g. 300s)")
 		oobApproveFlag := fs.Bool("oob-approve", false, "Out-of-band human operator approval (forbidden inside agent broker)")
 		jsonFlag := fs.Bool("json", false, "JSON output")
 		if err := fs.Parse(rest); err != nil {
@@ -633,12 +633,12 @@ func RunZSP(args []string) error {
 			fmt.Printf("  Reason:            %s\n", grant.NarrowingReason)
 		}
 		if reusedApprovedGrant {
-			fmt.Printf("[BAP ZERO-TRUST] Human-approved grant is still live and covers this request; reusing it (no new request raised)\n")
-			fmt.Printf("  Run your command now. The grant expires soon and has limited uses.\n")
+			fmt.Printf("[BAP ZERO-TRUST] Human-approved permit is still live and covers this request; reusing it (no new request raised)\n")
+			fmt.Printf("  Run your command now. The permit expires soon and has limited uses.\n")
 		} else {
-			fmt.Printf("[BAP ZERO-TRUST] 4-Tuple Task Envelope Authorized -> JIT TaskGrant Minted\n")
+			fmt.Printf("[BAP ZERO-TRUST] 4-Tuple Task Envelope Authorized -> JIT Permit Issued\n")
 		}
-		fmt.Printf("  Grant ID:          %s\n", grant.GrantID)
+		fmt.Printf("  Permit ID:         %s\n", grant.GrantID)
 		fmt.Printf("  Envelope ID:       %s\n", grant.EnvelopeID)
 		fmt.Printf("  Session ID:        %s\n", grant.SessionID)
 		if grant.RequestingSessionID != "" && grant.RequestingSessionID != grant.SessionID {
@@ -653,7 +653,7 @@ func RunZSP(args []string) error {
 		fmt.Printf("  Allowed Resources: %v\n", grant.AllowedResources)
 		fmt.Printf("  Max Uses / TTL:    %d uses | expires %s\n", grant.MaxUses, grant.ExpiresAt.Format(time.RFC3339))
 		if grant.GrantClass != "" {
-			fmt.Printf("  Grant Class:       %s (delegation: %s)\n", grant.GrantClass, grant.DelegationType)
+			fmt.Printf("  Permit Class:      %s (delegation: %s)\n", grant.GrantClass, grant.DelegationType)
 		}
 		return nil
 
@@ -695,7 +695,7 @@ func RunZSP(args []string) error {
 		actionFlag := fs.String("action", "", "Canonical action")
 		resFlag := fs.String("resource", "workspace://current", "Canonical resource")
 		cmdFlag := fs.String("command", "", "Command executed")
-		consumeFlag := fs.Bool("consume", false, "Burn one grant use if authorized")
+		consumeFlag := fs.Bool("consume", false, "Burn one permit use if authorized")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -720,7 +720,7 @@ func RunZSP(args []string) error {
 	case "revoke":
 		fs := flag.NewFlagSet("zsp revoke", flag.ContinueOnError)
 		sessFlag := fs.String("session-id", "", "Session ID")
-		grantFlag := fs.String("grant-id", "", "Specific Grant ID to revoke (default: all in session)")
+		grantFlag := fs.String("grant-id", "", "Specific permit ID to revoke (default: all in session)")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
@@ -729,7 +729,7 @@ func RunZSP(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("[BAP ZERO-TRUST] Revoked %d JIT TaskGrant(s) for session %s.\n", n, sessionID)
+		fmt.Printf("[BAP ZERO-TRUST] Revoked %d JIT permit(s) for session %s.\n", n, sessionID)
 		return nil
 
 	default:
@@ -825,11 +825,11 @@ func printZSPUsage() {
 Subcommands:
   inbox      Review pending requests interactively without copying IDs (--watch waits for new requests)
   init       Initialize cryptographic Agent Principal SVID with 0 standing privileges
-  status     Inspect cryptographic principal, standing privilege posture, and JIT grants
-  playback   Replay full chronological grant lifecycle, modes (auto vs HITL) and policy recommendations
-  authorize  Submit signed 4-Tuple Task Authorization Envelope and mint least-privilege JIT TaskGrant
-  check      Verify (or consume) a TaskGrant for a specific action & resource
-  revoke     Immediately burn one or all TaskGrants in a session
+  status     Inspect cryptographic principal, standing privilege posture, and JIT permits (alias: permits)
+  playback   Replay full chronological permit lifecycle, modes (auto vs HITL) and policy recommendations
+  authorize  Submit a signed 4-Tuple Task Authorization Envelope for a least-privilege permit (humans)
+  check      Verify (or consume) a permit for a specific action & resource
+  revoke     Immediately burn one or all permits in a session
   approvals  List pending human-approval requests (alias: requests)
   approve    Approve a pending request by id (human only, one-time code)
   deny       Deny a pending request by id (human only)
