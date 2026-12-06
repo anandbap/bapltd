@@ -74,6 +74,13 @@ func policyCLI(args []string, out io.Writer) error {
 	if c.token == "" {
 		c.token = strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN"))
 	}
+	switch verb {
+	case "set", "allow", "approve", "deny", "preset", "reset":
+		// An agent session must never be able to loosen its own policy, token or not.
+		if os.Getenv("BAP_IN_BROKER") != "" {
+			return errors.New("changing the permission policy is a human-operator action and cannot run inside an agent session")
+		}
+	}
 	if c.token == "" {
 		return errors.New("the administrator token is required: pass --admin-token or set BAP_ADMIN_TOKEN")
 	}
