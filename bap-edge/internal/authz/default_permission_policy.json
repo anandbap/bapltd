@@ -125,7 +125,7 @@
         "fs:dir:read",
         "repo:read",
         "repo:status",
-        "git:blame:read",
+        "git:blame:read", "shell:cd:read",
         "git:reflog:read"
       ],
       "reason": "non-mutating inspection inside the workspace (inspect:read archetype)"

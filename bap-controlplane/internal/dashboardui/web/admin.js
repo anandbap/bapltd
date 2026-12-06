@@ -62,6 +62,7 @@
         renderPromptMode(data.prompt_capture || 'required');
         renderWriteApproval(data.write_approval);
         renderPermissions(data);
+        loadSuggestions();
       }
     }).catch(function (err) { if (run === epoch) showMessage('promptStatus', 'Could not load prompt reporting setting: ' + err.message); });
   }
@@ -81,7 +82,7 @@
   var TIER_LABEL = {allow: 'Allow', approve: 'Needs approval', deny: 'Deny'};
   function permControls() {
     var allow = authorized() && !permBusy;
-    ['permList', 'permPresets'].forEach(function (id) {
+    ['permList', 'permPresets', 'permSuggestions'].forEach(function (id) {
       var box = $(id);
       if (!box || !box.querySelectorAll) return;
       Array.prototype.forEach.call(box.querySelectorAll('select,button'), function (el) { el.disabled = !allow; });
@@ -117,6 +118,39 @@
       showMessage('permStatus', $('permStatus').textContent + ' Saved.');
     }).catch(function (err) { if (run === epoch) { renderPermissions(permData); showMessage('permStatus', 'Not saved: ' + err.message); } })
       .finally(function () { if (run === epoch) { permBusy = false; permControls(); } });
+  }
+  var sugKinds = {loosen: 'Prompts keep coming', review: 'High risk: review', tighten: 'Review: possible misuse'};
+  function renderSuggestions(data) {
+    var box = $('permSuggestions');
+    if (!box) return;
+    var list = (data && data.suggestions) || [];
+    box.innerHTML = list.map(function (s) {
+      return '<article class="panel"><h3>' + esc(s.label) + ' <span class="chip">' + esc(sugKinds[s.kind] || s.kind) + '</span> <span class="chip">' + esc(s.risk) + ' risk</span></h3>' +
+        '<p>' + esc(s.reason) + '</p>' +
+        (s.would_stop_prompting ? '<p><small>Replay: would have removed ' + esc(s.would_stop_prompting) + ' prompt(s) in ' + esc(data.window_days) + ' days.</small></p>' : '') +
+        (s.caution ? '<p><small>Caution: ' + esc(s.caution) + '</small></p>' : '') +
+        '<div class="btns"><button class="btn" data-perm-apply="' + esc(s.toggle) + '" data-perm-tier="' + esc(s.suggest) + '">Set to ' + esc(TIER_LABEL[s.suggest] || s.suggest) + '</button></div></article>';
+    }).join('');
+    showMessage('permSuggestStatus', list.length ? list.length + ' suggestion(s) from ' + esc(data.events_read) + ' events.' : 'No suggestions: nothing is costing repeated approvals and no allowed switch looks risky (' + esc((data && data.events_read) || 0) + ' events read).');
+    permControls();
+  }
+  function loadSuggestions() {
+    if (!authorized() || !$('permSuggestions')) return Promise.resolve();
+    var run = epoch;
+    showMessage('permSuggestStatus', 'Loading...');
+    return deps.getJSON('/api/v1/admin/policy/suggestions?days=7').then(function (data) {
+      if (run === epoch && authorized()) renderSuggestions(data);
+    }).catch(function (err) { if (run === epoch) showMessage('permSuggestStatus', 'Could not load suggestions: ' + err.message); });
+  }
+  function onSuggestClick(event) {
+    var b = event.target && event.target.closest ? event.target.closest('button') : event.target;
+    var id = b && b.getAttribute && b.getAttribute('data-perm-apply');
+    if (!id || !permData) return Promise.resolve();
+    var tier = b.getAttribute('data-perm-tier');
+    var t = permData.permission_catalog.filter(function (x) { return x.id === id; })[0];
+    var loosening = t && tier === 'allow' && t.default !== 'allow';
+    return savePermission({permission_tier: {id: id, tier: tier}},
+      loosening ? 'Allow "' + t.label + '" without approval for every machine in the fleet? (' + t.description + ')' : '').then(loadSuggestions);
   }
   function onPermChange(event) {
     var sel = event.target, id = sel && sel.getAttribute && sel.getAttribute('data-perm-id');
@@ -296,6 +330,7 @@
     epoch++; bundle = null; requests = []; validated = simulated = ''; busy = false; deciding.clear();
     promptMode = null; promptBusy = false; showMessage('promptStatus', 'Not loaded.');
     permData = null; permBusy = false; if ($('permList')) { $('permList').innerHTML = ''; $('permPresets').innerHTML = ''; showMessage('permStatus', 'Not loaded.'); }
+    if ($('permSuggestions')) { $('permSuggestions').innerHTML = ''; showMessage('permSuggestStatus', 'Not loaded.'); }
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
     ['policyDraft','policySchema','policyReason','approvalReviewer'].forEach(function (id) { $(id).value = ''; });
@@ -311,6 +346,8 @@
       $('promptSave').addEventListener('click', savePromptMode);
       if ($('permList')) $('permList').addEventListener('change', onPermChange);
       if ($('permPresets')) $('permPresets').addEventListener('click', onPermClick);
+      if ($('permSuggestRefresh')) $('permSuggestRefresh').addEventListener('click', loadSuggestions);
+      if ($('permSuggestions')) $('permSuggestions').addEventListener('click', onSuggestClick);
       if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
       promptRadios().forEach(function (r) { r.addEventListener('change', promptControls); });
       $('approvalsRefresh').addEventListener('click', loadRequests);
