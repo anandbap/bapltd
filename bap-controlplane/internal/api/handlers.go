@@ -31,6 +31,7 @@ import (
 	"bap-controlplane/internal/endpoint"
 	"bap-controlplane/internal/governance"
 	"bap-controlplane/internal/hitl"
+	"bap-controlplane/internal/instances"
 	"bap-controlplane/internal/intent"
 	"bap-controlplane/internal/notary"
 	"bap-controlplane/internal/otc"
@@ -64,6 +65,7 @@ type Server struct {
 	pilotRoster         *pilot.Roster
 	pilotRosterRevision string
 	registry            *registry.Store
+	instances           *instances.Registry
 	otcStore            *otc.Store
 	minter              *authz.TokenMinter
 	policyStore         *policy.Store
@@ -181,6 +183,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
 		writeApprovals:  writeapproval.NewStore(),
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
+		instances:       instances.New(),
 		jwsTrustStore:   notary.NewJWSTrustStore("https://controlplane.bap.internal", "https://gateway.bap.internal", os.Getenv("BAP_JWS_SIGNING_KEY")),
 		siemExporter:    audit.NewSIEMExporter(""),
 		envMode:         "dev",
@@ -366,6 +369,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/grants/acquire", s.handleAcquireGrant)
 	s.mux.HandleFunc("/api/v1/grants/delegate", s.handleDelegateGrant)
 	s.mux.HandleFunc("/api/v1/grants/revoke", s.requireAdminAuth(s.handleRevokeGrant))
+	s.mux.HandleFunc("/api/v1/instances", s.requireAdminViewer(s.handleListInstances))
+	s.mux.HandleFunc("/api/v1/instances/register", s.handleRegisterInstance)
+	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
+	s.mux.HandleFunc("/api/v1/instances/revoke", s.requireAdminAuth(s.handleRevokeInstance))
 	s.mux.HandleFunc("/api/v1/instances/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/control/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/agents", s.requireAdminViewer(s.handleListAgents))
@@ -1884,7 +1891,7 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 
 // issueGrant applies grant policy for an authenticated agent and mints the
 // grant. It returns the response, or an HTTP status and message.
-func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req types.AcquireGrantRequest) (types.AcquireGrantResponse, int, string) {
+func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req types.AcquireGrantRequest, mods ...authz.ClaimMod) (types.AcquireGrantResponse, int, string) {
 	owner := agent.UserEmail
 	if owner == "" {
 		owner = agent.OwnerEmail
@@ -1941,6 +1948,7 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 		req.Constraints,
 		policyVersion,
 		req.Audience,
+		mods...,
 	)
 	if err != nil {
 		return types.AcquireGrantResponse{}, http.StatusForbidden, "Failed to mint authority token: " + err.Error()

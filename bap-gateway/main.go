@@ -50,6 +50,9 @@ type GatewayConfig struct {
 	BackendURL    string
 	BackendPrefix string
 	BackendToken  string
+	// MinAssurance is the weakest instance assurance this gateway accepts: label, process, isolated
+	// or attested. A grant that states none counts as label. Empty accepts any.
+	MinAssurance string
 }
 
 // TokenClaims is the gateway's view of a verified grant (see claimsFromWire).
@@ -67,6 +70,8 @@ type TokenClaims struct {
 	SPIFFEID           string          `json:"spiffe_id,omitempty"`
 	AgentName          string          `json:"agent_name"`
 	CnfJKT             string          `json:"-"`
+	Instance           string          `json:"instance,omitempty"`
+	Assurance          string          `json:"assurance,omitempty"`
 	EnvProfile         string          `json:"env_profile"`
 	SessionID          string          `json:"session_id,omitempty"`
 	Action             string          `json:"action,omitempty"`
@@ -115,6 +120,8 @@ Common Flags for 'start' / 'serve':
   --issuer <url>       Trusted grant issuer (default: from <controlplane>/.well-known/oauth-authorization-server)
   --issuer-jwks <src>  File or URL of the issuer's keys (default: <controlplane>/.well-known/jwks.json)
   --public-url <url>   Scheme and host clients use, for DPoP checks behind a proxy
+  --min-assurance <l>  Refuse grants whose instance assurance is below label|process|isolated|attested
+                       (default: $BAP_GATEWAY_MIN_ASSURANCE; a grant with no assurance counts as label)
   --secret <key>       Signing secret for brokered downstream credentials (never used for grants)
   --consume            Spend grant uses at the control plane via RFC 7662 introspection (default: true)
                        With --consume=false the gateway verifies offline and accepts each grant once
@@ -220,6 +227,7 @@ func runStart(args []string) {
 	consume := fs.Bool("consume", true, "Atomically consume single-use grants via control plane")
 	backendURL := fs.String("backend-url", "", "Explicit protected HTTP backend URL (no implicit forwarding)")
 	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
+	minAssurance := fs.String("min-assurance", os.Getenv("BAP_GATEWAY_MIN_ASSURANCE"), "Weakest instance assurance accepted: label, process, isolated, attested (default: any)")
 
 	_ = fs.Parse(args)
 
@@ -266,6 +274,7 @@ func runStart(args []string) {
 		BackendURL:    *backendURL,
 		BackendPrefix: *backendPrefix,
 		BackendToken:  strings.TrimSpace(os.Getenv("BAP_BACKEND_TOKEN")),
+		MinAssurance:  strings.ToLower(strings.TrimSpace(*minAssurance)),
 	}
 	if cfg.UseConsume && cfg.GatewayToken == "" && strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")) == "" {
 		log.Print("[bap-gateway] WARNING: BAP_GATEWAY_TOKEN is not set; the control plane refuses every grant consumption without it")

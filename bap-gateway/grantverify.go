@@ -322,6 +322,7 @@ func claimsFromWire(w *jose.GrantToken) *TokenClaims {
 		c.AgentName, c.EnvProfile = ctx.AgentName, ctx.EnvProfile
 		c.ParentGrantID, c.RootGrantID, c.RootAgentID = ctx.ParentGrantID, ctx.RootGrantID, ctx.RootAgentID
 		c.ParentAgentID, c.Lineage, c.LineageTree, c.Depth = ctx.ParentAgentID, ctx.Lineage, ctx.LineageTree, ctx.Depth
+		c.Instance, c.Assurance = ctx.Instance, ctx.Assurance
 	}
 	if w.Cnf != nil {
 		c.CnfJKT = w.Cnf.JKT
@@ -395,6 +396,10 @@ func verifyGrantRequest(cfg GatewayConfig, r *http.Request, token string, extraS
 	}
 	if claims.CnfJKT == "" {
 		return nil, errors.New("grant is not bound to a key (cnf.jkt); re-enroll with an instance proof key")
+	}
+
+	if err := checkAssurance(cfg.MinAssurance, claims.Assurance); err != nil {
+		return nil, err
 	}
 
 	htu := requestURL(cfg, r)
