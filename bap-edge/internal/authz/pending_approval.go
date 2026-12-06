@@ -236,3 +236,13 @@ func decidePendingApproval(zspDir, id string, approve bool, reviewed *PendingApp
 	})
 	return req, grant, err
 }
+
+// ApprovalNotice is the refusal text for a request that now waits for a human. The request ID and the
+// command that approves it come first, on one short line, so they survive truncated output; the detail
+// of what was refused follows.
+func ApprovalNotice(id, detail, agentTail string) string {
+	return fmt.Sprintf("HUMAN APPROVAL REQUIRED [%s]: run 'bapedge zsp approve %s' in your terminal.\n"+
+		"Pending Request ID: %s\n%s\n"+
+		"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; %s",
+		id, id, id, detail, id, agentTail)
+}

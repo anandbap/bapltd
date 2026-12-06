@@ -2162,13 +2162,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 							(command != "" && authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr)) {
 							if pending := raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID); pending != nil {
 								reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
-								suggestion = fmt.Sprintf(
-									"HUMAN APPROVAL REQUIRED: Action(s) %s require verified human approval.\n"+
-										"Pending Request ID: %s\n"+
-										"DEVELOPER ACTION: Run 'bapedge zsp approve %s' in your terminal.\n"+
-										"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; retry your command once the developer approves.",
-									suggestedActions, pending.ID, pending.ID, pending.ID,
-								)
+								suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
 							}
 						}
 					}
