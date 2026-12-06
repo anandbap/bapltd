@@ -1132,8 +1132,8 @@ bapedge register --server <url> --dev [--insecure]
   SPIFFE ID:     spiffe://bap.internal/app/payments-worker/instance/worker-01
   Status:        active
   Binary Hash:   f74e45ee7ca017e225b72a0107529469ae612c308ded4b0221c60e85ccdf9584
-  Credentials:   C:\Users\User\.ltd\credentials.json
-  Policy Synced: Version 1 (Cached in C:\Users\User\.ltd\policy)
+  Credentials:   %USERPROFILE%\.ltd\credentials.json
+  Policy Synced: Version 1 (Cached in %USERPROFILE%\.ltd\policy)
   ==================================================
   ```
 - **Exit Codes**:

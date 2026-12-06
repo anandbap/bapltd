@@ -22,11 +22,11 @@ Instead of giving AI agents unrestricted shell access, the agent calls BAP tools
 ### Method A: Using the CLI
 Run in your project directory:
 ```bash
-claude mcp add bap-zero-trust -- C:\Users\User\pyprj\bapltd\bapmcp.exe
+claude mcp add bap-zero-trust -- <repo>\bapmcp.exe
 ```
 Or with `bapedge`:
 ```bash
-claude mcp add bap-zero-trust -- C:\Users\User\pyprj\bapltd\bapedge.exe mcp
+claude mcp add bap-zero-trust -- <repo>\bapedge.exe mcp
 ```
 
 ### Method B: Via `.claude/mcp.json`
@@ -103,7 +103,7 @@ VS Code supports MCP for GitHub Copilot Chat through workspace settings:
 In Cursor (`Cursor Settings -> Features -> MCP Servers`):
 - **Name**: `bap-zero-trust`
 - **Type**: `command`
-- **Command**: `C:\Users\User\pyprj\bapltd\bapmcp.exe`
+- **Command**: `<repo>\bapmcp.exe`
 
 ---
 
