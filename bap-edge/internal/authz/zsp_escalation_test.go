@@ -159,7 +159,7 @@ func TestEscalation_CeilingClampsUsesAndTTL(t *testing.T) {
 }
 
 func TestEscalation_EmptySigningSecretFailsClosed(t *testing.T) {
-	minter := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
+	minter, _ := identity.NewWorkstationIdentityMinter("test-ca-secret-key-32-bytes-long!", "bap.corp.local")
 	engine := NewZSPEngine(minter, "")
 	_, err := engine.AuthorizeTaskEnvelope(nil, 1, time.Minute)
 	if err == nil {

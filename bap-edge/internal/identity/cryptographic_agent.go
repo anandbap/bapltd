@@ -55,9 +55,11 @@ type WorkstationIdentityMinter struct {
 }
 
 // NewWorkstationIdentityMinter initializes the workstation identity minter.
-func NewWorkstationIdentityMinter(secret string, trustDomain string) *WorkstationIdentityMinter {
-	if secret == "" {
-		secret = "bap-workstation-ca-default-signing-key-32bytes"
+// It refuses an empty or short secret: there is no built-in default, because a
+// default would be a signing key that every installation shares.
+func NewWorkstationIdentityMinter(secret string, trustDomain string) (*WorkstationIdentityMinter, error) {
+	if len(secret) < 32 {
+		return nil, errors.New("workstation identity secret is missing or shorter than 32 bytes; refusing to use a default")
 	}
 	if trustDomain == "" {
 		trustDomain = "bap.internal"
@@ -65,7 +67,7 @@ func NewWorkstationIdentityMinter(secret string, trustDomain string) *Workstatio
 	return &WorkstationIdentityMinter{
 		caSigningSecret: []byte(secret),
 		trustDomain:     trustDomain,
-	}
+	}, nil
 }
 
 // MintAgentSVID creates a cryptographically signed workload identity document bound to human identity (BAP-915).
