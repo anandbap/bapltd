@@ -223,6 +223,10 @@ func (a *Authorizer) EvaluateWithWorkspace(executable, fullCommand, args, worksp
 		}
 		nodeFull := n.FullCommand
 
+		if reason := deniedArgsReason(n.Args, 0); reason != "" {
+			return false, fmt.Sprintf("Denial on '%s': %s", nodeFull, reason), nil
+		}
+
 		nodeArgsList := make([]string, len(n.Args))
 		for idx, arg := range n.Args {
 			expanded := arg
@@ -368,6 +372,11 @@ func (a *Authorizer) evaluateAtomicNode(executable, fullCommand, args, workspace
 	normalizedExec := strings.ToLower(classification.CanonicalExec)
 	normalizedFull := strings.ToLower(fullCommand)
 	normalizedArgs := strings.ToLower(args)
+
+	// Before the control-keyword shortcut: a banned program is banned however it is classified.
+	if reason := deniedCommandReason(executable, classification.CanonicalExec); reason != "" {
+		return false, reason, nil
+	}
 
 	if classification.IsControl || IsControlKeyword(normalizedExec) || IsControlKeyword(executable) {
 		return true, "", nil

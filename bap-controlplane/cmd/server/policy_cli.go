@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -75,7 +76,7 @@ func policyCLI(args []string, out io.Writer) error {
 		c.token = strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN"))
 	}
 	switch verb {
-	case "set", "allow", "approve", "deny", "preset", "reset":
+	case "set", "allow", "approve", "deny", "preset", "reset", "deny-command", "allow-command":
 		// An agent session must never be able to loosen its own policy, token or not.
 		if os.Getenv("BAP_IN_BROKER") != "" {
 			return errors.New("changing the permission policy is a human-operator action and cannot run inside an agent session")
@@ -87,6 +88,11 @@ func policyCLI(args []string, out io.Writer) error {
 
 	var body map[string]any
 	switch verb {
+	case "deny-command", "allow-command":
+		if len(pos) == 0 {
+			return fmt.Errorf("usage: bapcontrolplane policy %s <program> [<program>...]", verb)
+		}
+		return c.denyCommands(out, pos, strings.TrimSuffix(verb, "-command"))
 	case "show", "list", "status":
 		return c.show(out, *asJSON)
 	case "suggest", "suggestions":
@@ -110,7 +116,7 @@ func policyCLI(args []string, out io.Writer) error {
 	case "reset":
 		body = map[string]any{"permission_reset": true}
 	default:
-		return errors.New("usage: bapcontrolplane policy show | set <toggle> <allow|approve|deny> | preset <name> | reset | suggest [--days N]")
+		return errors.New("usage: bapcontrolplane policy show | set <toggle> <allow|approve|deny> | preset <name> | reset | deny-command <program>... | allow-command <program>... | suggest [--days N]")
 	}
 	status, raw, err := c.do(http.MethodPost, "/api/v1/admin/policy/settings", body)
 	if err != nil {
@@ -148,6 +154,28 @@ func (c *policyCLIConn) do(method, path string, body any) (int, []byte, error) {
 	return resp.StatusCode, raw, nil
 }
 
+// denyCommands adds programs to the fleet's command deny list, or removes them (tier "allow").
+func (c *policyCLIConn) denyCommands(out io.Writer, programs []string, tier string) error {
+	for _, program := range programs {
+		name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(program)), ".exe")
+		status, raw, err := c.do(http.MethodPost, "/api/v1/admin/policy/settings",
+			map[string]any{"permission_tier": map[string]string{"id": "cmd." + name, "tier": tier}})
+		if err != nil {
+			return err
+		}
+		if status != http.StatusOK {
+			return fmt.Errorf("control plane refused %q (%d): %s", name, status, strings.TrimSpace(string(raw)))
+		}
+		if tier == "deny" {
+			fmt.Fprintf(out, "Denied %q for the fleet.\n", name)
+		} else {
+			fmt.Fprintf(out, "Removed %q from the deny list.\n", name)
+		}
+	}
+	fmt.Fprintln(out, "Signed. Enrolled workstations accept it on their next sync; older workstation builds ignore the list.")
+	return nil
+}
+
 func (c *policyCLIConn) show(out io.Writer, asJSON bool) error {
 	status, raw, err := c.do(http.MethodGet, "/api/v1/admin/policy/settings", nil)
 	if err != nil {
@@ -182,6 +210,17 @@ func (c *policyCLIConn) show(out io.Writer, asJSON bool) error {
 		}
 		fmt.Fprintf(out, "  %-16s %-9s %-7s %s\n", t.ID, tier, t.Risk, t.Description)
 	}
+	var denied []string
+	for id := range v.PermissionTiers {
+		if name, ok := strings.CutPrefix(id, "cmd."); ok {
+			denied = append(denied, name)
+		}
+	}
+	sort.Strings(denied)
+	if len(denied) == 0 {
+		denied = []string{"(none)"}
+	}
+	fmt.Fprintln(out, "\nDenied commands:", strings.Join(denied, ", "))
 	fmt.Fprintln(out, "\nPresets:")
 	for _, p := range v.PermissionPresets {
 		fmt.Fprintf(out, "  %-10s %s\n", p.ID, p.Description)

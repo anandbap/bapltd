@@ -134,7 +134,9 @@ Needs `--admin-token` or `BAP_ADMIN_TOKEN`. Refused inside an agent session (`BA
 | `bapcontrolplane policy show` | The switches (`git-local`, `git-sync`, `git-rewrite`, `git-push`, `workspace-edit`, `build-test`, `interpreters`, `network-egress`) and their tiers. |
 | `bapcontrolplane policy set <toggle> allow\|approve\|deny` | Change one switch fleet-wide. Advances the policy version and is audited. |
 | `bapcontrolplane policy preset balanced\|developer\|push-only\|strict` | Apply a preset. |
-| `bapcontrolplane policy reset` | Return to shipped defaults. |
+| `bapcontrolplane policy reset` | Return to shipped defaults. The command deny list is kept. |
+| `bapcontrolplane policy deny-command <program>...` | Refuse these programs on every workstation; no approval can run them. See [PERMISSION_POLICY.md](PERMISSION_POLICY.md#command-deny-list) for matching and limits. |
+| `bapcontrolplane policy allow-command <program>...` | Remove programs from the deny list. |
 | `bapcontrolplane policy suggest [--days N]` | Read-only suggestions from the fleet's audit trail: switches to loosen (with a replay of prompts removed), review, or tighten. Counts and action names only. |
 
 Admin API: `POST /api/v1/admin/policy/settings` (`permission_tier`, `permission_preset`, `permission_reset`)
