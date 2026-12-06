@@ -84,6 +84,13 @@ type sessionRiskState struct {
 	AttemptHistory []string  `json:"attempt_history"`
 }
 
+// awaitingHumanApproval reports a refusal that only registered a pending approval request for a
+// human. Such a response carries the request ID; it is not a policy denial and is not counted as one.
+func awaitingHumanApproval(resp types.ExecResponse) bool {
+	return !resp.Allowed && strings.HasPrefix(resp.Suggestion, "HUMAN APPROVAL REQUIRED") &&
+		strings.Contains(resp.Suggestion, "Pending Request ID: req-")
+}
+
 func recordSessionDenial(sessionID, fullCmd, reason string) (int, string) {
 	if sessionID == "" {
 		sessionID = "default"
@@ -780,6 +787,8 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		result = "DECISION_ONLY"
 	} else if ec.shadowDenied {
 		result = "AUDIT_PERMITTED"
+	} else if awaitingHumanApproval(resp) {
+		result = "PENDING_APPROVAL" // waiting for a person is not misbehaviour: it must not raise session risk
 	} else if !resp.Allowed {
 		if strings.Contains(strings.ToLower(resp.Reason), "tamper") {
 			result = "DENIED_TAMPER"
