@@ -49,7 +49,7 @@ The same harness, run after phases 1 to 4: **38 rows. PREVENTED 31, EXPOSED 6, N
 
 Added: a refusal of short workstation secrets (S1), key-bound delegated grants with a parent key proof (D2, D3), an instance registry with subtree revoke (T3, D4), an assurance claim with a gateway `--min-assurance` (T1, T2), and an on-host identity service that holds instance keys only in memory and signs only for the caller's own process tree (T4, P1 to P6, N rows).
 
-**Update: retiring the workstation key.** `BAP_RETIRE_HOST_KEY_GRANTS=1` on the control plane stops it minting any grant bound to the shared workstation key, and on the edge stops `grant present` signing with it (rows R1 to R3, all prevented: **34 prevented, 6 exposed**). I1, I2 and E1 still report EXPOSED because the harness measures the default, switch-off, mode; with the switch on they cannot occur, because no host-key grant exists to share or present. When unset, the switch follows the control plane's mode: on in `prod`, off in `dev`. The Python SDK's `acquire_grant` uses the instance's own grant when run inside `identity run`. The legacy grant tests and demos that start production-mode control planes (`test_bap_537`, `test_e2e_full_lifecycle`, `manual_acceptance`, `quickstart_vision_demo`) set `BAP_RETIRE_HOST_KEY_GRANTS=0` explicitly, since they test grant policy rather than identity; the rest run in dev mode and are unaffected. The legacy flow is therefore retired by default in production and still available, by explicit opt-in, for those tests.
+**Update: the workstation key is gone from grants.** The control plane mints only instance-bound grants, delegation requires an instance-bound parent and a registered child, the gateway rejects a grant with no `instance` claim, and `bapedge grant present` will not sign with the workstation key. The harness was rebuilt on the instance flow: **29 rows, PREVENTED 26, EXPOSED 3 (S2, S3, S4).** The old legacy-mode rows (I1, I2, E1, the legacy D rows) no longer apply because no host-key grant exists to share, present or delegate; R1 to R3 now check that the minting and presenting paths are closed. Instances persist across a control-plane restart.
 
 Rows still not green, and why:
 
@@ -60,7 +60,7 @@ Rows still not green, and why:
 | S3 | `principals/<session>.json` still holds a key as plaintext hex. This is the legacy per-session key, not an instance key. |
 | S4 | Three trust domains remain hardcoded (`bap.internal`, `bap.local`, `enterprise.local`). |
 
-Limits worth knowing: assurance is `process`, not `isolated`, because a same-user process can read another's memory. Instance state is in memory and is lost when the control plane restarts. The Linux process-binding code is built and not yet tested on a real Linux host. PID reuse is a known risk of attributing callers by PID. Fleet attestation against real Kubernetes or a cloud, and KMS-held signing keys, are not done.
+Limits worth knowing: assurance is `process`, not `isolated`, because a same-user process can read another's memory. Instance state is stored in the control plane database and survives when the control plane restarts. The Linux process-binding code is built and not yet tested on a real Linux host. PID reuse is a known risk of attributing callers by PID. Fleet attestation against real Kubernetes or a cloud, and KMS-held signing keys, are not done.
 
 ## Reproducing it
 
