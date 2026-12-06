@@ -1,6 +1,13 @@
 # BAP Permission Policy (BAP-924 / BAP-925 / BAP-926)
 
-Native Write/Edit invocation accounting, bounded workspace edit grants, renewal
+> **Terms (2026-12-06).** In this document a *grant* is the signed credential a gateway or resource verifies
+> ([Grants and permits](GRANTS_AND_PERMITS.md)). What this document describes, the single-use authorization the
+> workstation broker issues for a command, is a **permit**. Stored names (`TaskGrant`, `grant_id`, `zsp grants`)
+> still say "grant" for permits; read them as permits. The signed policy below is the only thing that decides
+> allow, approve or deny; whether the broker can see a command completely only decides if it may issue the
+> permit itself.
+
+Native Write/Edit invocation accounting, bounded workspace edit permits, renewal
 and human escalation are specified in [Native tool authorization](NATIVE_TOOL_AUTHORIZATION.md).
 Generic grants remain single-use by default; duplicate callbacks are not extra edits.
 
@@ -42,6 +49,23 @@ Existing suitable grants are reused. Automatic grants expire within 30 seconds a
 bind the command text, workspace, session/principal, and permission-policy version.
 The hook precheck does not consume the grant; broker execution checks all operations
 and consumes one use atomically for the whole invocation.
+
+**One decision, one ceiling (2026-12-06).** The policy alone decides allow, approve or deny.
+The broker adds one question: can it see every effect of the command? It cannot when the
+command has a backtick, `$`, a subshell, group or line break outside quotes (parentheses
+inside quotes, as in `fix(scope): text`, are fine); runs an interpreter or script
+(`dev:python:exec`, `dev:go:run`, `dev:node:*`, `dev:package:run`); publishes, deletes or
+uses the network; or carries a flag that hides an effect (`--output`, `--ext-diff`,
+`--exec`, `git -c`, `rebase -i`). Those need a human even when policy says allow. Everything else
+is a candidate, so local git work (commit, checkout, switch, merge, rebase, restore, stash,
+cherry-pick, revert, pull from a named remote) and build or test commands (`go test`, `cargo test`,
+`mvn test`, ...) get a permit by themselves when the `git-local`, `git-sync` and `build-test`
+toggles allow them, and ask again the moment an administrator sets a toggle to `approve`.
+Never automatic, whatever the policy: push, `reset --hard`, `clean`, `rm`, `branch -D`, `tag`,
+`git config`, remote changes, URL remotes, clones. `bapedge policy test "<command>"` shows the
+verdict (`AUTO-PERMIT`, `NEEDS-APPROVAL`, `DENIED`) and the reason without running anything.
+Implementation: `automaticBatchChecks`, `autoGrantCeiling` and `ExplainCommand` in
+`bap-edge/internal/authz`.
 
 For example, `git status; git log --oneline -n 10` can proceed without an agent
 authorization round trip. A grant for `git:status` cannot authorize `git push`, either

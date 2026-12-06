@@ -142,9 +142,13 @@ and `GET /api/v1/admin/policy/suggestions?days=N`. The tiers travel in the Ed255
 (`permission_tiers=` line). See [Permission policy](PERMISSION_POLICY.md#permission-toggles-control-plane-owned).
 On the reviewed workstation (daemon v1.14.10) `bapedge policy test "git commit -m x"` prints
 `ALLOW git:commit:write repo:local rule=allow-git-local` and states that the engine uses the shipped rules plus
-the signed control plane toggles. Run from an agent session, the Claude hook's `bapedge` argument filter
-rejected `bapedge policy` as an unexpected argument, so an agent cannot read the toggles itself; a human
-terminal can.
+the signed control plane toggles. Since 2026-12-06 `policy test` also ends with the broker's verdict:
+`AUTO-PERMIT` (the broker issues a single-use permit by itself), `NEEDS-APPROVAL` (a human decides) or `DENIED`,
+with the reason, and it accepts `--shell <bash|sh|zsh|cmd|powershell|pwsh>` because quoting rules differ. It
+uses the same checks as the broker and has no side effects: nothing is run, minted or consumed. The agent hook
+admits `bapedge policy show` and `bapedge policy test` (read-only) and still refuses `set`, `preset`, `reset`
+and `suggest`. `bapedge zsp authorize` is a human command: inside an agent session it refuses and tells the
+agent to run its command normally. See [Grants and permits](GRANTS_AND_PERMITS.md) for the vocabulary.
 
 Broker defaults: timeout 30 minutes (or `BAP_EXEC_TIMEOUT_SEC`), bounded to 24 hours;
 progress is opt-in. Shells: `auto`, `bash`, `sh`, `zsh`, `cmd`, `powershell`, `pwsh`.
