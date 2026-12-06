@@ -129,6 +129,42 @@ func TestAutomaticBatchRejectsUnknownAndEffectChangingSyntax(t *testing.T) {
 	}
 }
 
+func TestAutomaticBatchCommit(t *testing.T) {
+	_, ws := batchFixture(t)
+	for _, command := range []string{
+		"git commit -m 'docs: update'", "git add -A && git commit -m x", "git commit -am x", "git commit --message=x -s",
+		"git commit -m 'Co-Authored-By: Tool <noreply@example.com>'",
+	} {
+		if _, ok := automaticBatchChecks(command, ws); !ok {
+			t.Errorf("plain commit rejected: %s", command)
+		}
+	}
+	for _, command := range []string{
+		"git commit --amend -m x", "git commit --no-verify -m x", "git commit -F msg.txt", "git commit -m",
+		"git commit -m x; git push", "git commit --author=a -m x", "git commit -m x --date=1", "git -c core.hooksPath=x commit -m x",
+	} {
+		if _, ok := automaticBatchChecks(command, ws); ok {
+			t.Errorf("unsafe commit accepted: %s", command)
+		}
+	}
+}
+
+// A live workspace_edit grant must not stop an allowed commit from getting its own grant.
+func TestAutomaticBatchCommitWithLiveEditGrant(t *testing.T) {
+	dir, ws := batchFixture(t)
+	if _, _, err := SubmitTaskEnvelope(dir, "edit-session", "test", "TASK_EXECUTION", "edit", "edit", []string{"fs:file:write"}, []string{"workspace://current"}, "", 25, 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	command := "git commit -m 'docs: update'"
+	_, grant, _, err := AuthorizeSessionCommandBatch(dir, "edit-session", "test", command, ws, commandChecks(command, ws), true, nil)
+	if err != nil {
+		t.Fatalf("allowed commit refused beside an edit grant: %v", err)
+	}
+	if grant.MaxUses != 1 || grant.CommandHash == "" {
+		t.Fatalf("commit grant not exact and single-use: %+v", grant)
+	}
+}
+
 func TestAutomaticBatchReevaluatesSignedPolicy(t *testing.T) {
 	dir, ws := batchFixture(t)
 	command := "git status; git log --oneline -n 10"

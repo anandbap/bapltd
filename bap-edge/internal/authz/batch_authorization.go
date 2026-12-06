@@ -160,6 +160,27 @@ func automaticGitInspection(args []string) bool {
 			}
 		}
 		return true
+	case "commit":
+		// A plain local commit is covered by the git-local toggle. Only the batch's own policy
+		// re-check (AuthorizeSessionCommandBatch) decides whether it is allowed or needs a human,
+		// so tightening git-local still asks. Flags that rewrite history, skip hooks, read a
+		// message from a file or change the author stay with the manual flow.
+		for i := 2; i < len(args); i++ {
+			arg := args[i]
+			switch {
+			case arg == "-m" || arg == "--message" || arg == "-am" || arg == "-sm" || arg == "-asm":
+				i++
+				if i >= len(args) {
+					return false
+				}
+			case strings.HasPrefix(arg, "--message="):
+			case arg == "-a" || arg == "--all" || arg == "-s" || arg == "--signoff" || arg == "-as" ||
+				arg == "-q" || arg == "--quiet" || arg == "--allow-empty":
+			case strings.HasPrefix(arg, "-"):
+				return false
+			}
+		}
+		return true
 	case "status":
 		for _, arg := range args[2:] {
 			switch arg {
