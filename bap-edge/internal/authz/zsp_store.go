@@ -3,7 +3,6 @@ package authz
 import (
 	"bap-edge/internal/trustdomain"
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,10 +24,9 @@ import (
 	"bap-edge/pkg/types"
 )
 
+// persistedPrincipal holds public identity only; see deriveAgentKeypair for the private key.
 type persistedPrincipal struct {
-	SVID          types.CryptographicAgentSVID `json:"svid"`
-	PrivateKeyHex string                       `json:"private_key_hex"`
-	PublicKeyHex  string                       `json:"public_key_hex"`
+	SVID types.CryptographicAgentSVID `json:"svid"`
 }
 
 // ZSPStatusReport captures the cryptographic principal, zero-standing-privilege posture,
@@ -423,14 +421,10 @@ func EnsureSessionPrincipal(zspDir, sessionID, clientType string) (*types.Crypto
 		if json.Unmarshal(data, &pp) != nil || minter.VerifyAgentSVID(&pp.SVID) != nil {
 			return nil, nil, false
 		}
-		privBytes, err1 := hex.DecodeString(pp.PrivateKeyHex)
-		pubBytes, err2 := hex.DecodeString(pp.PublicKeyHex)
-		if err1 != nil || err2 != nil || len(privBytes) != ed25519.PrivateKeySize || len(pubBytes) != ed25519.PublicKeySize {
-			return nil, nil, false
-		}
-		kp := &identity.AgentKeypair{
-			PublicKey:  ed25519.PublicKey(pubBytes),
-			PrivateKey: ed25519.PrivateKey(privBytes),
+		kp := deriveAgentKeypair(pepSecret, pp.SVID.SessionID)
+		if pp.SVID.PublicKeyHex != kp.PublicKeyHex() || holdsPrivateKey(data) {
+			minter.RebindKey(&pp.SVID, kp)
+			_ = writePrincipal(pPath, pp)
 		}
 		return &pp.SVID, kp, true
 	}
@@ -448,23 +442,14 @@ func EnsureSessionPrincipal(zspDir, sessionID, clientType string) (*types.Crypto
 			kp = existingKP
 			return nil
 		}
-		genKP, genErr := identity.GenerateAgentKeypair()
-		if genErr != nil {
-			return genErr
-		}
+		scrubPrincipalKeys(principalsDir)
+		genKP := deriveAgentKeypair(pepSecret, sessionID)
 		workstationID, ownerEmail, oidcSub := resolveWorkstationOwner()
 		minted, mintErr := minter.MintAgentSVID(genKP, ownerEmail, oidcSub, workstationID, sessionID, clientType, 8*time.Hour)
 		if mintErr != nil {
 			return mintErr
 		}
-		pp := persistedPrincipal{
-			SVID:          *minted,
-			PrivateKeyHex: hex.EncodeToString(genKP.PrivateKey),
-			PublicKeyHex:  hex.EncodeToString(genKP.PublicKey),
-		}
-		if encoded, mErr := json.MarshalIndent(pp, "", "  "); mErr == nil {
-			_ = writeFileAtomic(pPath, encoded, 0600)
-		}
+		_ = writePrincipal(pPath, persistedPrincipal{SVID: *minted})
 		svid = minted
 		kp = genKP
 		return nil
