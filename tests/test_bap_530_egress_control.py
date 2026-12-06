@@ -81,6 +81,8 @@ class TestBAP530EgressControl(unittest.TestCase):
         env["BAP_TEST_MODE"] = "1"
         env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
         env["BAP_GATEWAY_TOKEN"] = "bap-530-gateway-token-test-secret"
+        # The DPoP htu is built from the issuer URL; it must match the address the test dials.
+        env["BAP_ISSUER_URL"] = CP_URL
 
         # 1. Start Control Plane
         cls.cp_proc = subprocess.Popen(
