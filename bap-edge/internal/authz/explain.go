@@ -26,12 +26,39 @@ type PermitRow struct {
 	Rule     string `json:"rule"`
 }
 
+// explainDenyList returns why the administrator's deny list refuses command, or "".
+func explainDenyList(command string) string {
+	pipe, err := ParseAST(command)
+	if err != nil || pipe == nil {
+		return ""
+	}
+	var walk func(n *ASTNode) string
+	walk = func(n *ASTNode) string {
+		for _, sub := range n.SubCommands {
+			if reason := walk(sub); reason != "" {
+				return reason
+			}
+		}
+		return deniedArgsReason(n.Args, 0)
+	}
+	for _, node := range pipe.Nodes {
+		if reason := walk(node); reason != "" {
+			return reason
+		}
+	}
+	return ""
+}
+
 // ExplainCommand reports the policy decision for every effect of command and whether the broker
 // would turn it into an automatic permit. It uses the same candidate check and the same policy
 // evaluation as AuthorizeSessionCommandBatch, so the two cannot disagree; the only thing it does not
 // see is a permit that already exists, which can only make a command easier, never harder.
 func ExplainCommand(policy *PermissionPolicy, command, workspace string, shell ...string) PermitVerdict {
 	v := PermitVerdict{Outcome: "needs-approval"}
+	if reason := explainDenyList(command); reason != "" {
+		v.Outcome, v.Reason = "denied", reason
+		return v
+	}
 	actions, err := DecomposePipeline(command, workspace)
 	if err != nil {
 		v.Reason = "BAP could not parse the command, so it cannot be permitted automatically: " + err.Error()

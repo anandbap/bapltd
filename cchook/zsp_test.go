@@ -18,6 +18,9 @@ func TestIsCedarInvariantViolationCoversZSPAndRootEscape(t *testing.T) {
 		want   bool
 	}{
 		{"Explicit deny or default deny (no permit policy matched)", false},
+		// The form bapedge returns, which quotes the command first.
+		{"Denial on 'newtool': Explicit deny or default deny (no permit policy matched)", false},
+		{`Denial on 'curl "default deny"': Denial triggered by: policy policy5`, true},
 		{"ZeroStandingPrivilegeViolation: agent principal has ZERO standing privileges", true},
 		{"Security Invariant Violation: Filesystem root path escapes workspace boundary", true},
 		{"task grant already burned (max uses exceeded)", true},

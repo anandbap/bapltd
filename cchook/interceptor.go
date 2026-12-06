@@ -3160,7 +3160,9 @@ func isHooksDisabled() bool {
 // vs a standard Cedar default-deny (unlisted tool in Policy 1).
 func isCedarInvariantViolation(reason string) bool {
 	r := strings.ToLower(reason)
-	if strings.Contains(r, "default deny") || strings.Contains(r, "no permit policy matched") {
+	// Only the end of the reason is the engine's own words: the rest quotes the command, which
+	// must not be able to present an invariant refusal as a default deny.
+	if strings.HasSuffix(strings.TrimRight(r, " ."), "(no permit policy matched)") {
 		return false
 	}
 	return strings.Contains(r, "policy") ||

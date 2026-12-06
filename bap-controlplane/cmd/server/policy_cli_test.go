@@ -36,12 +36,15 @@ func TestPolicyCLIChangesGoToTheAdminEndpointWithTheToken(t *testing.T) {
 		{"allow", "interpreters", "--server", srv.URL, "--admin-token", "tok"},
 		{"preset", "push-only", "--server", srv.URL, "--admin-token", "tok"},
 		{"reset", "--server", srv.URL, "--admin-token", "tok"},
+		{"deny-command", "CertUtil", "--server", srv.URL, "--admin-token", "tok"},
+		{"allow-command", "certutil", "--server", srv.URL, "--admin-token", "tok"},
 	} {
 		if err := policyCLI(args, &out); err != nil {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	want := []string{`"permission_tier":{"id":"git-push","tier":"allow"}`, `"permission_tier":{"id":"interpreters","tier":"allow"}`, `"permission_preset":"push-only"`, `"permission_reset":true`}
+	want := []string{`"permission_tier":{"id":"git-push","tier":"allow"}`, `"permission_tier":{"id":"interpreters","tier":"allow"}`, `"permission_preset":"push-only"`, `"permission_reset":true`,
+		`"permission_tier":{"id":"cmd.certutil","tier":"deny"}`, `"permission_tier":{"id":"cmd.certutil","tier":"allow"}`}
 	for i, w := range want {
 		if i >= len(bodies) || !strings.Contains(bodies[i], w) {
 			t.Errorf("request %d: want %s in %v", i, w, bodies)
