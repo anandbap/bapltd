@@ -1,7 +1,7 @@
-"""End to end: the control plane owns permission toggles; `bapedge policy` and the admin API drive them.
+"""End to end: the control plane owns permission toggles; `bapcontrolplane policy` and the admin API drive them.
 
 Starts a real control plane, changes toggles through the admin API and the CLI, and checks the CLI
-refuses to run for an agent. Signed delivery to workstations is covered by the policystore and
+refuses to run for an agent. A workstation (`bapedge policy`) can only read. Signed delivery to workstations is covered by the policystore and
 control plane unit tests (shared golden vector).
 """
 import json
@@ -71,10 +71,17 @@ class TestPermissionToggles(unittest.TestCase):
             cls.cp.kill()
 
     def cli(self, *args, env=None):
+        """The administrator's command line, `bapcontrolplane policy`."""
+        e = dict(os.environ, BAP_IN_BROKER="", BAP_ADMIN_TOKEN="")
+        e.update(env or {})
+        return subprocess.run([CONTROL_PLANE_BIN, "policy", *args, "--server", self.url, "--admin-token", ADMIN],
+                              capture_output=True, text=True, env=e, cwd=self.tmp, timeout=60)
+
+    def edge(self, *args, env=None):
+        """The workstation's command line, `bapedge policy`: read only, no credential."""
         e = dict(os.environ, BAP_STATE_DIR=os.path.join(self.tmp, "state"), BAP_IN_BROKER="", BAP_ADMIN_TOKEN="")
         e.update(env or {})
-        return subprocess.run([BAPEDGE_BIN, "policy", *args, "--server", self.url, "--admin-token", ADMIN],
-                              capture_output=True, text=True, env=e, cwd=self.tmp, timeout=60)
+        return subprocess.run([BAPEDGE_BIN, "policy", *args], capture_output=True, text=True, env=e, cwd=self.tmp, timeout=60)
 
     def tiers(self):
         status, data = call("GET", self.url + "/api/v1/admin/policy/settings")
@@ -133,6 +140,18 @@ class TestPermissionToggles(unittest.TestCase):
         self.assertIn("human-operator", r.stderr)
         self.assertEqual(self.tiers()[0], before)
 
+    def test_09_a_workstation_can_only_read_and_needs_no_token(self):
+        before = self.tiers()[0]
+        r = self.edge("show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for word in ("git-push", "interpreters", "IN FORCE"):
+            self.assertIn(word, r.stdout)
+        for args in (("set", "git-push", "allow"), ("preset", "push-only"), ("reset",), ("suggest",)):
+            r = self.edge(*args)
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertIn("owned by the control plane", r.stderr)
+        self.assertEqual(self.tiers()[0], before)
+
     def test_08_suggestions_are_admin_only_and_read_only(self):
         status, _ = call("GET", self.url + "/api/v1/admin/policy/suggestions", token="wrong")
         self.assertEqual(status, 401)
@@ -149,7 +168,7 @@ class TestPermissionToggles(unittest.TestCase):
         self.assertIn("Suggestions only", r.stdout)
 
     def test_07_policy_test_explains_a_command(self):
-        r = self.cli("test", "git checkout main && git push origin main")
+        r = self.edge("test", "git checkout main && git push origin main")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("ALLOW", r.stdout)
         self.assertIn("approve-git-push", r.stdout)
