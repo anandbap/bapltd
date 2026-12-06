@@ -770,7 +770,15 @@ def inspect_release_after_rebuild(rebuilt, require_qualified=False):
     rebuilt from source: report that instead of failing the install on a hash it can never match."""
     if rebuilt:
         return None, {"status": "rebuilt_locally", "source_qualified": False, "rebuilt": list(rebuilt)}
-    return inspect_release_sources(require_qualified)
+    try:
+        return inspect_release_sources(require_qualified)
+    except ValueError as exc:
+        # In a source checkout the binaries stay locally built after the install that built them, so
+        # later installs see a hash the manifest never pinned. Only a required manifest is all-or-nothing.
+        in_checkout = os.path.isfile(os.path.join(REPO_ROOT, "bap-edge", "go.mod"))
+        if require_qualified or not in_checkout or not str(exc).startswith("release component mismatch"):
+            raise
+        return None, {"status": "source_build_unverified", "source_qualified": False, "detail": str(exc)}
 
 
 def install_core_binaries(target_dir: str, portable: bool = False):
