@@ -155,7 +155,7 @@ def main():
         env = {**os.environ, "BAP_SECRET_KEY": SECRET, "BAP_ADMIN_TOKEN": ADMIN_TOKEN,
                "BAP_GATEWAY_TOKEN": GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
-        print(c("1", "BAP identity conformance (Phase 0: today's code)"))
+        print(c("1", "BAP identity conformance (instance grants only)"))
         cp_log, gw_log = os.path.join(tmp, "controlplane.log"), os.path.join(tmp, "gateway.log")
         procs.append(subprocess.Popen(
             [cp_bin, "-port", str(cp_port), "-mode", "dev", "-secret", SECRET, "-admin-token", ADMIN_TOKEN,
@@ -199,169 +199,32 @@ def main():
                               "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "resource": resource,
                               "authorization_details": json.dumps(details), "session_id": session_id})
 
-        edge_ok = {"v": None}
-
-        def present(token, method="GET", url=gw + RECORDS, signer=None):
-            """Headers presenting token. Uses the real bapedge CLI as 'whoever asks' when built."""
-            if signer is None and edge_bin and edge_ok["v"] is not False:
-                r = subprocess.run([edge_bin, "grant", "present", "--method", method, "--url", url],
-                                   input=token + "\n", capture_output=True, text=True, timeout=30,
-                                   env={**os.environ, "BAP_STATE_DIR": edge_state})
-                if r.returncode == 0:
-                    edge_ok["v"] = True
-                    return json.loads(r.stdout), "bapedge grant present"
-                edge_ok["v"] = False
-            return presenter_headers(token, signer or key, method, url), "python signer"
-
         def gw_status(headers):
             return call(gw + RECORDS, headers=headers)[0]
 
-        # ---- three agents, one workstation ---------------------------------------------------
-        agents = [("claude-code", "terminal-1", "sess-A"), ("claude-code", "terminal-2", "sess-B"),
-                  ("opencode", "terminal-3", "sess-C")]
-        grants = {}
-        for kind, term, sess in agents:
-            st, out = exchange(sess)
-            assert st == 200, out
-            grants[sess] = out["access_token"]
-        claims = {s: token_claims(t) for s, t in grants.items()}
-        raw = {s: parse_jws(t)[1] for s, t in grants.items()}
-
-        print("\n" + c("1", "WHAT THE RESOURCE SEES TODAY") + "  (3 agents on one workstation)")
-        print(f"   {'agent':<13}{'terminal':<12}{'session':<8}{'act.sub (actor)':<38}{'cnf.jkt (key)':<18}")
-        for kind, term, sess in agents:
-            actor = (raw[sess].get("act") or {}).get("sub") or raw[sess].get("sub")
-            jkt = (raw[sess].get("cnf") or {}).get("jkt", "")
-            print(f"   {kind:<13}{term:<12}{sess:<8}{short(actor, 36):<38}{short(jkt, 16):<18}")
-        actors = {(raw[s].get("act") or {}).get("sub") or raw[s].get("sub") for s in raw}
-        jkts = {(raw[s].get("cnf") or {}).get("jkt") for s in raw}
-        record("I1", "P1", "3 agents on one workstation have 3 distinct identities (legacy mode, host key not retired)",
-               PREVENTED if len(actors) == 3 and len(jkts) == 3 else EXPOSED,
-               f"{len(agents)} agents -> {len(actors)} distinct actor ID(s), {len(jkts)} distinct key(s)")
-
-        # ---- impersonation among peers -------------------------------------------------------
-        headers, how = present(grants["sess-A"])  # opencode (C) asks the workstation to present A's grant
-        st = gw_status(headers)
-        record("I2", "P1/P3", "one agent presents another agent's grant (legacy mode, host key not retired)",
-               EXPOSED if st == 200 else PREVENTED,
-               f"opencode presented claude terminal-1's grant via {how}: gateway HTTP {st}")
-
-        stolen = exchange("sess-B")[1]["access_token"]
         other, _ = new_presenter_key()
-        st = gw_status(presenter_headers(stolen, other, "GET", gw + RECORDS))
-        record("I3", "P3", "grant presented from another machine (different key)",
-               PREVENTED if st != 200 else EXPOSED, f"gateway HTTP {st}")
 
-        fresh = exchange("sess-A")[1]["access_token"]
-        st = gw_status({"Authorization": "Bearer " + fresh})
-        record("I4", "P3", "grant presented as a bearer token, no key proof",
-               PREVENTED if st != 200 else EXPOSED, f"gateway HTTP {st}")
-
-        head, payload, _sig = exchange("sess-A")[1]["access_token"].split(".")
-        forged_header = json.loads(base64.urlsafe_b64decode(head + "=="))
-        forged_claims = json.loads(base64.urlsafe_b64decode(payload + "=="))
-        forger, _ = new_presenter_key()
-        forged = sign_jws(forger, forged_header, forged_claims)
-        st = gw_status(presenter_headers(forged, key, "GET", gw + RECORDS))
-        record("I5", "P1", "identity document signed by a different issuer",
-               PREVENTED if st != 200 else EXPOSED, f"gateway HTTP {st}")
-
-        # ---- the workstation key will sign for anyone ---------------------------------------
-        if edge_bin and edge_ok["v"]:
-            record("E1", "P1", "`bapedge grant present` refuses callers that are not the agent (legacy mode; see R1-R3)",
-                   EXPOSED, "this script, which is not any of the agents, got signed proofs from the "
-                            "workstation key by passing only a grant token")
-        elif edge_bin is None:
-            record("E1", "P1", "`bapedge grant present` refuses callers that are not the agent",
+        # ---- the workstation key no longer mints or presents grants ---------------------------
+        st, out = exchange("sess-A")
+        record("R1", "P1/P2", "a grant bound to the workstation key can no longer be minted (token exchange)",
+               PREVENTED if st == 403 else EXPOSED, f"HTTP {st}: {short(json.dumps(out) if not isinstance(out, str) else out, 150)}")
+        st, out = call(cp + "/api/v1/grants/acquire", "POST", {
+            "agent_id": reg.get("agent_id", ""), "binary_hash": "0" * 64, "session_id": "sess-A",
+            "action": "financial.records.read", "resource": RECORDS},
+            {"Authorization": "Bearer " + credential, "DPoP": dpop_proof(key, "POST", cp + "/api/v1/grants/acquire", credential)})
+        record("R2", "P1/P2", "a grant bound to the workstation key can no longer be minted (acquire)",
+               PREVENTED if st in (400, 403) and st != 200 else EXPOSED, f"HTTP {st}: {short(json.dumps(out) if not isinstance(out, str) else out, 150)}")
+        if edge_bin:
+            outside_env = {k_: v_ for k_, v_ in os.environ.items() if k_ != "BAP_IDENTITY_ADDR"}
+            outside_env["BAP_STATE_DIR"] = edge_state
+            r_cli = subprocess.run([edge_bin, "grant", "present", "--method", "GET", "--url", gw + RECORDS],
+                                   input="x.y.z" + chr(10), capture_output=True, text=True, timeout=30, env=outside_env)
+            record("R3", "P1", "`bapedge grant present` outside an agent instance will not sign with the workstation key",
+                   PREVENTED if r_cli.returncode != 0 and "not inside an agent instance" in (r_cli.stderr + r_cli.stdout) else EXPOSED,
+                   f"exit {r_cli.returncode}: {short((r_cli.stderr or r_cli.stdout).strip(), 150)}")
+        else:
+            record("R3", "P1", "`bapedge grant present` outside an agent instance will not sign with the workstation key",
                    INCONCLUSIVE, "bapedge could not be built here (needs Go)")
-        else:
-            record("E1", "P1", "`bapedge grant present` refuses callers that are not the agent",
-                   INCONCLUSIVE, "bapedge refused to run in the isolated state directory")
-
-        # ---- subagent delegation -------------------------------------------------------------
-        delegate_url = cp + "/api/v1/grants/delegate"
-        parent = exchange("sess-A", max_uses=5)[1]["access_token"]
-        parent_claims = parse_jws(parent)[1]
-        parent_id = parent_claims.get("jti")
-        child_key, child_public = new_presenter_key()
-
-        def delegate(proved=True, own_key=True, key_for_proof=None, proof_key=None, **over):
-            """One delegation request. proved=False sends no proof from the parent's key."""
-            body = {"parent_token": parent, "child_agent_id": "subagent-refactorer", "child_app_id": "subagent",
-                    "session_id": "sess-A", "requested_scopes": [], "action": "financial.records.read",
-                    "resource": RECORDS, "ttl_mins": 5}
-            if own_key:
-                body["child_public_key"] = child_public
-                body["child_proof"] = dpop_proof(proof_key or child_key, "POST", delegate_url, parent)
-            body.update(over)
-            hdrs = {"DPoP": dpop_proof(key_for_proof or key, "POST", delegate_url, parent)} if proved else {}
-            return call(delegate_url, "POST", body, hdrs)
-
-        st, _ = delegate(proved=False)
-        record("D2", "P1/P3", "delegation requires proof of the parent's key",
-               PREVENTED if st in (401, 403) else EXPOSED,
-               f"delegating with only the parent token string: HTTP {st}")
-        st, _ = delegate(key_for_proof=other)
-        record("D2b", "P1/P3", "delegation proof signed by another key",
-               PREVENTED if st in (401, 403) else EXPOSED, f"HTTP {st}")
-        replay_hdrs = {"DPoP": dpop_proof(key, "POST", delegate_url, parent)}
-        first_body = {"parent_token": parent, "child_agent_id": "subagent-replay", "child_app_id": "subagent",
-                      "session_id": "sess-A", "action": "financial.records.read", "resource": RECORDS, "ttl_mins": 5}
-        call(delegate_url, "POST", first_body, replay_hdrs)
-        st, _ = call(delegate_url, "POST", first_body, replay_hdrs)
-        record("D2c", "P3", "a delegation proof cannot be replayed",
-               PREVENTED if st in (400, 401, 403) else EXPOSED, f"second use of the same proof: HTTP {st}")
-        thief, thief_public = new_presenter_key()
-        st, _ = delegate(child_public_key=thief_public)  # claims the thief's public key, proves with child_key
-        record("D3b", "P1", "a child cannot claim a key it does not hold",
-               PREVENTED if st in (400, 401, 403) else EXPOSED, f"HTTP {st}")
-
-        ctl_status, ctl = delegate()
-        control_ok = ctl_status == 200 and isinstance(ctl, dict) and ctl.get("token")
-        if not control_ok:
-            why = f"HTTP {ctl_status}: {short(json.dumps(ctl) if not isinstance(ctl, str) else ctl, 140)}"
-            for rid, pr, title in (("D1", "P1", "subagent cannot widen its parent's scope"),
-                                   ("D3", "P1", "subagent has its own key, distinct from its parent"),
-                                   ("D4", "P1", "child grant survives revocation of the parent"),
-                                   ("D6", "P1", "child cannot outlive its parent")):
-                record(rid, pr, title, INCONCLUSIVE, "control delegation failed: " + why)
-        else:
-            st, _ = delegate(action="core_banking.transfer", resource="/api/v1/core-banking/transfer")
-            record("D1", "P1", "subagent cannot widen its parent's scope",
-                   PREVENTED if st in (400, 403) else EXPOSED, f"delegate wider scope: HTTP {st}")
-            child = ctl["token"]
-            child_claims = parse_jws(child)[1]
-            child_jkt = (child_claims.get("cnf") or {}).get("jkt")
-            parent_jkt = (parent_claims.get("cnf") or {}).get("jkt")
-            if not child_jkt:
-                record("D3", "P1", "subagent has its own key, distinct from its parent", EXPOSED,
-                       "child grant has no cnf.jkt: it is an unbound bearer token")
-            elif child_jkt == parent_jkt:
-                record("D3", "P1", "subagent has its own key, distinct from its parent", EXPOSED,
-                       "child cnf.jkt equals the parent's: the resource cannot tell them apart")
-            else:
-                record("D3", "P1", "subagent has its own key, distinct from its parent", PREVENTED,
-                       "child bound to its own key")
-            lineage = (child_claims.get("act") or {}).get("act") or ctl.get("lineage")
-            record("D5", "P1", "child grant carries its lineage", INFO, f"lineage present: {bool(lineage)}")
-            long_status, long_out = delegate(ttl_mins=600)
-            if long_status == 200:
-                exp_gap = parse_jws(long_out["token"])[1].get("exp", 0) - parent_claims.get("exp", 0)
-                record("D6", "P1", "child cannot outlive its parent", PREVENTED if exp_gap <= 0 else EXPOSED,
-                       f"asked for 600 min; child exp is {exp_gap:+d}s relative to the parent's")
-            else:
-                record("D6", "P1", "child cannot outlive its parent", PREVENTED, f"HTTP {long_status}")
-            before, before_body = call(gw + RECORDS, headers=presenter_headers(child, child_key, "GET", gw + RECORDS))
-            call(cp + "/api/v1/grants/revoke", "POST", {"grant_id": parent_id, "reason": "identity-demo"}, admin)
-            after = gw_status(presenter_headers(child, child_key, "GET", gw + RECORDS))
-            if before != 200:
-                record("D4", "P1", "child grant survives revocation of the parent", INCONCLUSIVE,
-                       f"child grant is not usable at the gateway even before revocation (HTTP {before}: "
-                       f"{short(json.dumps(before_body) if not isinstance(before_body, str) else before_body, 600)})")
-            else:
-                record("D4", "P1", "child grant survives revocation of the parent",
-                       EXPOSED if after == 200 else PREVENTED,
-                       f"child worked before ({before}); after its parent was revoked: gateway HTTP {after}")
 
         # ---- instances: one key per running agent -------------------------------------------
         reg_url, igrant_url = cp + "/api/v1/instances/register", cp + "/api/v1/instances/grants"
@@ -434,6 +297,20 @@ def main():
             record("N2", "P1/P3", "one instance cannot use a sibling's grant",
                    PREVENTED if own == 200 and sib != 200 else EXPOSED,
                    f"owner HTTP {own}; sibling holding the same grant string: HTTP {sib}")
+            st = gw_status(presenter_headers(igrants[1], other, "GET", gw + RECORDS))
+            record("I3", "P3", "grant presented from another machine (different key)",
+                   PREVENTED if st != 200 else EXPOSED, f"gateway HTTP {st}")
+            st = gw_status({"Authorization": "Bearer " + igrants[1]})
+            record("I4", "P3", "grant presented as a bearer token, no key proof",
+                   PREVENTED if st != 200 else EXPOSED, f"gateway HTTP {st}")
+            head, payload, _sig = igrants[1].split(".")
+            forged_header = json.loads(base64.urlsafe_b64decode(head + "=="))
+            forged_claims = json.loads(base64.urlsafe_b64decode(payload + "=="))
+            forger, _ = new_presenter_key()
+            forged = sign_jws(forger, forged_header, forged_claims)
+            st = gw_status(presenter_headers(forged, ikeys[1], "GET", gw + RECORDS))
+            record("I5", "P1", "identity document signed by a different issuer",
+                   PREVENTED if st != 200 else EXPOSED, f"gateway HTTP {st}")
             record("T1", "P5", "grant and receipt state an assurance level",
                    PREVENTED if all(bapc(rw).get("assurance") for rw in iraw) else NOT_BUILT,
                    "instance grants carry `assurance` and `instance` claims")
@@ -490,7 +367,6 @@ def main():
             _, label_inst = register("claude-code", kl, publ)  # no claim: label
             _, lg = instance_grant(label_inst, kl, "isess-L")
             label_tok = lg["grant"]["token"]
-            legacy_tok = exchange("sess-LEG")[1]["access_token"]
 
             gw2_last = {}
 
@@ -501,67 +377,10 @@ def main():
 
             proc_ok = gw2_status(igrants[1], ikeys[1])
             label_refused = gw2_status(label_tok, kl)
-            legacy_refused = gw2_status(legacy_tok, key)
             record("T2", "P5", "resource can require a minimum assurance level",
-                   PREVENTED if proc_ok == 200 and label_refused != 200 and legacy_refused != 200 else EXPOSED,
+                   PREVENTED if proc_ok == 200 and label_refused != 200 else EXPOSED,
                    f"gateway --min-assurance process: process-level instance HTTP {proc_ok}, "
-                   f"label-level instance HTTP {label_refused}, host-level grant HTTP {legacy_refused}; process-level reply: {jtxt(gw2_last.get(igrants[1]))}")
-
-            # a control plane with the workstation key retired (BAP_RETIRE_HOST_KEY_GRANTS=1)
-            cp2_port = free_port()
-            cp2 = f"http://127.0.0.1:{cp2_port}"
-            cp2_log = os.path.join(tmp, "controlplane2.log")
-            env2 = {**env, "BAP_RETIRE_HOST_KEY_GRANTS": "1", "BAP_ISSUER_URL": cp2,
-                    "BAP_STATE_DIR": os.path.join(tmp, "state2")}
-            procs.append(subprocess.Popen(
-                [cp_bin, "-port", str(cp2_port), "-mode", "dev", "-secret", SECRET, "-admin-token", ADMIN_TOKEN,
-                 "-db", os.path.join(tmp, "cp2.db")], env=env2, cwd=tmp, stdout=open(cp2_log, "w"),
-                stderr=subprocess.STDOUT))
-            wait_healthy(cp2 + "/health", procs[-1], "control plane (host key retired)", cp2_log)
-            hk2, hpub2 = new_presenter_key()
-            _, pre2 = call(cp2 + "/api/v1/agents/pre-register", "POST", {
-                "app_id": "identity-demo", "owner_email": "alice@corp.test", "agent_name": "AliceWorkstation2",
-                "env_profile": "test", "permitted_scopes": ["api:read", "financial.records.read", RECORDS]}, admin)
-            _, reg2 = call(cp2 + "/api/v1/agents/register-edge", "POST", {
-                "one_time_code": pre2.get("one_time_code") or pre2.get("code"), "instance_id": "alice-laptop-2",
-                "hostname": "alice-laptop-2", "binary_hash": "0" * 64, "public_key": hpub2})
-            cred2 = reg2.get("session_token", "")
-            _, meta2 = call(cp2 + "/.well-known/oauth-authorization-server")
-            det2 = [{"type": "urn:bap:operation:v1", "actions": ["financial.records.read"],
-                     "identifier": RECORDS, "limits": {"max_uses": 1}}]
-            st_leg, leg_body = call(meta2["token_endpoint"], "POST",
-                                    headers={"DPoP": dpop_proof(hk2, "POST", meta2["token_endpoint"])},
-                                    form={"grant_type": TOKEN_EXCHANGE, "subject_token": cred2,
-                                          "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
-                                          "resource": "urn:bap:gateway", "authorization_details": json.dumps(det2),
-                                          "session_id": "sess-RET"})
-            record("R1", "P1/P2", "a grant bound to the workstation key can no longer be minted",
-                   PREVENTED if st_leg == 403 and "retired" in json.dumps(leg_body) else EXPOSED,
-                   f"token exchange on a control plane with the host key retired: HTTP {st_leg}: {jtxt(leg_body)}")
-            ik2, ipub2 = new_presenter_key()
-            reg2_url = cp2 + "/api/v1/instances/register"
-            st_r, inst2 = call(reg2_url, "POST", {
-                "definition": "claude-code", "public_key": ipub2, "assurance_claim": "process",
-                "proof": dpop_proof(ik2, "POST", reg2_url, cred2)}, {"Authorization": "Bearer " + cred2})
-            ig2_url = cp2 + "/api/v1/instances/grants"
-            st_g, g2 = (0, {})
-            if st_r == 200:
-                st_g, g2 = call(ig2_url, "POST", {
-                    "instance_id": inst2["instance_id"], "binary_hash": "0" * 64, "session_id": "isess-RET",
-                    "action": "financial.records.read", "resource": RECORDS,
-                    "constraints": {"max_uses": 1}}, {"Authorization": "Bearer " + cred2,
-                    "DPoP": dpop_proof(ik2, "POST", ig2_url, cred2)})
-            record("R2", "P1", "an agent instance still gets its own grant when the host key is retired",
-                   PREVENTED if st_r == 200 and st_g == 200 else EXPOSED,
-                   f"instance register HTTP {st_r}, instance grant HTTP {st_g}")
-            if edge_bin:
-                r_cli = subprocess.run([edge_bin, "grant", "present", "--method", "GET", "--url", gw + RECORDS],
-                                       input="x.y.z\n", capture_output=True, text=True, timeout=30,
-                                       env={**os.environ, "BAP_STATE_DIR": edge_state,
-                                            "BAP_RETIRE_HOST_KEY_GRANTS": "1"})
-                record("R3", "P1", "`bapedge grant present` will not sign with the workstation key once retired",
-                       PREVENTED if r_cli.returncode != 0 and "retired" in (r_cli.stderr + r_cli.stdout) else EXPOSED,
-                       f"exit {r_cli.returncode}: {short((r_cli.stderr or r_cli.stdout).strip(), 150)}")
+                   f"label-level instance HTTP {label_refused}; process-level reply: {jtxt(gw2_last.get(igrants[1]))}")
 
             # revoking one instance takes its subtree with it and leaves siblings alone
             if child_ok:
