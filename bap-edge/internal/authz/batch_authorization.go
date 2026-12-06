@@ -114,6 +114,11 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 		if len(node.Args) == 0 || len(node.SubCommands) > 0 || node.Operator == "&" {
 			return nil, false
 		}
+		// An environment prefix (GOFLAGS=-toolexec=..., LD_PRELOAD=...) can change what an
+		// allowed program runs, and the classifier does not see it. A human decides those.
+		if len(node.Assignments) > 0 {
+			return nil, false
+		}
 		for _, redir := range node.Redirections {
 			if !automaticNullRedirection(redir, batchShell(shell)) {
 				return nil, false
