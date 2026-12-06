@@ -126,32 +126,33 @@ func policyTest(args []string) error {
 	if len(pos) == 0 {
 		return fmt.Errorf("usage: bapedge policy test \"<command>\"")
 	}
-	command := strings.Join(pos, " ")
+	// --shell <name> declares the shell the command is written for: quoting rules differ between
+	// bash and cmd, and so does what the broker can see through.
+	shell := "auto"
+	var words []string
+	for i := 0; i < len(pos); i++ {
+		if pos[i] == "--shell" && i+1 < len(pos) {
+			shell = strings.ToLower(pos[i+1])
+			i++
+			continue
+		}
+		words = append(words, pos[i])
+	}
+	command := strings.Join(words, " ")
 	policy, err := authz.DefaultPermissionPolicy()
 	if err != nil {
 		return err
 	}
-	actions, err := authz.DecomposePipeline(command, authz.GetWorkspaceRoot())
-	if err != nil {
-		return fmt.Errorf("could not parse the command: %w", err)
-	}
-	type row struct {
-		Action, Resource, Tier, Rule, Reason string
-	}
-	var rows []row
-	for _, a := range actions {
-		for _, d := range policy.Evaluate([]string{a.CanonicalAction}, []string{a.CanonicalResource}).Decisions {
-			rows = append(rows, row{d.Action, d.Resource, string(d.Tier), d.RuleID, d.Reason})
-		}
-	}
+	verdict := authz.ExplainCommand(policy, command, authz.GetWorkspaceRoot(), shell)
 	if asJSON {
-		b, _ := json.Marshal(rows)
+		b, _ := json.Marshal(verdict)
 		fmt.Println(string(b))
 		return nil
 	}
-	for _, r := range rows {
+	for _, r := range verdict.Rows {
 		fmt.Printf("%-8s %-28s %-22s rule=%s\n", strings.ToUpper(r.Tier), r.Action, r.Resource, r.Rule)
 	}
-	fmt.Println("(the policy the engine uses on this machine: shipped rules plus the signed control plane toggles)")
+	fmt.Printf("\nBAP would: %s\n  %s\n", strings.ToUpper(verdict.Outcome), verdict.Reason)
+	fmt.Println("(rules: the shipped policy plus the signed control plane toggles on this machine; nothing was run or permitted)")
 	return nil
 }

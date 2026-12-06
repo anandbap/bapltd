@@ -150,6 +150,27 @@ func IsZSPControlCommand(fullCommand string) bool {
 	switch sub {
 	case "zsp", "status", "why", "version":
 		return true
+	case "policy":
+		return IsReadOnlyPolicyControl(tokens)
+	default:
+		return false
+	}
+}
+
+// IsReadOnlyPolicyControl reports whether tokens (starting at the bapedge executable) are
+// `bapedge policy show|test ...`: the read-only view of the permission policy. Changing policy
+// (set, preset, reset, suggest) belongs to the control plane and is never admitted here, so an agent
+// can read and explain the policy in force but cannot change it.
+func IsReadOnlyPolicyControl(tokens []string) bool {
+	if len(tokens) < 2 || strings.ToLower(strings.Trim(tokens[1], "\"'")) != "policy" {
+		return false
+	}
+	if len(tokens) == 2 {
+		return true // bare `bapedge policy` defaults to `show`
+	}
+	switch strings.ToLower(strings.Trim(tokens[2], "\"'")) {
+	case "show", "list", "status", "test", "explain", "--json", "-json":
+		return true
 	default:
 		return false
 	}

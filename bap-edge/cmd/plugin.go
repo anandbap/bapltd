@@ -1820,6 +1820,11 @@ func unwrapPluginBrokerCommand(command, expectedSessionID string) (brokerCommand
 		switch sub {
 		case "zsp", "status", "why", "version":
 			return brokerCommand{Command: stripped}, nil
+		case "policy":
+			// Read-only: show and test. set, preset, reset and suggest fall through to the refusal below.
+			if authz.IsReadOnlyPolicyControl(words) {
+				return brokerCommand{Command: stripped}, nil
+			}
 		}
 	}
 
