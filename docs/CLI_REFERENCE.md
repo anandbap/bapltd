@@ -46,7 +46,7 @@ does not reliably preserve separated flag/value pairs.
 |---|---|---|
 | `bap login` | `[--server <url>] [--provider entra\|okta\|generic] [--force] [--no-daemon] [--type laptop\|desktop\|server] [--ca-cert <path>] [--config <path>]` | Authenticate/enroll and synchronize signed policy. Parser also accepts `--email`, `--department`, `--groups`, `--verify-now`, `--admin-token-file` and development-only `--insecure`; these do not establish a verified production identity by themselves. `--verify-now` needs the administrator token (see below). |
 | `bap register` | `[--server <url>] --code <code>` or `[flags] <code>` | OTC enrollment. Also accepts `--instance-id`, `--config`, `--ca-cert`, development-only `--dev` (needs the administrator token) with `--admin-token-file`, and `--insecure`. |
-| `bap logout` | `[--config <path>] [--ca-cert <path>] [--force] [--insecure]` | Deregister and clear local enrollment (`alias: deregister`). `--force` permits local cleanup if remote deregistration fails; `--insecure` is development-only. |
+| `bap logout` | `[--config <path>] [--ca-cert <path>] [--force] [--insecure]` | Deregister and clear local enrollment (`alias: deregister`). Local cleanup happens even if remote deregistration fails; `--force` is accepted and changes nothing. The cached signed policy stays. `--insecure` is development-only. See [Three ways to enroll](ONBOARDING.md#three-ways-to-enroll). |
 
 `login --verify-now` and `register --dev` enroll without a person signing in, so they
 need the control plane's administrator token, from `BAP_ADMIN_TOKEN` or
@@ -533,7 +533,7 @@ bapcontrolplane version             # Display semantic version, git commit, and 
 | `--port <p>` | `8080` / `$PORT` | Port for HTTP/TLS server. |
 | `--detach`, `-d` | `false` | Run as detached background daemon. |
 | `--foreground`, `--fg` | `false` | Run in foreground. |
-| `--mode <prod\|dev>` | `prod` | Environment mode: `prod` (default; strict OTC, OIDC required) or `dev` (open self-service OTC, local development only). An explicit `--mode` overrides `BAP_MODE` / `BAP_ENVIRONMENT`. Prod requires `BAP_SECRET_KEY` (32+ chars), `BAP_POLICY_SIGNING_SEED` (64 hex), `--policy-max-age` / `BAP_POLICY_MAX_AGE` and an absolute `--db`; otherwise startup fails. |
+| `--mode <prod\|dev>` | `prod` | Environment mode: `prod` (default; strict OTC, OIDC required) or `dev` (allows `register --dev`, which still needs the administrator token; local development only). An explicit `--mode` overrides `BAP_MODE` / `BAP_ENVIRONMENT`. Prod requires `BAP_SECRET_KEY` (32+ chars), `BAP_POLICY_SIGNING_SEED` (64 hex), `--policy-max-age` / `BAP_POLICY_MAX_AGE` and an absolute `--db`; otherwise startup fails. |
 | `--demo-mode` | `false` | Enable synthetic demo data in the activity views (`?demo=true`). Also `BAP_DEMO_MODE=1`. Never in production. The destructive demo endpoints (`/sessions/reset`, `/demo/*`) were removed. |
 | `--enable-simulated-endpoints` | *(no-op)* | **Deprecated.** The simulated SPIFFE, TPM, Landlock (not implemented) and eBPF (simulation only) endpoints were removed; the flag is accepted so old launch scripts still start. |
 | `--db <path>` | `bap-controlplane.db` | Path to persistent SQLite database (`memory` for in-memory). |

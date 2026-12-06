@@ -133,7 +133,7 @@ Checks if `ltd-service` is healthy and ready.
 ---
 
 ### 3.2. Pre-Register Agent (Mint One-Time Code)
-App owners self-register an agent definition. Generates a short-lived, high-entropy single-use registration code (`LTD-OTC-XXXX-XXXX`).
+An **administrator** registers an agent definition (the endpoint requires the administrator token). Generates a short-lived, high-entropy single-use registration code (`LTD-OTC-XXXX-XXXX`). The agent stays `pending_enrollment` until the code is used.
 - **Method**: `POST`
 - **Path**: `/api/v1/agents/pre-register`
 - **Request Body**:
@@ -161,6 +161,7 @@ App owners self-register an agent definition. Generates a short-lived, high-entr
 - **Example Request**:
   ```bash
   curl -s -X POST http://localhost:8080/api/v1/agents/pre-register \
+    -H "Authorization: Bearer $BAP_ADMIN_TOKEN" \
     -H "Content-Type: application/json" \
     -d '{
       "app_id": "payments-worker",
@@ -1105,7 +1106,7 @@ Retrieves or registers enterprise work categories dynamically without requiring 
 
 The edge daemon (`bapedge.exe`, backwards-compatible alias: `ltd-agent.exe`) provides direct CLI interfaces for enrollment, remote synchronization, zero-trust execution, and attestation.
 
-### 4.1. Edge Self-Enrollment (`bapedge register`)
+### 4.1. Edge Enrollment with a Code (`bapedge register`)
 Computes the local executable's SHA-256 hash, submits hardware and OS telemetry alongside the One-Time Code or Fleet Token, enrolls the SPIFFE workload identity, and caches the initial Cedar policy bundle.
 ```bash
 bapedge register --server <url> --code <OTC_OR_FLEET_TOKEN> [--instance-id <id>] [--ca-cert <path>] [--insecure]
@@ -1116,7 +1117,7 @@ bapedge register --server <url> --dev [--insecure]
 - **Options**:
   - `--server` (string, required): Central `bapcontrolplane` URL (e.g. `https://controlplane.company.internal:8443` or `http://localhost:8080`).
   - `--code` (string, optional if `--dev`): Registration token received during pre-registration (`LTD-OTC-XXXX-XXXX` for single agent, or `BAP-FLEET-XXXX-XXXX` for quota-based fleet).
-  - `--dev` (bool, optional): Auto-request a single-use dev OTC from control plane (only supported when control plane runs in `-mode dev`).
+  - `--dev` (bool, optional): Auto-request a single-use dev OTC from control plane (only supported when control plane runs in `-mode dev`, and needs the administrator token).
   - `--instance-id` (string, optional): Explicit instance identifier (e.g. `worker-prod-01`). Defaults to `<hostname>-<random_hex>`.
   - `--ca-cert` (string, optional): Path to custom CA certificate PEM file to establish TLS trust for `bapcontrolplane`.
   - `--insecure` (bool, optional): Skip TLS verification (development/test environments only).
