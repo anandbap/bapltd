@@ -34,5 +34,10 @@ services:
         value: 24h
       - key: BAP_POLICY_SIGNING_SEED
         sync: false
+      # Production refuses to start without a stable managed-workload issuer key (base64 of a
+      # 32-byte Ed25519 seed). Render's generated value is a base64 256-bit string, which fits.
+      # Generated once and kept across deploys; do not rotate it casually.
+      - key: BAP_WORKLOAD_ISSUER_KEY
+        generateValue: true
       - key: BAP_EPHEMERAL_AUTHORITY
         value: acknowledged
