@@ -11,8 +11,10 @@ import (
 // "authorize yourself" once earlier grants were spent. It must give the developer something to approve.
 func TestE2E_StaleGrantRefusalRaisesARequestInsteadOfSelfAuthorization(t *testing.T) {
 	for name, command := range map[string]string{
-		"commit": "git commit -m second",
-		"switch": "git switch -c topic",
+		// Plain commits and branch switches now get an automatic permit. These stay policy-allowed but
+		// are never permitted by the broker itself (history rewrite, a flag that runs another program).
+		"commit": "git commit --amend -m second",
+		"switch": "git rebase --exec true main",
 	} {
 		t.Run(name, func(t *testing.T) {
 			zspDir := e2eEnv(t)
