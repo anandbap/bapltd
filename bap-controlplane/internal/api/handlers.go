@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"html"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,7 +27,6 @@ import (
 	"bap-controlplane/internal/attestation"
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
-	"bap-controlplane/pkg/jose"
 	"bap-controlplane/internal/discovery"
 	"bap-controlplane/internal/endpoint"
 	"bap-controlplane/internal/governance"
@@ -44,6 +43,7 @@ import (
 	"bap-controlplane/internal/session"
 	"bap-controlplane/internal/workload"
 	"bap-controlplane/internal/writeapproval"
+	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 	"bap-controlplane/pkg/version"
 )
@@ -2691,10 +2691,16 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.policyStore.Settings())
 	case http.MethodPost:
 		var req struct {
-			AssetID       string  `json:"asset_id"`
-			ZSPReadExempt *bool   `json:"zsp_read_exempt"`
-			PromptCapture *string `json:"prompt_capture"`
-			WriteApproval *struct {
+			AssetID        string  `json:"asset_id"`
+			ZSPReadExempt  *bool   `json:"zsp_read_exempt"`
+			PromptCapture  *string `json:"prompt_capture"`
+			PermissionTier *struct {
+				ID   string `json:"id"`
+				Tier string `json:"tier"`
+			} `json:"permission_tier"`
+			PermissionPreset *string `json:"permission_preset"`
+			PermissionReset  *bool   `json:"permission_reset"`
+			WriteApproval    *struct {
 				Approver            *string `json:"approver"`
 				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
 				Enforce             *bool   `json:"enforce"`
@@ -2725,6 +2731,37 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 			}
 			record(fmt.Sprintf("policy-settings --write_approval approver=%s sign_in_max_age_seconds=%d", after.Approver, after.SignInMaxAgeSeconds),
 				fmt.Sprintf("Write approval changed from approver=%s sign_in_max_age_seconds=%d", before.Approver, before.SignInMaxAgeSeconds))
+			writeJSON(w, http.StatusOK, s.policyStore.Settings())
+			return
+		}
+		if req.PermissionTier != nil || req.PermissionPreset != nil || (req.PermissionReset != nil && *req.PermissionReset) {
+			// Organization-wide permission toggles, sent on their own so a refused request changes nothing.
+			if asset := strings.TrimSpace(req.AssetID); (asset != "" && asset != policy.FleetAssetID) || req.PromptCapture != nil || req.ZSPReadExempt != nil {
+				writeError(w, http.StatusBadRequest, "permission toggles are fleet-wide and must be sent on their own")
+				return
+			}
+			var perr error
+			var what string
+			switch {
+			case req.PermissionTier != nil:
+				perr = s.policyStore.SetPermissionTier(req.PermissionTier.ID, req.PermissionTier.Tier)
+				what = fmt.Sprintf("toggle %s=%s", req.PermissionTier.ID, strings.ToLower(req.PermissionTier.Tier))
+			case req.PermissionPreset != nil:
+				perr = s.policyStore.SetPermissionPreset(*req.PermissionPreset)
+				what = "preset " + strings.ToLower(*req.PermissionPreset)
+			default:
+				perr = s.policyStore.ResetPermissionTiers()
+				what = "reset to defaults"
+			}
+			if errors.Is(perr, policy.ErrPermissionSetting) {
+				writeError(w, http.StatusBadRequest, perr.Error())
+				return
+			}
+			if perr != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+perr.Error())
+				return
+			}
+			record("policy-settings --permission "+what, "Permission toggles changed: "+what)
 			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}

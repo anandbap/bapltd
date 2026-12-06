@@ -135,6 +135,10 @@ var (
 
 // DefaultPermissionPolicy returns the embedded baseline policy.
 func DefaultPermissionPolicy() (*PermissionPolicy, error) {
+	return withControlPlaneToggles(baseDefaultPermissionPolicy())
+}
+
+func baseDefaultPermissionPolicy() (*PermissionPolicy, error) {
 	defaultPolicyOnce.Do(func() {
 		defaultPolicy, defaultPolicyErr = ParsePermissionPolicy(defaultPermissionPolicyJSON)
 	})
@@ -453,7 +457,7 @@ func LoadPermissionPolicy(zspDir, pepSecret string) (*PermissionPolicy, error) {
 	if !hmac.Equal([]byte(strings.TrimSpace(string(sigData))), []byte(want)) {
 		return nil, ErrPolicySignature
 	}
-	return ParsePermissionPolicy(data)
+	return withControlPlaneToggles(ParsePermissionPolicy(data))
 }
 
 // SignPermissionPolicyFile validates srcPath and installs it as the signed override in zspDir.

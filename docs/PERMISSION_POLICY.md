@@ -157,6 +157,42 @@ invalid signature is a **hard error** (minting stops), never a silent fallback t
 `policy-sign` refuses to run inside an agent session (`BAP_IN_BROKER`, or any agent-identifying
 environment).
 
+## Permission toggles (control plane owned)
+
+An administrator decides which kinds of action need approval from the control plane, and every
+workstation follows what it receives. The shipped rules are grouped into switches; each switch is
+**allow**, **approve** (a person approves each time) or **deny**.
+
+| Toggle | Default | Covers |
+|---|---|---|
+| `git-local` | allow | checkout, switch, merge, rebase, commit, stash, cherry-pick, revert, restore, worktree |
+| `git-sync` | allow | fetch / pull from a configured remote (a URL or path is always approved) |
+| `git-rewrite` | approve | `reset --hard`, `clean`, `rm`, `branch -D` |
+| `git-push` | approve | `git push`, changing remotes, writing git config (aliases, hooks) |
+| `workspace-edit` | allow | create and edit files in the workspace |
+| `build-test` | allow | build and test commands |
+| `interpreters` | approve | bash, python, node and unclassified programs |
+| `network-egress` | approve | outbound network |
+
+Presets: `balanced` (defaults), `developer`, `push-only` (everything free except `git push`), `strict`.
+Credentials, secrets, policy files and BAP's own configuration are not switches and cannot be opened.
+
+```
+bapedge policy show                       # switches, fleet value, what applies on this machine
+bapedge policy set git-push allow         # allow | approve | deny, fleet-wide
+bapedge policy preset push-only
+bapedge policy reset
+bapedge policy test "git checkout x && git push"   # which rule decides each part
+```
+
+Changing a switch needs the control plane administrator token (`--admin-token` or `BAP_ADMIN_TOKEN`)
+and is refused inside an agent session. The same switches are in the v3 dashboard under
+*Policies & human approvals* -> *What needs approval*. A change advances the policy version, is part of
+the Ed25519-signed bundle (`permission_tiers=` line) and reaches machines on their next sync. A machine
+that cannot verify its signed state falls back to the shipped defaults, never to a looser setting, and
+editing the cached state locally is detected as tampering. Admin API: `POST /api/v1/admin/policy/settings`
+with `permission_tier`, `permission_preset` or `permission_reset`.
+
 ## Human approval
 
 `approve`-tier asks (and `--oob-approve`) now require a **real terminal on stdin and stderr** and a

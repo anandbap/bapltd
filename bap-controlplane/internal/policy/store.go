@@ -48,6 +48,11 @@ type Bundle struct {
 	// signed payload; empty (omitted) for machines with no approvals, so their signature is unchanged.
 	ApprovedEffects []string `json:"approved_effects,omitempty"`
 
+	// PermissionTiers are administrator-set tiers for permission toggles (toggle id -> allow|approve|deny),
+	// only those away from their default. Part of the signed payload and omitted when empty, so a fleet
+	// that never touched them keeps its signature.
+	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
+
 	// Asset-scoped Ed25519 signature (see CanonicalBundlePayload). Filled per sync response.
 	AssetID          string `json:"asset_id,omitempty"`
 	SigAlg           string `json:"sig_alg,omitempty"`
@@ -225,6 +230,7 @@ func (s *Store) updateLocked(cedarCode, schema string, killSwitch bool) Bundle {
 	s.bundle = Bundle{
 		ZSPReadExempt:         readExempt,
 		PromptCapture:         s.bundle.PromptCapture,
+		PermissionTiers:       s.bundle.PermissionTiers,
 		Version:               newVersion,
 		Digest:                digest,
 		Signature:             sig,
@@ -340,6 +346,7 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 			tb.EnforcementTier = s.bundle.EnforcementTier
 			tb.ZSPReadExempt = s.bundle.ZSPReadExempt
 			tb.PromptCapture = s.bundle.PromptCapture
+			tb.PermissionTiers = s.bundle.PermissionTiers
 			target = tb
 		}
 	}

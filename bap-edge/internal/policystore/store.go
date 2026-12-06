@@ -53,6 +53,9 @@ type Bundle struct {
 	// Canonical effects an administrator approved for THIS machine from a recommendation (signed).
 	ApprovedEffects []string `json:"approved_effects,omitempty"`
 
+	// Administrator-set permission toggles (toggle id -> allow|approve|deny), signed.
+	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
+
 	// Asset-scoped Ed25519 signature over all of the above (see trust.go).
 	AssetID          string `json:"asset_id,omitempty"`
 	SigAlg           string `json:"sig_alg,omitempty"`
@@ -82,6 +85,8 @@ type PolicyState struct {
 	SignatureEd25519 string `json:"signature_ed25519,omitempty"`
 
 	ApprovedEffects []string `json:"approved_effects,omitempty"`
+
+	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
 }
 
 // asBundle rebuilds the signed fields of a cached state for verification.
@@ -90,7 +95,7 @@ func (st PolicyState) asBundle() Bundle {
 		ValidUntil: st.ValidUntil,
 		Version:    st.Version, Digest: st.Digest, KillSwitch: st.KillSwitch,
 		StrictToolEnforcement: st.StrictToolEnforcement, EnforcementTier: st.EnforcementTier,
-		UpdatedAt: st.UpdatedAt, ZSPReadExempt: st.ZSPReadExempt, PromptCapture: st.PromptCapture, ApprovedEffects: st.ApprovedEffects,
+		UpdatedAt: st.UpdatedAt, ZSPReadExempt: st.ZSPReadExempt, PromptCapture: st.PromptCapture, ApprovedEffects: st.ApprovedEffects, PermissionTiers: st.PermissionTiers,
 		AssetID: st.AssetID, SigAlg: st.SigAlg, KeyID: st.KeyID, SignatureEd25519: st.SignatureEd25519,
 	}
 }
@@ -262,6 +267,7 @@ func (s *Store) accept(bundle Bundle, liveAuthority bool) error {
 		ZSPReadExempt:         bundle.ZSPReadExempt,
 		PromptCapture:         bundle.PromptCapture,
 		ApprovedEffects:       bundle.ApprovedEffects,
+		PermissionTiers:       bundle.PermissionTiers,
 		AssetID:               bundle.AssetID,
 		SigAlg:                bundle.SigAlg,
 		KeyID:                 bundle.KeyID,

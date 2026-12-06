@@ -75,7 +75,35 @@ func RunPolicySetting(args []string) error {
 	return fmt.Errorf("unknown setting %q", args[0])
 }
 
+var (
+	permTiersMu   sync.Mutex
+	permTiersAt   time.Time
+	permTiersLast map[string]string
+)
+
+// managedPermissionTiers returns the permission toggles an administrator set from the control plane,
+// only from the verified, signed state of an enrolled machine. Unenrolled, unsigned, tampered or
+// unverifiable state yields no toggles, i.e. the shipped defaults, so a local edit can never loosen
+// anything. Cached briefly because the policy is loaded several times per command.
+func managedPermissionTiers() map[string]string {
+	permTiersMu.Lock()
+	defer permTiersMu.Unlock()
+	if permTiersAt.IsZero() || time.Since(permTiersAt) > 5*time.Second {
+		permTiersLast = nil
+		store := policystore.New(policystore.DefaultPolicyDir())
+		if store.Managed() {
+			store.RefreshIfStale(config.ResolveEndpoints().ControlPlaneURL, policystore.DefaultMaxStaleness, 800*time.Millisecond)
+			if _, _, st, err := store.Current(); err == nil && st.SigAlg != "" {
+				permTiersLast = st.PermissionTiers
+			}
+		}
+		permTiersAt = time.Now()
+	}
+	return permTiersLast
+}
+
 func init() {
+	authz.PermissionTierOverrides = managedPermissionTiers
 	authz.ReadExemptProvider = managedReadExempt
 	authz.ApprovedEffectsProvider = managedApprovedEffects
 	httptransport.PromptContentProvider = func() bool { return cachedPromptCaptureMode() != PromptCaptureOff }
