@@ -54,6 +54,14 @@ func RunGrant(args []string) error {
 	}
 }
 
+func retireHostKey() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("BAP_RETIRE_HOST_KEY_GRANTS"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 func runGrantPresent(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("grant present", flag.ContinueOnError)
 	method := fs.String("method", "GET", "HTTP method of the request")
@@ -78,6 +86,12 @@ func runGrantPresent(args []string, stdin io.Reader, stdout io.Writer) error {
 	var key ed25519.PrivateKey
 	var err error
 	if viaIdentity == "" || *noToken {
+		// With the host key retired, presenting a grant with it is refused: the grant would have to be
+		// bound to the shared workstation key, which the control plane no longer mints. `--no-token`
+		// (the token endpoint's own proof) stays, since enrollment still uses the host key.
+		if !*noToken && retireHostKey() {
+			return errors.New("the workstation key is retired for presenting grants (BAP_RETIRE_HOST_KEY_GRANTS=1): run the agent with `bapedge identity run`")
+		}
 		if key, err = proofkey.Load(); err != nil {
 			return err
 		}
