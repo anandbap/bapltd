@@ -1,9 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -53,74 +50,15 @@ func TestVerifyLocalAttenuation(t *testing.T) {
 	}
 }
 
-func TestDelegateMint_SuccessAndEscalation(t *testing.T) {
-	// Mock Control Plane HTTP server
-	mockCP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/grants/delegate" {
-			http.NotFound(w, r)
-			return
-		}
-
-		var req map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&req)
-
-		requestedScopes, _ := req["requested_scopes"].([]any)
-		for _, s := range requestedScopes {
-			if s == "admin:all" {
-				w.WriteHeader(http.StatusForbidden)
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error":   "PrivilegeEscalationBlocked",
-					"message": "child subagent requested scope admin:all outside parent boundary",
-				})
-				return
-			}
-		}
-
-		resp := DelegateResponse{
-			Token:         "mock-child-token-xyz",
-			TokenType:     "Bearer",
-			GrantID:       "grant-child-123",
-			ParentGrantID: "grant-parent-001",
-			RootAgentID:   "root-orchestrator",
-			Lineage:       []string{"root-orchestrator", "subagent-worker"},
-			LineageTree:   "root-orchestrator -> subagent-worker",
-			ExpiresAt:     time.Now().Add(15 * time.Minute),
-			TTLSecs:       900,
-			Scopes:        []string{"fs:read"},
-			SessionID:     "sess-child-test",
-			Depth:         1,
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
-	}))
-	defer mockCP.Close()
-
-	// 1. Success case
-	err := RunDelegate([]string{
-		"mint",
-		"--server", mockCP.URL,
-		"--parent-token", "valid-parent-token",
-		"--child-agent", "subagent-worker",
-		"--scopes", "fs:read",
-		"--json",
-	})
-	if err != nil {
-		t.Fatalf("expected delegate mint to succeed, got: %v", err)
+// The workstation key no longer signs for a subagent, so `delegate mint` refuses and says what to do instead.
+func TestDelegateMint_PointsToIdentitySpawn(t *testing.T) {
+	err := RunDelegate([]string{"mint", "--server", "http://127.0.0.1:1", "--parent-token", "p",
+		"--child-agent", "subagent-worker", "--scopes", "fs:read"})
+	if err == nil {
+		t.Fatal("expected delegate mint to refuse: the workstation key no longer delegates")
 	}
-
-	// 2. Escalation blocked case
-	errEsc := RunDelegate([]string{
-		"mint",
-		"--server", mockCP.URL,
-		"--parent-token", "valid-parent-token",
-		"--child-agent", "subagent-worker",
-		"--scopes", "admin:all",
-	})
-	if errEsc == nil {
-		t.Fatalf("expected privilege escalation to fail, got nil")
-	}
-	if !strings.Contains(errEsc.Error(), "PrivilegeEscalationBlocked") {
-		t.Fatalf("expected PrivilegeEscalationBlocked in error, got: %v", errEsc)
+	if !strings.Contains(err.Error(), "identity spawn") {
+		t.Fatalf("expected the error to point at `bapedge identity spawn`, got: %v", err)
 	}
 }
 

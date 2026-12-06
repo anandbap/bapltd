@@ -739,43 +739,10 @@ class BAPSession:
         """
         if os.environ.get("BAP_IDENTITY_ADDR"):
             return self._acquire_instance_grant(action, resource, constraints)
-        credentials_path = get_bap_credentials_path()
-        try:
-            with open(credentials_path, encoding="utf-8") as handle:
-                credentials = json.load(handle)
-            if credentials.get("server_url", "").rstrip("/") != self.server_url:
-                raise ValueError("Enrollment belongs to a different control plane")
-            token = credentials["session_token"]
-            payload = {
-                "agent_id": credentials["agent_id"],
-                "binary_hash": credentials["binary_hash"],
-                "session_id": self.session_id,
-                "scopes": scopes or ["api:read"],
-            }
-            if action:
-                payload["action"] = action
-            if resource:
-                payload["resource"] = resource
-            if constraints:
-                payload["constraints"] = constraints
-        except (OSError, ValueError, KeyError) as error:
-            raise BAPPolicyViolation("acquire_grant", f"Enroll with bapedge register first; set BAP_CREDENTIALS to that credentials file: {error}") from error
-        url = f"{self.server_url}/api/v1/grants/acquire"
-        try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
-            )
-            with _urlopen(req, timeout=3) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return data.get("token", "")
-        except Exception as e:
-            raise BAPPolicyViolation(
-                command="acquire_grant",
-                reason=f"Failed to acquire BAP grant from {url}: {e}",
-                exit_code=1
-            )
+        raise BAPPolicyViolation(
+            "acquire_grant",
+            "This process is not an agent instance. Grants belong to an agent instance, not to the machine: "
+            "start the program with `bapedge identity run --definition NAME -- python your_agent.py`.")
 
     def _acquire_instance_grant(self, action, resource, constraints) -> str:
         """Inside an agent instance (`bapedge identity run`) the grant is requested for this

@@ -144,9 +144,9 @@ func identityStart(path string, args []string) error {
 	if *definition == "" || len(command) == 0 {
 		return errors.New("usage: bapedge identity run --definition NAME -- COMMAND [ARGS...]")
 	}
-	addr := identityAddr(*addrFlag)
-	if addr == "" {
-		return errors.New("no identity service found: start one with `bapedge identity serve`")
+	addr, err := ensureIdentityService(identityAddr(*addrFlag))
+	if err != nil {
+		return err
 	}
 	child := exec.Command(command[0], command[1:]...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -167,6 +167,43 @@ func identityStart(path string, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// ensureIdentityService returns the address of a reachable identity service, starting one in the
+// background when none is running, so `bapedge identity run` works as one command.
+func ensureIdentityService(addr string) (string, error) {
+	up := func(a string) bool {
+		if a == "" {
+			return false
+		}
+		c, err := net.DialTimeout("tcp", a, time.Second)
+		if err != nil {
+			return false
+		}
+		_ = c.Close()
+		return true
+	}
+	if up(addr) {
+		return addr, nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	_ = os.Remove(identityAddrFile())
+	svc := exec.Command(exe, "identity", "serve")
+	if err := svc.Start(); err != nil {
+		return "", fmt.Errorf("could not start the identity service: %w", err)
+	}
+	go func() { _ = svc.Wait() }()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(identityAddrFile()); err == nil && up(strings.TrimSpace(string(raw))) {
+			return strings.TrimSpace(string(raw)), nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return "", errors.New("the identity service did not start: run `bapedge identity serve` to see why (is this machine enrolled? run `bapedge login`)")
 }
 
 func identityWhoami(args []string) error {
