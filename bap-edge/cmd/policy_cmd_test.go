@@ -3,8 +3,6 @@ package cmd
 import (
 	"encoding/json"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -28,55 +26,39 @@ func TestHumanOnlyPolicyChanges(t *testing.T) {
 	}
 }
 
-func TestPolicyChangeRefusedInsideAnAgentSession(t *testing.T) {
-	t.Setenv("BAP_IN_BROKER", "1")
-	t.Setenv("BAP_ADMIN_TOKEN", "x")
-	for _, args := range [][]string{{"set", "git-push", "allow"}, {"preset", "push-only"}, {"reset"}} {
-		if err := RunPolicy(args); err == nil || !strings.Contains(err.Error(), "human-operator") {
-			t.Errorf("%v must be refused for an agent, got %v", args, err)
+func TestWorkstationCannotChangePolicyAndNeedsNoAdminToken(t *testing.T) {
+	t.Setenv("BAP_ADMIN_TOKEN", "")
+	for _, args := range [][]string{{"set", "git-push", "allow"}, {"preset", "push-only"}, {"reset"}, {"allow", "git-push"}, {"suggest"}} {
+		err := RunPolicy(args)
+		if err == nil || !strings.Contains(err.Error(), "owned by the control plane") {
+			t.Errorf("%v must be refused as a control plane matter, got %v", args, err)
 		}
+	}
+	// reading needs no administrator credential and makes no admin call
+	if err := RunPolicy([]string{"show"}); err != nil {
+		t.Fatalf("show must work without any credential: %v", err)
 	}
 }
 
-func TestPolicyCommandsTalkToTheControlPlane(t *testing.T) {
-	var gotAuth string
-	var gotBodies []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
-		if r.Method == http.MethodPost {
-			b, _ := io.ReadAll(r.Body)
-			gotBodies = append(gotBodies, string(b))
+func TestPolicyShowListsEveryToggleWithItsDefault(t *testing.T) {
+	out := captureStdout(t, func() {
+		if err := RunPolicy([]string{"show", "--json"}); err != nil {
+			t.Fatal(err)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"version": 7, "permission_tiers": map[string]string{"git-push": "approve"}})
-	}))
-	defer srv.Close()
-	t.Setenv("BAP_IN_BROKER", "")
-	t.Setenv("BAP_ADMIN_TOKEN", "")
-
-	if err := RunPolicy([]string{"set", "git-push", "allow", "--server", srv.URL}); err == nil {
-		t.Fatal("changing the policy without the administrator token must fail")
+	})
+	var got struct {
+		Toggles []struct{ ID, Tier, Default string }
 	}
-	for _, args := range [][]string{
-		{"set", "git-push", "ALLOW", "--server", srv.URL, "--admin-token", "tok"},
-		{"allow", "interpreters", "--server", srv.URL, "--admin-token", "tok"},
-		{"preset", "push-only", "--server", srv.URL, "--admin-token", "tok"},
-		{"reset", "--server", srv.URL, "--admin-token", "tok"},
-	} {
-		if err := RunPolicy(args); err != nil {
-			t.Fatalf("%v: %v", args, err)
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(got.Toggles) != len(authz.PermissionToggleIDs()) {
+		t.Fatalf("catalog and toggle ids disagree: %d vs %d", len(got.Toggles), len(authz.PermissionToggleIDs()))
+	}
+	for _, tg := range got.Toggles {
+		if tg.Tier == "" || tg.Default == "" {
+			t.Errorf("%+v", tg)
 		}
-	}
-	if gotAuth != "Bearer tok" {
-		t.Fatalf("admin token must be sent as a bearer credential, got %q", gotAuth)
-	}
-	want := []string{`"permission_tier":{"id":"git-push","tier":"allow"}`, `"permission_tier":{"id":"interpreters","tier":"allow"}`, `"permission_preset":"push-only"`, `"permission_reset":true`}
-	for i, w := range want {
-		if i >= len(gotBodies) || !strings.Contains(gotBodies[i], w) {
-			t.Errorf("request %d: want %s in %v", i, w, gotBodies)
-		}
-	}
-	if err := RunPolicy([]string{"set", "git-push", "--server", srv.URL, "--admin-token", "tok"}); err == nil {
-		t.Fatal("a missing tier must be a usage error")
 	}
 }
 
@@ -101,4 +83,15 @@ func captureStdout(t *testing.T, fn func()) string {
 	os.Stdout = old
 	b, _ := io.ReadAll(r)
 	return string(b)
+}
+
+func TestControlPlaneCLIIsHumanOnlyToo(t *testing.T) {
+	for _, c := range []string{"bapcontrolplane policy set git-push allow", `C:\bin\bapcontrolplane.exe policy preset developer`, "bap-controlplane policy reset"} {
+		if _, human := authz.HumanOnlyBAPCommand(c); !human {
+			t.Errorf("%q must be human-only", c)
+		}
+	}
+	if _, human := authz.HumanOnlyBAPCommand("bapcontrolplane policy show"); human {
+		t.Error("show is read-only")
+	}
 }

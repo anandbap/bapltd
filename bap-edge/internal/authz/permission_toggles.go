@@ -86,3 +86,24 @@ func withControlPlaneToggles(p *PermissionPolicy, err error) (*PermissionPolicy,
 	}
 	return ApplyPermissionToggles(p, PermissionTierOverrides()), nil
 }
+
+// PermissionToggleInfo describes one toggle for `bapedge policy show`. The control plane owns the
+// catalog it shows administrators; this is the edge's read-only copy so an enrolled machine can
+// explain what is in force without asking the control plane anything.
+type PermissionToggleInfo struct {
+	ID, Default, Risk, Description string
+}
+
+// PermissionToggleCatalog lists the toggles in display order with their shipped defaults.
+func PermissionToggleCatalog() []PermissionToggleInfo {
+	return []PermissionToggleInfo{
+		{ToggleGitLocal, "allow", "low", "checkout, switch, merge, rebase, commit, stash, cherry-pick, revert, restore, worktree: nothing leaves the machine"},
+		{ToggleGitSync, "allow", "low", "fetch and pull from a configured remote (a URL or path is always approved)"},
+		{ToggleGitRewrite, "approve", "medium", "git reset --hard, clean, rm, branch -D"},
+		{ToggleGitPush, "approve", "high", "git push, changing remotes, editing git config (aliases, hooks)"},
+		{ToggleWorkspaceEdit, "allow", "low", "create and modify files inside the workspace"},
+		{ToggleBuildTest, "allow", "low", "go, cargo, mvn, gradle, npm test and similar inside the workspace"},
+		{ToggleInterpreters, "approve", "high", "bash, python, node and unclassified binaries: they can do anything"},
+		{ToggleNetworkEgress, "approve", "high", "http and other outbound network calls"},
+	}
+}

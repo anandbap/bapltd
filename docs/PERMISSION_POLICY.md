@@ -177,16 +177,23 @@ workstation follows what it receives. The shipped rules are grouped into switche
 Presets: `balanced` (defaults), `developer`, `push-only` (everything free except `git push`), `strict`.
 Credentials, secrets, policy files and BAP's own configuration are not switches and cannot be opened.
 
+The control plane owns this policy. An administrator changes it on the control plane; enrolled
+workstations only accept the signed result, and have no command, credential or file that changes it.
+
 ```
-bapedge policy show                       # switches, fleet value, what applies on this machine
-bapedge policy set git-push allow         # allow | approve | deny, fleet-wide
-bapedge policy preset push-only
-bapedge policy reset
+bapcontrolplane policy show                  # switches and their tiers (needs BAP_ADMIN_TOKEN)
+bapcontrolplane policy set git-push allow    # allow | approve | deny, fleet-wide
+bapcontrolplane policy preset push-only
+bapcontrolplane policy reset
+bapcontrolplane policy suggest --days 7
+
+bapedge policy show                          # on a workstation: what is in force here (read only, no token)
 bapedge policy test "git checkout x && git push"   # which rule decides each part
 ```
 
-Changing a switch needs the control plane administrator token (`--admin-token` or `BAP_ADMIN_TOKEN`)
-and is refused inside an agent session. The same switches are in the v3 dashboard under
+The control plane commands need the administrator token (`--admin-token` or `BAP_ADMIN_TOKEN`) and
+are refused inside an agent session. `bapedge policy set|preset|reset` are refused on a workstation.
+The same switches are in the v3 dashboard under
 *Policies & human approvals* -> *What needs approval*. A change advances the policy version, is part of
 the Ed25519-signed bundle (`permission_tiers=` line) and reaches machines on their next sync. A machine
 that cannot verify its signed state falls back to the shipped defaults, never to a looser setting, and
@@ -212,7 +219,7 @@ Suggestions carry canonical action names and counts, never command lines. They a
 person applies any change.
 
 ```
-bapedge policy suggest --days 7           # also GET /api/v1/admin/policy/suggestions?days=7
+bapcontrolplane policy suggest --days 7   # also GET /api/v1/admin/policy/suggestions?days=7
 ```
 
 The v3 dashboard shows the same list under the switches, with a button per suggestion that asks
