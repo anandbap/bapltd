@@ -1,5 +1,7 @@
 # BAP Zero-Trust: 5-Layer Defense-in-Depth & Policy Protection Architecture
 
+> **Terminology note (2026-12-05).** The product's interception layers, as implemented in `bap status` and `bap plugin layers`, are: 1 native hooks/plugins, 2 BAP MCP, 3 terminal shims, 4 execution broker and OS boundary, 5 resource gateway PEP. See [vision gap analysis](VISION_GAP_ANALYSIS.md) §2. The five "layers" below are the **policy-file protection controls** (hook block, broker invariants, content pinning, anomaly risk, control-plane attestation). They apply across the interception layers and are not the same list. Receipt fields named `layer` (for example `layer-3/content-pinning`) use this document's numbering for protection controls.
+
 This document provides a comprehensive specification of the **Bounded Authority Plane (BAP) 5-Layer Defense-in-Depth** model, the **Zero Standing Privileges (ZSP) JIT TaskGrant workflow**, and the **anti-tampering mechanisms** that protect policy and instruction files (`GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, `CODEX.md`, `policy.cedar`).
 
 ---

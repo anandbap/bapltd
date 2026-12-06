@@ -401,12 +401,21 @@ runtime acceptance on those operating systems.
 
 ### 2.12 Actual Layer Evidence and Diagnostics
 
-The normal dashboard derives five layers from live producer observations:
-in-harness hooks, execution broker, cryptographic integrity/pinning, anomaly risk,
-and control-plane attestation. A layer is evaluated only when its own evidence is
-present; installation/readiness and transport labels do not establish participation.
-An early denial need not reach downstream layers. Missing native-hook evidence does
-not prevent an independently received broker request from being evaluated.
+`bap status` and `bap plugin layers` report five interception layers, derived from
+live producer observations (see [vision gap analysis](VISION_GAP_ANALYSIS.md) §2):
+1. native hooks and plugins, 2. BAP MCP, 3. terminal shims, 4. execution broker and
+OS boundary, 5. resource gateway PEP. A layer reads `OBSERVED` only when it has
+produced real events in the last 24 hours; otherwise `NOT_OBSERVED` (or `AVAILABLE`
+for the broker, which cannot attest OS-wide enforcement). Installation/readiness and
+transport labels do not establish participation. Any layer may deny; a missing upper
+layer never prevents a lower layer from evaluating an independently received request.
+File-integrity pinning, the anomaly risk engine and control-plane attestation are
+cross-cutting controls, not layers.
+
+`bap grant present|key` is the presenter side of [ADR-012](adr/ADR-012-Standards-Based-Grants.md):
+`present` signs the DPoP-style proof and request signature with this workstation's
+proof key so a gateway can verify who is presenting a grant; `key` operates on that
+proof key (flags not yet documented here; check `cmd/grant.go`).
 
 `bap showcase [--client claude-code|codex|antigravity|copilot|opencode]
 [--output <workspace-report.json>] [--without-hooks]` runs isolated diagnostic
