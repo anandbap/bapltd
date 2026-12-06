@@ -186,6 +186,10 @@ type DelegateGrantRequest struct {
 	// child inherits its parent's key binding: a child is never an unbound bearer token.
 	ChildPublicKey string `json:"child_public_key,omitempty"`
 	ChildProof     string `json:"child_proof,omitempty"`
+
+	// ChildInstance is the registered agent instance the child grant belongs to. It must be an active
+	// child of the parent grant's instance and hold ChildPublicKey.
+	ChildInstance string `json:"child_instance,omitempty"`
 }
 
 // DelegateGrantResponse returns the attenuated child grant and delegation lineage (BAP-532).

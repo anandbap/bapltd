@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -13,20 +12,6 @@ import (
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
-
-// retireHostKeyGrants reports whether this control plane refuses grants bound to the workstation's
-// shared proof key. BAP_RETIRE_HOST_KEY_GRANTS decides when set (1/true/yes/on or 0/false/no/off);
-// otherwise it is on in production mode and off in dev mode. It is read at issue time so a restart
-// ordering cannot leave it half-applied.
-func (s *Server) retireHostKeyGrants() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("BAP_RETIRE_HOST_KEY_GRANTS"))) {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	}
-	return s.IsProductionMode()
-}
 
 // hostFromBearer authenticates the enrolled host from its workstation credential. The host credential
 // proves which machine is asking; it is not what authorizes work. Each instance proves its own key.

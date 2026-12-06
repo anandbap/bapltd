@@ -143,7 +143,16 @@ func makeTestToken(claims TokenClaims, secret string) string {
 		Iss: claims.Iss, Aud: claims.Aud, Iat: time.Now().Unix(), Exp: claims.Exp, Jti: claims.GrantID,
 		ClientID: claims.Sub, Sub: claims.Sub, Scope: strings.Join(claims.Scopes, " "), Sid: claims.SessionID,
 		Cnf: &jose.Confirmation{JKT: claims.CnfJKT},
-		BAP: &jose.BAPContext{TokenUse: claims.TokenUse, AppID: claims.AppID, InstanceID: claims.InstanceID},
+		BAP: &jose.BAPContext{TokenUse: claims.TokenUse, AppID: claims.AppID, InstanceID: claims.InstanceID,
+			Instance: claims.Instance, Assurance: claims.Assurance},
+	}
+	// Every grant belongs to an agent instance; a test that wants to see a grant without one sets
+	// Instance to "none".
+	switch w.BAP.Instance {
+	case "":
+		w.BAP.Instance = "spiffe://bap.test/host/test/agent/test/i-0"
+	case "none":
+		w.BAP.Instance = ""
 	}
 	if w.Iss == "" {
 		w.Iss = testIssuerURL
