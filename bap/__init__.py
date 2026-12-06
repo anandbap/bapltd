@@ -5,5 +5,5 @@ Governs autonomous coding agents (Claude Code, Google Antigravity, GitHub Copilo
 with in-process Cedar authorization, cryptographic Merkle audit ledger, and user-space sandboxing.
 """
 
-__version__ = "1.14.9"
+__version__ = "1.14.10"
 __author__ = "BAP Security Architecture Team"
