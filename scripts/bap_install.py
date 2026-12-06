@@ -765,6 +765,14 @@ def inspect_release_sources(require_qualified=False):
     return manifest, bap_release.verify_manifest(manifest, paths, platform_id, require_qualified)
 
 
+def inspect_release_after_rebuild(rebuilt, require_qualified=False):
+    """The release manifest pins the hashes of the shipped binaries, so it cannot describe a binary just
+    rebuilt from source: report that instead of failing the install on a hash it can never match."""
+    if rebuilt:
+        return None, {"status": "rebuilt_locally", "source_qualified": False, "rebuilt": list(rebuilt)}
+    return inspect_release_sources(require_qualified)
+
+
 def install_core_binaries(target_dir: str, portable: bool = False):
     """Copies BAP executables and configuration assets into the user-mode directory."""
     global _LAST_LOCKED_BINARIES
@@ -2423,29 +2431,35 @@ def _latest_source_mtime(dir_path: str) -> float:
     return latest
 
 
-def rebuild_stale_repo_binaries_if_needed():
-    """Rebuilds stale Go binaries when 'bap install' runs inside a source checkout with the Go toolchain."""
-    if "unittest" in sys.modules or os.environ.get("BAP_TEST_ENV") == "1":
-        return
-    if not os.path.isfile(os.path.join(REPO_ROOT, "bap-edge", "go.mod")):
-        return
-    go_bin = shutil.which("go")
-    if not go_bin:
-        return
-
-    plat_id = get_platform_id()
-    ext = ".exe" if sys.platform == "win32" else ""
-    targets = [
+def rebuild_targets(plat_id, ext):
+    """(module dir, go package to build, primary output, mirror copies) for each binary built from source."""
+    return [
         ("bap-edge", ".", os.path.join(REPO_ROOT, "bap-edge", f"bapedge{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, f"bapedge{ext}"), os.path.join(REPO_ROOT, "dist", plat_id, "claude-client", f"bapedge{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"bapedge{ext}")]),
         ("cchook", ".", os.path.join(REPO_ROOT, "cchook", f"interceptor{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, "claude-client", "cchook", f"interceptor{ext}"), os.path.join(REPO_ROOT, "dist", plat_id, f"interceptor{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"interceptor{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"cchook-interceptor{ext}")]),
         ("bap-gateway", ".", os.path.join(REPO_ROOT, "bap-gateway", f"bapgateway{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, f"bapgateway{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"bapgateway{ext}")]),
-        ("bap-controlplane", ".", os.path.join(REPO_ROOT, "bap-controlplane", f"bapcontrolplane{ext}"),
+        ("bap-controlplane", "./cmd/server", os.path.join(REPO_ROOT, "bap-controlplane", f"bapcontrolplane{ext}"),
          [os.path.join(REPO_ROOT, "dist", plat_id, "controlplane", f"bapcontrolplane{ext}"), os.path.join(REPO_ROOT, "dist", plat_id, f"bapcontrolplane{ext}"), os.path.join(REPO_ROOT, "bap", "bin", plat_id, f"bapcontrolplane{ext}")]),
     ]
 
+
+def rebuild_stale_repo_binaries_if_needed():
+    """Rebuilds stale Go binaries when 'bap install' runs inside a source checkout with the Go toolchain."""
+    if "unittest" in sys.modules or os.environ.get("BAP_TEST_ENV") == "1":
+        return []
+    if not os.path.isfile(os.path.join(REPO_ROOT, "bap-edge", "go.mod")):
+        return []
+    go_bin = shutil.which("go")
+    if not go_bin:
+        return []
+
+    plat_id = get_platform_id()
+    ext = ".exe" if sys.platform == "win32" else ""
+    targets = rebuild_targets(plat_id, ext)
+
+    rebuilt = []
     for mod_dir, pkg, primary_out, mirrors in targets:
         mod_path = os.path.join(REPO_ROOT, mod_dir)
         if not os.path.isfile(os.path.join(mod_path, "go.mod")):
@@ -2464,6 +2478,7 @@ def rebuild_stale_repo_binaries_if_needed():
             ldflags.append(f"-X bap-edge/pkg/version.GitCommit={sha}")
         try:
             subprocess.run([go_bin, "build", "-ldflags", " ".join(ldflags), "-o", primary_out, pkg], cwd=mod_path, check=True)
+            rebuilt.append(mod_dir)
             for m in mirrors:
                 try:
                     os.makedirs(os.path.dirname(m), exist_ok=True)
@@ -2472,6 +2487,7 @@ def rebuild_stale_repo_binaries_if_needed():
                     pass
         except Exception as exc:
             print(f"  {TermColor.YELLOW}[!] Auto-rebuild warning for {mod_dir}: {exc}{TermColor.RESET}")
+    return rebuilt
 
 
 def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, is_offline: bool = False, write_workspace: bool = False, portable: bool = False, mode: str = "enforce"):
@@ -2684,12 +2700,14 @@ def main():
             sys.exit(1)
 
     # 1.5 Ensure any stale Go binaries inside a source checkout are rebuilt before staging/copying
-    if not args.no_rebuild:
-        rebuild_stale_repo_binaries_if_needed()
+    # A verified release bundle is installed as shipped, so --require-release-manifest never rebuilds.
+    rebuilt = []
+    if not args.no_rebuild and not args.require_release_manifest:
+        rebuilt = rebuild_stale_repo_binaries_if_needed()
 
     # 2. Deploy core binaries
     # Validate before stopping or replacing the existing installation.
-    release_manifest, release_report = inspect_release_sources(args.require_release_manifest)
+    release_manifest, release_report = inspect_release_after_rebuild(rebuilt, args.require_release_manifest)
     print(f"[*] Release provenance: {release_report['status']} (publisher signature not checked)")
     deployed_count = install_core_binaries(target_dir, portable=args.portable)
     binary_lock_failed = len(_LAST_LOCKED_BINARIES) > 0
