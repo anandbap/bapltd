@@ -185,7 +185,7 @@ API Gateway PEP (bapgateway / Envoy) : https://bap-gateway.corp.internal:9090
 Envoy Container Gateway              : https://bap-envoy.corp.internal:10000
 SPIFFE Trust Domain                  : bap.corp.internal
 Active Environment                   : production
-Resolved From Source                 : C:\Users\User\pyprj\bapltd\bap-config.json
+Resolved From Source                 : <repo>\bap-config.json
 ===============================================================================
 ```
 
