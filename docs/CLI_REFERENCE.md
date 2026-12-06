@@ -471,6 +471,8 @@ operating system's connection table, not from anything the caller sends. Assuran
 | `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N]`; request a grant bound to the caller's own key. |
 | `bapedge identity present` | Sign a proof for a grant with the caller's key (also used by `bapedge grant present` inside an instance). Refuses a grant bound to another instance's key. |
 
+Retiring the workstation key: set `BAP_RETIRE_HOST_KEY_GRANTS=1` on the control plane and it refuses every grant not issued to an instance (token exchange and `/api/v1/grants/acquire` return 403 "retired"). With the same variable set on the edge, `bapedge grant present` refuses to sign with the workstation key. Enrollment and `--no-token` proofs still use the host key. It is off by default so existing flows keep working; turn it on once every agent is launched with `identity run`.
+
 Gateway option: `bapgateway --min-assurance label|process|isolated|attested` rejects grants below that level.
 Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes the instance, its subtree and their grants). Instance state is in memory and is lost on control-plane restart.
 

@@ -49,6 +49,8 @@ The same harness, run after phases 1 to 4: **38 rows. PREVENTED 31, EXPOSED 6, N
 
 Added: a refusal of short workstation secrets (S1), key-bound delegated grants with a parent key proof (D2, D3), an instance registry with subtree revoke (T3, D4), an assurance claim with a gateway `--min-assurance` (T1, T2), and an on-host identity service that holds instance keys only in memory and signs only for the caller's own process tree (T4, P1 to P6, N rows).
 
+**Update: retiring the workstation key.** `BAP_RETIRE_HOST_KEY_GRANTS=1` on the control plane stops it minting any grant bound to the shared workstation key, and on the edge stops `grant present` signing with it (rows R1 to R3, all prevented: **34 prevented, 6 exposed**). I1, I2 and E1 still report EXPOSED because the harness measures the default, switch-off, mode; with the switch on they cannot occur, because no host-key grant exists to share or present. The switch is off by default: about 23 scripts, tests and SDK paths still use the legacy flow. Flip the default once they move to `identity run`.
+
 Rows still not green, and why:
 
 | Row | Why it is still exposed |

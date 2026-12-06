@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -12,6 +13,17 @@ import (
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
+
+// RetireHostKeyGrants reports whether this control plane refuses grants bound to the workstation's
+// shared proof key (BAP_RETIRE_HOST_KEY_GRANTS=1). It is read at issue time so it cannot be left
+// half-applied by a restart ordering.
+func RetireHostKeyGrants() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("BAP_RETIRE_HOST_KEY_GRANTS"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
 
 // hostFromBearer authenticates the enrolled host from its workstation credential. The host credential
 // proves which machine is asking; it is not what authorizes work. Each instance proves its own key.

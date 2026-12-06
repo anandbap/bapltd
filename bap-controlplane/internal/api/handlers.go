@@ -1892,6 +1892,14 @@ func (s *Server) handleAcquireGrant(w http.ResponseWriter, r *http.Request) {
 // issueGrant applies grant policy for an authenticated agent and mints the
 // grant. It returns the response, or an HTTP status and message.
 func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req types.AcquireGrantRequest, mods ...authz.ClaimMod) (types.AcquireGrantResponse, int, string) {
+	// A grant minted without an instance is bound to the workstation's shared proof key, which every
+	// process of the same OS user can read. With BAP_RETIRE_HOST_KEY_GRANTS=1 the control plane
+	// refuses to mint those, so a stolen host key buys nothing; agents get grants through
+	// `bapedge identity run`, bound to a key only the identity service holds.
+	if len(mods) == 0 && RetireHostKeyGrants() {
+		return types.AcquireGrantResponse{}, http.StatusForbidden,
+			"grants bound to the workstation key are retired on this control plane: run the agent with `bapedge identity run` and request grants as an instance"
+	}
 	owner := agent.UserEmail
 	if owner == "" {
 		owner = agent.OwnerEmail
