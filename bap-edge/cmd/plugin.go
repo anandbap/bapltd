@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bap-edge/internal/trustdomain"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
@@ -1674,7 +1675,7 @@ This workspace is actively governed by the BAP Zero-Trust Local Trusted Daemon (
    - If a command is denied, inspect the suggestion in the structured response.
 3. **Identity & Audit Logging**:
    - LTD_SOURCE=codex
-   - Identity: spiffe://bap.local/agent/codex
+   - Identity: spiffe://<trust-domain>/agent/codex
 `
 		_ = os.WriteFile(rulesPath, []byte(rulesContent), 0644)
 	}
@@ -1968,7 +1969,7 @@ func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath stri
 		ExitCode: 0,
 		Receipt: &types.ExecutionReceipt{
 			ReceiptID:      fmt.Sprintf("rcpt-%d", time.Now().UnixNano()),
-			Identity:       fmt.Sprintf("spiffe://bap.local/agent/%s", normClient),
+			Identity:       fmt.Sprintf("spiffe://%s/agent/%s", trustdomain.Domain(), normClient),
 			Delegation:     fmt.Sprintf("user:workstation->agent:%s", normClient),
 			PolicyVersion:  "sha256:enterprise-active",
 			SandboxProfile: "in-process-hook-decision",
@@ -2036,7 +2037,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 			ExitCode: 0,
 			Receipt: &types.ExecutionReceipt{
 				ReceiptID:      fmt.Sprintf("rcpt-%d", time.Now().UnixNano()),
-				Identity:       fmt.Sprintf("spiffe://bap.local/agent/%s", normClient),
+				Identity:       fmt.Sprintf("spiffe://%s/agent/%s", trustdomain.Domain(), normClient),
 				Delegation:     fmt.Sprintf("user:workstation->agent:%s", normClient),
 				PolicyVersion:  "sha256:enterprise-active",
 				SandboxProfile: "zsp-control-channel",
@@ -2079,7 +2080,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 		}
 	}
 
-	principalIdentity := fmt.Sprintf("spiffe://bap.local/agent/%s", normClient)
+	principalIdentity := fmt.Sprintf("spiffe://%s/agent/%s", trustdomain.Domain(), normClient)
 	grantID := ""
 
 	// A shell declared on the invocation is the one that will run the command.

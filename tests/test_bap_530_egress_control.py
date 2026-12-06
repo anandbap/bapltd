@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 
 from _presenter import new_presenter_key, presenter_headers
+from _instance import acquire
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
@@ -148,10 +149,7 @@ class TestBAP530EgressControl(unittest.TestCase):
                               data={"one_time_code": pre.get("one_time_code") or pre.get("code"), "instance_id": "egress-530-ws",
                                     "hostname": "egress-530", "binary_hash": "0" * 64, "public_key": public_key})
         self.assertEqual(st, 200, reg)
-        st, grant, _ = http_req(f"{CP_URL}/api/v1/grants/acquire", method="POST",
-                                headers={"Authorization": "Bearer " + reg["session_token"]},
-                                data={"agent_id": pre["agent_id"], "session_id": "sess-530", "binary_hash": "0" * 64,
-                                      "action": action, "resource": resource, "intent": "egress test"})
+        st, grant, key = acquire(CP_URL, reg["session_token"], action=action, resource=resource, session_id="sess-530")
         self.assertEqual(st, 200, grant)
         return key, grant["token"]
 

@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bap-edge/internal/trustdomain"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
@@ -62,7 +63,7 @@ func NewWorkstationIdentityMinter(secret string, trustDomain string) (*Workstati
 		return nil, errors.New("workstation identity secret is missing or shorter than 32 bytes; refusing to use a default")
 	}
 	if trustDomain == "" {
-		trustDomain = "bap.internal"
+		trustDomain = trustdomain.Domain()
 	}
 	return &WorkstationIdentityMinter{
 		caSigningSecret: []byte(secret),

@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"bap-edge/internal/trustdomain"
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -382,7 +383,7 @@ func EnsureSessionPrincipal(zspDir, sessionID, clientType string) (*types.Crypto
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
-	minter, err := identity.NewWorkstationIdentityMinter(pepSecret, "bap.local")
+	minter, err := identity.NewWorkstationIdentityMinter(pepSecret, trustdomain.Domain())
 	if err != nil {
 		return nil, nil, nil, "", err
 	}
