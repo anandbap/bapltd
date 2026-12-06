@@ -155,3 +155,6 @@ python-agent/*.egg-info/
 Thumbs.db
 desktop.ini
 "dist/" 
+
+# local grant demo build output
+.grant-demo/

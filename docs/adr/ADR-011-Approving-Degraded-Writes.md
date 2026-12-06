@@ -396,7 +396,9 @@ Open:
 - Without a credential the revocation list still names session, agent and instance
   IDs, and revoked users that are not email addresses.
 - A client that is not updated misses revocations of users named by email address.
-- `/api/v1/grants/consume` accepts anyone who holds the grant token.
+- `/api/v1/grants/consume` accepts anyone who holds the grant token. (Resolved by
+  ADR-012: that endpoint is removed; `/oauth2/introspect` needs the gateway or
+  administrator token, and a use needs a DPoP proof by the grant's key.)
 - Audit notarization and endpoint step-up tokens are signed with keys built into the
   source.
 

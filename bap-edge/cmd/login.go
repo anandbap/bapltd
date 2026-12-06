@@ -20,6 +20,7 @@ import (
 	"bap-edge/internal/config"
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/policystore"
+	"bap-edge/internal/proofkey"
 	"bap-edge/internal/state"
 )
 
@@ -286,7 +287,13 @@ func RunLogin(args []string) error {
 
 	// 4. Initiate Device Authorization Flow (RFC 8628)
 	deviceCodeURL := fmt.Sprintf("%s/api/v1/auth/oidc/device-code", *serverURL)
+	// The proof key grants are bound to (ADR-012); kept across re-login.
+	proofKey, err := proofkey.LoadOrCreate()
+	if err != nil {
+		return fmt.Errorf("proof key: %w", err)
+	}
 	codeReqBody, _ := json.Marshal(map[string]interface{}{
+		"public_key":  proofkey.PublicKeyB64(proofKey),
 		"client_id":   "bap-edge-cli",
 		"scope":       "openid profile email groups",
 		"provider":    provider,

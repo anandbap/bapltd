@@ -54,7 +54,11 @@ func protectedBackend(cfg GatewayConfig) (http.HandlerFunc, error) {
 		director(r)
 		// The backend receives its service credential, never the agent's grant/proof.
 		r.Header.Del("Authorization")
-		r.Header.Del("X-BAP-Presenter-Proof")
+		// The grant and its proofs are bound to the gateway; they are not
+		// forwarded to the backend.
+		for _, h := range []string{"DPoP", "Signature", "Signature-Input", "X-BAP-Presenter-Proof"} {
+			r.Header.Del(h)
+		}
 		r.Header.Del("X-BAP-Gateway-Token")
 		r.Header.Del("X-BAP-Admin-Token")
 		r.Header.Set("X-BAP-Backend-Token", cfg.BackendToken)

@@ -67,6 +67,7 @@ Identity & Central Control Plane:
   login        Authenticate developer identity via enterprise OIDC/OAuth2 device flow (Google/GitHub/Okta/Entra)
   logout       Deregister workstation and clear authenticated corporate session (alias: deregister)
   register     Enroll edge LTD with central BAP Control Plane using one-time code (OTC)
+  grant        Present a grant: sign the DPoP proof and request signature with this workstation's proof key (ADR-012)
   sync         Synchronize or inspect local policy cache from control plane (with offline fallback)
   config       View or update central control plane and gateway host URLs
   policy-setting Print an effective control-plane-managed setting (prompt-capture)
@@ -181,6 +182,11 @@ func main() {
 	case "logout", "deregister":
 		if err := cmd.RunLogout(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error logging out: %v\n", err)
+			os.Exit(1)
+		}
+	case "grant":
+		if err := cmd.RunGrant(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error presenting grant: %v\n", err)
 			os.Exit(1)
 		}
 	case "register":

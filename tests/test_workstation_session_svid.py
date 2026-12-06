@@ -46,7 +46,7 @@ class TestWorkstationSessionSVID(unittest.TestCase):
             raise unittest.SkipTest(f"bapcontrolplane.exe not found")
 
         cmd = [
-            cp_bin, "-port", "8449", "-https", "-allow-remote-admin",
+            cp_bin, "-port", "8449", "-mode", "dev", "-https", "-allow-remote-admin",
             "-db", "memory",
             "-admin-token", cls.admin_token,
             "-policy", os.path.join(WORKSPACE_ROOT, "policy.cedar"),

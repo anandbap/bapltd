@@ -26,7 +26,7 @@ func (s *Server) workstationIdentity(r *http.Request) (*authz.GrantClaims, error
 	}
 	// Legacy enrollment tokens were minted for one year without token_use.
 	legacy := claims.TokenUse == "" && claims.Iat > 0 && claims.Exp-claims.Iat >= 300*24*60*60
-	if claims.Iss != "bap-controlplane" || claims.InstanceID == "" || claims.Sub == "" || (claims.TokenUse != "workstation" && !legacy) || claims.SessionID != "" || claims.Action != "" || claims.Resource != "" {
+	if claims.Iss != s.minter.Issuer() || claims.InstanceID == "" || claims.Sub == "" || (claims.TokenUse != "workstation" && !legacy) || claims.SessionID != "" || claims.Action != "" || claims.Resource != "" {
 		return nil, errWorkstationProof
 	}
 	if s.sessionStore.IsUserRevoked(claims.UserEmail) {

@@ -144,11 +144,21 @@ func TestDevOTCRequest_ProdMode(t *testing.T) {
 }
 
 func TestOIDCDeviceFlow_EndToEnd(t *testing.T) {
-	_, ts := setupTestServerForOIDC()
+	srv, ts := setupTestServerForOIDC()
 	defer ts.Close()
+	proofKey, _ := testPresenterKey(t)
+
+	// A malformed proof key is refused before a code is issued.
+	badReq, _ := json.Marshal(types.OIDCDeviceCodeRequest{ClientID: "bap-edge-cli", Hostname: "alice-thinkpad", PublicKey: "not-a-key"})
+	if resp, err := http.Post(ts.URL+"/api/v1/auth/oidc/device-code", "application/json", bytes.NewReader(badReq)); err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed proof key: %v %v", err, resp.StatusCode)
+	} else {
+		resp.Body.Close()
+	}
 
 	// 1. Initiate Device Code Flow
 	deviceReq, _ := json.Marshal(types.OIDCDeviceCodeRequest{
+		PublicKey:  proofKey,
 		ClientID:   "bap-edge-cli",
 		Scope:      "openid profile email groups",
 		Provider:   "entra",
@@ -251,5 +261,9 @@ func TestOIDCDeviceFlow_EndToEnd(t *testing.T) {
 	}
 	if authResp.SessionToken == "" {
 		t.Error("expected non-empty SessionToken")
+	}
+	// The approved sign-in bound the client's proof key, which grants are bound to (ADR-012).
+	if agent, err := srv.registry.Get(authResp.AgentID); err != nil || agent.PublicKey != proofKey {
+		t.Errorf("enrolled proof key = %v, %v", agent, err)
 	}
 }

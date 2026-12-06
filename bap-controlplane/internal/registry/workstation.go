@@ -94,6 +94,11 @@ func (s *Store) EnrollWorkstation(req types.RegisteredAgent) (*types.RegisteredA
 	primary.Groups = append([]string(nil), req.Groups...)
 	primary.AuthMode, primary.IdPProvider = "oidc", req.IdPProvider
 	primary.EnrolledBinaryHash = req.EnrolledBinaryHash
+	// An approved sign-in binds the proof key the client sent; a client that
+	// sent none keeps the key it had.
+	if req.PublicKey != "" {
+		primary.PublicKey = req.PublicKey
+	}
 	primary.Status, primary.RevokedAt = types.StatusActive, nil
 	primary.EnrolledAt, primary.LastHeartbeatAt = &now, &now
 	if primary.RecoveryOnly {

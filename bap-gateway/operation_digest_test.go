@@ -1,11 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -66,7 +66,7 @@ func TestOversizedRequestCannotSkipPresenterBinding(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer synthetic-grant")
 	w := httptest.NewRecorder()
 	contacted := false
-	pepGuard(GatewayConfig{UseConsume: true}, func(http.ResponseWriter, *http.Request) { contacted = true })(w, r)
+	pepGuard(withIssuer(GatewayConfig{UseConsume: true}), func(http.ResponseWriter, *http.Request) { contacted = true })(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge || contacted {
 		t.Fatalf("oversized unbound request: status=%d backend=%t", w.Code, contacted)
 	}
@@ -74,31 +74,21 @@ func TestOversizedRequestCannotSkipPresenterBinding(t *testing.T) {
 
 type consumeRecorder struct {
 	calls    int
-	payloads []map[string]string
+	payloads []url.Values
 }
 
 func (c *consumeRecorder) server(t *testing.T) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/grants/consume" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		var payload map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Error(err)
-		}
+	return fakeControlPlane(t, func(form url.Values) map[string]any {
 		c.calls++
-		c.payloads = append(c.payloads, payload)
-		writeJSON(w, http.StatusOK, map[string]any{"consumed": true, "grant_id": "grant-1", "agent_id": "agent-1", "app_id": "app-1"})
-	}))
-	t.Cleanup(server.Close)
-	return server
+		c.payloads = append(c.payloads, form)
+		return activeFor("grant-1", "agent-1", "app-1")
+	})
 }
 
 func TestGuardSendsItsOwnDigestWithTheConsumption(t *testing.T) {
 	recorder := &consumeRecorder{}
-	cfg := GatewayConfig{ControlPlane: recorder.server(t).URL, UseConsume: true}
+	cfg := withIssuer(GatewayConfig{ControlPlane: recorder.server(t).URL, UseConsume: true})
 	var forwarded string
 	guard := pepGuard(cfg, func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
@@ -106,15 +96,15 @@ func TestGuardSendsItsOwnDigestWithTheConsumption(t *testing.T) {
 	})
 	body := `{"amount":5}`
 	r := httptest.NewRequest("POST", "/api/v1/core-banking/transfer", strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer token")
 	r.Header.Set("Content-Type", "application/json")
 	// A client cannot choose the digest.
 	r.Header.Set("X-BAP-Request-Digest", "sha256:"+strings.Repeat("0", 64))
+	authorize(r, makeTestToken(TokenClaims{GrantID: "grant-1", Sub: "agent-1", AppID: "app-1", Scopes: []string{"*"}}, tenantSecret))
 	w := httptest.NewRecorder()
 	guard(w, r)
 
 	want := digestOf(t, "POST", "/api/v1/core-banking/transfer", "application/json", body)
-	if w.Code != 200 || recorder.calls != 1 || recorder.payloads[0]["request_digest"] != want {
+	if w.Code != 200 || recorder.calls != 1 || recorder.payloads[0].Get("bap_request_digest") != want {
 		t.Fatalf("status %d, consumptions %v, want digest %s", w.Code, recorder.payloads, want)
 	}
 	if forwarded != body {
@@ -129,13 +119,13 @@ func (failingBody) Close() error             { return nil }
 
 func TestUnreadableBodyDoesNotUseTheGrant(t *testing.T) {
 	recorder := &consumeRecorder{}
-	cfg := GatewayConfig{ControlPlane: recorder.server(t).URL, UseConsume: true}
+	cfg := withIssuer(GatewayConfig{ControlPlane: recorder.server(t).URL, UseConsume: true})
 	reached := false
 	next := func(w http.ResponseWriter, r *http.Request) { reached = true }
 	for name, guard := range map[string]http.HandlerFunc{"resource": pepGuard(cfg, next), "egress": pepEgressGuard(cfg, next)} {
 		r := httptest.NewRequest("POST", "/api/v1/egress/proxy", failingBody{})
-		r.Header.Set("Authorization", "Bearer token")
 		r.Header.Set("X-BAP-Target-URL", "https://api.github.com/repos/corp-org/repo")
+		r.Header.Set("Authorization", "DPoP "+makeTestToken(TokenClaims{GrantID: "grant-1", Sub: "agent-1", Scopes: []string{"*"}}, tenantSecret))
 		w := httptest.NewRecorder()
 		guard(w, r)
 		if w.Code != 400 || recorder.calls != 0 || reached {

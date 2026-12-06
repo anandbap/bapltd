@@ -8,6 +8,11 @@ which locks the machine out (bapedge fails closed on rules that do not verify).
 
 So the whole suite runs with its own temporary BAP_STATE_DIR. Set BAP_TEST_REAL_STATE=1 to opt
 out deliberately (for example when debugging an installed client).
+
+Enforcement mode is isolated the same way. A developer's machine may be in audit mode (it records
+what it would refuse and lets the call through), which would make every "must be denied" test
+fail. The suite runs in enforce mode; a test that wants audit mode sets BAP_ENFORCEMENT_MODE in
+the environment it passes to its subprocess.
 """
 import atexit
 import os
@@ -22,6 +27,7 @@ if os.environ.get("BAP_TEST_REAL_STATE") != "1":
     # Never inherit an explicit policy/credential location pointing at a real install.
     os.environ.pop("BAP_POLICY_DIR", None)
     os.environ.pop("BAP_CREDENTIALS", None)
+    os.environ["BAP_ENFORCEMENT_MODE"] = "enforce"
     atexit.register(lambda: shutil.rmtree(_ISOLATED_DIR, ignore_errors=True))
 
 

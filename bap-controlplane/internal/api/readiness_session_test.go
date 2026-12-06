@@ -88,12 +88,7 @@ func TestReadinessEndedOrRevokedRunCannotUseIssuedGrant(t *testing.T) {
 			case "user-revoked":
 				s.sessionStore.RevokeUser(a.agent.OwnerEmail, "fixture user revoked")
 			}
-			proof := testPresenterProof(t, a.key, grant.Token, a.agent.InstanceID, "HTTP:GET", "/orders/101/shipment-status", "run-A", "")
-			body, _ := json.Marshal(map[string]string{"token": grant.Token, "presenter_proof": proof, "action": "HTTP:GET", "resource": "/orders/101/shipment-status", "session_id": "run-A"})
-			r := httptest.NewRequest(http.MethodPost, "/api/v1/grants/consume", bytes.NewReader(body))
-			r.Header.Set("Authorization", "Bearer readiness-admin")
-			out := httptest.NewRecorder()
-			s.Handler().ServeHTTP(out, r)
+			out := testUse(s.Handler(), map[string]string{"Authorization": "Bearer readiness-admin"}, testDPoP(t, a.key, grant.Token), grant.Token, "HTTP:GET", "/orders/101/shipment-status", "run-A", "")
 			if out.Code != 403 {
 				t.Errorf("%s run used issued grant: %d, expected 403", change, out.Code)
 			}

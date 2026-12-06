@@ -394,8 +394,10 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
             stderr=subprocess.PIPE,
             text=True,
             cwd=WORKSPACE_ROOT,
-            # Hermetic: a developer's live dev-override must not relax this denial check.
-            env={**os.environ, "BAP_ENVIRONMENT": "production", "BAP_DEV_OVERRIDE": "", "BAP_DEV_MODE": ""},
+            # Hermetic: neither a developer's live dev-override nor a machine left in audit mode
+            # (which records a denial and lets the call through) may relax this denial check.
+            env={**os.environ, "BAP_ENVIRONMENT": "production", "BAP_DEV_OVERRIDE": "", "BAP_DEV_MODE": "",
+                 "BAP_ENFORCEMENT_MODE": "enforce"},
         )
         payload = {
             "hook_event_name": "PreToolUse",

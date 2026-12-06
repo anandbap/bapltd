@@ -775,6 +775,42 @@ class BAPSession:
                 exit_code=1
             )
 
+    def present_grant(
+        self,
+        token: str,
+        method: str,
+        url: str,
+        body: Optional[bytes] = None,
+        signed_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, str]:
+        """
+        Returns the headers that present a grant for one request (ADR-012): Authorization: DPoP,
+        a DPoP proof (RFC 9449) and, with a body or signed headers, Content-Digest and an HTTP
+        Message Signature (RFC 9421). bapedge signs them with the workstation proof key the grant
+        is bound to, so this process never holds the key. Sign once per request.
+        """
+        args = [self.bapedge_path, "grant", "present", "--method", method.upper(), "--url", url]
+        body_path = None
+        try:
+            if body:
+                import tempfile
+                with tempfile.NamedTemporaryFile("wb", delete=False, suffix=".body") as handle:
+                    handle.write(body)
+                    body_path = handle.name
+                args += ["--body-file", body_path]
+            for name, value in (signed_headers or {}).items():
+                args += ["--header", f"{name}: {value}"]
+            proc = subprocess.run(args, input=token + "\n", capture_output=True, text=True, timeout=10)
+        finally:
+            if body_path:
+                try:
+                    os.unlink(body_path)
+                except OSError:
+                    pass
+        if proc.returncode != 0:
+            raise BAPPolicyViolation("present_grant", f"bapedge could not present the grant: {proc.stderr.strip()}", exit_code=proc.returncode)
+        return json.loads(proc.stdout)
+
     def exec(self, command: str, raise_on_deny: bool = True) -> BAPExecResult:
         """
         Executes a shell/CLI tool command governed by bapedge.
@@ -913,7 +949,7 @@ class BAPHttpClient:
     Automatic Zero-Trust HTTP Client for BAP AI Agents.
     Transparently deduces canonical action and resource from HTTP method and URL,
     acquires a fine-grained JIT STS authority grant from BAP Control Plane,
-    injects authorization headers (Authorization & X-BAP-Grant-Token), and executes requests.
+    presents it with a DPoP proof and request signature signed by bapedge (ADR-012), and executes requests.
     """
     def __init__(self, session: BAPSession, base_url: Optional[str] = None, auto_grant: bool = True):
         self.session = session
@@ -964,9 +1000,6 @@ class BAPHttpClient:
                     action=action,
                     resource=resource,
                 )
-                if grant_token:
-                    req_headers["Authorization"] = f"Bearer {grant_token}"
-                    req_headers["X-BAP-Grant-Token"] = grant_token
             except Exception:
                 # If credentials not configured or offline, pass through without grant
                 pass
@@ -988,6 +1021,15 @@ class BAPHttpClient:
                 body_bytes = json.dumps(data).encode("utf-8")
                 if "Content-Type" not in req_headers:
                     req_headers["Content-Type"] = "application/json"
+
+        if grant_token:
+            # A standard grant is presented with a DPoP proof and request signature (ADR-012);
+            # a bare Bearer grant is refused by gateways.
+            signed = {k: v for k, v in req_headers.items() if k.lower() == "x-bap-target-url"}
+            try:
+                req_headers.update(self.session.present_grant(grant_token, method, full_url, body_bytes, signed))
+            except BAPPolicyViolation:
+                grant_token = None
 
         req = urllib.request.Request(
             full_url,

@@ -201,3 +201,25 @@ func TestWorkstationLoginPromotesRecoveredIdentity(t *testing.T) {
 		t.Fatal("verified login did not promote the recovered workstation")
 	}
 }
+
+// An approved sign-in binds the proof key the client sent (ADR-012); a later
+// sign-in without one keeps it, so grants stay bound to the workstation.
+func TestWorkstationLoginBindsTheProofKey(t *testing.T) {
+	s := NewStore("test")
+	req := workstationFixture()
+	req.PublicKey = "first-key"
+	first, err := s.EnrollWorkstation(req)
+	if err != nil || first.PublicKey != "first-key" {
+		t.Fatalf("first login: %v, key %q", err, first.PublicKey)
+	}
+	req.PublicKey = ""
+	kept, err := s.EnrollWorkstation(req)
+	if err != nil || kept.PublicKey != "first-key" {
+		t.Fatalf("login without a key: %v, key %q", err, kept.PublicKey)
+	}
+	req.PublicKey = "rotated-key"
+	rotated, err := s.EnrollWorkstation(req)
+	if err != nil || rotated.PublicKey != "rotated-key" || rotated.AgentID != first.AgentID {
+		t.Fatalf("login with a new key: %v, key %q", err, rotated.PublicKey)
+	}
+}
