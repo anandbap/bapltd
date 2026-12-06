@@ -173,6 +173,7 @@ type statusEnforcement struct {
 	Source         string `json:"source"`          // where the configured value came from
 	Locked         bool   `json:"locked"`          // fixed by a locked managed config
 	AuditAvailable bool   `json:"audit_available"` // false in an -tags unlinkaudit build
+	Ignored        []string `json:"ignored_sources,omitempty"` // repository files that asked for audit and were ignored
 }
 
 func resolveStatusEnforcement() statusEnforcement {
@@ -183,6 +184,7 @@ func resolveStatusEnforcement() statusEnforcement {
 		Source:         cfg.ModeSource,
 		Locked:         cfg.Locked,
 		AuditAvailable: version.AuditModeAvailable(),
+		Ignored:        cfg.IgnoredModeSources,
 	}
 	if s.Configured == "" {
 		s.Configured = "enforce"
@@ -197,6 +199,14 @@ func resolveStatusEnforcement() statusEnforcement {
 }
 
 func (s statusEnforcement) describe() string {
+	out := s.describeMode()
+	if len(s.Ignored) > 0 {
+		out += fmt.Sprintf(" - ignored %s: audit is only honoured from workstation-level config (bapedge config set --mode audit), never from a repository file", strings.Join(s.Ignored, ", "))
+	}
+	return out
+}
+
+func (s statusEnforcement) describeMode() string {
 	switch {
 	case s.Mode == "audit":
 		return fmt.Sprintf("AUDIT (records would-be denials, allows everything) [from %s]", s.Source)
