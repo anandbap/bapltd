@@ -93,6 +93,7 @@ class TestBAP537TamperAndQuarantine(unittest.TestCase):
             [
                 CONTROL_PLANE_BIN,
                 "-port", str(CP_PORT),
+                "-mode", "dev",
                 "-secret", TEST_SECRET,
                 "-admin-token", TEST_ADMIN_TOKEN,
                 "-allow-remote-admin",
