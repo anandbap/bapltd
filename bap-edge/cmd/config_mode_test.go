@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bap-edge/internal/state"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -37,7 +38,8 @@ func TestConfigSetModeWritesEnforcementMode(t *testing.T) {
 	if err := RunConfig([]string{"set", "--mode", "audit"}); err != nil {
 		t.Fatalf("set --mode audit failed: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(work, "bap-config.json"))
+	// The mode is saved to workstation-level configuration, never to the repository file.
+	data, err := os.ReadFile(state.ConfigPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +48,9 @@ func TestConfigSetModeWritesEnforcementMode(t *testing.T) {
 	}
 	if err := json.Unmarshal(data, &got); err != nil || got.Mode != "audit" {
 		t.Fatalf("enforcement_mode not saved: %s (%v)", data, err)
+	}
+	if local, err := os.ReadFile(filepath.Join(work, "bap-config.json")); err == nil && strings.Contains(string(local), "audit") {
+		t.Fatalf("the repository file must not carry the mode: %s", local)
 	}
 }
 

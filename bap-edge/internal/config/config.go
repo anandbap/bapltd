@@ -30,6 +30,8 @@ type EndpointsConfig struct {
 	TrustDomain     string     `json:"trust_domain"`
 	Environment     string     `json:"environment,omitempty"`
 	EnforcementMode string     `json:"enforcement_mode,omitempty"`
+	// IgnoredModeSources are repository files that asked for a mode other than enforce and were ignored.
+	IgnoredModeSources []string `json:"-"`
 	ConfigSource    string     `json:"-"`
 	// ModeSource is where EnforcementMode came from; ConfigSource follows the endpoints instead.
 	ModeSource string `json:"-"`
@@ -96,14 +98,13 @@ func ResolveEndpoints() EndpointsConfig {
 			if fileCfg.Environment != "" {
 				cfg.Environment = fileCfg.Environment
 			}
-			if fileCfg.EnforcementMode != "" {
-				cfg.EnforcementMode = strings.ToLower(strings.TrimSpace(fileCfg.EnforcementMode))
-				cfg.ModeSource = path
-			}
 			cfg.ConfigSource = path
 			break
 		}
 	}
+
+	// The enforcement mode comes from workstation-level configuration only (see applyTrustedMode).
+	applyTrustedMode(&cfg)
 
 	// 2. Check credentials.json if control plane URL is still default
 	if cfg.ControlPlaneURL == DefaultControlPlaneURL {
@@ -211,6 +212,13 @@ func getFirstEnv(keys ...string) string {
 }
 
 func getCandidateConfigFilePaths() []string {
+	return append(localConfigFilePaths(), trustedConfigFilePaths()...)
+}
+
+// localConfigFilePaths are the files found by walking up from the working directory. They belong to a
+// repository or a worktree: different checkouts hold different copies, and an agent working in one can
+// write it. They set endpoints, but never the enforcement mode.
+func localConfigFilePaths() []string {
 	var candidates []string
 
 	// Current working directory and parent search (up to 4 levels)
@@ -228,6 +236,13 @@ func getCandidateConfigFilePaths() []string {
 			curr = parent
 		}
 	}
+	return candidates
+}
+
+// trustedConfigFilePaths are the workstation-level files: the installation's state directory, the
+// directory the binary runs from, the user's profile and the system-wide path. The mode comes from these.
+func trustedConfigFilePaths() []string {
+	var candidates []string
 
 	// Authoritative .bapstate config path
 	candidates = append(candidates, state.ConfigPath())
@@ -320,4 +335,36 @@ func SaveConfig(cfg EndpointsConfig, targetPath string) error {
 		return err
 	}
 	return os.WriteFile(targetPath, data, 0644)
+}
+
+// applyTrustedMode sets the enforcement mode from the first workstation-level file that names one.
+// A repository file is never consulted: the mode must be the same in every checkout and worktree of a
+// machine, and a file an agent can write must not be able to switch enforcement off. Files that asked
+// for a mode other than enforce are listed in IgnoredModeSources so status can say so. An unreadable or
+// invalid file names no mode, so the result falls back to enforce.
+func applyTrustedMode(cfg *EndpointsConfig) {
+	trusted := trustedConfigFilePaths()
+	for _, path := range trusted {
+		f, err := loadConfigFile(path)
+		if err != nil || strings.TrimSpace(f.EnforcementMode) == "" {
+			continue
+		}
+		cfg.EnforcementMode = strings.ToLower(strings.TrimSpace(f.EnforcementMode))
+		cfg.ModeSource = path
+		break
+	}
+	isTrusted := map[string]bool{}
+	for _, path := range trusted {
+		isTrusted[filepath.Clean(path)] = true
+	}
+	for _, path := range localConfigFilePaths() {
+		if isTrusted[filepath.Clean(path)] {
+			continue
+		}
+		if f, err := loadConfigFile(path); err == nil {
+			if m := strings.ToLower(strings.TrimSpace(f.EnforcementMode)); m != "" && m != "enforce" {
+				cfg.IgnoredModeSources = append(cfg.IgnoredModeSources, path)
+			}
+		}
+	}
 }

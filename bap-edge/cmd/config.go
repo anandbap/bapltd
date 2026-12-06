@@ -53,12 +53,14 @@ func RunConfig(args []string) error {
 		if cfg.Locked {
 			return fmt.Errorf("endpoints are locked by managed config (%s); local changes would be ignored. Ask your administrator to update the managed config", cfg.ConfigSource)
 		}
+		modeSet := false
 		if *mode != "" {
 			m := strings.ToLower(strings.TrimSpace(*mode))
 			if m != "enforce" && !authz.IsShadowMode(m) {
 				return fmt.Errorf("invalid --mode %q: use 'audit' (or 'shadow') or 'enforce'", *mode)
 			}
 			cfg.EnforcementMode = m
+			modeSet = true
 		}
 		if *server != "" {
 			cfg.ControlPlaneURL = *server
@@ -93,6 +95,7 @@ func RunConfig(args []string) error {
 						return fmt.Errorf("invalid mode %q: use 'audit' (or 'shadow') or 'enforce'", val)
 					}
 					cfg.EnforcementMode = m
+					modeSet = true
 					i++
 				}
 			}
@@ -109,7 +112,13 @@ func RunConfig(args []string) error {
 			targetFile = filepath.Join(home, ".bap", "config.json")
 		}
 
-		if err := config.SaveConfig(cfg, targetFile); err != nil {
+		// A repository file never carries the enforcement mode: it is read from workstation-level
+		// configuration only (see config.ResolveEndpoints), so the local copy leaves it out.
+		toSave := cfg
+		if !*global {
+			toSave.EnforcementMode = ""
+		}
+		if err := config.SaveConfig(toSave, targetFile); err != nil {
 			return fmt.Errorf("failed to save configuration to %s: %w", targetFile, err)
 		}
 		syncedLocations = append(syncedLocations, targetFile)
@@ -118,7 +127,7 @@ func RunConfig(args []string) error {
 		// 1. ~/bin/.bapstate/config.json (or BAP_STATE_DIR/config.json)
 		statePath := state.ConfigPath()
 		if statePath != "" && statePath != targetFile {
-			if *global || fileExists(statePath) {
+			if *global || modeSet || fileExists(statePath) {
 				if err := config.SaveConfig(cfg, statePath); err == nil {
 					syncedLocations = append(syncedLocations, statePath)
 				}
@@ -166,7 +175,7 @@ func RunConfig(args []string) error {
 		if !*global {
 			dotBapLocal := filepath.Join(".bap", "config.json")
 			if dotBapLocal != targetFile && fileExists(dotBapLocal) {
-				if err := config.SaveConfig(cfg, dotBapLocal); err == nil {
+				if err := config.SaveConfig(toSave, dotBapLocal); err == nil {
 					syncedLocations = append(syncedLocations, dotBapLocal)
 				}
 			}

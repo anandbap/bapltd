@@ -1313,18 +1313,10 @@ func resolveEnforcementMode() string {
 			return normalize(m)
 		}
 	}
+	// Only workstation-level files decide the mode. A file found by walking up from the working directory
+	// belongs to a repository or worktree: it differs between checkouts and an agent can write it, so it
+	// never changes the mode (bap-edge/internal/config does the same).
 	var candidates []string
-	if dir, err := os.Getwd(); err == nil {
-		for i := 0; i < 4; i++ {
-			candidates = append(candidates, filepath.Join(dir, ".bap", "bap-config.json"),
-				filepath.Join(dir, ".bap", "config.json"), filepath.Join(dir, "bap-config.json"))
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
-	}
 	candidates = append(candidates, filepath.Join(hookStateDir(), "config.json"))
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
@@ -1345,7 +1337,7 @@ func resolveEnforcementMode() string {
 		var cfg struct {
 			EnforcementMode string `json:"enforcement_mode"`
 		}
-		if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &cfg) == nil {
+		if json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &cfg) == nil && strings.TrimSpace(cfg.EnforcementMode) != "" {
 			return normalize(cfg.EnforcementMode)
 		}
 	}
