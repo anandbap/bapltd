@@ -18,6 +18,10 @@ import unittest
 import urllib.request
 import urllib.error
 
+
+# These exercise grant policy through the legacy host-key flow, which a production-mode control plane
+# now refuses by default. Opt in explicitly; identity behaviour is covered by scripts/identity_demo.py.
+os.environ.setdefault("BAP_RETIRE_HOST_KEY_GRANTS", "0")
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
 if not os.path.exists(CONTROL_PLANE_BIN):
