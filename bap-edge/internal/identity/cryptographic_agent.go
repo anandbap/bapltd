@@ -120,6 +120,15 @@ func (m *WorkstationIdentityMinter) MintAgentSVID(
 	return svid, nil
 }
 
+// RebindKey moves an already verified SVID to a new agent key and signs it again. The subject
+// is unchanged, so grants issued to this principal stay valid.
+func (m *WorkstationIdentityMinter) RebindKey(svid *types.CryptographicAgentSVID, kp *AgentKeypair) {
+	svid.PublicKeyHex = kp.PublicKeyHex()
+	mac := hmac.New(sha256.New, m.caSigningSecret)
+	mac.Write(m.canonicalClaimBytes(svid))
+	svid.IssuerSignature = hex.EncodeToString(mac.Sum(nil))
+}
+
 // VerifyAgentSVID verifies that an agent SVID was authentically minted and has not expired (BAP-915).
 func (m *WorkstationIdentityMinter) VerifyAgentSVID(svid *types.CryptographicAgentSVID) error {
 	if svid == nil {
