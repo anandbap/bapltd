@@ -492,11 +492,11 @@ operating system's connection table, not from anything the caller sends. Assuran
 
 | Command | Purpose |
 |---|---|
-| `bapedge identity serve` | `[--addr 127.0.0.1:0] [--control-plane <url>]`; run the on-host identity service. Prints its address. |
+| `bapedge identity serve` | `[--listen 127.0.0.1:0] [--controlplane <url>] [--credentials <file>] [--binary-hash <sha256>] [--addr-file <file>]`; run the on-host identity service. `--listen` must be a loopback address. Prints its address. |
 | `bapedge identity run` | `--definition <name> [--addr <host:port>] -- <command...>`; register a new instance and run the command as its root process. Every descendant is that instance. Sets `BAP_IDENTITY_ADDR`. |
 | `bapedge identity spawn` | `--definition <name> -- <command...>`; from inside an instance, register a subagent whose parent is the caller's instance. A child is never above its parent's assurance. |
 | `bapedge identity whoami` | `[--wait <duration>]`; print the caller's instance ID, definition, key thumbprint and assurance. Refuses a caller that is not inside an instance. |
-| `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N]`; request a grant bound to the caller's own key. |
+| `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N] [--session <id>] [--audience <aud>] [--addr <host:port>]`; request a grant bound to the caller's own key. |
 | `bapedge identity present` | Sign a proof for a grant with the caller's key (also used by `bapedge grant present` inside an instance). Refuses a grant bound to another instance's key. |
 
 The workstation key no longer mints or presents grants. The control plane issues only grants bound to a registered agent instance (token exchange and `/api/v1/grants/acquire` return 403), delegation needs an instance-bound parent and a registered child instance, and the gateway rejects any grant with no `instance` claim. `bapedge grant present` outside `bapedge identity run` refuses with "not inside an agent instance". Enrollment and `--no-token` proofs still use the host key. `bapedge delegate` cannot sign for an instance yet: start a subagent with `bapedge identity spawn` and request its grant with `bapedge identity grant`. Python SDK: `acquire_grant` outside an instance raises and names `bapedge identity run`. `bapedge identity run` starts the identity service if none is running.
