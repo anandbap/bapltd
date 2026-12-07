@@ -111,6 +111,11 @@ Three local controls apply, all containment rather than an independent authority
    process descends from a registered, live agent session, `approve`, `deny`,
    `autoapprove on`, `inbox` and the one-time challenge refuse. No evidence of agent
    ancestry means the command proceeds, so a developer is never locked out.
+   `bapedge exec` registers its caller when it sees a recognized agent process, a hook,
+   shim or native tool call, or an executed command whose input or output is piped or
+   captured. A self-declared `--source` typed at a real console is not evidence and does
+   not register the shell. Accepted gap: an unrecognized agent that allocates its own
+   console is not registered; `BAP_IN_BROKER` and the one-time code still apply.
 3. **Forgery does not help.** A hand-written `autoapprove.json` fails its signature check
    and a hand-edited approval file mints no grant.
 

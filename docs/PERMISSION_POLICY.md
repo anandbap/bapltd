@@ -373,6 +373,10 @@ Read and signed machine-effect exemptions are policy permissions, not consumed g
 * **Autoapprove pre-consent**: an eligible approve-tier request can be granted
   within a human-enabled bounded window. Hard denies, code-level escalation guards
   and `no_auto_approve` rules remain effective. This is distinct from policy allow.
+* **Remembered command (Approval Coach)**: when approving, the developer may ask BAP
+  to permit that exact command again for a limited time. Each use mints a single-use,
+  command-bound grant. Denies and `no_auto_approve` rules remain effective. See
+  [APPROVAL_COACH.md](APPROVAL_COACH.md).
 * **Central stepup and recommendations**: central escalation records do not alone
   mint local ZSP grants; signed machine recommendations are persistent eligible
   effect exemptions, not temporary approval/resume.

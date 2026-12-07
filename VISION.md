@@ -139,6 +139,7 @@ These are distinct mechanisms:
 | Local ZSP request and approval | Human reviews a missing capability; approval mints a bounded grant for the requesting session | Browser approval delivery or automatic continuation of the original command |
 | Central task escalation (bapedge stepup) | Submit/query a control-plane task escalation record | A local ZSP grant, native permission or resumed edge operation by itself |
 | Autoapprove window | Human enables temporary pre-consent for eligible approve-tier requests | Policy bypass, unlimited uses or authorization of hard denies |
+| Remembered command ([Approval Coach](docs/APPROVAL_COACH.md)) | Human pre-consents to one exact command, while the files it names are unchanged, for up to 30 days | Review of the code that command loads, or learning from agent or model output |
 | Policy recommendation | Human proposes an eligible development effect; admin review adds a signed per-machine grant exemption | Temporary task approval or universal command whitelisting |
 | Developer override | Separate development-only degradation path; official release behavior differs | A valid production acceptance result or an agent-controlled recovery mechanism |
 

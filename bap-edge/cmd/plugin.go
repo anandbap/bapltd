@@ -2136,6 +2136,9 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 		if svid != nil {
 			principalIdentity = svid.Subject
 		}
+		if zspErr == nil && consumeHere {
+			recordRememberedUse(sessionID, normClient, grant)
+		}
 		if zspErr != nil && shadow {
 			recordPluginShadow(sessionID, normClient, strings.TrimSpace(toolName+" "+command+" "+filePath),
 				authz.ShadowVerdict(authz.ResolveZSPDir(), sessionID, normClient, wsRoot, zspChecks, zspErr))
@@ -2165,7 +2168,13 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 							suggestion = authz.UngrantableNativeSuggestion(zspErr, suggestedActions)
 						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) ||
 							(command != "" && authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr)) {
-							if pending := raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID); pending != nil {
+							var pending *authz.PendingApproval
+							if command != "" {
+								pending = raiseShellHITLRequest(command, wsRoot, shell, sessionID, normClient, reqActions, reqResources, zspErr)
+							} else {
+								pending = raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID)
+							}
+							if pending != nil {
 								reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
 								suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
 							}

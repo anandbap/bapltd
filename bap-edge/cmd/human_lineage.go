@@ -9,6 +9,8 @@ import (
 
 	"bap-edge/internal/authz"
 	"bap-edge/internal/state"
+
+	"golang.org/x/term"
 )
 
 // Human-only actions (approve, deny, auto-approve ON, the approval inbox) used to be guarded by one
@@ -81,12 +83,32 @@ func liveAgentMarker(pid int) (string, bool) {
 // recordsCaller reports whether an evaluation registers its caller as an agent session, which later
 // stops that process tree from taking human-only actions.
 //
-// The one exception is a manual check: it executes nothing, is not labelled as a hook or shim call,
-// names no native tool (hook tool checks carry no label), and comes from no process recognized as an
-// agent. Recording it locked developers out of approving from their own shell. The cost is that an
-// unrecognized agent which only ever runs such checks is not recorded.
-func recordsCaller(decisionOnly bool, reportingLayer, toolName string, agentRecognized bool) bool {
-	return !decisionOnly || reportingLayer != "broker" || toolName != "" || agentRecognized
+// Evidence of an agent always records it: a process recognized as an agent, a hook or shim call, or a
+// native tool check (hook tool checks carry no label). Without that evidence the only thing left is a
+// self-declared --source, which anyone can type, so two cases are not recorded:
+//   - a manual check, which executes nothing;
+//   - a command a person typed, with stdin, stdout and stderr all on a real console. Agents capture
+//     output through pipes.
+//
+// Recording these locked developers out of approving from their own shell. The cost is that an
+// unrecognized agent which allocates its own console, or only ever runs checks, is not recorded; the
+// BAP_IN_BROKER check and the one-time code still apply to it.
+func recordsCaller(decisionOnly bool, reportingLayer, toolName string, agentRecognized, atConsole bool) bool {
+	if agentRecognized || reportingLayer != "broker" || toolName != "" {
+		return true
+	}
+	return !decisionOnly && !atConsole
+}
+
+// personAtConsole is replaceable in tests.
+var personAtConsole = func() bool {
+	return isConsole(os.Stdin) && isConsole(os.Stdout) && isConsole(os.Stderr)
+}
+
+// isConsole is stricter than isTerminal, which also accepts the null device that agent harnesses
+// attach to stdin.
+func isConsole(f *os.File) bool {
+	return term.IsTerminal(int(f.Fd()))
 }
 
 // detectAgentLineage reports whether this process descends from a registered, live agent session.
@@ -112,7 +134,7 @@ func refuseAgentContext(what string) error {
 	}
 	if sid, ok := agentLineageProbe(); ok {
 		return fmt.Errorf("%w: %s (this process descends from agent session %q; open a terminal that is not started by the agent. "+
-			"Running a command through `bapedge exec` with an agent --source also records the shell you ran it from. "+
+			"A `bapedge exec` with an agent --source whose input or output is piped or captured also records the shell it ran from. "+
 			"Close that terminal, then open a new one from the operating system, not from inside it)", authz.ErrHighRiskApprovalRequired, what, sid)
 	}
 	return nil

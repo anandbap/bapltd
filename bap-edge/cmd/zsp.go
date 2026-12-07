@@ -413,6 +413,9 @@ func RunZSP(args []string) error {
 			} else {
 				autoCount++
 			}
+			if g.RuleID != "" {
+				mode = "REMEMBERED " + g.RuleID
+			}
 			statusStr := "ACTIVE"
 			if g.IsBurned || g.RemainingUses < g.MaxUses {
 				statusStr = fmt.Sprintf("1x USED & BURNED (%s)", g.BurnReason)
@@ -669,6 +672,9 @@ func RunZSP(args []string) error {
 	case "autoapprove":
 		return runZSPAutoApprove(rest)
 
+	case "coach":
+		return runZSPCoach(rest)
+
 	case "policy-sign":
 		// BAP-925: install an administrator permission-policy override, HMAC-signed with the PEP secret.
 		if strings.TrimSpace(os.Getenv("BAP_IN_BROKER")) != "" {
@@ -834,5 +840,6 @@ Subcommands:
   approve    Approve a pending request by id (human only, one-time code)
   deny       Deny a pending request by id (human only)
   autoapprove on|off|status   Optional bounded auto-approve of approve-tier requests (on is human only)
+  coach [list|forget <id>]    Commands you asked BAP to remember (approve <id> --remember)
   policy-sign  Validate, sign and install a permission-policy override (human only)`)
 }
