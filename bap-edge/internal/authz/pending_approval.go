@@ -48,6 +48,9 @@ type PendingApproval struct {
 	ExpiresAt           time.Time `json:"expires_at"`
 	DecidedAt           time.Time `json:"decided_at,omitempty"`
 	GrantID             string    `json:"grant_id,omitempty"`
+	Command             string    `json:"command,omitempty"` // the shell command, empty for other requests
+	Workspace           string    `json:"workspace,omitempty"`
+	Shell               string    `json:"shell,omitempty"`
 }
 
 func approvalsDir(zspDir string) string { return filepath.Join(zspDir, "approvals") }
@@ -83,9 +86,14 @@ func RaisePendingApproval(zspDir string, p PendingApproval) (*PendingApproval, e
 	err := withZSPStoreLock(zspDir, "__approvals__", func() error {
 		existing, _ := ListPendingApprovals(zspDir)
 		fp := approvalFingerprint(p.SessionID+"\x00"+effectiveRequester(p)+"\x00"+p.ClientType, p.Actions, p.Resources)
+		// Two different commands are two questions: what the developer remembers must be what they were
+		// shown. A request that names no command still merges with one that does.
+		sameCommand := func(e PendingApproval) bool {
+			return e.Command == "" || p.Command == "" || (e.Command == p.Command && e.Workspace == p.Workspace && e.Shell == p.Shell)
+		}
 		for i := range existing {
 			e := existing[i]
-			if e.Status == "pending" && time.Now().Before(e.ExpiresAt) && approvalFingerprint(e.SessionID+"\x00"+effectiveRequester(e)+"\x00"+e.ClientType, e.Actions, e.Resources) == fp {
+			if e.Status == "pending" && time.Now().Before(e.ExpiresAt) && approvalFingerprint(e.SessionID+"\x00"+effectiveRequester(e)+"\x00"+e.ClientType, e.Actions, e.Resources) == fp && sameCommand(e) {
 				out = &e
 				return nil
 			}

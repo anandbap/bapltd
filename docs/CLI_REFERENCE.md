@@ -248,8 +248,9 @@ would prevent agents from requesting legitimate grants.
 | `bap zsp playback` | `[--limit <n>] [--json]` | Replay recorded grants across the workstation; default limit 50. Does not accept `--all-sessions`. |
 | `bap zsp authorize` | `--session-id <id> --mission <m> --goal "<text>" --actions <a,b> [--resources <r>] [--max-uses N] [--ttl <dur>] [--authorized-by <email>] [--client <c>] [--json]` | Submit a 4-Tuple Task Authorization Envelope to the policy engine. Defaults: `--mission TASK_EXECUTION`, `--resources workspace://current`, `--max-uses 1`, `--ttl 300s`. Run it as a **standalone** command (no `&&`, `;` or `\|`). A grant is minted, **or** a human-approval request id is raised, **or** the request is denied. |
 | `bap zsp approvals` | *(none)* | Read-only list of pending requests; humans and agents may inspect. Decisions remain guarded. |
-| `bap zsp approve` | `<req-id>` | Human only: approve a pending request. Requires a one-time code typed in the developer's own terminal. Blocked for agents. |
-| `bap zsp deny` | `<req-id>` | Human only: deny a pending request. Blocked for agents. |
+| `bap zsp approve` | `<req-id> [--remember [--days 1-30]]` | Human only: approve a pending request. Requires a one-time code typed in the developer's own terminal. Blocked for agents. `--remember` also permits that exact command again without asking (default 7 days); see [APPROVAL_COACH.md](APPROVAL_COACH.md). |
+| `bap zsp deny` | `<req-id>` | Human only: deny a pending request. Blocked for agents. Also removes a remembered rule for that command. |
+| `bap zsp coach` | `[list] \| forget <rule-id> \| forget --all` | Remembered commands and suggestions; forgetting only tightens. |
 | `bap zsp autoapprove` | `[status]` | Inspect the bounded approve-tier window; no subcommand defaults to `status`. |
 | `bap zsp autoapprove on` | `[--duration <duration>]` | Human only, terminal challenge required. Default 1 hour, maximum 8 hours. Alias: `enable`. |
 | `bap zsp autoapprove off` | *(none)* | Close the window immediately. Alias: `disable`. |

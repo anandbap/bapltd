@@ -14,17 +14,42 @@ func TestRecordsCaller(t *testing.T) {
 		decisionOnly bool
 		layer, tool  string
 		recognized   bool
+		atConsole    bool
 		want         bool
 	}{
-		"manual check":                  {true, "broker", "", false, false},
-		"execution":                     {false, "broker", "", false, true},
-		"hook check":                    {true, "hook", "", false, true},
-		"shim check":                    {true, "shim", "", false, true},
-		"native tool check":             {true, "broker", "Write", false, true},
-		"check from a recognized agent": {true, "broker", "", true, true},
+		"manual check":                  {true, "broker", "", false, false, false},
+		"captured execution":            {false, "broker", "", false, false, true},
+		"execution typed by a person":   {false, "broker", "", false, true, false},
+		"recognized agent at a console": {false, "broker", "", true, true, true},
+		"hook at a console":             {false, "hook", "", false, true, true},
+		"native tool at a console":      {false, "broker", "Write", false, true, true},
+		"hook check":                    {true, "hook", "", false, false, true},
+		"shim check":                    {true, "shim", "", false, false, true},
+		"native tool check":             {true, "broker", "Write", false, false, true},
+		"check from a recognized agent": {true, "broker", "", true, false, true},
 	} {
-		if got := recordsCaller(tc.decisionOnly, tc.layer, tc.tool, tc.recognized); got != tc.want {
+		if got := recordsCaller(tc.decisionOnly, tc.layer, tc.tool, tc.recognized, tc.atConsole); got != tc.want {
 			t.Errorf("%s: recordsCaller = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// Agent harnesses attach the null device and pipes. Neither may count as a person's console.
+func TestNullDeviceAndPipeAreNotAConsole(t *testing.T) {
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	defer write.Close()
+	for _, f := range []*os.File{null, read, write} {
+		if isConsole(f) {
+			t.Errorf("%s counted as a console", f.Name())
 		}
 	}
 }
@@ -39,18 +64,23 @@ func TestWhichEvaluationsRecordTheirCaller(t *testing.T) {
 	_, underAgent := observedCaller(os.Getppid(), processes)
 
 	for name, tc := range map[string]struct {
-		args   func(root string) []string
-		record bool
+		args      func(root string) []string
+		atConsole bool
+		record    bool
 	}{
-		"manual check":      {func(string) []string { return []string{"--decision-only", "git status"} }, false},
-		"hook check":        {func(string) []string { return []string{"--decision-only", "--reporting-layer", "hook", "git status"} }, true},
-		"native tool check": {func(root string) []string { return []string{"--decision-only", "--tool", "Read", "--target", filepath.Join(root, "schema.json")} }, true},
-		"execution":         {func(string) []string { return []string{"git --version"} }, true},
+		"manual check":                {func(string) []string { return []string{"--decision-only", "git status"} }, false, false},
+		"hook check":                  {func(string) []string { return []string{"--decision-only", "--reporting-layer", "hook", "git status"} }, false, true},
+		"native tool check":           {func(root string) []string { return []string{"--decision-only", "--tool", "Read", "--target", filepath.Join(root, "schema.json")} }, false, true},
+		"captured execution":          {func(string) []string { return []string{"git --version"} }, false, true},
+		"execution typed by a person": {func(string) []string { return []string{"git --version"} }, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !tc.record && underAgent {
 				t.Skip("run from a terminal outside any agent")
 			}
+			previous := personAtConsole
+			personAtConsole = func() bool { return tc.atConsole }
+			t.Cleanup(func() { personAtConsole = previous })
 			f := newRetryFixture(t)
 			state.ResetForTesting()
 			t.Cleanup(state.ResetForTesting)

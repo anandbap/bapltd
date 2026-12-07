@@ -101,11 +101,25 @@ func raiseHITLRequest(sessionID, clientType, mission, goal string, actions, reso
 	if len(requesting) > 0 {
 		requester = requesting[0]
 	}
-	p, rErr := authz.RaisePendingApproval(authz.ResolveZSPDir(), authz.PendingApproval{
+	return recordHITLRequest(authz.PendingApproval{
 		RequestingSessionID: requester,
 		SessionID:           sessionID, ClientType: clientType, Mission: mission, Goal: goal,
 		Actions: actions, Resources: resources, MaxUses: maxUses, TTLSeconds: int(ttl.Seconds()), Reason: err.Error(),
 	})
+}
+
+// raiseShellHITLRequest is raiseHITLRequest for a shell command, which Approval Coach can learn from.
+func raiseShellHITLRequest(command, workspace, shell, sessionID, clientType string, actions, resources []string, err error) *authz.PendingApproval {
+	return recordHITLRequest(authz.PendingApproval{
+		RequestingSessionID: sessionID,
+		SessionID:           sessionID, ClientType: clientType, Mission: "TASK_EXECUTION", Goal: command,
+		Command: command, Workspace: workspace, Shell: shell,
+		Actions: actions, Resources: resources, MaxUses: 1, TTLSeconds: 300, Reason: err.Error(),
+	})
+}
+
+func recordHITLRequest(request authz.PendingApproval) *authz.PendingApproval {
+	p, rErr := authz.RaisePendingApproval(authz.ResolveZSPDir(), request)
 	if rErr != nil {
 		return nil
 	}
@@ -146,10 +160,10 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	if err := refuseAgentContext("approving or denying requests is a human-operator action and cannot run inside an agent session"); err != nil {
 		return err
 	}
-	if len(args) != 1 {
-		return fmt.Errorf("usage: bapedge zsp %s <request-id>", map[bool]string{true: "approve", false: "deny"}[approve])
+	id, remember, ttl, err := parseDecideArgs(approve, args)
+	if err != nil {
+		return err
 	}
-	id := strings.TrimSpace(args[0])
 	p, err := authz.GetPendingApproval(authz.ResolveZSPDir(), id)
 	if err != nil {
 		return err
@@ -167,7 +181,18 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	if approve && p.RequestingSessionID != "" && p.RequestingSessionID != p.SessionID {
 		fmt.Fprintf(os.Stderr, "  This approval also authorizes linked requesting session: %q\n", p.RequestingSessionID)
 	}
-	if approve && !humanApprovalChallengeWithReader(p.SessionID, p.Actions, p.Resources, p.Goal, reader) {
+	goal := p.Goal
+	if approve {
+		note, err := coachNote(authz.ResolveZSPDir(), *p, remember, ttl)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(os.Stderr, note)
+		if remember {
+			goal += fmt.Sprintf("  [AND REMEMBER this exact command for %d day(s)]", int(ttl.Hours()/24))
+		}
+	}
+	if approve && !humanApprovalChallengeWithReader(p.SessionID, p.Actions, p.Resources, goal, reader) {
 		return fmt.Errorf("%w: interactive human approval challenge failed or no terminal is attached", authz.ErrHighRiskApprovalRequired)
 	}
 	req, grant, err := authz.DecidePendingApprovalReviewed(authz.ResolveZSPDir(), id, approve, *p)
@@ -182,8 +207,20 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	if approve {
 		fmt.Printf("[BAP ZERO-TRUST] Request %s APPROVED. Permit %s issued for session %s (%d uses, expires %s). Tell the agent to retry.\n",
 			req.ID, grant.GrantID, req.SessionID, grant.MaxUses, grant.ExpiresAt.Local().Format("15:04:05"))
+		if remember {
+			if err := rememberApproval(authz.ResolveZSPDir(), *req, ttl); err != nil {
+				return fmt.Errorf("request %s is approved for this once, but was not remembered: %w", req.ID, err)
+			}
+		}
 	} else {
 		fmt.Printf("[BAP ZERO-TRUST] Request %s DENIED.\n", req.ID)
+		if req.Command != "" {
+			if n, err := authz.ForgetCommand(authz.ResolveZSPDir(), req.Command, req.Workspace); err != nil {
+				return fmt.Errorf("denied, but a remembered rule could not be removed: %w", err)
+			} else if n > 0 {
+				fmt.Printf("[BAP COACH] Forgot the remembered rule for this command.\n")
+			}
+		}
 	}
 	return nil
 }

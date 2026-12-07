@@ -1222,7 +1222,7 @@ func RunExec(args []string) {
 
 	// Ensure agent session is registered on Control Plane (Gap 1 auto-session start)
 	if ec.sessionID != "" && isAgentSource(ec.source) &&
-		recordsCaller(ec.decisionOnly, ec.reportingLayer, *toolNameFlag, observed.PID > 0 || discoveredAppID != "") &&
+		recordsCaller(ec.decisionOnly, ec.reportingLayer, *toolNameFlag, observed.PID > 0 || discoveredAppID != "", personAtConsole()) &&
 		!IsSessionActive(ec.sessionID) {
 		_ = EnsureSessionStarted(ec.sessionID, ec.source, ec.parentPID, ec.userPrompt)
 	}
@@ -1633,7 +1633,7 @@ func RunExec(args []string) {
 								reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
 								suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Action(s) %s permanently denied by policy. AGENT: Do NOT retry or request authorization.", authz.FormatPairs(decision.Denied), suggestedActions)
 							} else if authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr) {
-								if pending := raiseHITLRequest(ec.sessionID, ec.source, "TASK_EXECUTION", fullCommand, reqActions, reqResources, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
+								if pending := raiseShellHITLRequest(fullCommand, workspaceRoot, ec.shell, ec.sessionID, ec.source, reqActions, reqResources, zspErr); pending != nil {
 									reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
 									suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
 								}
@@ -1655,6 +1655,7 @@ func RunExec(args []string) {
 			ec.zspGrantID = grant.GrantID
 			if !ec.decisionOnly {
 				executionAuthorization = authz.NewExecutionAuthorization(grant, zspChecks, workspaceRoot, ec.sessionID)
+				recordRememberedUse(ec.sessionID, ec.source, grant)
 			}
 		}
 	}
