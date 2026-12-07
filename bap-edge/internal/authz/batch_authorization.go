@@ -382,6 +382,13 @@ func AuthorizeSessionCommandBatch(zspDir, sessionID, clientType, command, worksp
 	if os.Getenv("BAP_ZSP_AUTO_GRANTS") == "0" {
 		return svid, grant, proof, originalErr
 	}
+	// A command the developer asked BAP to remember (Approval Coach). Any failure falls back to asking.
+	if zspDir == "" {
+		zspDir = ResolveZSPDir()
+	}
+	if rSVID, rGrant, rProof, matched, rErr := authorizeRememberedRule(zspDir, sessionID, clientType, command, workspace, checks, consume, ancestry, shell...); matched && rErr == nil {
+		return rSVID, rGrant, rProof, nil
+	}
 	derived, eligible := automaticBatchChecks(command, workspace, shell...)
 	if !eligible {
 		return svid, grant, proof, originalErr

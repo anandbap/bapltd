@@ -594,11 +594,16 @@ func submitTaskEnvelopeBound(
 	}
 	engine := NewZSPEngine(minter, pepSecret)
 	engine.SetPermissionPolicy(pol)
+	if delegationType == DelegationRememberedRule && binding != nil {
+		// Matched again here, so that naming the delegation type alone authorizes nothing.
+		engine.rememberedRule = MatchRememberedRule(zspDir, promptText, binding.WorkspaceRoot, binding.Shell)
+	}
 	grant, err := engine.AuthorizeTaskEnvelope(env, maxUses, ttl)
 	if err != nil {
 		return nil, env, err
 	}
 	if binding != nil {
+		grant.RuleID = binding.RuleID
 		grant.Shell = binding.Shell
 		grant.CommandHash, grant.WorkspaceRoot, grant.PolicyHash = binding.CommandHash, binding.WorkspaceRoot, binding.PolicyHash
 		grant.AuthoritySignature = engine.signGrant(grant)
