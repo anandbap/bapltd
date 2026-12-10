@@ -78,9 +78,11 @@ func TestWhichEvaluationsRecordTheirCaller(t *testing.T) {
 			if !tc.record && underAgent {
 				t.Skip("run from a terminal outside any agent")
 			}
-			previous := personAtConsole
-			personAtConsole = func() bool { return tc.atConsole }
-			t.Cleanup(func() { personAtConsole = previous })
+			if tc.atConsole {
+				t.Setenv("BAP_TEST_AT_CONSOLE", "1")
+			} else {
+				t.Setenv("BAP_TEST_AT_CONSOLE", "")
+			}
 			f := newRetryFixture(t)
 			state.ResetForTesting()
 			t.Cleanup(state.ResetForTesting)
