@@ -21,6 +21,11 @@ func TestDevOverrideExecHelper(t *testing.T) {
 		return
 	}
 	version.AllowDevOverrides = os.Getenv("BAP_TEST_OVERRIDE_BUILD_FLAG")
+	// A stub set by the parent test does not reach this process, whose output is a pipe. A test that
+	// needs "a person at a console" says so through the environment.
+	if os.Getenv("BAP_TEST_AT_CONSOLE") == "1" {
+		personAtConsole = func() bool { return true }
+	}
 	// The Windows package TestMain replaces BAP_STATE_DIR; restore this child
 	// fixture's explicit state directory before exercising the broker.
 	_ = os.Setenv("BAP_STATE_DIR", os.Getenv("BAP_TEST_OVERRIDE_STATE_DIR"))
