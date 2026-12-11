@@ -175,3 +175,8 @@ func attenuateConstraints(parent, child *types.GrantConstraints) (*types.GrantCo
 	}
 	return &out, nil
 }
+
+// CheckBoundedTarget reports why a host with these scopes may not perform action on resource.
+func CheckBoundedTarget(scopes []string, action, resource string) error {
+	return checkBoundedTarget(scopes, action, resource)
+}
