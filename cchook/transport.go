@@ -26,6 +26,9 @@ func hybridTransport(tr *http.Transport) http.RoundTripper {
 	case "", "observe":
 		return tr
 	case transportRequireHybrid:
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{}
+		}
 		tr.TLSClientConfig.MinVersion = tls.VersionTLS13
 		tr.TLSClientConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
 		return &hybridOnly{next: tr}

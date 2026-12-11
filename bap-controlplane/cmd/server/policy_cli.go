@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"bap-controlplane/internal/tlsutil"
 )
 
 // runPolicy is `bapcontrolplane policy`: the administrator's command line for the permission
@@ -145,7 +147,7 @@ func (c *policyCLIConn) do(method, path string, body any) (int, []byte, error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	resp, err := (&http.Client{Timeout: 30 * time.Second, Transport: tlsutil.Hybrid(nil)}).Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("control plane unreachable at %s: %w", c.server, err)
 	}

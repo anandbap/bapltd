@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"bap-edge/internal/httptransport"
 	"bap-edge/internal/jose"
 	"bap-edge/internal/proofkey"
 )
@@ -61,7 +62,7 @@ type Service struct {
 // New returns a Service.
 func New(cfg Config) *Service {
 	if cfg.HTTP == nil {
-		cfg.HTTP = &http.Client{Timeout: 15 * time.Second}
+		cfg.HTTP = &http.Client{Timeout: 15 * time.Second, Transport: httptransport.Hybrid(nil)}
 	}
 	cfg.ControlPlane = strings.TrimRight(cfg.ControlPlane, "/")
 	return &Service{cfg: cfg, byRoot: map[int]*Instance{}}
