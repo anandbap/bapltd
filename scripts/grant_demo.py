@@ -5,13 +5,15 @@ Starts a throwaway control plane (the OAuth authorization server) and a gateway 
 server) on free localhost ports in dev mode, enrolls a demo agent, and walks through the life of a
 grant, printing what happens and which RFC is responsible at each step:
 
+  0  setup            the workstation enrolls; the agent registers as an instance with its own key
   1  discovery        RFC 8414 metadata + RFC 7517 JWKS: a verifier needs nothing BAP-specific
   2  issuance         RFC 8693 token exchange, RFC 9396 authorization_details, RFC 9449 DPoP
   3  the grant        an RFC 9068 JWT access token: decoded and signature-verified from the JWKS
   4  accepted         the gateway checks the grant and spends its single use
   5  refused          single use spent, wrong audience, bearer, replayed proof, wrong key,
                       tampered grant, revoked grant
-  6  revocation       RFC Token Status List, fetched and verified like any other JWT
+  6  admin decides    grant rules: one rule added, same agent allowed; another type refused
+  7  revocation       RFC Token Status List, fetched and verified like any other JWT
 
 Nothing here touches your real BAP state: a temporary BAP_STATE_DIR and database are used and
 deleted afterwards, and nothing is read from or written to ~/.bap or your audit/enforcement mode.
@@ -40,6 +42,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 try:
     from _presenter import (dpop_proof, jwk_thumbprint, new_presenter_key, parse_jws,  # noqa: E402
                             presenter_headers, public_jwk, token_claims, verify_jws)
+    from _instance import register  # noqa: E402
 except ImportError as exc:  # pragma: no cover
     sys.exit(f"Missing dependency ({exc}). Install it with:  python -m pip install cryptography")
 
@@ -49,6 +52,7 @@ GATEWAY_TOKEN = "demo-gateway-token-0123456789abcdef"
 SECRET = "demo-signing-secret-0123456789abcdef"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 RECORDS = "/api/v1/financial-records"
+TRANSFER = "/api/v1/core-banking/transfer"
 
 USE_COLOR = sys.stdout.isatty() and (os.name != "nt" or os.environ.get("WT_SESSION") or os.environ.get("ANSICON"))
 PAUSE = False
@@ -206,22 +210,41 @@ def main():
         say("both servers are healthy.")
 
         # ---- enrollment (setup, not part of the grant story) --------------------------------
-        key, public_key = new_presenter_key()
+        host_key, public_key = new_presenter_key()
         admin = {"X-BAP-Admin-Token": ADMIN_TOKEN}
         status, pre = call(cp + "/api/v1/agents/pre-register", "POST", {
             "app_id": "grant-demo", "owner_email": "alice@corp.test", "agent_name": "DemoAgent",
-            "env_profile": "test", "permitted_scopes": ["api:read", "financial.records.read", RECORDS]}, admin)
+            "env_profile": "test", "permitted_scopes": ["api:read", "financial.records.read", RECORDS,
+                                                             "core_banking.transfer", TRANSFER]}, admin)
         assert status == 201, pre
         status, reg = call(cp + "/api/v1/agents/register-edge", "POST", {
             "one_time_code": pre.get("one_time_code") or pre.get("code"), "instance_id": "grant-demo-ws",
             "hostname": "grant-demo", "binary_hash": "0" * 64, "public_key": public_key})
         assert status == 200, reg
         credential, spiffe_id = reg["session_token"], reg["spiffe_id"]
-        print("\n" + c("1", "Setup: the agent is enrolled"))
-        say("alice@corp.test pre-registered an agent. The agent generated an Ed25519 key pair (its proof")
-        say("key) and enrolled the PUBLIC half. That key is what every grant will be bound to.")
-        show("agent identity (SPIFFE)", spiffe_id)
-        show("proof key thumbprint (RFC 7638)", jwk_thumbprint(public_jwk(key)))
+        status, inst, key = register(cp, credential, definition="finance-agent")
+        assert status == 200, inst
+        print()
+        print(c("1", "Setup: the workstation is enrolled and one agent is running on it"))
+        say("alice@corp.test pre-registered the workstation. The agent process then made its own Ed25519")
+        say("key and registered as an INSTANCE. Every grant is bound to that key, not to the machine.")
+        show("workstation (SPIFFE)", spiffe_id)
+        show("agent instance (SPIFFE)", inst["instance_id"])
+        show("how the identity was verified", inst["assurance"])
+        show("instance key thumbprint (RFC 7638)", jwk_thumbprint(public_jwk(key)))
+
+        def set_rules(*rules):
+            wanted = [{"agent_type": a, "action": x, "resource": r} for a, x, r in rules]
+            status, out = call(cp + "/api/v1/admin/policy/settings", "POST",
+                               {"grant_rules": {"enforce": True, "rules": wanted}}, admin)
+            assert status == 200, out
+            show("grant rules now", [" | ".join(r) for r in rules])
+
+        read_rule = ("finance-agent", "financial.records.read", RECORDS)
+        transfer_rule = ("finance-agent", "core_banking.transfer", TRANSFER)
+        say("")
+        say("The administrator says which TYPE of agent may be granted what. Unlisted means refused.")
+        set_rules(read_rule)
 
         # ---- 1 discovery --------------------------------------------------------------------
         heading(1, "Discovery: a verifier learns everything from public metadata", "RFC 8414, RFC 7517, RFC 9728")
@@ -242,9 +265,10 @@ def main():
         say("The agent says exactly what it wants to do (authorization_details), for which gateway")
         say("(resource = audience), and proves it holds its key (a DPoP proof on the token request).")
 
-        def exchange(resource="urn:bap:gateway", max_uses=1, signer=None):
-            details = [{"type": "urn:bap:operation:v1", "actions": ["financial.records.read"],
-                        "identifier": RECORDS, "limits": {"max_uses": max_uses}}]
+        def exchange(resource="urn:bap:gateway", max_uses=1, signer=None, action="financial.records.read",
+                     identifier=RECORDS):
+            details = [{"type": "urn:bap:operation:v1", "actions": [action],
+                        "identifier": identifier, "limits": {"max_uses": max_uses}}]
             return call(meta["token_endpoint"], "POST",
                         headers={"DPoP": dpop_proof(signer or key, "POST", meta["token_endpoint"])},
                         form={"grant_type": TOKEN_EXCHANGE, "subject_token": credential,
@@ -262,7 +286,12 @@ def main():
         other, _ = new_presenter_key()
         status, out = exchange(signer=other)
         verdict(False, f"someone else asking with a different key: HTTP {status} {out.get('error')}")
-        say("Only the enrolled key can request grants; stealing the credential string is not enough.")
+        status, out = exchange(signer=host_key)
+        verdict(False, f"the workstation's own key asking: HTTP {status} {out.get('error')}")
+        say("Only a registered agent instance can get a grant. A stolen credential string is not enough.")
+        status, out = exchange(action="core_banking.transfer", identifier="/api/v1/core-banking/transfer")
+        verdict(status == 200, f"the same agent asking to move money: HTTP {status} {out.get('error_description')}")
+        say("Refused at issuance by the grant rules: no token exists to misuse.")
 
         # ---- 3 the grant --------------------------------------------------------------------
         heading(3, "The grant is a standard JWT access token", "RFC 9068, RFC 7519, RFC 8037")
@@ -271,7 +300,8 @@ def main():
         show("header", header)
         show("claims", claims)
         say("Read it like this:")
-        say("  sub = the human the agent acts for     act.sub = the agent (RFC 8693 actor)")
+        say("  sub = the human the agent acts for     act.sub = the enrolled workstation (RFC 8693 actor)")
+        say("  urn:bap:claims.instance = which agent process on that workstation")
         say("  aud = which gateway may accept it      cnf.jkt = the key that must prove possession")
         say("  authorization_details = the ONE operation and its limits (max_uses=1)")
         say("  status = where to check revocation     exp/jti = short life, unique id")
@@ -311,8 +341,35 @@ def main():
         attempt("grant edited to target /core-banking/transfer (signature breaks)",
                 presenter_headers(forged, key, "GET", gw + RECORDS))
 
-        # ---- 6 revocation -------------------------------------------------------------------
-        heading(6, "Revocation: an admin kills a live grant, and anyone can see it", "Token Status List (IETF OAuth WG)")
+        # ---- 6 the administrator decides ----------------------------------------------------
+        heading(6, "The administrator decides which agents get what", "grant rules on top of RFC 8693")
+        say("The workstation registration permits transfers. The rules do not give them to this agent yet.")
+
+        def transfer():
+            return exchange(action="core_banking.transfer", identifier=TRANSFER)
+
+        status, out = transfer()
+        verdict(status == 200, f"finance-agent asking to move money: HTTP {status} {out.get('error_description')}")
+        say("The admin adds one rule (the same call the Admin screen makes). Nothing restarts:")
+        set_rules(read_rule, transfer_rule)
+        status, out = transfer()
+        verdict(status == 200, f"the same agent asking again: HTTP {status}")
+        moving = out["access_token"]
+        _, _, other_agent = register(cp, credential, definition="marketing-agent")
+        status, out = exchange(signer=other_agent)
+        verdict(status == 200, f"a marketing-agent asking to read the records: HTTP {status} {out.get('error_description')}")
+        say("The admin takes the transfer rule away. The grant already issued dies with it:")
+        set_rules(read_rule)
+        ref = token_claims(moving)["status"]["status_list"]
+        with urllib.request.urlopen(ref["uri"], timeout=10) as resp:
+            _, lst = verify_jws(resp.read().decode(), jwks)
+        bits = zlib.decompress(base64.urlsafe_b64decode(lst["status_list"]["lst"] + "=="))
+        show("held transfer grant revoked", bool(bits[ref["idx"] // 8] & (1 << (ref["idx"] % 8))))
+        status, out = transfer()
+        verdict(status == 200, f"asking to move money again: HTTP {status} {out.get('error')}")
+
+        # ---- 7 revocation -------------------------------------------------------------------
+        heading(7, "Revocation: an admin kills a live grant, and anyone can see it", "Token Status List (IETF OAuth WG)")
         live = exchange(max_uses=5)[1]["access_token"]
         live_claims = token_claims(live)
         attempt("before revocation", presenter_headers(live, key, "GET", gw + RECORDS))
@@ -329,6 +386,16 @@ def main():
         say(f"The grant carries status.status_list = {{uri, idx={idx}}}. A verifier fetches that signed list")
         say("(statuslist+jwt) and reads bit idx. That is how OFFLINE gateways learn about revocation:")
         show("revoked bit set", bool(bits[idx // 8] & (1 << (idx % 8))))
+
+        say("")
+        say("Revoking the whole agent instance ends its grants and stops it getting new ones:")
+        last = exchange(max_uses=5)[1]["access_token"]
+        status, out = call(cp + "/api/v1/instances/revoke", "POST",
+                           {"instance_id": inst["instance_id"], "reason": "demo"}, admin)
+        say(f"admin revoked the agent instance -> HTTP {status}")
+        attempt("the grant it already held", presenter_headers(last, key, "GET", gw + RECORDS))
+        status, out = exchange()
+        verdict(status == 200, f"asking for a new grant: HTTP {status} {out.get('error_description')}")
 
         print("\n" + c("1;32", "Done.") + " Everything above used only public standards plus the BAP operation type.")
         say("Docs: docs/adr/ADR-012-Standards-Based-Grants.md and API_GUIDE.md section 3.6.")

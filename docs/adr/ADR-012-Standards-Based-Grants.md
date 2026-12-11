@@ -153,6 +153,28 @@ same attenuation rule `VerifyAttenuation` enforces today.
 `sts.go` already accepts RFC 8693 requests. This turns it into the only way to
 get a grant.
 
+### Grant rules: which agent may be given what
+
+An administrator can limit grants by agent type (the instance's `definition`). A rule is
+(agent type, action, resource); `*` is allowed for type and action, and a resource may end in `*`.
+Rules only narrow: the host registration's `permitted_scopes` still apply. They are checked wherever
+an instance gains authority: token exchange, `/api/v1/instances/grants` and delegation to a
+subagent.
+
+- Not enforced (the default): nothing changes.
+- Enforced: a grant must name its action and resource and a rule must allow them. An agent type no
+  rule names gets nothing. Turning enforcement on revokes every instance grant already issued, and
+  removing a rule revokes the grants of the agent types it covered. Every grant the control plane
+  issues belongs to an instance, so enforcement governs all agents that use it.
+
+Set them on the Admin screen (**Agent grant rules**) or with
+`POST /api/v1/admin/policy/settings`. They are stored with the policy settings and each change is
+audited.
+
+Limit: the agent type is declared by the process that registers the instance, and the control plane
+does not attest it. Rules stop an honest or misconfigured agent from exceeding its role; they do not
+stop code that deliberately registers under a listed type.
+
 ## What isn't standard, and how we contain it
 
 - **Use counting (`max_uses`) and budgets.** No standard covers these. They live
@@ -220,8 +242,14 @@ What was built, December 2026.
 - **Issuing.** `POST /oauth2/token` with RFC 8693 token exchange. `subject_token`
   is the workstation enrollment credential, plus exactly one
   `authorization_details` entry and a DPoP proof. The proof must be signed by the
-  agent's enrolled key, with `htu` = `<issuer>/oauth2/token`. Each proof is accepted once. The token type is
-  `DPoP`. `POST /api/v1/grants/acquire` still works and issues the same token.
+  key of a live agent instance of that workstation (registered at
+  `/api/v1/instances/register`), with `htu` = `<issuer>/oauth2/token`. Each proof
+  is accepted once. The grant is bound to that key and names the instance in
+  `urn:bap:claims.instance`; `act.sub` is still the workstation identity. The
+  workstation key itself gets no grant, here or at `/api/v1/grants/acquire`.
+  `actor_token`, `authorization_pending` and a Cedar decision at issuance are not
+  implemented: what may be granted is limited by the scopes registered for the
+  workstation.
 - **Using and checking.** `POST /oauth2/introspect` (RFC 7662) needs the gateway
   or admin token. With `bap_use=true` and `bap_dpop`, `bap_htm`, `bap_htu`,
   `bap_action`, `bap_resource`, `bap_session_id` and `bap_request_digest`, it

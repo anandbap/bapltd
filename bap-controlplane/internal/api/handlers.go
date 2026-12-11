@@ -2104,6 +2104,11 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Delegation rejected: the child key is not the key registered for that instance")
 		return
 	}
+	// The subagent's own type must be allowed what it is being handed.
+	if reason := s.grantRuleRefusal(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource)); reason != "" {
+		writeError(w, http.StatusForbidden, "Delegation rejected: "+reason)
+		return
+	}
 	delegateOpts = append(delegateOpts, authz.WithChildInstance(childInst.ID, childInst.Parent, childInst.Assurance))
 
 	requestedScopes := req.RequestedScopes
@@ -2136,6 +2141,8 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "Delegation rejected: "+err.Error())
 		return
 	}
+	// Recorded against the subagent, so that revoking it or narrowing its type's rules reaches this grant.
+	s.instances.RecordGrant(childInst.ID, childGrantID)
 
 	// An existing session keeps its record; delegation only creates the child's.
 	if req.SessionID != "" && !sessionExists && s.sessionStore != nil {
@@ -2699,8 +2706,9 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				ID   string `json:"id"`
 				Tier string `json:"tier"`
 			} `json:"permission_tier"`
-			PermissionPreset *string `json:"permission_preset"`
-			PermissionReset  *bool   `json:"permission_reset"`
+			PermissionPreset *string            `json:"permission_preset"`
+			PermissionReset  *bool              `json:"permission_reset"`
+			GrantRules       *policy.GrantRules `json:"grant_rules"`
 			WriteApproval    *struct {
 				Approver            *string `json:"approver"`
 				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
@@ -2709,6 +2717,30 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+			return
+		}
+		if req.GrantRules != nil {
+			// Sent on its own, so that a refused request changes nothing.
+			if strings.TrimSpace(req.AssetID) != "" || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
+				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil {
+				writeError(w, http.StatusBadRequest, "grant_rules is organization-wide and must be sent on its own")
+				return
+			}
+			before, err := s.policyStore.SetGrantRules(*req.GrantRules)
+			if errors.Is(err, policy.ErrGrantRule) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
+				return
+			}
+			after := s.policyStore.GrantRules()
+			revoked := s.revokeNarrowedGrants(before.Narrowed(after))
+			rules, _ := json.Marshal(after)
+			record("policy-settings --grant_rules "+string(rules),
+				fmt.Sprintf("Grant rules changed: enforce %t -> %t, %d -> %d rules, %d grants revoked", before.Enforce, after.Enforce, len(before.Rules), len(after.Rules), len(revoked)))
+			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if req.WriteApproval != nil {

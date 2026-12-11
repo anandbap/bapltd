@@ -17,6 +17,7 @@
     $('policyDeploy').disabled = !allow || busy || !bundle || validated !== draftKey() || simulated !== draftKey() || !$('policyReason').value.trim();
     promptControls();
     permControls();
+    grantControls();
   }
   function post(url, data) {
     if (!authorized()) return Promise.reject(new Error('Verify your admin token and switch to Live mode.'));
@@ -54,6 +55,59 @@
       .then(function (data) { renderWriteApproval(data && data.write_approval); showMessage('waStatus', $('waStatus').textContent + ' (Saved)'); })
       .catch(function (err) { showMessage('waStatus', 'Not saved: ' + err.message); });
   }
+  var grantRules = null, grantBusy = false;
+  function grantControls() {
+    var off = !authorized() || grantBusy || !grantRules;
+    ['grEnforce', 'grAgent', 'grAction', 'grResource', 'grAdd'].forEach(function (id) { if ($(id)) $(id).disabled = off; });
+  }
+  function renderGrantRules(data) {
+    if (!data || !data.grant_rules || !$('grList')) return;
+    grantRules = {enforce: !!data.grant_rules.enforce, rules: data.grant_rules.rules || []};
+    $('grEnforce').checked = grantRules.enforce;
+    $('grList').innerHTML = grantRules.rules.length ? '<table style="width:100%"><thead><tr><th align="left">Agent type</th><th align="left">Action</th><th align="left">Resource</th><th></th></tr></thead><tbody>' +
+      grantRules.rules.map(function (r, i) {
+        return '<tr><td>' + esc(r.agent_type) + '</td><td><code>' + esc(r.action) + '</code></td><td><code>' + esc(r.resource) + '</code></td>' +
+          '<td align="right"><button class="btn" data-gr-remove="' + i + '">Remove</button></td></tr>';
+      }).join('') + '</tbody></table>' : '<p>No rules yet.</p>';
+    showMessage('grStatus', !grantRules.enforce ? 'Not enforced: grants follow the workstation registration only.' :
+      grantRules.rules.length ? 'Enforced: only the operations listed above can be granted.' : 'Enforced with no rules: every agent grant is refused.');
+    grantControls();
+  }
+  function saveGrantRules(next, confirmText) {
+    if (!authorized() || grantBusy || !grantRules) return Promise.resolve();
+    if (confirmText && !root.confirm(confirmText)) { renderGrantRules({grant_rules: grantRules}); return Promise.resolve(); }
+    var run = epoch;
+    grantBusy = true; grantControls(); showMessage('grStatus', 'Saving...');
+    return post('/api/v1/admin/policy/settings', {grant_rules: next}).then(function (data) {
+      if (run !== epoch) return false;
+      if (!data || !data.grant_rules) throw new Error((data && (data.error || data.message)) || 'the control plane did not confirm the change');
+      renderGrantRules(data);
+      showMessage('grStatus', $('grStatus').textContent + ' Saved.');
+      return true;
+    }).catch(function (err) { if (run === epoch) { renderGrantRules({grant_rules: grantRules}); showMessage('grStatus', 'Not saved: ' + err.message); } return false; })
+      .finally(function () { if (run === epoch) { grantBusy = false; grantControls(); } });
+  }
+  function onGrantEnforce() {
+    if (!grantRules) return Promise.resolve();
+    var on = !!$('grEnforce').checked;
+    return saveGrantRules({enforce: on, rules: grantRules.rules},
+      on ? 'Enforce grant rules? Anything not listed is refused, and grants that agents already hold are revoked.' :
+        'Stop enforcing grant rules? Agents can then be granted anything their workstation permits.');
+  }
+  function addGrantRule() {
+    if (!grantRules) return Promise.resolve();
+    var rule = {agent_type: $('grAgent').value.trim(), action: $('grAction').value.trim(), resource: $('grResource').value.trim()};
+    if (!rule.agent_type || !rule.action || !rule.resource) { showMessage('grStatus', 'Enter an agent type, an action and a resource.'); return Promise.resolve(); }
+    var saved = saveGrantRules({enforce: grantRules.enforce, rules: grantRules.rules.concat([rule])});
+    return saved.then(function (ok) { if (ok) $('grAgent').value = $('grAction').value = $('grResource').value = ''; });
+  }
+  function onGrantRemove(event) {
+    var b = event.target, i = b && b.getAttribute && b.getAttribute('data-gr-remove');
+    if (i === null || i === undefined || i === false || !grantRules || !grantRules.rules[+i]) return Promise.resolve();
+    var rule = grantRules.rules[+i];
+    return saveGrantRules({enforce: grantRules.enforce, rules: grantRules.rules.filter(function (_, n) { return n !== +i; })},
+      grantRules.enforce ? 'Remove this rule? ' + rule.agent_type + ' loses ' + rule.action + ' and its grants are revoked now.' : '');
+  }
   function loadPromptMode() {
     if (!authorized()) return Promise.resolve();
     var run = epoch;
@@ -61,6 +115,7 @@
       if (run === epoch) {
         renderPromptMode(data.prompt_capture || 'required');
         renderWriteApproval(data.write_approval);
+        renderGrantRules(data);
         renderPermissions(data);
         loadSuggestions();
       }
@@ -330,6 +385,7 @@
     epoch++; bundle = null; requests = []; validated = simulated = ''; busy = false; deciding.clear();
     promptMode = null; promptBusy = false; showMessage('promptStatus', 'Not loaded.');
     permData = null; permBusy = false; if ($('permList')) { $('permList').innerHTML = ''; $('permPresets').innerHTML = ''; showMessage('permStatus', 'Not loaded.'); }
+    grantRules = null; grantBusy = false; if ($('grList')) { $('grList').innerHTML = ''; $('grEnforce').checked = false; showMessage('grStatus', 'Not loaded.'); }
     if ($('permSuggestions')) { $('permSuggestions').innerHTML = ''; showMessage('permSuggestStatus', 'Not loaded.'); }
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
@@ -349,6 +405,7 @@
       if ($('permSuggestRefresh')) $('permSuggestRefresh').addEventListener('click', loadSuggestions);
       if ($('permSuggestions')) $('permSuggestions').addEventListener('click', onSuggestClick);
       if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
+      if ($('grList')) { $('grEnforce').addEventListener('change', onGrantEnforce); $('grAdd').addEventListener('click', addGrantRule); $('grList').addEventListener('click', onGrantRemove); }
       promptRadios().forEach(function (r) { r.addEventListener('change', promptControls); });
       $('approvalsRefresh').addEventListener('click', loadRequests);
       $('recommendationsRefresh').addEventListener('click', loadRecommendations);
