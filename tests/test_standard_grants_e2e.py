@@ -23,7 +23,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-from _instance import acquire
+from _instance import acquire, register
 from _presenter import (dpop_proof, jwk_thumbprint, new_presenter_key, parse_jws, presenter_headers,
                         public_jwk, token_claims, verify_jws)
 
@@ -200,11 +200,22 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         status, body = self.get_records(presenter_headers(token, key, "GET", self.gw + RECORDS))
         self.assertIn(status, (401, 403), "a single-use grant was used twice")
 
-    def test_03_token_endpoint_requires_the_enrolled_key(self):
+    def test_03_token_endpoint_requires_a_registered_instance_key(self):
         other, _ = new_presenter_key()
         status, out = self.exchange(key=other)
         self.assertEqual(status, 400, out)
         self.assertEqual(out.get("error"), "invalid_dpop_proof")
+
+    def test_03b_a_registered_instance_exchanges_for_a_grant_the_gateway_accepts(self):
+        status, inst, key = register(self.cp, self.credential)
+        self.assertEqual(status, 200, inst)
+        status, out = self.exchange(key=key)
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["token_type"], "DPoP")
+        token = out["access_token"]
+        self.assertEqual(token_claims(token)["cnf"]["jkt"], jwk_thumbprint(public_jwk(key)))
+        status, body = self.get_records(presenter_headers(token, key, "GET", self.gw + RECORDS))
+        self.assertEqual(status, 200, body)
 
     def test_04_grant_for_another_audience_is_refused(self):
         token = self.grant(resource="https://other-gateway.test")
@@ -274,6 +285,26 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         self.assertIn(status, (401, 403))
         self.assertIn("signature", json.dumps(body).lower())
 
+
+    def test_10_grant_rules_decide_which_agent_type_gets_a_grant(self):
+        def rules(enforce, *wanted):
+            body = {"grant_rules": {"enforce": enforce, "rules": [
+                {"agent_type": a, "action": "financial.records.read", "resource": RECORDS} for a in wanted]}}
+            status, out = call(self.cp + "/api/v1/admin/policy/settings", "POST", body, {"X-BAP-Admin-Token": ADMIN_TOKEN})
+            self.assertEqual(status, 200, out)
+
+        status, inst, key = register(self.cp, self.credential, definition="finance-agent")
+        self.assertEqual(status, 200, inst)
+        try:
+            rules(True, "someone-else")
+            status, out = self.exchange(key=key)
+            self.assertEqual(status, 403, out)
+            self.assertIn("grant rules", out.get("error_description", ""))
+            rules(True, "finance-agent")
+            status, out = self.exchange(key=key)
+            self.assertEqual(status, 200, out)
+        finally:
+            rules(False)
 
 if __name__ == "__main__":
     unittest.main()

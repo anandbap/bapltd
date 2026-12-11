@@ -301,10 +301,10 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 //	grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 //	subject_token=<workstation enrollment credential>  subject_token_type=urn:ietf:params:oauth:token-type:jwt
 //	resource=<audience, RFC 8707>  authorization_details=[{"type":"urn:bap:operation:v1",...}]
-//	session_id=<session>  DPoP: <proof with the enrolled key>
+//	session_id=<session>  DPoP: <proof with the key of a registered agent instance>
 //
-// The DPoP proof at the token endpoint proves possession of the enrolled key,
-// which the grant is then bound to (RFC 9449 section 5).
+// The DPoP proof at the token endpoint says which agent instance is asking,
+// and the grant is bound to that instance's key (RFC 9449 section 5).
 func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm
 	if f.Get("grant_type") != types.RFC8693GrantTypeTokenExchange {
@@ -331,25 +331,18 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	agent, ok := s.agentForCredential(subject)
-	if !ok {
+	if !ok || agent.Status != types.StatusActive || agent.RecoveryOnly {
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "subject_token does not belong to an active enrolled agent")
 		return
 	}
-	if agent.PublicKey != "" {
-		tokenURI := s.minter.Issuer() + "/oauth2/token"
-		res, err := jose.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, tokenURI, "", "", time.Now(), authz.DPoPWindow)
-		if err != nil {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_dpop_proof", err.Error())
-			return
-		}
-		if want := enrolledJKT(agent.PublicKey); res.JKT != want {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_dpop_proof", "DPoP key is not the agent's enrolled key")
-			return
-		}
-		if err := s.minter.MarkDPoPUsed(res.JKT, res.Claims.Jti, res.Claims.Iat); err != nil {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_dpop_proof", err.Error())
-			return
-		}
+	inst, err := s.instanceForProof(r, agent)
+	if errors.Is(err, errInstanceRevoked) || errors.Is(err, errWorkstationKey) {
+		writeOAuthError(w, http.StatusForbidden, "access_denied", err.Error())
+		return
+	}
+	if err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_dpop_proof", err.Error())
+		return
 	}
 	audience := f.Get("resource")
 	if audience == "" && len(d.Locations) == 1 {
@@ -365,11 +358,18 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 	if d.Limits != nil {
 		req.Constraints = &types.GrantConstraints{MaxUses: d.Limits.MaxUses, MaxAmount: d.Limits.MaxAmount}
 	}
-	resp, status, msg := s.issueGrant(r, agent, req)
+	if reason := s.grantRuleRefusal(inst, req.Action, req.Resource); reason != "" {
+		writeOAuthError(w, http.StatusForbidden, "access_denied", reason)
+		return
+	}
+	scoped := *agent
+	scoped.PublicKey = inst.PublicKey
+	resp, status, msg := s.issueGrant(r, &scoped, req, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance))
 	if status != http.StatusOK {
 		writeOAuthError(w, status, "access_denied", msg)
 		return
 	}
+	s.instances.RecordGrant(inst.ID, resp.GrantID)
 	issued, _ := s.minter.Verify(resp.Token)
 	out := map[string]any{
 		"access_token":      resp.Token,
@@ -399,9 +399,6 @@ func (s *Server) agentForCredential(c *authz.GrantClaims) (*types.RegisteredAgen
 	}
 	return nil, false
 }
-
-// enrolledJKT is the RFC 9449 thumbprint of an enrolled key.
-func enrolledJKT(publicKey string) string { return authz.PresenterJKT(publicKey) }
 
 // requestURI reconstructs the absolute URI a client sent, for DPoP htu.
 func requestURI(r *http.Request) string {

@@ -159,6 +159,10 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
 		return
 	}
+	if reason := s.grantRuleRefusal(inst, req.Action, req.Resource); reason != "" {
+		writeError(w, http.StatusForbidden, reason)
+		return
+	}
 	scoped := *agent
 	scoped.PublicKey = inst.PublicKey
 	acquire := req.AcquireGrantRequest

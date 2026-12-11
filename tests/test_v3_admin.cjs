@@ -29,6 +29,7 @@ async function main() {
   };
   let admin = false, live = true, gets = 0, changed = 0, failDecision = false;
   let promptMode = 'required', failPromptSave = false, unconfirmedPromptSave = false;
+  let grantRules = {enforce:false, rules:[]};
   const calls = [];
   const policy = {version:3, digest:'fixture-digest', policy_cedar:'permit(principal, action, resource);', schema_json:'', kill_switch:true};
   const pending = {escalation_id:'esc-fixture', status:'PENDING', action:'fs:write', resource:'/workspace/report', reason:'<script>unsafe</script>', ephemeral_grant:'MUST_NOT_RENDER', requested_at:'2026-11-13T10:00:00Z'};
@@ -43,10 +44,11 @@ async function main() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../bap-controlplane/internal/dashboardui/web/admin.js'), 'utf8'), ctx);
   const deps = {
     isAdmin:()=>admin, isLive:()=>live, requireAdminLogin() {}, onDecision(){changed++;},
-    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode} : url.includes('recommendations') ? {recommendations:[recommendation]} : url.includes('escalation') ? fixture : policy; },
+    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode, grant_rules:grantRules} : url.includes('recommendations') ? {recommendations:[recommendation]} : url.includes('escalation') ? fixture : policy; },
     async apiFetch(url, options) {
       const body = options.body ? JSON.parse(options.body) : null; calls.push({url, body});
       if (url.endsWith('/policy/settings')) {
+        if (body.grant_rules) { grantRules = body.grant_rules; return {json:async()=>({grant_rules:grantRules})}; }
         if (failPromptSave) throw new Error('HTTP 403: unauthorized');
         if (!unconfirmedPromptSave) promptMode = body.prompt_capture;
         return {json:async()=>({prompt_capture:promptMode})};
@@ -97,6 +99,22 @@ async function main() {
   assert.equal(calls.filter(c=>c.url.endsWith('/policy/settings')).at(-1).body.prompt_capture, 'off');
   assert.match(el('promptStatus').textContent, /Saved/);
   assert.equal(el('promptSave').disabled, true);
+
+  // Agent grant rules: add, enforce, remove. Every change is confirmed by the server.
+  const lastRules = () => calls.filter(c => c.body && c.body.grant_rules).at(-1).body.grant_rules;
+  assert.match(el('grStatus').textContent, /Not enforced/);
+  el('grAgent').value = 'finance-agent'; el('grAction').value = 'financial.records.read'; el('grResource').value = '<b>/api</b>';
+  await el('grAdd').events.click();
+  assert.equal(lastRules().rules.length, 1);
+  assert.equal(el('grAgent').value, '');
+  assert.match(el('grList').innerHTML, /&lt;b&gt;/);
+  el('grEnforce').checked = true;
+  await el('grEnforce').events.change();
+  assert.equal(lastRules().enforce, true);
+  assert.match(el('grStatus').textContent, /Enforced: only/);
+  await el('grList').events.click({target:{getAttribute: () => '0'}});
+  assert.equal(lastRules().rules.length, 0);
+  assert.match(el('grStatus').textContent, /every agent grant is refused/);
   assert.match(el('approvalList').innerHTML, /&lt;script&gt;/);
   assert.doesNotMatch(el('approvalList').innerHTML, /MUST_NOT_RENDER/);
   el('approvalReviewer').value = 'reviewer@example.test'; el('approvalTTL').value = '300';

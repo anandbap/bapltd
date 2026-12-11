@@ -25,8 +25,8 @@ The current contract is specified in [session identity and recovery](docs/SESSIO
 | `POST` | `/api/v1/agents/pre-register` | Pre-register agent/fleet & mint OTC or fleet token | Administrative credential |
 | `POST` | `/api/v1/agents/register` | Edge LTD enrollment, binary attestation & SPIFFE SVID | One-Time Code / Fleet Token |
 | `GET` | `/api/v1/agents` | List all registered agents and attestation status | None |
-| `POST` | `/api/v1/grants/acquire` | Mint short-lived OBO JWT authority grants (with SPIFFE ID) | Attested Agent ID |
-| `POST` | `/oauth2/token` | RFC 8693 token exchange for a DPoP-bound grant (see 3.6) | Workstation credential + DPoP |
+| `POST` | `/api/v1/grants/acquire` | Refused (`403`): grants go only to agent instances (see 3.5) | Attested Agent ID |
+| `POST` | `/oauth2/token` | RFC 8693 token exchange for a DPoP-bound grant (see 3.6) | Workstation credential + instance DPoP |
 | `POST` | `/oauth2/introspect` | RFC 7662 introspection; spends one use with `bap_use=true` | Admin or Gateway Token |
 | `GET` | `/api/v1/policy/bundle` | Get current authoritative Cedar policy & schema | None |
 | `POST` | `/api/v1/policy/sync` | Edge LTD policy synchronization & directives | None |
@@ -264,45 +264,27 @@ Lists all registered agents in the control plane state store.
 ---
 
 ### 3.5. Acquire Short-Lived Authority Grant
-Edge agent requests a short-lived grant bound to its attested binary hash and allowed scopes. The grant is the same RFC 9068 access token that `/oauth2/token` issues (see 3.6), bound to the agent's enrolled key; `token_type` is `DPoP` when the agent enrolled a key. An optional `audience` names the gateway (default `urn:bap:gateway`).
+
+> **Currently refused.** This endpoint answers `403`: grants are no longer bound to the workstation key. Register an agent instance and use `/api/v1/instances/grants`, or the token exchange in 3.6.
+
 - **Method**: `POST`
 - **Path**: `/api/v1/grants/acquire`
-- **Request Body**:
-  ```json
-  {
-    "agent_id": "agent-payments-worker-9fa1b402",
-    "binary_hash": "4e75b1590ef4ac3a871ba7ed2075f32d7a4cfbad773e700b583fcb4643d709fb",
-    "scopes": ["cli:exec"]
-  }
-  ```
-- **Example Response** (`200 OK`):
-  ```json
-  {
-    "token": "eyJ0eXAiOiJhdCtqd3QiLCJhbGciOiJFZERTQSIsImtpZCI6Ii4uLiJ9...",
-    "token_type": "DPoP",
-    "audience": "urn:bap:gateway",
-    "expires_at": "2026-09-12T11:01:00Z",
-    "expires_in": 1800,
-    "scopes": ["cli:exec"]
-  }
-  ```
 
 ---
-
 ### 3.6. Standard Grant Endpoints (OAuth, ADR-012)
-Grants are RFC 9068 access tokens (`typ: at+jwt`, EdDSA), bound to the agent's enrolled key (`cnf.jkt`, RFC 9449). Any verifier can check them with the published metadata and key set. See [ADR-012](docs/adr/ADR-012-Standards-Based-Grants.md).
+Grants are RFC 9068 access tokens (`typ: at+jwt`, EdDSA), bound to the agent instance's key (`cnf.jkt`, RFC 9449). Any verifier can check them with the published metadata and key set. See [ADR-012](docs/adr/ADR-012-Standards-Based-Grants.md).
 
 | Method | Path | Purpose | Auth |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/.well-known/oauth-authorization-server` | RFC 8414 metadata: `issuer`, `jwks_uri`, `token_endpoint`, `introspection_endpoint` | None |
 | `GET` | `/.well-known/jwks.json` | The issuer's public key (OKP, Ed25519; `kid` = RFC 7638 thumbprint) | None |
-| `POST` | `/oauth2/token` | RFC 8693 token exchange for one operation | Workstation credential + DPoP proof |
+| `POST` | `/oauth2/token` | RFC 8693 token exchange for one operation | Workstation credential + instance DPoP proof |
 | `POST` | `/oauth2/introspect` | RFC 7662 introspection; with `bap_use=true`, spends one use | Admin or Gateway Token |
 | `GET` | `/oauth2/status/<epoch>` | Token Status List (`application/statuslist+jwt`); a set bit is a revoked grant | None |
 | `POST` | `/access/v1/evaluation` | OpenID AuthZEN 1.0 decision; `context.use=true` spends one use | Admin or Gateway Token |
 | `GET` | `/.well-known/authzen-configuration` | AuthZEN PDP metadata | None |
 
-**Token exchange** (`application/x-www-form-urlencoded`). The `DPoP` header is a proof signed by the agent's enrolled key, with `htm=POST` and `htu` set to the metadata's `token_endpoint`:
+**Token exchange** (`application/x-www-form-urlencoded`). The `DPoP` header is a proof signed by the key of a registered agent instance (`/api/v1/instances/register`), with `htm=POST` and `htu` set to the metadata's `token_endpoint`:
 ```
 grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 subject_token=<workstation session_token>
@@ -321,6 +303,20 @@ token=<grant>&bap_use=true&bap_dpop=<the request's DPoP proof>&bap_htm=GET&bap_h
 &bap_action=financial.records.read&bap_resource=/api/v1/financial-records&bap_session_id=sess-42&bap_request_digest=sha256:...
 ```
 An active response carries the grant's claims and `"bap_used": true`. A refused, replayed or spent grant returns `{"active": false, "bap_reason": "..."}` with HTTP 200, as RFC 7662 requires.
+
+#### Agent grant rules
+
+`GET` and `POST /api/v1/admin/policy/settings` (admin) read and replace `grant_rules`. Send it on its
+own:
+
+```json
+{"grant_rules": {"enforce": true, "rules": [
+  {"agent_type": "finance-agent", "action": "financial.records.read", "resource": "/api/v1/financial-records"}
+]}}
+```
+
+With `enforce` true, an agent instance gets a grant only if a rule allows its type, action and
+resource; otherwise the answer is `403` with a reason beginning `grant rules:`. See ADR-012.
 
 ---
 

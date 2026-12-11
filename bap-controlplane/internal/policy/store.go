@@ -102,6 +102,7 @@ type Store struct {
 	recommendations []Recommendation
 
 	writeApproval *WriteApprovalSettings // nil means the defaults
+	grantRules    *GrantRules            // nil means not enforced
 }
 
 // SetSigner enables asset-scoped Ed25519 signing of every sync response.

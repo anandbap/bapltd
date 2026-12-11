@@ -478,6 +478,19 @@
             <button class="btn" id="promptSave">Save prompt reporting</button>
             <p id="promptStatus" role="status" aria-live="polite">Not loaded.</p>
           </section>
+          <section class="panel" aria-labelledby="grantRulesHeading">
+            <h2 id="grantRulesHeading">Agent grant rules</h2>
+            <p>Which <b>type of agent</b> may be given a grant for which operation on which resource. A rule can only narrow what the workstation's registration already permits. When rules are enforced, anything not listed is refused, including agent types not named here. Removing a rule revokes that agent type's grants at once. An agent states its own type when it registers.</p>
+            <label style="display:block;margin:6px 0"><input id="grEnforce" type="checkbox"> <b>Enforce these rules</b></label>
+            <div id="grList"></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+              <label>Agent type <input id="grAgent" placeholder="finance-agent"></label>
+              <label>Action <input id="grAction" placeholder="financial.records.read"></label>
+              <label>Resource <input id="grResource" placeholder="/api/v1/financial-records"></label>
+              <button class="btn" id="grAdd">Add rule</button>
+            </div>
+            <p id="grStatus" role="status" aria-live="polite">Not loaded.</p>
+          </section>
           <section class="panel" aria-labelledby="writeApprovalHeading">
             <h2 id="writeApprovalHeading">Degraded-write approval (ADR-011)</h2>
             <p>Controls who may approve writes from uncontained sessions and whether unapproved degraded writes are refused. <a href="/write-approvals" target="_blank">Open review screen</a>.</p>
