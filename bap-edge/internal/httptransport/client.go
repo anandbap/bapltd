@@ -29,6 +29,7 @@ type caTransport struct {
 	once      sync.Once
 	transport *http.Transport
 	err       error
+	mode      string
 }
 
 func (t *caTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -70,9 +71,18 @@ func (t *caTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			RootCAs:    roots,
 			MinVersion: tls.VersionTLS12,
 		}
+		t.mode, t.err = transportMode()
+		applyTransport(t.transport.TLSClientConfig, t.mode)
 	})
-	if t.err != nil {
-		return nil, t.err
+	err := t.err
+	if err == nil {
+		err = checkURL(t.mode, r.URL)
+	}
+	if err != nil {
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return nil, err
 	}
 	hostname := r.URL.Hostname()
 	// BAP-930: TLS verification is skipped for loopback only. The former BAP_INSECURE_SKIP_VERIFY
@@ -83,6 +93,7 @@ func (t *caTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		localTransport.TLSClientConfig = &tls.Config{
 			InsecureSkipVerify: true,
 		}
+		applyTransport(localTransport.TLSClientConfig, t.mode)
 		return localTransport.RoundTrip(r)
 	}
 	return t.transport.RoundTrip(r)
