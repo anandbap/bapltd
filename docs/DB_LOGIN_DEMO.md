@@ -199,7 +199,7 @@ docker rm -f -v bap-db-lab
 
 - Whoever copies the certificate **and** its private key can connect while the rule stands and the
   certificate has not expired.
-- The proxy records the statement text, not parameter values or results. A prepared statement is recorded
+- The proxy records the first 4 KB of each statement (and marks a longer one), not parameter values or results. A prepared statement is recorded
   when it is prepared, not each time it runs.
 - If the proxy cannot reach BAP, it accepts no new connections and closes open ones within about 20
   seconds. BAP is therefore needed for the database to be usable, and the proxy is a second thing to keep

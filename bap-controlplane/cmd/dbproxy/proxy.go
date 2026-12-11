@@ -362,7 +362,7 @@ func (p *Proxy) fromClient(s *session) {
 			if _, err := io.ReadFull(s.client, peek); err != nil {
 				return
 			}
-			if !p.record(Event{Session: s.Session, Action: "db.query", Statement: statement(kind, peek)}) {
+			if !p.record(Event{Session: s.Session, Action: "db.query", Statement: audited(kind, peek, length)}) {
 				s.close("the audit queue is full")
 				return
 			}
@@ -377,6 +377,16 @@ func (p *Proxy) fromClient(s *session) {
 }
 
 var passwordLiteral = regexp.MustCompile(`'(?:[^']|'')*'?`)
+
+// audited is the record of one statement. A long one is marked, so padding cannot hide that part of it
+// is missing.
+func audited(kind byte, peek []byte, length int64) string {
+	if sql := statement(kind, peek); length <= int64(len(peek)) {
+		return sql
+	} else {
+		return fmt.Sprintf("%s ... [truncated: the message is %d bytes]", sql, length)
+	}
+}
 
 // statement is the SQL text of a Query or Parse message.
 func statement(kind byte, body []byte) string {

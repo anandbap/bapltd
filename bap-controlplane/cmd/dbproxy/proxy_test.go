@@ -270,6 +270,20 @@ func TestStatementsAreRecordedAndAccessCanBeWithdrawn(t *testing.T) {
 		t.Fatalf("audit = %q", got.String())
 	}
 
+	long := "/*" + strings.Repeat("x", maxStatement) + "*/ DELETE FROM accounts\x00"
+	if _, err := conn.Write(message('Q', long)); err != nil {
+		t.Fatal(err)
+	}
+	if kind, _, err := read(conn); err != nil || kind != 'Z' {
+		t.Fatalf("long statement not forwarded: %c %v", kind, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	control.set(func() {
+		if last := control.queries[len(control.queries)-1].Statement; !strings.Contains(last, "[truncated") {
+			t.Errorf("a cut statement is not marked: %.60q", last)
+		}
+	})
+
 	control.set(func() { control.refuse = "no grant rule" })
 	closedWith(conn, "access withdrawn: no grant rule")
 	if _, kind, text, _ := connect(t, addr, cert, "user", "finance_reader", "database", "bankdb"); kind != 'E' || !strings.Contains(text, "access refused") {

@@ -61,18 +61,26 @@ func (s *Server) handleDatabaseSessions(w http.ResponseWriter, r *http.Request) 
 			Decision: decision, FullCommand: command, Reason: reason,
 		})
 	}
-	for _, e := range req.Events {
-		action, command := "db.query", e.Statement
-		if e.Action == dbcert.Action {
-			action, command = dbcert.Action, "database session opened"
-		}
-		record(e.proxySession, action, "ALLOW", command, "certificate "+e.Serial)
-	}
+	// Decide first, so a connection that is refused is not also recorded as opened.
 	refused := map[string]string{}
 	for _, p := range req.Sessions {
 		if err := s.databaseAccess(p.InstanceID, p.Resource); err != nil {
 			refused[p.Serial] = err.Error()
-			record(p, dbcert.Action, "DENY", "database session refused", err.Error())
+		}
+	}
+	for _, e := range req.Events {
+		action, command := "db.query", e.Statement
+		if e.Action == dbcert.Action {
+			if _, no := refused[e.Serial]; no {
+				continue
+			}
+			action, command = dbcert.Action, "database session opened"
+		}
+		record(e.proxySession, action, "ALLOW", command, "certificate "+e.Serial)
+	}
+	for _, p := range req.Sessions {
+		if reason, no := refused[p.Serial]; no {
+			record(p, dbcert.Action, "DENY", "database session refused", reason)
 		}
 	}
 	if len(events) > 0 {
