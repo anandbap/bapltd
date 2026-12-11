@@ -1648,7 +1648,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 			"redirect_uri":  {redirectURI},
 			"grant_type":    {"authorization_code"},
 		}
-		if tResp, tErr := http.PostForm(tokenURL, form); tErr == nil {
+		if tResp, tErr := idpClient(0).PostForm(tokenURL, form); tErr == nil {
 			defer tResp.Body.Close()
 			var tokResult struct {
 				AccessToken string `json:"access_token"`
@@ -1657,7 +1657,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 				// Fetch user profile
 				uReq, _ := http.NewRequest(http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
 				uReq.Header.Set("Authorization", "Bearer "+tokResult.AccessToken)
-				if uResp, uErr := http.DefaultClient.Do(uReq); uErr == nil {
+				if uResp, uErr := idpClient(0).Do(uReq); uErr == nil {
 					defer uResp.Body.Close()
 					var userInfo struct {
 						Email         string `json:"email"`
@@ -1716,7 +1716,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		req, _ := http.NewRequest(http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Accept", "application/json")
-		if tResp, tErr := http.DefaultClient.Do(req); tErr == nil {
+		if tResp, tErr := idpClient(0).Do(req); tErr == nil {
 			defer tResp.Body.Close()
 			var tokResult struct {
 				AccessToken string `json:"access_token"`
@@ -1725,7 +1725,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 				uReq, _ := http.NewRequest(http.MethodGet, "https://api.github.com/user", nil)
 				uReq.Header.Set("Authorization", "Bearer "+tokResult.AccessToken)
 				uReq.Header.Set("Accept", "application/json")
-				if uResp, uErr := http.DefaultClient.Do(uReq); uErr == nil {
+				if uResp, uErr := idpClient(0).Do(uReq); uErr == nil {
 					defer uResp.Body.Close()
 					var userInfo struct {
 						Login string `json:"login"`
@@ -1739,7 +1739,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 							eReq, _ := http.NewRequest(http.MethodGet, "https://api.github.com/user/emails", nil)
 							eReq.Header.Set("Authorization", "Bearer "+tokResult.AccessToken)
 							eReq.Header.Set("Accept", "application/json")
-							if eResp, eErr := http.DefaultClient.Do(eReq); eErr == nil {
+							if eResp, eErr := idpClient(0).Do(eReq); eErr == nil {
 								defer eResp.Body.Close()
 								var emailsList []struct {
 									Email    string `json:"email"`
