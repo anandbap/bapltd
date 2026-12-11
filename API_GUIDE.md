@@ -342,7 +342,7 @@ open session and statements are not recorded.
 
 - `POST /api/v1/db/sessions` (gateway token `X-BAP-Gateway-Token`, or admin): the proxy lists its open
   `sessions` (`serial`, `instance_id`, `resource`) and `events` (the same fields plus `action`,
-  `statement`). The events are audited, and the answer's `refused` map (serial to reason) names sessions to
+  `statement`, the first 4 KB of it). The events are audited, and the answer's `refused` map (serial to reason) names sessions to
   close: instance or host revoked, owner revoked, fleet frozen, rules not enforced, or no rule for the
   agent type. The proxy calls it at each new connection and every two seconds.
 
