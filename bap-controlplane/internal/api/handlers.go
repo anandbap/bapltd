@@ -2173,6 +2173,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 			DurationMs:  1,
 			Timestamp:   now.Format(time.RFC3339),
 			ExitCode:    0,
+			KeyExchange: keyExchange(r),
 		},
 	})
 
@@ -2466,7 +2467,7 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 	if scheme == "" {
 		scheme = "http"
 	}
-	claims, err := s.consumePresentedGrant(token, authz.PresentedRequest{DPoP: r.Header.Get("DPoP"), Method: action, URI: scheme + "://" + host + resource}, action, resource, sessionID, r.Header.Get("X-BAP-Request-Digest"))
+	claims, err := s.consumePresentedGrant(token, authz.PresentedRequest{DPoP: r.Header.Get("DPoP"), Method: action, URI: scheme + "://" + host + resource}, action, resource, sessionID, r.Header.Get("X-BAP-Request-Digest"), keyExchange(r))
 	if err != nil {
 		w.Header().Set("X-BAP-Decision", "DENY")
 		writeError(w, http.StatusForbidden, "BAP Grant authorization failed: "+err.Error())
@@ -2966,6 +2967,13 @@ func (s *Server) handleAuditIngest(w http.ResponseWriter, r *http.Request) {
 	// A workstation may report its local checks, never a control-plane verdict.
 	for i := range events {
 		events[i].DefenseObservations = filterLocalDefense(events[i])
+		// Only the component that terminated TLS may name the key exchange. The gateway reports
+		// what it saw from its own client; any other reporter's value is replaced.
+		if serviceCaller {
+			events[i].KeyExchange = bounded(events[i].KeyExchange)
+		} else {
+			events[i].KeyExchange = keyExchange(r)
+		}
 	}
 
 	accepted, err := s.auditStore.IngestAccepted(events)
@@ -4981,6 +4989,7 @@ func (s *Server) logSecurityAlert(r *http.Request, category string, reason strin
 			Reason:      reason,
 			Timestamp:   now,
 			ExitCode:    403,
+			KeyExchange: keyExchange(r),
 		},
 	})
 }
@@ -5253,7 +5262,7 @@ func (s *Server) consumeActiveGrantWithDetails(token, action, resource, sessionI
 	return s.minter.ConsumeWithDetails(token, action, resource, sessionID)
 }
 
-func (s *Server) consumePresentedGrant(token string, presented authz.PresentedRequest, action, resource, sessionID, digest string) (*authz.GrantClaims, error) {
+func (s *Server) consumePresentedGrant(token string, presented authz.PresentedRequest, action, resource, sessionID, digest string, keyExchanges ...string) (*authz.GrantClaims, error) {
 	claims, err := s.activeGrantClaims(token)
 	if err == nil {
 		var consumed *authz.GrantClaims
@@ -5262,7 +5271,7 @@ func (s *Server) consumePresentedGrant(token string, presented authz.PresentedRe
 			claims = consumed
 		}
 	}
-	if auditErr := s.recordResourceAuthorization(claims, action, resource, digest, err); auditErr != nil && err == nil {
+	if auditErr := s.recordResourceAuthorization(claims, action, resource, digest, err, keyExchanges...); auditErr != nil && err == nil {
 		return nil, fmt.Errorf("resource authorization evidence unavailable")
 	}
 	return claims, err

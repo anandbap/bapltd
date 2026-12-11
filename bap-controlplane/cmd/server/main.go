@@ -58,6 +58,8 @@ Common Flags for 'start' / 'serve':
   --admin-token <token>      Administrative token for control APIs (or $BAP_ADMIN_TOKEN)
   --allow-remote-admin       Allow non-localhost callers with valid admin token
   --tls, --https             Enable HTTPS/TLS (auto-generates dev cert if none provided)
+  --transport <mode>         observe (default) or require-hybrid (or $BAP_TRANSPORT); require-hybrid
+                             needs --tls here, not a TLS terminator in front
   --policy <path>            Path to authoritative Cedar policy file
   --schema <path>            Path to authoritative Cedar schema file
   --pilot-roster <path>      Operator-assigned roster/windows JSON (or $BAP_PILOT_ROSTER)
@@ -169,6 +171,7 @@ func runStart(args []string) {
 	durable := fs.Bool("durable", os.Getenv("BAP_DURABLE_STATE") == "1", "Commit authority and audit history before acknowledging API calls (requires persistent SQLite; mandatory in production)")
 	initializeAuthority := fs.Bool("initialize-authority", false, "Explicitly initialize a new durable authority (first start only; remove from service configuration afterward)")
 	policyMaxAge := fs.Duration("policy-max-age", 0, "Signed offline policy budget, e.g. 24h (mandatory in production; 1m to 168h)")
+	transportFlag := fs.String("transport", "", "TLS key exchange: 'observe' (default) or 'require-hybrid' (TLS 1.3 with a hybrid post-quantum group; or $BAP_TRANSPORT)")
 
 	_ = fs.Parse(args)
 	modeFlagSet := false
@@ -177,6 +180,14 @@ func runStart(args []string) {
 			modeFlagSet = true
 		}
 	})
+	// Checked before detaching, so that the refusal is seen on this terminal.
+	transport, err := tlsutil.ParseTransport(*transportFlag)
+	if err == nil {
+		err = tlsutil.CheckTermination(transport, *useTLS || *httpsFlag || *autoTLS || *certPath != "")
+	}
+	if err != nil {
+		log.Fatalf("[bapcontrolplane] %v", err)
+	}
 
 	if *detach && !*fg {
 		exe, err := os.Executable()
@@ -523,6 +534,13 @@ func runStart(args []string) {
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}
+	// Observe leaves TLSConfig nil, as before.
+	if transport == tlsutil.RequireHybrid {
+		srv.TLSConfig = &tls.Config{}
+		tlsutil.ApplyTransport(srv.TLSConfig, transport)
+		tlsutil.ReportRefusals(srv.TLSConfig, transport, server.RecordTransportRefusal)
+	}
+	log.Printf("[bapcontrolplane] Transport: %s", transport)
 
 	// Persist PID
 	pPath := pidPath()
@@ -579,9 +597,10 @@ func runStart(args []string) {
 		}
 		_ = tlsutil.SaveCertAndKey("controlplane-cert.pem", "controlplane-key.pem", certPEM, keyPEM)
 		log.Printf("[bapcontrolplane] Exported dev cert to controlplane-cert.pem for client trust verification")
-		srv.TLSConfig = &tls.Config{
-			Certificates: []tls.Certificate{tlsCert},
+		if srv.TLSConfig == nil {
+			srv.TLSConfig = &tls.Config{}
 		}
+		srv.TLSConfig.Certificates = []tls.Certificate{tlsCert}
 		if err := srv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[bapcontrolplane] Fatal TLS server error: %v", err)
 		}
