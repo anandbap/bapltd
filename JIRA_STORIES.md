@@ -9,8 +9,8 @@
 | BAP-1601 | Token-exchange grants for agent instances | Done (`25156d4b`) |
 | BAP-1602 | Grant rules per agent type, with an admin screen | Done (`25156d4b`) |
 | BAP-1603 | Short-lived database login certificates for PostgreSQL | Done (`44428bad`) |
-| BAP-1604 | Database proxy: live withdrawal and per-agent statement audit | Done for the local demo |
-| BAP-1605 | Database demo and runbook | Done |
+| BAP-1604 | Database proxy: live withdrawal and per-agent statement audit | Done for the local demo (`1f8994be`) |
+| BAP-1605 | Database demo and runbook | Done (`1f8994be`) |
 | BAP-1606 | Make the database proxy deployable | Open |
 | BAP-1607 | Shared grant state, so more than one control plane can run | Open |
 | BAP-1608 | Accept Entra or Okta tokens in token exchange | Open |

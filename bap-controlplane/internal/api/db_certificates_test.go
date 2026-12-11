@@ -166,6 +166,21 @@ func TestDatabaseCertificateNeedsAnEnforcedGrantRule(t *testing.T) {
 	if _, body := check("proxy-token", inst.ID); allowed(body) {
 		t.Fatalf("allowed after the rule was removed: %s", body)
 	}
+	// A refused connection is recorded as refused only.
+	rules(true, "someone-else", reader)
+	payload, _ := json.Marshal(map[string]any{
+		"sessions": []map[string]any{{"serial": "s2", "instance_id": inst.ID, "resource": reader}},
+		"events":   []map[string]any{{"serial": "s2", "instance_id": inst.ID, "resource": reader, "action": "db.connect"}},
+	})
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/db/sessions", strings.NewReader(string(payload)))
+	r.Header.Set("X-BAP-Gateway-Token", "proxy-token")
+	s.Handler().ServeHTTP(httptest.NewRecorder(), r)
+	for _, e := range s.auditStore.List(100) {
+		if e.Decision == "ALLOW" && e.Reason == "certificate s2" {
+			t.Fatalf("a refused connection was recorded as opened: %+v", e)
+		}
+	}
+
 	rules(true, "test", reader)
 	if _, _, err := s.instances.RevokeSubtree(inst.ID, "test"); err != nil {
 		t.Fatal(err)
