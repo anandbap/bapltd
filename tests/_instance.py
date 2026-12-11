@@ -28,13 +28,19 @@ def _post(url, body, headers):
             return e.code, {"raw": raw}
 
 
+def register(cp, session_token, definition="test-agent", claim="process"):
+    """Registers one running agent instance. Returns (status, instance or error body, private key)."""
+    key, pub = new_presenter_key()
+    url = cp.rstrip("/") + "/api/v1/instances/register"
+    st, inst = _post(url, {"definition": definition, "public_key": pub, "assurance_claim": claim,
+                           "proof": dpop_proof(key, "POST", url, session_token)},
+                     {"Authorization": "Bearer " + session_token})
+    return st, inst, key
+
 def acquire(cp, session_token, binary_hash="0" * 64, action="HTTP:GET", resource="/", session_id="test-session",
             constraints=None, definition="test-agent", claim="process", extra=None):
-    key, pub = new_presenter_key()
+    st, inst, key = register(cp, session_token, definition, claim)
     bearer = {"Authorization": "Bearer " + session_token}
-    reg_url = cp.rstrip("/") + "/api/v1/instances/register"
-    st, inst = _post(reg_url, {"definition": definition, "public_key": pub, "assurance_claim": claim,
-                               "proof": dpop_proof(key, "POST", reg_url, session_token)}, bearer)
     if st != 200:
         return st, inst, key
     url = cp.rstrip("/") + "/api/v1/instances/grants"

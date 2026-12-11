@@ -175,12 +175,43 @@ func TestTokenExchangeIssuesDPoPBoundGrant(t *testing.T) {
 	if w := exchange(wrong); w.Code != http.StatusBadRequest {
 		t.Fatalf("exchange with another key: %d %s", w.Code, w.Body.String())
 	}
-	proof, _ := jose.NewDPoP(priv, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
-	// A valid host credential and a valid proof still do not buy a grant: grants belong to an agent
-	// instance (`/api/v1/instances/grants`), never to the workstation key.
-	w := exchange(proof)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "access_denied") {
+	// A valid host credential and a valid proof by the host key buy nothing: grants belong to an
+	// agent instance, never to the workstation key.
+	hostProof, _ := jose.NewDPoP(priv, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
+	if w := exchange(hostProof); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "access_denied") {
 		t.Fatalf("host-key exchange should be refused: %d %s", w.Code, w.Body.String())
+	}
+
+	pub, key := testPresenterKey(t)
+	inst := testInstance(t, s, agent, pub, "")
+	proof, _ := jose.NewDPoP(key, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
+	w := exchange(proof)
+	var out struct {
+		AccessToken string `json:"access_token"`
+		TokenType   string `json:"token_type"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK || out.TokenType != "DPoP" {
+		t.Fatalf("instance exchange: %d %s", w.Code, w.Body.String())
+	}
+	claims, err := s.minter.Verify(out.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims.Instance != inst.ID || claims.CnfJKT != inst.JKT {
+		t.Fatalf("grant is not bound to the instance: instance=%q jkt=%q", claims.Instance, claims.CnfJKT)
+	}
+	if w := exchange(proof); w.Code != http.StatusBadRequest {
+		t.Fatalf("replayed token request proof: %d %s", w.Code, w.Body.String())
+	}
+
+	// Revoking the instance revokes what it was given and stops further grants.
+	_, grants, err := s.instances.RevokeSubtree(inst.ID, "test")
+	if err != nil || len(grants) != 1 || grants[0] != claims.GrantID {
+		t.Fatalf("grant not recorded against the instance: %v %v", grants, err)
+	}
+	fresh, _ := jose.NewDPoP(key, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
+	if w := exchange(fresh); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "revoked") {
+		t.Fatalf("revoked instance exchange: %d %s", w.Code, w.Body.String())
 	}
 }
 
