@@ -15,7 +15,7 @@
 | BAP-1607 | Shared grant state, so more than one control plane can run | Open |
 | BAP-1608 | Accept Entra or Okta tokens in token exchange | Open |
 | BAP-1609 | Attest the agent type instead of trusting what the agent declares | Open |
-| BAP-1610 | Post-quantum and crypto-agility | Planned, not implemented |
+| BAP-1610 | Post-quantum and crypto-agility | Partial: transport step merged (`09bf1faf`) |
 
 ### BAP-1601 — Token-exchange grants for agent instances
 
@@ -65,7 +65,9 @@
 
 ### BAP-1610 — Post-quantum and crypto-agility
 
-**Planned:** [Implementation plan](docs/security/pqc-implementation-plan.md) written against the [spec](postquantum-chatgpt.md). Neither file is committed yet.
+**Done:** Go 1.27 for edge, gateway, cchook and copilot, and the TLS key exchange is recorded, with a `require-hybrid` setting (PR #7, `09bf1faf`).
+
+**Open:** The later steps of the implementation plan. The plan and its spec are not committed yet.
 
 ---
 
