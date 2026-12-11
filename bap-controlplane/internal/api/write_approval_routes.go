@@ -337,7 +337,7 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 	if secret := strings.TrimSpace(os.Getenv("BAP_OIDC_CLIENT_SECRET")); secret != "" {
 		form.Set("client_secret", secret)
 	}
-	tokResp, err := idpClient(5 * time.Second).PostForm(disc.TokenEndpoint, form)
+	tokResp, err := idpClient(5*time.Second).PostForm(disc.TokenEndpoint, form)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "OIDC token exchange failed")
 		return

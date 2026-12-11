@@ -2,6 +2,7 @@ package tlsutil
 
 import (
 	"crypto/tls"
+	"log"
 	"net/http"
 	"sync"
 )
@@ -53,5 +54,10 @@ func (g *guard) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
-	return g.next.RoundTrip(r)
+	res, err := g.next.RoundTrip(r)
+	if err != nil {
+		// Some callers discard the error, which would leave a refused handshake with no cause.
+		log.Printf("[transport] %s: call to %s failed: %v", g.mode, r.URL.Host, err)
+	}
+	return res, err
 }
