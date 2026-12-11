@@ -126,6 +126,54 @@ func TestDatabaseCertificateNeedsAnEnforcedGrantRule(t *testing.T) {
 	if len(cert.URIs) != 1 || cert.URIs[0].String() != inst.ID {
 		t.Fatalf("instance not named: %v", cert.URIs)
 	}
+	// A proxy asks about its open sessions: allowed while the rule stands, refused once it is gone.
+	t.Setenv("BAP_GATEWAY_TOKEN", "proxy-token")
+	check := func(token, instance string) (int, string) {
+		body, _ := json.Marshal(map[string]any{
+			"sessions": []map[string]any{{"serial": "s1", "instance_id": instance, "resource": reader}},
+			"events": []map[string]any{{"serial": "s1", "instance_id": instance, "resource": reader,
+				"action": "db.query", "statement": "SELECT balance FROM accounts"}},
+		})
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/db/sessions", strings.NewReader(string(body)))
+		r.Header.Set("X-BAP-Gateway-Token", token)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	allowed := func(body string) bool { return strings.Contains(body, `"refused":{}`) }
+	if code, _ := check("wrong", inst.ID); code != http.StatusForbidden {
+		t.Fatalf("accepted a wrong proxy token: %d", code)
+	}
+	rules(true, "test", reader)
+	if code, body := check("proxy-token", inst.ID); code != http.StatusOK || !allowed(body) {
+		t.Fatalf("session refused: %d %s", code, body)
+	}
+	audited := false
+	for _, e := range s.auditStore.List(100) {
+		audited = audited || (e.InstanceID == inst.ID && e.CanonicalAction == "db.query" && e.FullCommand == "SELECT balance FROM accounts")
+	}
+	if !audited {
+		t.Fatal("the statement was not audited")
+	}
+	if _, body := check("proxy-token", "spiffe://bap.internal/agent/unknown"); allowed(body) {
+		t.Fatalf("unknown instance allowed: %s", body)
+	}
+	rules(false, "test", reader)
+	if _, body := check("proxy-token", inst.ID); allowed(body) {
+		t.Fatalf("allowed with rules off: %s", body)
+	}
+	rules(true, "someone-else", reader)
+	if _, body := check("proxy-token", inst.ID); allowed(body) {
+		t.Fatalf("allowed after the rule was removed: %s", body)
+	}
+	rules(true, "test", reader)
+	if _, _, err := s.instances.RevokeSubtree(inst.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := check("proxy-token", inst.ID); allowed(body) {
+		t.Fatalf("revoked instance allowed: %s", body)
+	}
+
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(get(t, s, "/api/v1/db/ca").Body.Bytes()) {
 		t.Fatal("no CA certificate served")

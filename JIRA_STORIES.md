@@ -1,3 +1,74 @@
+# Epic BAP-1600 — Standards-based agent grants and passwordless database access (2026-12-10)
+
+**Goal:** An agent gets short-lived, narrow access from a rule an administrator can read, and reaches a database without a password. Access can be withdrawn while the agent is connected, and its statements are recorded against the agent instance.
+
+**Numbering:** New in this file. Jira itself has not been checked or updated.
+
+| Ticket | Title | Status |
+|---|---|---|
+| BAP-1601 | Token-exchange grants for agent instances | Done (`25156d4b`) |
+| BAP-1602 | Grant rules per agent type, with an admin screen | Done (`25156d4b`) |
+| BAP-1603 | Short-lived database login certificates for PostgreSQL | Done (`44428bad`) |
+| BAP-1604 | Database proxy: live withdrawal and per-agent statement audit | Done for the local demo |
+| BAP-1605 | Database demo and runbook | Done |
+| BAP-1606 | Make the database proxy deployable | Open |
+| BAP-1607 | Shared grant state, so more than one control plane can run | Open |
+| BAP-1608 | Accept Entra or Okta tokens in token exchange | Open |
+| BAP-1609 | Attest the agent type instead of trusting what the agent declares | Open |
+| BAP-1610 | Post-quantum and crypto-agility | Planned, not implemented |
+
+### BAP-1601 — Token-exchange grants for agent instances
+
+**Done:** Agent instances exchange their credential for a short-lived, DPoP-bound grant (RFC 8693, 9396, 9449), described in [ADR-012](docs/adr/ADR-012-Standards-Based-Grants.md) and [API_GUIDE.md](API_GUIDE.md).
+
+### BAP-1602 — Grant rules per agent type
+
+**Done:** Rules of agent type, action and resource, with an enforce switch, managed on the Admin screen or through the policy settings API.
+
+### BAP-1603 — Database login certificates
+
+**Done:** A separate database CA (off unless `BAP_DB_CA_DIR` is set) signs certificates of 30 seconds to 15 minutes for one role on one database server. Issued only while a rule allows `db.connect`. The key never leaves the agent.
+
+### BAP-1604 — Database proxy
+
+**Done:** `bap-controlplane/cmd/dbproxy` accepts agents over mutual TLS and reaches PostgreSQL over its local socket. `POST /api/v1/db/sessions` closes sessions when a rule, instance, host or owner is revoked, and audits each connection and statement. Sessions also end when the certificate expires or the control plane cannot be reached.
+
+**Tested:** Go tests for the endpoint and the proxy; the walk-through and the runbook commands against PostgreSQL 18 in Docker on one machine. Not load tested.
+
+### BAP-1605 — Demo and runbook
+
+**Done:** `python scripts/db_demo.py` and [docs/DB_LOGIN_DEMO.md](docs/DB_LOGIN_DEMO.md), including breakout attempts and withdrawal during an open session.
+
+### BAP-1606 — Make the database proxy deployable
+
+**Open:** HTTPS to the control plane; packaging and a service account; more than one database per proxy; more than one proxy; query cancellation; GUI clients; load testing.
+
+**Acceptance:** A proxy on a separate server runs against a hosted control plane, with its behaviour documented when either is down.
+
+### BAP-1607 — Shared grant state
+
+**Open:** Single-use consumption, revocation, replay protection and the instance registry are held by one control plane process with a SQLite store.
+
+**Acceptance:** Two control planes behind one address refuse a spent or revoked grant on either.
+
+### BAP-1608 — Accept enterprise identity provider tokens
+
+**Open:** Token exchange accepts only BAP's own credentials.
+
+**Acceptance:** A signed Entra or Okta token from a configured tenant is exchanged for a narrower BAP grant; any other issuer is refused.
+
+### BAP-1609 — Attest the agent type
+
+**Open:** An agent declares its own type, so code holding a host credential can register as an allowed type.
+
+**Acceptance:** A grant rule for a type applies only to an instance whose type BAP has verified.
+
+### BAP-1610 — Post-quantum and crypto-agility
+
+**Planned:** [Implementation plan](docs/security/pqc-implementation-plan.md) written against the [spec](postquantum-chatgpt.md). Neither file is committed yet.
+
+---
+
 # Epic BAP-1500 — Prove agent identity, containment, and resource authorization (2026-11-27)
 
 **Goal:** A managed agent instance performs a protected action only under its own verified identity and a grant limited to its approved intent. An independent reviewer can trace the action from delegation to the resource's final outcome.

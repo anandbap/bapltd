@@ -380,6 +380,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
 	s.mux.HandleFunc("/api/v1/instances/db-certificate", s.handleDatabaseCertificate)
 	s.mux.HandleFunc("/api/v1/db/ca", s.handleDatabaseCA)
+	s.mux.HandleFunc("/api/v1/db/sessions", s.requireGatewayOrAdmin(s.handleDatabaseSessions))
 	s.mux.HandleFunc("/api/v1/instances/revoke", s.requireAdminAuth(s.handleRevokeInstance))
 	s.mux.HandleFunc("/api/v1/instances/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/control/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
