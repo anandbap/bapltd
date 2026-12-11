@@ -9,7 +9,7 @@ import (
 
 // This records admission only. A resource log or receipt is still required to
 // establish that the operation actually reached and completed at the backend.
-func (s *Server) recordResourceAuthorization(claims *authz.GrantClaims, action, resource, digest string, denied error) error {
+func (s *Server) recordResourceAuthorization(claims *authz.GrantClaims, action, resource, digest string, denied error, keyExchanges ...string) error {
 	if s.auditStore == nil {
 		return fmt.Errorf("audit store unavailable")
 	}
@@ -17,6 +17,9 @@ func (s *Server) recordResourceAuthorization(claims *authz.GrantClaims, action, 
 		Source: "resource_authorization", ReportingLayer: "control-plane", Executable: "resource_authorization",
 		CanonicalAction: bounded(action), CanonicalResource: bounded(recordedResource(resource)), Decision: "ADMITTED",
 		Reason: "Verified presenter and grant; backend outcome is recorded separately", EvidenceGrade: "mediated"}
+	if len(keyExchanges) > 0 {
+		event.KeyExchange = keyExchanges[0]
+	}
 	if denied != nil {
 		event.Decision = "DENIED"
 		event.Reason = "Presenter, grant lifecycle or resource scope refused; no backend admission"

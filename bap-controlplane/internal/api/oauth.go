@@ -96,6 +96,8 @@ type presentation struct {
 	Resource      string
 	SessionID     string
 	RequestDigest string
+	// KeyExchange is that of the resource server's connection to this process, not of its client's.
+	KeyExchange string
 }
 
 // authorizePresented verifies a grant and its presenter's proof, matches the
@@ -108,7 +110,7 @@ func (s *Server) authorizePresented(w http.ResponseWriter, p presentation) (*aut
 	if !s.checkDegradedWriteApproval(w, p.Token, p.Action, p.Resource, p.RequestDigest) {
 		return nil, true, nil
 	}
-	claims, err := s.consumePresentedGrant(p.Token, authz.PresentedRequest{DPoP: p.DPoP, Method: p.Method, URI: p.URI}, p.Action, p.Resource, p.SessionID, p.RequestDigest)
+	claims, err := s.consumePresentedGrant(p.Token, authz.PresentedRequest{DPoP: p.DPoP, Method: p.Method, URI: p.URI}, p.Action, p.Resource, p.SessionID, p.RequestDigest, p.KeyExchange)
 	if err != nil {
 		return nil, false, err
 	}
@@ -165,7 +167,7 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 	claims, handled, err := s.authorizePresented(w, presentation{
 		Token: token, DPoP: f.Get("bap_dpop"), Method: f.Get("bap_htm"), URI: f.Get("bap_htu"),
 		Action: f.Get("bap_action"), Resource: f.Get("bap_resource"), SessionID: f.Get("bap_session_id"),
-		RequestDigest: f.Get("bap_request_digest"),
+		RequestDigest: f.Get("bap_request_digest"), KeyExchange: keyExchange(r),
 	})
 	if handled {
 		return
@@ -264,6 +266,7 @@ func (s *Server) handleAuthZENEvaluation(w http.ResponseWriter, r *http.Request)
 	claims, handled, err := s.authorizePresented(w, presentation{
 		Token: req.Context.AccessToken, DPoP: req.Context.DPoP, Method: req.Context.Method, URI: req.Context.URI,
 		Action: req.Action.Name, Resource: req.Resource.ID, SessionID: req.Context.SessionID, RequestDigest: req.Context.RequestDigest,
+		KeyExchange: keyExchange(r),
 	})
 	if handled {
 		return
