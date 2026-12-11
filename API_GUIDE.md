@@ -330,9 +330,21 @@ first use, except in production, where `db-ca.crt` and `db-ca.key` must already 
   ECDSA P-256) and optional `ttl_seconds` (default 300, at most 900).
 
 Issued only while grant rules are enforced and a rule allows action `db.connect` on that resource, and
-only within the host's permitted scopes. The certificate has `CN=<role>,OU=<database>`; map it with
-`pg_hba` `cert clientname=DN`. Removing a rule stops new certificates; one already issued works until
-it expires, and an open database session stays open. `docs/DB_LOGIN_DEMO.md` walks through it by hand.
+only within the host's permitted scopes. The certificate has `CN=<role>,OU=<database server>` and the
+instance ID as a URI. `docs/DB_LOGIN_DEMO.md` walks through it by hand.
+
+##### Database proxy
+
+`bap-controlplane/cmd/dbproxy` accepts agents over mutual TLS with that certificate and connects to
+PostgreSQL over its local socket (`peer` authentication, so there is no database password). A database
+may instead trust the CA directly (`pg_hba` `cert clientname=DN`), but then removing a rule cannot end an
+open session and statements are not recorded.
+
+- `POST /api/v1/db/sessions` (gateway token `X-BAP-Gateway-Token`, or admin): the proxy lists its open
+  `sessions` (`serial`, `instance_id`, `resource`) and `events` (the same fields plus `action`,
+  `statement`). The events are audited, and the answer's `refused` map (serial to reason) names sessions to
+  close: instance or host revoked, owner revoked, fleet frozen, rules not enforced, or no rule for the
+  agent type. The proxy calls it at each new connection and every two seconds.
 
 ---
 
