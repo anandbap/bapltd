@@ -25,7 +25,16 @@ func main() {
 	clientCertPath := flag.String("client-cert", "", "Optional mTLS client certificate presented to the control plane")
 	clientKeyPath := flag.String("client-key", "", "Optional mTLS client private key")
 	allowRemoteAdmin := flag.Bool("allow-remote-admin", false, "Allow remote dashboard clients to invoke administrative APIs")
+	transportFlag := flag.String("transport", "", "TLS key exchange: 'observe' (default) or 'require-hybrid' (or $BAP_TRANSPORT)")
 	flag.Parse()
+	// The dashboard always serves TLS itself.
+	mode, err := tlsutil.ParseTransport(*transportFlag)
+	if err == nil {
+		err = tlsutil.CheckTermination(mode, true)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	if (*certPath == "") != (*keyPath == "") {
 		log.Fatal("both -tls-cert and -tls-key are required")
@@ -36,6 +45,9 @@ func main() {
 	target, err := url.Parse(*upstream)
 	if err != nil || (target.Scheme != "https" && target.Scheme != "http") || target.Host == "" {
 		log.Fatalf("invalid control-plane URL %q", *upstream)
+	}
+	if err := tlsutil.CheckURL(mode, target); err != nil {
+		log.Fatal(err)
 	}
 
 	roots, err := x509.SystemCertPool()
@@ -60,6 +72,7 @@ func main() {
 		tlsClient.Certificates = []tls.Certificate{cert}
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	tlsutil.ApplyTransport(tlsClient, mode)
 	transport.TLSClientConfig = tlsClient
 
 	if *certPath == "" {
@@ -88,6 +101,9 @@ func main() {
 		IdleTimeout:  60 * time.Second,
 		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+	tlsutil.ApplyTransport(server.TLSConfig, mode)
+	tlsutil.ReportRefusals(server.TLSConfig, mode, nil)
+	log.Printf("[bapdashboard] Transport: %s", mode)
 	log.Printf("[bapdashboard] HTTPS dashboard starting on https://localhost:%d/dashboard/ -> %s", *port, target)
 	if err := server.ListenAndServeTLS(*certPath, *keyPath); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
