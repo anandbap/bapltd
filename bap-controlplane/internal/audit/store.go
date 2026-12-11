@@ -54,7 +54,10 @@ type Event struct {
 	RequestedActions    []string                   `json:"requested_actions,omitempty"`
 	AllowedActions      []string                   `json:"allowed_actions,omitempty"`
 	ZSPConcept          string                     `json:"zsp_concept,omitempty"`
-	PreviousHash        string                     `json:"previous_hash"`
+	// KeyExchange is the TLS key exchange of the connection the action arrived on, set by the
+	// component that terminated it: the gateway for its events, otherwise the control plane (hash v6).
+	KeyExchange         string                     `json:"tls_key_exchange,omitempty"`
+	PreviousHash      string                     `json:"previous_hash"`
 	EventHash           string                     `json:"event_hash"`
 }
 
@@ -156,6 +159,9 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		}
 		if len(ev.DefenseObservations) > 0 {
 			ev.HashVersion = 5
+		}
+		if ev.KeyExchange != "" {
+			ev.HashVersion = 6
 		}
 
 		h := sha256.New()
@@ -279,5 +285,10 @@ func writeEventIdentity(h hash.Hash, ev Event) {
 		fallback, _ := json.Marshal([]string{ev.EvidenceGrade, ev.TurnID, ev.DedupKey})
 		h.Write([]byte("\x00bap-evidence-grade-v4\x00"))
 		h.Write(fallback)
+	}
+	if ev.HashVersion >= 6 {
+		exchange, _ := json.Marshal(ev.KeyExchange)
+		h.Write([]byte("\x00bap-tls-key-exchange-v6\x00"))
+		h.Write(exchange)
 	}
 }

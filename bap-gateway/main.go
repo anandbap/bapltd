@@ -2,9 +2,11 @@ package main
 
 import (
 	"bap-gateway/internal/egress"
+	"bap-gateway/internal/httptransport"
 	"bap-gateway/internal/tokenexchange"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -53,6 +55,36 @@ type GatewayConfig struct {
 	// MinAssurance is the weakest instance assurance this gateway accepts: label, process, isolated
 	// or attested. A grant that states none counts as label. Empty accepts any.
 	MinAssurance string
+	// keyExchange is set on a per-request copy of the config, for that request's audit events: the
+	// TLS key exchange of the client's connection, empty when this process did not terminate TLS.
+	keyExchange string
+}
+
+// observedAt returns cfg carrying what this gateway saw on r's connection.
+func (cfg GatewayConfig) observedAt(r *http.Request) GatewayConfig {
+	cfg.keyExchange = ""
+	if r.TLS != nil && r.TLS.CurveID != 0 {
+		cfg.keyExchange = r.TLS.CurveID.String()
+	}
+	return cfg
+}
+
+// newGatewayServer builds the listener. Under require-hybrid it refuses, and audits, clients that
+// offer no hybrid key exchange.
+func newGatewayServer(cfg GatewayConfig, addr string, handler http.Handler, mode string) *http.Server {
+	server := &http.Server{
+		Addr:         addr,
+		Handler:      handler,
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS12},
+	}
+	httptransport.ApplyTransport(server.TLSConfig, mode)
+	httptransport.ReportRefusals(server.TLSConfig, mode, func(remote, offered string) {
+		emitGatewayAudit(cfg, "", "unauthenticated-client", "unknown", "/tls-handshake", "TLS", "deny",
+			"REFUSED HANDSHAKE from "+remote+": transport=require-hybrid; client offered "+offered, 0, 0)
+	})
+	return server
 }
 
 // TokenClaims is the gateway's view of a verified grant (see claimsFromWire).
@@ -120,6 +152,10 @@ Common Flags for 'start' / 'serve':
   --issuer <url>       Trusted grant issuer (default: from <controlplane>/.well-known/oauth-authorization-server)
   --issuer-jwks <src>  File or URL of the issuer's keys (default: <controlplane>/.well-known/jwks.json)
   --public-url <url>   Scheme and host clients use, for DPoP checks behind a proxy
+  --tls-cert, --tls-key <file>
+                       Serve HTTPS (or $BAP_GATEWAY_TLS_CERT / $BAP_GATEWAY_TLS_KEY)
+  --transport <mode>   observe (default) or require-hybrid (or $BAP_TRANSPORT); require-hybrid
+                       needs --tls-cert here, not a TLS terminator in front
   --min-assurance <l>  Refuse grants whose instance assurance is below label|process|isolated|attested
                        (default: $BAP_GATEWAY_MIN_ASSURANCE; a grant with no assurance counts as label)
   --secret <key>       Signing secret for brokered downstream credentials (never used for grants)
@@ -229,7 +265,23 @@ func runStart(args []string) {
 	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
 	minAssurance := fs.String("min-assurance", os.Getenv("BAP_GATEWAY_MIN_ASSURANCE"), "Weakest instance assurance accepted: label, process, isolated, attested (default: any)")
 
+	tlsCert := fs.String("tls-cert", os.Getenv("BAP_GATEWAY_TLS_CERT"), "TLS certificate PEM file; serves HTTPS when set")
+	tlsKey := fs.String("tls-key", os.Getenv("BAP_GATEWAY_TLS_KEY"), "TLS private key PEM file")
+	transportFlag := fs.String("transport", "", "TLS key exchange: 'observe' (default) or 'require-hybrid' (or $BAP_TRANSPORT)")
+
 	_ = fs.Parse(args)
+
+	// Checked before detaching, so that the refusal is seen on this terminal.
+	if (*tlsCert == "") != (*tlsKey == "") {
+		log.Fatal("[bap-gateway] both --tls-cert and --tls-key are required")
+	}
+	transport, err := httptransport.ParseTransport(*transportFlag)
+	if err == nil {
+		err = httptransport.CheckTermination(transport, *tlsCert != "")
+	}
+	if err != nil {
+		log.Fatalf("[bap-gateway] %v", err)
+	}
 
 	if *detach && !*fg {
 		exe, err := os.Executable()
@@ -312,17 +364,16 @@ func runStart(args []string) {
 	log.Printf("   BAP ZERO-TRUST GATEWAY POLICY ENFORCEMENT POINT (PEP)")
 	log.Printf("   Emulating Envoy Proxy / Istio Ingress with ext_authz Semantics")
 	log.Printf("===============================================================================")
-	log.Printf("[bap-gateway] Listening on http://localhost%s", addr)
+	scheme := "http"
+	if *tlsCert != "" {
+		scheme = "https"
+	}
+	log.Printf("[bap-gateway] Listening on %s://localhost%s (transport: %s)", scheme, addr, transport)
 	log.Printf("[bap-gateway] Control Plane PEP Target : %s", cfg.ControlPlane)
 	log.Printf("[bap-gateway] Atomic Grant Burning    : %v", cfg.UseConsume)
 	log.Printf("[bap-gateway] Protected Endpoints      : /api/v1/financial-records, /api/v1/core-banking/*, /api/v1/egress/*")
 
-	server := &http.Server{
-		Addr:         addr,
-		Handler:      mux,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
-	}
+	server := newGatewayServer(cfg, addr, mux, transport)
 
 	pPath := pidPath()
 	_ = os.WriteFile(pPath, []byte(strconv.Itoa(os.Getpid())), 0644)
@@ -343,7 +394,11 @@ func runStart(args []string) {
 		os.Exit(0)
 	}()
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	serve := server.ListenAndServe
+	if *tlsCert != "" {
+		serve = func() error { return server.ListenAndServeTLS(*tlsCert, *tlsKey) }
+	}
+	if err := serve(); err != nil && err != http.ErrServerClosed {
 		log.Printf("[bap-gateway] ERROR: Could not start gateway on %s: %v", addr, err)
 		log.Printf("[bap-gateway] Note: Port %d is already in use by another running instance or process.", cfg.Port)
 		time.Sleep(1 * time.Second)
@@ -498,6 +553,7 @@ func deriveOperation(method, path string) (action, resource string) {
 func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		cfg := cfg.observedAt(r)
 		dropVerifiedHeaders(r.Header)
 		token := grantToken(r)
 
@@ -616,6 +672,7 @@ func dropVerifiedHeaders(h http.Header) {
 func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		cfg := cfg.observedAt(r)
 		dropVerifiedHeaders(r.Header)
 		token := grantToken(r)
 
@@ -790,6 +847,9 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 		"destination_tenant_id": destinationTenantID,
 		"canonical_resource":    canonicalResource,
 	}
+	if cfg.keyExchange != "" {
+		ev["tls_key_exchange"] = cfg.keyExchange
+	}
 
 	go func() {
 		// 1. Post to Control Plane
@@ -961,6 +1021,7 @@ var targetEnvPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExchangeGateway) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		cfg := cfg.observedAt(r)
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
 				"error":   "MethodNotAllowed",
