@@ -62,6 +62,7 @@ type DemoActionRecord struct {
 const demoIntentClassifierVersion = "bap-intent-rules-v1"
 
 type Server struct {
+	dbCA                dbAuthority
 	durable             *durableState
 	pilotRoster         *pilot.Roster
 	pilotRosterRevision string
@@ -377,6 +378,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/instances", s.requireAdminViewer(s.handleListInstances))
 	s.mux.HandleFunc("/api/v1/instances/register", s.handleRegisterInstance)
 	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
+	s.mux.HandleFunc("/api/v1/instances/db-certificate", s.handleDatabaseCertificate)
+	s.mux.HandleFunc("/api/v1/db/ca", s.handleDatabaseCA)
 	s.mux.HandleFunc("/api/v1/instances/revoke", s.requireAdminAuth(s.handleRevokeInstance))
 	s.mux.HandleFunc("/api/v1/instances/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/control/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
