@@ -16,9 +16,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"bap-controlplane/internal/tlsutil"
 )
 
 type controlPlane struct {
@@ -69,6 +72,7 @@ func main() {
 	certFile := flag.String("cert", "", "this proxy's server certificate")
 	keyFile := flag.String("key", "", "this proxy's server key")
 	interval := flag.Duration("check", 2*time.Second, "how often open sessions are checked")
+	transportFlag := flag.String("transport", "", "TLS key exchange: 'observe' (default) or 'require-hybrid' (or $BAP_TRANSPORT)")
 	flag.Parse()
 
 	if *server == "" || *cp == "" || *tokenFile == "" {
@@ -76,6 +80,10 @@ func main() {
 	}
 	if !strings.HasPrefix(*cp, "https://") && !*insecure {
 		log.Fatal("the control plane URL must use https")
+	}
+	transport, err := useTransport(*transportFlag, *cp)
+	if err != nil {
+		log.Fatal(err)
 	}
 	token, err := os.ReadFile(*tokenFile)
 	if err != nil {
@@ -94,11 +102,11 @@ func main() {
 		log.Fatal(err)
 	}
 	proxy := &Proxy{
-		TLS: serverTLS(certificate, clients),
+		TLS: serverTLS(certificate, clients, transport),
 		Dial: func() (net.Conn, error) {
 			return net.DialTimeout("unix", *socket, 5*time.Second)
 		},
-		Control:  controlPlane{url: strings.TrimRight(*cp, "/"), token: strings.TrimSpace(string(token)), client: &http.Client{}},
+		Control:  controlPlane{url: strings.TrimRight(*cp, "/"), token: strings.TrimSpace(string(token)), client: &http.Client{Transport: tlsutil.Hybrid(nil)}},
 		Server:   *server,
 		Interval: *interval,
 	}
@@ -110,12 +118,35 @@ func main() {
 	log.Fatal(proxy.Serve(context.Background(), ln))
 }
 
-func serverTLS(certificate tls.Certificate, clients *x509.CertPool) *tls.Config {
-	return &tls.Config{
+// useTransport resolves the transport setting, refuses a setup it cannot enforce, and exports it for
+// the proxy's own calls.
+func useTransport(flagValue, controlPlaneURL string) (string, error) {
+	mode, err := tlsutil.ParseTransport(flagValue)
+	if err != nil {
+		return "", err
+	}
+	if err := tlsutil.CheckTermination(mode, true); err != nil {
+		return "", err
+	}
+	u, err := url.Parse(controlPlaneURL)
+	if err != nil {
+		return "", err
+	}
+	if err := tlsutil.CheckURL(mode, u); err != nil {
+		return "", err
+	}
+	return mode, os.Setenv(tlsutil.TransportEnv, mode)
+}
+
+func serverTLS(certificate tls.Certificate, clients *x509.CertPool, transport string) *tls.Config {
+	cfg := &tls.Config{
 		Certificates: []tls.Certificate{certificate},
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		ClientCAs:    clients,
 		MinVersion:   tls.VersionTLS12,
 		NextProtos:   []string{"postgresql"},
 	}
+	tlsutil.ApplyTransport(cfg, transport)
+	tlsutil.ReportRefusals(cfg, transport, nil)
+	return cfg
 }

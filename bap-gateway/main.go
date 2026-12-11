@@ -282,6 +282,10 @@ func runStart(args []string) {
 	if err != nil {
 		log.Fatalf("[bap-gateway] %v", err)
 	}
+	// The gateway's own calls read the variable, so the flag applies to them too.
+	if err := os.Setenv(httptransport.TransportEnv, transport); err != nil {
+		log.Fatalf("[bap-gateway] %v", err)
+	}
 
 	if *detach && !*fg {
 		exe, err := os.Executable()
@@ -505,7 +509,7 @@ func runEnable(args []string) {
 	fmt.Printf("  • Gateway Port:     %d\n", port)
 	fmt.Printf("  • Target CP:        %s\n", cpURL)
 
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{Timeout: 2 * time.Second, Transport: httptransport.Hybrid(nil)}
 	if resp, err := client.Get(cpURL + "/health"); err == nil && resp.StatusCode == 200 {
 		fmt.Println("  • Control Plane:    Connected & Reachable")
 		_ = resp.Body.Close()

@@ -165,7 +165,7 @@ type oidcDiscovery struct {
 func discoverOIDC(issuer string) (oidcDiscovery, error) {
 	var disc oidcDiscovery
 	base := strings.TrimRight(issuer, "/")
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(base + "/.well-known/openid-configuration")
+	resp, err := idpClient(5 * time.Second).Get(base + "/.well-known/openid-configuration")
 	if err != nil {
 		return disc, err
 	}
@@ -337,7 +337,7 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 	if secret := strings.TrimSpace(os.Getenv("BAP_OIDC_CLIENT_SECRET")); secret != "" {
 		form.Set("client_secret", secret)
 	}
-	tokResp, err := (&http.Client{Timeout: 5 * time.Second}).PostForm(disc.TokenEndpoint, form)
+	tokResp, err := idpClient(5*time.Second).PostForm(disc.TokenEndpoint, form)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "OIDC token exchange failed")
 		return
@@ -424,7 +424,7 @@ func verifyOIDCIDToken(idToken, jwksURI, expectedIss, expectedAud, expectedNonce
 	if err := json.Unmarshal(hdrBytes, &hdr); err != nil {
 		return nil, err
 	}
-	jwksResp, err := (&http.Client{Timeout: 5 * time.Second}).Get(jwksURI)
+	jwksResp, err := idpClient(5 * time.Second).Get(jwksURI)
 	if err != nil {
 		return nil, err
 	}
