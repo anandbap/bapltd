@@ -318,6 +318,22 @@ own:
 With `enforce` true, an agent instance gets a grant only if a rule allows its type, action and
 resource; otherwise the answer is `403` with a reason beginning `grant rules:`. See ADR-012.
 
+#### Database login certificates
+
+An agent instance can log in to PostgreSQL with a short-lived client certificate instead of a password.
+Off unless the control plane has `BAP_DB_CA_DIR` (a directory for a separate database CA; created on
+first use, except in production, where `db-ca.crt` and `db-ca.key` must already be there).
+
+- `GET /api/v1/db/ca`: the CA certificate PostgreSQL trusts (`ssl_ca_file`).
+- `POST /api/v1/instances/db-certificate`: host bearer credential plus the instance's DPoP proof. Body:
+  `instance_id`, `session_id`, `binary_hash`, `resource` (`postgres://<database>/<role>`), `csr` (PEM,
+  ECDSA P-256) and optional `ttl_seconds` (default 300, at most 900).
+
+Issued only while grant rules are enforced and a rule allows action `db.connect` on that resource, and
+only within the host's permitted scopes. The certificate has `CN=<role>,OU=<database>`; map it with
+`pg_hba` `cert clientname=DN`. Removing a rule stops new certificates; one already issued works until
+it expires, and an open database session stays open. `docs/DB_LOGIN_DEMO.md` walks through it by hand.
+
 ---
 
 ### 3.7. Central Policy Bundle & Remote Sync

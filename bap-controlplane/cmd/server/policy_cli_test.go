@@ -6,11 +6,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
 
 func TestPolicyCLIChangesGoToTheAdminEndpointWithTheToken(t *testing.T) {
+	if os.Getenv("BAP_IN_BROKER") != "" {
+		t.Skip("policy changes are refused inside an agent session (see TestPolicyCLIRefusesChangesInsideAnAgentSession)")
+	}
 	var auths, bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auths = append(auths, r.Header.Get("Authorization"))
