@@ -6,15 +6,34 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"bap-controlplane/internal/tlsutil"
 )
 
+// lockedBuffer takes the proxy's log lines while the test reads them.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestRequireHybridRefusesAClassicalDatabaseClientAndLogsIt(t *testing.T) {
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
+	logged := &lockedBuffer{}
+	log.SetOutput(logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	ca, pool := newCA(t)
