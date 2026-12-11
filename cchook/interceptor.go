@@ -822,7 +822,7 @@ func getHTTPClient() *http.Client {
 	}
 	return &http.Client{
 		Timeout:       10 * time.Second,
-		Transport:     &hookIdentityTransport{next: tr},
+		Transport:     &hookIdentityTransport{next: hybridTransport(tr)},
 		CheckRedirect: hookIdentityRedirect,
 	}
 }

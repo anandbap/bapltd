@@ -23,6 +23,7 @@ type caTransport struct {
 	once      sync.Once
 	transport *http.Transport
 	err       error
+	mode      string
 }
 
 func (t *caTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -64,9 +65,18 @@ func (t *caTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			RootCAs:    roots,
 			MinVersion: tls.VersionTLS12,
 		}
+		t.mode, t.err = ParseTransport("")
+		ApplyTransport(t.transport.TLSClientConfig, t.mode)
 	})
-	if t.err != nil {
-		return nil, t.err
+	err := t.err
+	if err == nil {
+		err = CheckURL(t.mode, r.URL)
+	}
+	if err != nil {
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return nil, err
 	}
 	return t.transport.RoundTrip(r)
 }
