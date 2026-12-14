@@ -40,7 +40,7 @@ import zlib
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 try:
-    from _presenter import (dpop_proof, jwk_thumbprint, new_presenter_key, parse_jws,  # noqa: E402
+    from _presenter import (dpop_proof, host_proof_headers, jwk_thumbprint, new_presenter_key, parse_jws,  # noqa: E402
                             presenter_headers, public_jwk, token_claims, verify_jws)
     from _instance import register  # noqa: E402
 except ImportError as exc:  # pragma: no cover
@@ -100,6 +100,8 @@ def call(url, method="GET", body=None, headers=None, form=None):
     elif isinstance(body, dict):
         data = json.dumps(body).encode()
         hdrs["Content-Type"] = "application/json"
+    # A workstation credential bound to a key needs proof of it, in the header or as subject_token.
+    hdrs = host_proof_headers(method, url, hdrs, (form or {}).get("subject_token"))
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:

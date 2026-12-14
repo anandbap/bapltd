@@ -59,6 +59,7 @@ func readinessAcquire(t *testing.T, s *Server, agent readinessAgent, run string)
 	r.Header.Set("Authorization", "Bearer "+agent.credential)
 	proof, _ := jose.NewDPoP(agent.key, http.MethodPost, s.minter.Issuer()+"/api/v1/instances/grants", agent.credential, time.Now())
 	r.Header.Set("DPoP", proof)
+	proveHost(t, r, agent.key, agent.credential)
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
 	if w.Code == http.StatusOK { // unwrap {"grant": {...}} so callers read the grant directly

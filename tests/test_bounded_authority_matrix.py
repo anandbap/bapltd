@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 
 from _instance import acquire
-from _presenter import new_presenter_key, presenter_headers
+from _presenter import host_proof_headers, new_presenter_key, presenter_headers, save_proof_key
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
@@ -75,7 +75,7 @@ def http_req(url, method="GET", data=None, headers=None):
             # A fresh proof each attempt: the gateway refuses a reused nonce as a replay.
             hdrs.update(presenter_headers(grant, GRANT_KEYS.get(grant, PRESENTER_KEY), method, url, body_bytes or b"",
                                           content_type=hdrs.get("Content-Type", "")))
-        req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method)
+        req = urllib.request.Request(url, data=body_bytes, headers=host_proof_headers(method, url, hdrs), method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 raw = resp.read()
@@ -220,6 +220,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
         with open(cls.credentials_path, "w", encoding="utf-8") as handle:
             json.dump({"server_url": CP_URL, "session_token": cls.session_token,
                        "instance_id": "matrix-test-workstation", "agent_id": cls.agent_id}, handle)
+        save_proof_key(PRESENTER_KEY, os.path.join(cls.tmp_dir, "proof_key.json"))  # the interceptor proves it
 
     @classmethod
     def tearDownClass(cls):
@@ -430,6 +431,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
         env["BAP_SESSION_ID"] = sess_id
         env["BAP_SERVER_URL"] = CP_URL
         env["BAP_CREDENTIALS"] = self.credentials_path
+        env["BAP_STATE_DIR"] = self.tmp_dir
         proc = subprocess.Popen(
             [INTERCEPTOR_BIN],
             stdin=subprocess.PIPE,

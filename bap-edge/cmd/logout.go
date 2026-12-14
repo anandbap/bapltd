@@ -128,6 +128,10 @@ func RunLogout(args []string) error {
 				if creds.SessionToken != "" {
 					httpReq.Header.Set("Authorization", "Bearer "+creds.SessionToken)
 				}
+				// Set here too: --insecure and --ca-cert use a client without the identity transport.
+				if err := httptransport.SetHostProof(httpReq.Header, httpReq.Method, deregURL, creds.SessionToken); err != nil {
+					fmt.Printf("[!] Warning: could not prove possession of the proof key: %v\n", err)
+				}
 				resp, postErr := httpClient.Do(httpReq)
 				if postErr == nil {
 					_ = resp.Body.Close()

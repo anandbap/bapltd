@@ -323,6 +323,11 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "subject_token must be a valid workstation enrollment credential")
 		return
 	}
+	// The DPoP header proves the instance's key; the credential needs the host's as well.
+	if err := s.checkHostProof(r, f.Get("subject_token")); err != nil {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "subject_token is bound to a key; prove possession with an "+hostProofHeader+" header: "+err.Error())
+		return
+	}
 	var details []jose.OperationDetail
 	if err := json.Unmarshal([]byte(f.Get("authorization_details")), &details); err != nil || len(details) != 1 || details[0].Type != jose.OperationDetailType {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_authorization_details", "exactly one authorization_details entry of type "+jose.OperationDetailType+" is required")

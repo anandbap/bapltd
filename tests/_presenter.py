@@ -36,10 +36,47 @@ def public_raw(key):
     return key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 
 
+_keys = {}  # jkt -> private key, so host_proof_headers can prove possession
+
+
 def new_presenter_key():
     """Returns (private key, public key as the standard base64 that enrollment stores)."""
     key = Ed25519PrivateKey.generate()
+    _remember(key)
     return key, base64.b64encode(public_raw(key)).decode()
+
+
+def _remember(key):
+    _keys[jwk_thumbprint(public_jwk(key))] = key
+
+
+def remember_proof_key(path):
+    """Loads the key bapedge enrolled with (proof_key.json in a test's own state directory)."""
+    with open(path, encoding="utf-8") as handle:
+        _remember(Ed25519PrivateKey.from_private_bytes(b64u_decode(json.load(handle)["d"])))
+
+
+def save_proof_key(key, path):
+    """Writes key as bapedge stores it, for a test that hands bapedge a credential bound to it."""
+    seed = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump({"kty": "OKP", "crv": "Ed25519", "x": b64u(public_raw(key)), "d": b64u(seed)}, handle)
+
+
+def host_proof_headers(method, url, headers, token=None):
+    """Returns headers plus X-BAP-Host-Proof when the credential is bound to a key made or loaded here.
+
+    token names a credential sent in the body instead of the Authorization header.
+    """
+    headers = dict(headers or {})
+    if token is None:
+        token = next(iter(headers.get("Authorization", "").split()[-1:]), "")
+    try:
+        key = _keys[parse_jws(token)[1]["cnf"]["jkt"]]
+    except (KeyError, TypeError, ValueError):
+        return headers
+    headers["X-BAP-Host-Proof"] = dpop_proof(key, method, url, token)
+    return headers
 
 
 def public_jwk(key):

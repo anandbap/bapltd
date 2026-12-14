@@ -4,6 +4,7 @@ Lightweight, zero-dependency Python client for governing AI agent tool execution
 via BAP Edge (PEP broker) and BAP Control Plane.
 """
 
+import base64
 import hashlib
 import json
 import ssl
@@ -42,6 +43,26 @@ def _workstation_headers(url):
     token = value.get("session_token")
     return {"Authorization": "Bearer " + token} if token else {}
 
+def _add_host_proof(request):
+    """A workstation credential bound to a key needs proof of that key. bapedge holds it and signs."""
+    token = (request.get_header("Authorization") or "").rpartition(" ")[2]
+    try:
+        payload = token.split(".")[1]
+        bound = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["cnf"]["jkt"]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return
+    if not bound:
+        return
+    try:
+        out = subprocess.run(
+            [BAPSession._find_bapedge(None), "grant", "host-proof", "--method", request.get_method(), "--url", request.full_url],
+            input=token + "\n", capture_output=True, text=True, timeout=5, check=True).stdout
+        proof = json.loads(out)["X-BAP-Host-Proof"]
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        return  # the control plane refuses the request and says why
+    request.add_header("X-BAP-Host-Proof", proof)
+
+
 class _IdentityRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
@@ -57,6 +78,7 @@ def _urlopen(request, **kwargs):
         target = urllib.parse.urlsplit(request.full_url)
         if target.scheme != "https" and target.hostname not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("Authenticated traffic requires HTTPS")
+        _add_host_proof(request)
     ca = os.getenv("BAP_CA_CERT")
     if not ca:
         for cand in ["bap-root-ca.crt", "../bap-root-ca.crt", "../../bap-root-ca.crt", "controlplane-cert.pem", "../controlplane-cert.pem", "../../controlplane-cert.pem"]:

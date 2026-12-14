@@ -26,7 +26,7 @@ func setGrantRules(t *testing.T, s *Server, token string, rules policy.GrantRule
 }
 
 func TestGrantRulesDecideWhatAnAgentTypeMayBeGranted(t *testing.T) {
-	s, agent, _ := oauthFixture(t)
+	s, agent, hostKey := oauthFixture(t)
 	if _, err := s.sessionStore.Start(session.SessionStartRequest{SessionID: "sess-x", AppID: agent.AppID, InstanceID: agent.InstanceID, UserEmail: agent.OwnerEmail}); err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,7 @@ func TestGrantRulesDecideWhatAnAgentTypeMayBeGranted(t *testing.T) {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		proof, _ := jose.NewDPoP(key, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
 		r.Header.Set("DPoP", proof)
+		proveHost(t, r, hostKey, cred)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
 		var out struct {

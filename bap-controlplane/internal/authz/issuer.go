@@ -3,8 +3,10 @@ package authz
 import (
 	"bytes"
 	"compress/zlib"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -29,6 +31,60 @@ func issuerSeed(secret string) []byte {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte("bap.grant-issuer.v1"))
 	return mac.Sum(nil)
+}
+
+// workstationIssuer derives the ML-DSA-65 key that signs workstation
+// credentials, under its own label.
+func workstationIssuer(secret string) (*mldsa.PrivateKey, jose.JWK, error) {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("bap.workstation-issuer.mldsa65.v1"))
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), mac.Sum(nil))
+	if err != nil {
+		return nil, jose.JWK{}, err
+	}
+	jwk, err := jose.PublicJWK(key.Public())
+	if err != nil {
+		return nil, jose.JWK{}, err
+	}
+	return key, jwk, nil
+}
+
+// SetWorkstationSignature chooses the algorithm of new workstation credentials:
+// "EdDSA" (also the empty string) or "ML-DSA-65". It never falls back: a value
+// that cannot be honoured is an error. Credentials of either algorithm keep
+// verifying whatever is chosen. Call it before serving requests.
+func (tm *TokenMinter) SetWorkstationSignature(alg string) error {
+	switch alg {
+	case "", jose.AlgEdDSA:
+		tm.signWorkstationPQ = false
+	case jose.AlgMLDSA65:
+		if tm.workstationKey == nil {
+			return errors.New("ML-DSA-65 workstation signatures are unavailable in this build")
+		}
+		tm.signWorkstationPQ = true
+	default:
+		return fmt.Errorf("unknown workstation signature %q: use %s or %s", alg, jose.AlgEdDSA, jose.AlgMLDSA65)
+	}
+	return nil
+}
+
+// WorkstationSignature returns the algorithm of new workstation credentials.
+func (tm *TokenMinter) WorkstationSignature() string {
+	if tm.signWorkstationPQ {
+		return jose.AlgMLDSA65
+	}
+	return jose.AlgEdDSA
+}
+
+// verificationKeys are the keys this control plane accepts. It is the published
+// JWKS plus the workstation key, which only the control plane verifies and so
+// is not published.
+func (tm *TokenMinter) verificationKeys() jose.JWKS {
+	set := tm.JWKS()
+	if tm.workstationKey != nil {
+		set.Keys = append(set.Keys, tm.workstationJWK)
+	}
+	return set
 }
 
 // SetIssuer sets the issuer identifier (RFC 8414): the control plane's public
@@ -82,9 +138,15 @@ func (tm *TokenMinter) StatusListURI() string {
 	return tm.Issuer() + "/oauth2/status/" + tm.authorityEpoch
 }
 
-// sign serializes and signs claims as an RFC 9068 access token.
+// sign serializes and signs claims as an RFC 9068 access token. Grants are
+// signed with Ed25519; workstation credentials with the chosen algorithm.
 func (tm *TokenMinter) sign(c *GrantClaims) (string, error) {
-	return jose.SignJSON(tm.issuerKey, map[string]any{"typ": jose.TypAccessToken, "kid": tm.publicJWK.Kid}, c.wire())
+	var key crypto.Signer = tm.issuerKey
+	kid := tm.publicJWK.Kid
+	if c.TokenUse == "workstation" && tm.signWorkstationPQ {
+		key, kid = tm.workstationKey, tm.workstationJWK.Kid
+	}
+	return jose.SignJSON(key, map[string]any{"typ": jose.TypAccessToken, "kid": kid}, c.wire())
 }
 
 // assignStatusLocked gives a newly minted grant its status list entry. The
@@ -109,12 +171,16 @@ func (tm *TokenMinter) parse(token string) (*GrantClaims, error) {
 	if typ := j.HeaderString("typ"); typ != jose.TypAccessToken {
 		return nil, fmt.Errorf("token type %q is not an access token", typ)
 	}
-	if _, err := j.VerifyWithSet(tm.JWKS()); err != nil {
+	signer, err := j.VerifyWithSet(tm.verificationKeys())
+	if err != nil {
 		return nil, fmt.Errorf("invalid token signature (tampering detected)")
 	}
 	var w jose.GrantToken
 	if err := json.Unmarshal(j.Payload, &w); err != nil {
 		return nil, fmt.Errorf("failed to parse claims JSON: %w", err)
+	}
+	if signer.Kid == tm.workstationJWK.Kid && (w.BAP == nil || w.BAP.TokenUse != "workstation") {
+		return nil, fmt.Errorf("the workstation issuer key signs only workstation credentials")
 	}
 	if w.Iss != tm.Issuer() {
 		return nil, fmt.Errorf("token issuer %q is not this control plane", w.Iss)

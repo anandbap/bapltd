@@ -163,6 +163,7 @@ func TestTokenExchangeIssuesDPoPBoundGrant(t *testing.T) {
 		if proof != "" {
 			r.Header.Set("DPoP", proof)
 		}
+		proveHost(t, r, priv, cred)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
 		return w

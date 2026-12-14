@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 
 from _instance import acquire, delegate
-from _presenter import jwk_thumbprint, presenter_headers, public_jwk, token_claims
+from _presenter import host_proof_headers, jwk_thumbprint, presenter_headers, public_jwk, remember_proof_key, token_claims
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BAPEDGE_BIN = os.path.join(WORKSPACE_ROOT, "bapedge.exe")
@@ -50,7 +50,8 @@ def http_req(url, method="GET", data=None, headers=None, retries=3):
             body_bytes = data
 
     for attempt in range(retries):
-        req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method)
+        # Each attempt signs afresh: a proof is good for one request.
+        req = urllib.request.Request(url, data=body_bytes, headers=host_proof_headers(method, url, hdrs), method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 raw = resp.read()
@@ -331,6 +332,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
         with open(creds_path, "r", encoding="utf-8") as f:
             creds = json.load(f)
+        remember_proof_key(os.path.join(env_edge["BAP_STATE_DIR"], "proof_key.json"))
         # Grants are issued to an agent instance, which holds its own key.
         st_acq, body_acq, instance_key = acquire(
             CP_URL, creds["session_token"], binary_hash=creds.get("binary_hash") or "0" * 64,
@@ -408,17 +410,21 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertIn(st, [200, 201], f"Pre-register parent failed: {body}")
         otc = body.get("one_time_code")
         creds_path = os.path.join(self.test_dir, "parent_creds.json")
+        # Its own state directory: registration uses the proof key and pins policy there.
+        env_parent = {**os.environ, "BAP_STATE_DIR": os.path.join(self.test_dir, ".bapstate_parent"),
+                      "BAP_CREDENTIALS": creds_path}
 
         reg_res = subprocess.run([
             BAPEDGE_BIN, "register",
             "--server", CP_URL,
             "--code", otc,
             "--config", creds_path,
-        ], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        ], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_parent)
         self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
 
         with open(creds_path, "r", encoding="utf-8") as f:
             creds = json.load(f)
+        remember_proof_key(os.path.join(env_parent["BAP_STATE_DIR"], "proof_key.json"))
         parent_agent_id = creds["agent_id"]
 
         # 2. Acquire parent grant as an agent instance
@@ -503,6 +509,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
         with open(env_cli["BAP_CREDENTIALS"], "r", encoding="utf-8") as f:
             workstation = {"Authorization": "Bearer " + json.load(f)["session_token"]}
+        remember_proof_key(os.path.join(env_cli["BAP_STATE_DIR"], "proof_key.json"))
 
         # 1. Agent submits out-of-scope escalation request (S3 write)
         esc_req = {

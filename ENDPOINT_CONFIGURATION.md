@@ -244,6 +244,14 @@ The Gateway PEP reads `controlplane_url` from `bap-config.json` by default. It v
 
 If the gateway reaches the control plane by a different name than clients do, set `BAP_ISSUER_URL` on the control plane to the public URL, and on the gateway pass `--issuer` (the same URL) and `--public-url` (the gateway's own public scheme and host, used to check DPoP proofs behind a proxy). A gateway that should accept grants for a different audience than `urn:bap:gateway` needs `--audience`, matching `BAP_GRANT_AUDIENCE` or the agents' token-exchange `resource`.
 
+### 4. Workstation credential signature
+
+`BAP_WORKSTATION_SIG` on the control plane chooses how new workstation credentials (the one-year enrollment token) are signed: `EdDSA` (default) or the post-quantum `ML-DSA-65`. Any other value stops the control plane at startup. Grants are not affected.
+
+- Credentials of either kind keep working whatever the setting is, so changing it back logs nobody out. Going back to an older control plane build does: machines holding an ML-DSA-65 credential must log in again.
+- An ML-DSA-65 credential is about 5.7 KB, against 1.2 KB. Check that every proxy in front of the control plane accepts a header of that size before turning it on.
+- This alone does not protect against a quantum attacker: Ed25519 credentials are still accepted (see `docs/security/pqc-implementation-plan.md`, section 4a).
+
 ---
 
 ## 5. Summary

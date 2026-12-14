@@ -38,7 +38,7 @@ func TestDatabaseCertificateNeedsAnEnforcedGrantRule(t *testing.T) {
 	s := setupTestServer()
 	s.SetAdminSecurity("oauth-admin", true)
 	s.minter.SetIssuer("https://cp.test")
-	hostPub, _ := testPresenterKey(t)
+	hostPub, hostKey := testPresenterKey(t)
 	pending, err := s.registry.PreRegister(types.PreRegisterRequest{AppID: "db", AgentName: "A", OwnerEmail: "alice@corp.test",
 		PermittedScopes: []string{"db.connect", "postgres://bankdb/*"}})
 	if err != nil {
@@ -65,6 +65,7 @@ func TestDatabaseCertificateNeedsAnEnforcedGrantRule(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+cred)
 		proof, _ := jose.NewDPoP(key, http.MethodPost, "https://cp.test/api/v1/instances/db-certificate", cred, time.Now())
 		r.Header.Set("DPoP", proof)
+		proveHost(t, r, hostKey, cred)
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
 		return w.Code, w.Body.String()

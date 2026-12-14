@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"bap-edge/internal/httptransport"
 	"bap-edge/internal/jose"
 	"bap-edge/internal/proofkey"
 )
@@ -266,6 +267,9 @@ func (s *Service) post(uri, host, dpop string, body any, out any) error {
 	req, _ := http.NewRequest(http.MethodPost, uri, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+host)
+	if err := httptransport.SetHostProof(req.Header, req.Method, uri, host); err != nil {
+		return err
+	}
 	if dpop != "" {
 		req.Header.Set("DPoP", dpop)
 	}

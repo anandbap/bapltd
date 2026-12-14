@@ -347,6 +347,9 @@ func (s *Server) Handler() http.Handler {
 			}
 			r = filtered
 		}
+		if !s.requireHostProof(w, r) {
+			return
+		}
 		s.serveDurably(w, r)
 	})
 }
@@ -2324,6 +2327,13 @@ func (s *Server) handleDeregisterAgent(w http.ResponseWriter, r *http.Request) {
 		if err != nil || !authz.IsWorkstationCredential(claims) {
 			writeError(w, http.StatusUnauthorized, "Valid workstation credential required")
 			return
+		}
+		// The Authorization header was checked on the way in; a token from the body was not.
+		if token != authorizationToken(r) {
+			if err := s.checkHostProof(r, token); err != nil {
+				writeError(w, http.StatusUnauthorized, "This workstation credential is bound to a key; prove possession with an "+hostProofHeader+" header: "+err.Error())
+				return
+			}
 		}
 		// A delayed logout from a superseded login must not log out the
 		// current session or any other workstation sharing the owner's email.

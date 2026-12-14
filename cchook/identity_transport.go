@@ -71,6 +71,12 @@ func (t *hookIdentityTransport) RoundTrip(req *http.Request) (*http.Response, er
 			req.Header.Set("Authorization", "Bearer "+credential.Token)
 		}
 	}
+	if fields := strings.Fields(req.Header.Get("Authorization")); len(fields) > 0 {
+		req = req.Clone(req.Context())
+		if err := setHostProof(req.Header, req.Method, req.URL, fields[len(fields)-1]); err != nil {
+			return nil, err
+		}
+	}
 	return t.next.RoundTrip(req)
 }
 
@@ -80,6 +86,7 @@ func hookIdentityRedirect(req *http.Request, via []*http.Request) error {
 	}
 	if len(via) > 0 && via[0].Header.Get("Authorization") != "" && (via[0].URL.Scheme != req.URL.Scheme || via[0].URL.Host != req.URL.Host) {
 		req.Header.Del("Authorization")
+		req.Header.Del(hostProofHeader)
 		return fmt.Errorf("authenticated cross-origin redirect refused")
 	}
 	return nil
