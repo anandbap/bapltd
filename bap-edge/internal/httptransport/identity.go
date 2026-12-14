@@ -66,6 +66,7 @@ func identityRedirect(req *http.Request, via []*http.Request) error {
 	}
 	if len(via) > 0 && (req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host) {
 		req.Header.Del("Authorization")
+		req.Header.Del(HostProofHeader)
 		if via[0].Header.Get("Authorization") != "" {
 			return fmt.Errorf("refusing authenticated cross-origin redirect")
 		}
@@ -108,6 +109,12 @@ func (t *identityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if req.Header.Get("Authorization") != "" && !localHost(req.URL.Hostname()) {
 		if req.URL.Scheme != "https" || os.Getenv("BAP_INSECURE_SKIP_VERIFY") == "1" {
 			return nil, fmt.Errorf("authenticated control-plane traffic requires verified HTTPS")
+		}
+	}
+	if fields := strings.Fields(req.Header.Get("Authorization")); len(fields) > 0 {
+		req = req.Clone(req.Context())
+		if err := SetHostProof(req.Header, req.Method, req.URL.String(), fields[len(fields)-1]); err != nil {
+			return nil, err
 		}
 	}
 	resp, err := t.next.RoundTrip(req)

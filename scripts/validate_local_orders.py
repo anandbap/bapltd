@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 HTTP = build_opener(ProxyHandler({}))
 SIGNERS = {}
+HOST_KEYS = {}
 PROOF_GATEWAY = ""
 METRICS = []
 
@@ -45,6 +46,9 @@ def request(url, method="GET", body=None, token=None, headers=None, sign=True):
         hdr["Content-Type"] = "application/json"
     if sign and token in SIGNERS:
         hdr.update(presenter_header(token, SIGNERS[token], method, url, body or b"", hdr))
+    if token in HOST_KEYS:  # an enrollment credential bound to a key
+        from _presenter import dpop_proof
+        hdr["X-BAP-Host-Proof"] = dpop_proof(HOST_KEYS[token], method, url, token)
     start = time.perf_counter()
     try:
         response = HTTP.open(Request(url, data=body, method=method, headers=hdr), timeout=5)
@@ -274,7 +278,9 @@ def main():
                 "os": "windows", "arch": "amd64", "agent_version": "v1.14.6", "protocol_version": 1})
             if status != 200:
                 raise RuntimeError("enrollment failed: " + str((status, registered)))
-            if args.presenter: private_keys[registered["agent_id"]] = key
+            if args.presenter:
+                sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
+                private_keys[registered["agent_id"]] = HOST_KEYS[registered["session_token"]] = key
             run_id = registered["instance_id"] + "-run"
             status, session = api(cp, "/api/v1/sessions/start", {
                 "session_id": run_id, "app_id": registered["app_id"], "instance_id": registered["instance_id"],
