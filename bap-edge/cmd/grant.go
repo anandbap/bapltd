@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-edge/internal/httptransport"
 	"bap-edge/internal/identityd"
 	"bap-edge/internal/jose"
 	"bap-edge/internal/proofkey"
@@ -33,14 +34,31 @@ func (h headerFlags) Set(v string) error {
 // workstation's proof key (ADR-012) so agents never hold the key.
 //
 //	bapedge grant present --method POST --url https://gw/api/x [--body-file f] [--header "X-BAP-Target-URL: ..."] < token
+//	bapedge grant host-proof --method POST --url https://cp/api/v1/sessions/start < workstation-token
 //	bapedge grant key
 func RunGrant(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: bapedge grant present|key")
+		return errors.New("usage: bapedge grant present|host-proof|key")
 	}
 	switch args[0] {
 	case "present":
 		return runGrantPresent(args[1:], os.Stdin, os.Stdout)
+	case "host-proof":
+		fs := flag.NewFlagSet("grant host-proof", flag.ContinueOnError)
+		method := fs.String("method", "GET", "HTTP method of the request")
+		uri := fs.String("url", "", "Full URL on the enrolled control plane")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		line, err := bufio.NewReader(io.LimitReader(os.Stdin, 64<<10)).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		headers, err := httptransport.ProveStoredCredential(*method, *uri, strings.TrimSpace(line))
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(headers)
 	case "key":
 		key, err := proofkey.Load()
 		if err != nil {
@@ -50,7 +68,7 @@ func RunGrant(args []string) error {
 			"jkt": proofkey.JKT(key), "public_key": proofkey.PublicKeyB64(key),
 		})
 	default:
-		return fmt.Errorf("unknown grant command %q (want present or key)", args[0])
+		return fmt.Errorf("unknown grant command %q (want present, host-proof or key)", args[0])
 	}
 }
 

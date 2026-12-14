@@ -2,9 +2,11 @@ package authz
 
 import (
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +24,10 @@ type TokenMinter struct {
 	authorityEpoch     string
 	issuerKey          ed25519.PrivateKey
 	publicJWK          jose.JWK
-	legacySecret       []byte // verifies pre-EdDSA workstation credentials only
+	workstationKey     *mldsa.PrivateKey // ML-DSA-65; nil when this build has no ML-DSA
+	workstationJWK     jose.JWK
+	signWorkstationPQ  bool // set at startup by SetWorkstationSignature
+	legacySecret      []byte // verifies pre-EdDSA workstation credentials only
 	issuer             string
 	defaultAudience    string
 	statusIdx          map[string]int // grant -> status list index
@@ -63,6 +68,10 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 		grantRoot:         make(map[string]string),
 		workstationGrants: make(map[string]string),
 		presenterNonces:   make(map[string]int64),
+	}
+	// A build without ML-DSA (Go FIPS module v1.0.0) still runs with EdDSA.
+	if tm.workstationKey, tm.workstationJWK, err = workstationIssuer(secretKey); err != nil {
+		log.Printf("[bapcontrolplane] ML-DSA-65 is unavailable: %v", err)
 	}
 	epoch := make([]byte, 16)
 	if _, err := rand.Read(epoch); err != nil {
