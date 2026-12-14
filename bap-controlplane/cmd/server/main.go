@@ -370,6 +370,10 @@ func runStart(args []string) {
 	minter.SetIssuer(issuerURL)
 	minter.SetDefaultAudience(strings.TrimSpace(os.Getenv("BAP_GRANT_AUDIENCE")))
 	log.Printf("[bapcontrolplane] Grant issuer %s (kid %s), default audience %s", minter.Issuer(), minter.KeyID(), minter.DefaultAudience())
+	if err := minter.SetWorkstationSignature(strings.TrimSpace(os.Getenv("BAP_WORKSTATION_SIG"))); err != nil {
+		log.Fatalf("BAP_WORKSTATION_SIG: %v", err)
+	}
+	log.Printf("[bapcontrolplane] New workstation credentials are signed with %s", minter.WorkstationSignature())
 
 	resolvedPolicy := *policyPath
 	if resolvedPolicy == "" {

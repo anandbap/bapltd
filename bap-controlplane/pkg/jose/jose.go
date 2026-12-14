@@ -1,7 +1,9 @@
 // Package jose implements the parts of JOSE and HTTP request signing that BAP
 // grants use, with the standard library only:
 //
-//   - JWS compact serialization (RFC 7515) with EdDSA (RFC 8037) and ES256
+//   - JWS compact serialization (RFC 7515) with EdDSA (RFC 8037), ES256 and
+//     ML-DSA-65 (RFC 9964). ML-DSA is not accepted in DPoP proofs or HTTP
+//     Message Signatures
 //   - JSON Web Keys and key sets (RFC 7517) and JWK thumbprints (RFC 7638)
 //   - DPoP proofs (RFC 9449)
 //   - HTTP Message Signatures (RFC 9421) over a fixed component set, with
@@ -22,6 +24,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -41,6 +44,8 @@ import (
 const (
 	AlgEdDSA = "EdDSA"
 	AlgES256 = "ES256"
+	// AlgMLDSA65 is post-quantum ML-DSA-65 (RFC 9964), with an empty context.
+	AlgMLDSA65 = "ML-DSA-65"
 )
 
 // Token types (the JWS "typ" header).
@@ -58,12 +63,14 @@ var ErrSignature = errors.New("jose: signature verification failed")
 // ---------------------------------------------------------------------------
 // Keys
 
-// JWK is a public JSON Web Key. Only OKP/Ed25519 and EC/P-256 are supported.
+// JWK is a public JSON Web Key. Only OKP/Ed25519, EC/P-256 and AKP/ML-DSA-65
+// are supported.
 type JWK struct {
 	Kty string `json:"kty"`
 	Crv string `json:"crv,omitempty"`
 	X   string `json:"x,omitempty"`
 	Y   string `json:"y,omitempty"`
+	Pub string `json:"pub,omitempty"` // AKP public key
 	Kid string `json:"kid,omitempty"`
 	Alg string `json:"alg,omitempty"`
 	Use string `json:"use,omitempty"`
@@ -74,8 +81,8 @@ type JWKS struct {
 	Keys []JWK `json:"keys"`
 }
 
-// PublicJWK returns the public JWK of an Ed25519 or P-256 public key, with kid
-// set to its RFC 7638 thumbprint.
+// PublicJWK returns the public JWK of an Ed25519, P-256 or ML-DSA-65 public
+// key, with kid set to its RFC 7638 thumbprint.
 func PublicJWK(pub crypto.PublicKey) (JWK, error) {
 	var k JWK
 	switch p := pub.(type) {
@@ -94,6 +101,11 @@ func PublicJWK(pub crypto.PublicKey) (JWK, error) {
 		}
 		pt := raw.Bytes() // 0x04 || X || Y
 		k = JWK{Kty: "EC", Crv: "P-256", X: b64.EncodeToString(pt[1:33]), Y: b64.EncodeToString(pt[33:65]), Alg: AlgES256}
+	case *mldsa.PublicKey:
+		if p == nil || p.Parameters() != mldsa.MLDSA65() {
+			return JWK{}, errors.New("jose: only ML-DSA-65 keys are supported")
+		}
+		k = JWK{Kty: "AKP", Pub: b64.EncodeToString(p.Bytes()), Alg: AlgMLDSA65}
 	default:
 		return JWK{}, fmt.Errorf("jose: unsupported public key type %T", pub)
 	}
@@ -125,6 +137,17 @@ func (k JWK) PublicKey() (crypto.PublicKey, error) {
 			return nil, errors.New("jose: EC point is not on P-256")
 		}
 		return &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}, nil
+	case k.Kty == "AKP" && k.Alg == AlgMLDSA65:
+		// An AKP key is meaningless without "alg", so RFC 9964 requires it.
+		raw, err := b64.Strict().DecodeString(k.Pub)
+		if err != nil {
+			return nil, errors.New("jose: invalid AKP key")
+		}
+		pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), raw)
+		if err != nil {
+			return nil, errors.New("jose: invalid AKP key")
+		}
+		return pub, nil
 	}
 	return nil, fmt.Errorf("jose: unsupported key type %s/%s", k.Kty, k.Crv)
 }
@@ -137,6 +160,8 @@ func (k JWK) Thumbprint() (string, error) {
 		canonical = `{"crv":"Ed25519","kty":"OKP","x":"` + k.X + `"}`
 	case k.Kty == "EC" && k.Crv == "P-256":
 		canonical = `{"crv":"P-256","kty":"EC","x":"` + k.X + `","y":"` + k.Y + `"}`
+	case k.Kty == "AKP" && k.Alg == AlgMLDSA65:
+		canonical = `{"alg":"ML-DSA-65","kty":"AKP","pub":"` + k.Pub + `"}`
 	default:
 		return "", fmt.Errorf("jose: unsupported key type %s/%s", k.Kty, k.Crv)
 	}
@@ -164,6 +189,10 @@ func algFor(pub crypto.PublicKey) (string, error) {
 	case *ecdsa.PublicKey:
 		if p.Curve == elliptic.P256() {
 			return AlgES256, nil
+		}
+	case *mldsa.PublicKey:
+		if p != nil && p.Parameters() == mldsa.MLDSA65() {
+			return AlgMLDSA65, nil
 		}
 	}
 	return "", fmt.Errorf("jose: unsupported key type %T", pub)
@@ -219,6 +248,8 @@ func rawSign(key crypto.Signer, input []byte) ([]byte, error) {
 		r.FillBytes(out[:32])
 		s.FillBytes(out[32:])
 		return out, nil
+	case *mldsa.PrivateKey:
+		return k.Sign(nil, input, nil)
 	}
 	return nil, fmt.Errorf("jose: unsupported signing key %T", key)
 }
@@ -237,6 +268,10 @@ func rawVerify(pub crypto.PublicKey, input, sig []byte) error {
 			if ecdsa.Verify(p, sum[:], r, s) {
 				return nil
 			}
+		}
+	case *mldsa.PublicKey:
+		if mldsa.Verify(p, input, sig, nil) == nil {
+			return nil
 		}
 	}
 	return ErrSignature
@@ -371,6 +406,9 @@ func NewDPoP(key crypto.Signer, method, uri, accessToken string, now time.Time) 
 	if err != nil {
 		return "", err
 	}
+	if jwk.Kty == "AKP" {
+		return "", errors.New("jose: ML-DSA DPoP proofs are not supported")
+	}
 	jwk.Kid, jwk.Alg = "", ""
 	htu, err := NormalizeHTU(uri)
 	if err != nil {
@@ -420,6 +458,10 @@ func VerifyDPoP(proof, method, uri, accessToken, expectedJKT string, now time.Ti
 	}
 	if bytes.Contains(rawJWK, []byte(`"d"`)) {
 		return nil, errors.New("invalid DPoP proof: jwk must not contain a private key")
+	}
+	// Proof keys stay classical for now: they live for one process.
+	if jwk.Kty == "AKP" {
+		return nil, errors.New("invalid DPoP proof: ML-DSA proof keys are not supported")
 	}
 	pub, err := jwk.PublicKey()
 	if err != nil {

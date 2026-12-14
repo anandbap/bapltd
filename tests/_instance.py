@@ -12,11 +12,12 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _presenter import dpop_proof, new_presenter_key  # noqa: E402
+from _presenter import dpop_proof, host_proof_headers, new_presenter_key  # noqa: E402
 
 
 def _post(url, body, headers):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **headers})
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                 headers=host_proof_headers("POST", url, {"Content-Type": "application/json", **headers}))
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             return resp.status, json.loads(resp.read().decode() or "{}")
