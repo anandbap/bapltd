@@ -18,5 +18,7 @@ func ParentOf(pid int) (int, error) { return 0, errUnsupported }
 // Alive is not available here.
 func Alive(pid int) bool { return false }
 
+func sameUser(pid int) (bool, error) { return false, errUnsupported }
+
 // Supported says whether this platform can bind a caller to a process.
 const Supported = false

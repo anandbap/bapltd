@@ -279,27 +279,9 @@ func fetchStatusList(cfg GatewayConfig, uri string) (statusList, error) {
 // ---------------------------------------------------------------------------
 // DPoP replay cache
 
-var (
-	dpopMu   sync.Mutex
-	dpopSeen = map[string]int64{}
-)
-
-func markDPoP(jkt, jti string) bool {
-	now := time.Now().Unix()
-	dpopMu.Lock()
-	defer dpopMu.Unlock()
-	for k, iat := range dpopSeen {
-		if iat < now-int64(proofWindow/time.Second)-10 {
-			delete(dpopSeen, k)
-		}
-	}
-	key := jkt + "\x00" + jti
-	if _, seen := dpopSeen[key]; seen || len(dpopSeen) > 200000 {
-		return false
-	}
-	dpopSeen[key] = now
-	return true
-}
+// A proof is accepted from 5s before its iat until proofWindow after it, so IDs are kept a little
+// longer than that. A million per generation is about 14,000 requests/s sustained.
+var dpopSeen = newReplayCache(proofWindow+10*time.Second, 1_000_000)
 
 // ---------------------------------------------------------------------------
 // The verification
@@ -414,8 +396,8 @@ func verifyGrantRequest(cfg GatewayConfig, r *http.Request, token string, extraS
 	if err != nil {
 		return nil, err
 	}
-	if !markDPoP(res.JKT, res.Claims.Jti) {
-		return nil, errors.New("DPoP proof replayed (jti already used at this gateway)")
+	if err := dpopSeen.mark(res.JKT, res.Claims.Jti, time.Now()); err != nil {
+		return nil, err
 	}
 
 	// Requests whose body or destination header the gateway acts on must be

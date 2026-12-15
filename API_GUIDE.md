@@ -1214,17 +1214,7 @@ bapedge exec --raw "<command_string>" [--session-id <id>] [--server <url>] [--po
   - `0`: Authorized command executed successfully.
   - `1`: Command denied by Cedar policy, emergency kill-switch active, or execution failure.
 
-### 4.5. Attestation Server & Client (`bapedge serve` / `bapedge attest`)
-Used for local peer process verification on Linux/Unix domain sockets (`SO_PEERCRED`):
-```bash
-# Start attestation server
-bapedge serve --socket /tmp/ltd.sock [--allowed-hash <sha256>]
-
-# Query attestation server
-bapedge attest --socket /tmp/ltd.sock
-```
-
-### 4.6. Local Audit Log Verification & Anti-Tamper Check (`bapedge verify-log`)
+### 4.5. Local Audit Log Verification & Anti-Tamper Check (`bapedge verify-log`)
 Validates the cryptographic sequential SHA-256 hash-chain of the local audit log file, detecting any content tampering, line modifications, or retroactive deletions:
 ```bash
 bapedge verify-log [--file <path>]

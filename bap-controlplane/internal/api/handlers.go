@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -413,7 +412,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/sessions/", s.handleGetSession)
 	s.mux.HandleFunc("/api/v1/principals", s.requireAdminViewer(s.handlePrincipals))
 	s.mux.HandleFunc("/api/v1/principals/", s.requireAdminViewer(s.handlePrincipalByID))
-	s.mux.HandleFunc("/api/v1/auth/envoy", s.requireGatewayOrAdmin(s.handleEnvoyExtAuthz))
+	s.mux.HandleFunc(envoyCheckPath, s.requireGatewayOrAdmin(s.handleEnvoyExtAuthz))
+	s.mux.HandleFunc(envoyCheckPath+"/", s.requireGatewayOrAdmin(s.handleEnvoyExtAuthz))
 	s.mux.HandleFunc("/api/v1/financial-records", s.requireGatewayOrAdmin(s.handleFinancialRecords))
 	s.mux.HandleFunc("/api/v1/inspector/data", s.requireAdminViewer(s.handleInspectorData))
 	s.mux.HandleFunc("/api/v1/control/revocations", s.handleGetRevocations)
@@ -2267,9 +2267,6 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 			if desc.GrantID != "" && s.minter != nil {
 				s.minter.RevokeGrant(desc.GrantID, "Root orchestrator "+payload.AgentID+" revoked")
 			}
-			if desc.ClientPID > 0 {
-				killProcessPID(desc.ClientPID)
-			}
 		}
 	}
 
@@ -2443,6 +2440,8 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+const envoyCheckPath = "/api/v1/auth/envoy"
+
 func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 	token := accessToken(r)
 	if token == "" {
@@ -2451,19 +2450,36 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "Blocked by BAP Gateway PEP: missing or malformed BAP grant (Authorization: DPoP <grant>)")
 		return
 	}
-	resource := r.Header.Get("X-Original-Uri")
-	if resource == "" {
-		resource = r.Header.Get("X-Forwarded-Uri")
-	}
-	if resource == "" {
-		resource = r.URL.Path
-	}
-	action := r.Header.Get("X-Original-Method")
-	if action == "" {
-		action = r.Method
+	// Two callers. Envoy's HTTP ext_authz filter (path_prefix "/api/v1/auth/envoy") sends the client's
+	// method to prefix + the path it will forward upstream: that is the request to authorize, and any
+	// X-Original-* or X-Forwarded-* description of it may have come from the client. A gateway that
+	// calls the exact path describes the request itself, in headers it sets.
+	var resource, action, host, digest string
+	if forwarded, ok := strings.CutPrefix(r.URL.EscapedPath(), envoyCheckPath+"/"); ok {
+		resource, action, host = "/"+forwarded, r.Method, r.Host
+		if r.URL.RawQuery != "" {
+			resource += "?" + r.URL.RawQuery
+		}
+	} else {
+		resource = r.Header.Get("X-Original-Uri")
+		if resource == "" {
+			resource = r.Header.Get("X-Forwarded-Uri")
+		}
+		if resource == "" {
+			resource = r.URL.Path
+		}
+		action = r.Header.Get("X-Original-Method")
+		if action == "" {
+			action = r.Method
+		}
+		host = r.Header.Get("X-Forwarded-Host")
+		if host == "" {
+			host = r.Host
+		}
+		digest = r.Header.Get("X-BAP-Request-Digest")
 	}
 	sessionID := r.Header.Get("X-BAP-Session-ID")
-	if action != http.MethodGet && action != http.MethodHead && action != http.MethodOptions && r.Header.Get("X-BAP-Request-Digest") == "" {
+	if action != http.MethodGet && action != http.MethodHead && action != http.MethodOptions && digest == "" {
 		writeError(w, http.StatusForbidden, "Writes require a trusted gateway request digest bound to the presenter proof")
 		return
 	}
@@ -2473,15 +2489,11 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	host := r.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = r.Host
-	}
 	scheme := r.Header.Get("X-Forwarded-Proto")
 	if scheme == "" {
 		scheme = "http"
 	}
-	claims, err := s.consumePresentedGrant(token, authz.PresentedRequest{DPoP: r.Header.Get("DPoP"), Method: action, URI: scheme + "://" + host + resource}, action, resource, sessionID, r.Header.Get("X-BAP-Request-Digest"), keyExchange(r))
+	claims, err := s.consumePresentedGrant(token, authz.PresentedRequest{DPoP: r.Header.Get("DPoP"), Method: action, URI: scheme + "://" + host + resource}, action, resource, sessionID, digest, keyExchange(r))
 	if err != nil {
 		w.Header().Set("X-BAP-Decision", "DENY")
 		writeError(w, http.StatusForbidden, "BAP Grant authorization failed: "+err.Error())
@@ -3175,11 +3187,16 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			// A session reaped by the idle timer that is still heartbeating is alive, not finished: let it
 			// fall through to Heartbeat(), which resurrects it. Any other close reason is final.
 			if sess.Status == "closed" && sess.CloseReason != "idle_timeout" {
+				// "kill" is for a session an administrator stopped. One that ended by itself only closes.
+				action := "terminate"
+				if session.WasStopped(sess.CloseReason) {
+					action = "kill"
+				}
 				writeJSON(w, http.StatusOK, map[string]any{
 					"id":         id,
 					"session_id": id,
 					"status":     "closed",
-					"action":     "terminate",
+					"action":     action,
 					"reason":     "Session closed",
 					"time":       time.Now().UTC(),
 				})
@@ -4426,18 +4443,9 @@ func (s *Server) handleVerifyChain(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func killProcessPID(pid int) {
-	if pid <= 0 || pid == os.Getpid() {
-		return
-	}
-	if runtime.GOOS == "windows" {
-		_ = exec.Command("taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", pid), "/FI", "IMAGENAME ne bapcontrolplane.exe").Run()
-	} else {
-		if p, err := os.FindProcess(pid); err == nil {
-			_ = p.Kill()
-		}
-	}
-}
+// A session's client PID belongs to the workstation, so only the workstation can act on it. A
+// stopped or revoked session tells its bapedge watcher to kill the workload in the heartbeat reply.
+const workstationKillNote = "The workload process was not terminated by the control plane; the workstation's bapedge watcher ends it on its next heartbeat."
 
 func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -4485,14 +4493,8 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 		if s.registry != nil {
 			s.registry.EndSessionAgent(sess.AppID, sess.InstanceID)
 		}
-		if sess.ClientPID > 0 {
-			killProcessPID(sess.ClientPID)
-		}
 		for _, desc := range s.sessionStore.GetDescendants(target) {
 			_ = s.sessionStore.End(desc.SessionID, fmt.Sprintf("Root orchestrator %s stopped", target))
-			if desc.ClientPID > 0 {
-				killProcessPID(desc.ClientPID)
-			}
 		}
 		if s.auditStore != nil {
 			s.auditStore.Ingest([]audit.Event{{Source: "bap-controlplane", SessionID: target,
@@ -4508,7 +4510,7 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 			"status":       sess.Status,
 			"close_reason": sess.CloseReason,
 			"kill_status":  "STOPPED",
-			"message":      fmt.Sprintf("Session %s successfully stopped. Workload process terminated. Future sessions by this user are permitted.", target),
+			"message":      fmt.Sprintf("Session %s successfully stopped. %s Future sessions by this user are permitted.", target, workstationKillNote),
 		})
 		return
 	}
@@ -4715,12 +4717,7 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 			}
 		}
 
-		// Directly terminate the local workload process if client PID is recorded
-		if targetSession != nil && targetSession.ClientPID > 0 {
-			killProcessPID(targetSession.ClientPID)
-		}
-
-		// BAP-532: Cascade termination to all active descendant subagent processes on stop
+		// BAP-532: Cascade the stop to all active descendant subagent sessions
 		if s.sessionStore != nil {
 			targetsToCheck := []string{target}
 			if sessionTarget != "" && sessionTarget != target {
@@ -4732,9 +4729,6 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 			for _, tVal := range targetsToCheck {
 				for _, desc := range s.sessionStore.GetDescendants(tVal) {
 					_ = s.sessionStore.End(desc.SessionID, fmt.Sprintf("Root orchestrator %s stopped", target))
-					if desc.ClientPID > 0 {
-						killProcessPID(desc.ClientPID)
-					}
 				}
 			}
 		}
@@ -4747,17 +4741,12 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 				Executable:  "bapcontrolplane",
 				FullCommand: fmt.Sprintf("STOP_SESSION target=%s", target),
 				Decision:    "deny",
-				Reason:      fmt.Sprintf("Session %s stopped by administrator. Workload process terminated.", stoppedName),
+				Reason:      fmt.Sprintf("Session %s stopped by administrator.", stoppedName),
 				DurationMs:  1,
 				Timestamp:   now.Format(time.RFC3339),
 				ExitCode:    0,
 			},
 		})
-
-		termMsg := "Workload process terminated."
-		if targetSession == nil || targetSession.ClientPID <= 0 {
-			termMsg = "workload process was not terminated (no client PID recorded)."
-		}
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"target":      target,
@@ -4765,7 +4754,7 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 			"session_id":  sessionTarget,
 			"status":      "closed",
 			"action":      "stop",
-			"message":     fmt.Sprintf("Session %s successfully stopped. %s Future sessions by this user are permitted.", stoppedName, termMsg),
+			"message":     fmt.Sprintf("Session %s successfully stopped. %s Future sessions by this user are permitted.", stoppedName, workstationKillNote),
 			"kill_status": "STOPPED",
 		})
 		return
@@ -4887,12 +4876,7 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 		_, _ = s.registry.RevokeTarget(agentTarget)
 	}
 
-	// Directly terminate the local workload process if client PID is recorded
-	if targetSession != nil && targetSession.ClientPID > 0 {
-		killProcessPID(targetSession.ClientPID)
-	}
-
-	// BAP-532: Cascade termination to all active descendant subagent processes and revoke their grants across fleet
+	// BAP-532: Cascade revocation to all active descendant subagent sessions and revoke their grants across fleet
 	if s.sessionStore != nil {
 		targetsToCheck := []string{target}
 		if sessionTarget != "" && sessionTarget != target {
@@ -4907,17 +4891,14 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 				if desc.GrantID != "" && s.minter != nil {
 					s.minter.RevokeGrant(desc.GrantID, fmt.Sprintf("Root orchestrator %s revoked", target))
 				}
-				if desc.ClientPID > 0 {
-					killProcessPID(desc.ClientPID)
-				}
 				s.auditStore.Ingest([]audit.Event{
 					{
 						Source:      "bap-controlplane",
 						SessionID:   desc.SessionID,
 						Executable:  "bapcontrolplane",
-						FullCommand: fmt.Sprintf("TERMINATE_DESCENDANT_SUBAGENT pid=%d root=%s", desc.ClientPID, target),
+						FullCommand: fmt.Sprintf("REVOKE_DESCENDANT_SUBAGENT pid=%d root=%s", desc.ClientPID, target),
 						Decision:    "deny",
-						Reason:      fmt.Sprintf("Descendant subagent %s (PID %d, Lineage: %s) terminated due to root orchestrator %s revocation.", desc.SessionID, desc.ClientPID, desc.LineageTree, target),
+						Reason:      fmt.Sprintf("Descendant subagent %s (PID %d, Lineage: %s) revoked due to root orchestrator %s revocation.", desc.SessionID, desc.ClientPID, desc.LineageTree, target),
 						DurationMs:  1,
 						Timestamp:   time.Now().UTC().Format(time.RFC3339),
 						ExitCode:    1,
@@ -4951,17 +4932,12 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 			Executable:  "bapcontrolplane",
 			FullCommand: fmt.Sprintf("REVOKE_ACCESS target=%s user=%s", target, userID),
 			Decision:    "deny",
-			Reason:      fmt.Sprintf("Access revoked by administrator for user %s (target %s). All active sessions terminated and future sessions blocked.", userID, revokedName),
+			Reason:      fmt.Sprintf("Access revoked by administrator for user %s (target %s). All active sessions revoked and future sessions blocked.", userID, revokedName),
 			DurationMs:  1,
 			Timestamp:   now.Format(time.RFC3339),
 			ExitCode:    1,
 		},
 	})
-
-	processTermMsg := "Workload process terminated and future sessions blocked."
-	if targetSession == nil || targetSession.ClientPID <= 0 {
-		processTermMsg = "workload process was not terminated (no client PID recorded) and future sessions blocked."
-	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"target":      target,
@@ -4971,7 +4947,7 @@ func (s *Server) handleTargetedKillAgent(w http.ResponseWriter, r *http.Request)
 		"session_id":  sessionTarget,
 		"status":      "revoked",
 		"action":      "revoke",
-		"message":     fmt.Sprintf("Access revoked for %s (%s). %s", revokedName, spiffeID, processTermMsg),
+		"message":     fmt.Sprintf("Access revoked for %s (%s) and future sessions blocked. %s", revokedName, spiffeID, workstationKillNote),
 		"kill_status": "REVOKED",
 	})
 }

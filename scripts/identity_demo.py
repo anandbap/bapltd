@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Identity conformance demo: Phase 0 of docs/IDENTITY_BRIDGE_PLAN.md.
+"""Identity conformance demo: see docs/adr/ADR-013-Agent-Instance-Identity.md.
 
 Starts a throwaway control plane and gateway (like grant_demo.py), puts three agents on ONE
 workstation (two Claude Code terminals and one opencode), plus a subagent, and then tries to

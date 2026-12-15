@@ -7,7 +7,7 @@ BAP provides policy checks, bounded local permits and gateway grants ([how they 
 ## Start here
 
 - [Vision gap analysis](docs/VISION_GAP_ANALYSIS.md): the five principles (own agent identity, zero standing privileges, grant for every task, intent is never authority, runtime-agnostic), the five interception layers, a scorecard, and open-source readiness.
-- [Identity bridge plan](docs/IDENTITY_BRIDGE_PLAN.md): the proposed path from today's labels to attested per-instance identity for one agent, many agents, subagents and fleets, with a phased attack-matrix demo.
+- [Agent instance identity (ADR-013)](docs/adr/ADR-013-Agent-Instance-Identity.md): how a SPIFFE-format name becomes a key-bound identity for each agent and subagent, and what it does not prove.
 - [Architecture and limitations](ARCHITECTURE.md): current components, trust boundaries, source evidence and outstanding work.
 - [Execution model](docs/EXECUTION_MODEL.md): decision-only hooks, broker execution and native sandbox providers.
 - [Network contracts](docs/NETWORK_ARCHITECTURE.md): actual channels, credentials, policy polling and failure behavior.
@@ -59,4 +59,4 @@ Do not run cleanup/integration suites against a live installation. Use isolated 
 | [python-agent/](python-agent/) | Python integration; separately qualify its capture and transport behavior |
 | [tests/](tests/) and [scripts/](scripts/) | Source checks and operator qualification tools; passing fixtures do not certify deployments |
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the evidence behind these statements. Older whitepapers, launch material and story identifiers describe design history or intent; they are not release acceptance.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the evidence behind these statements, and [Where BAP stands](docs/BLOG_LAUNCH_ANNOUNCEMENT.md) for the full capability list with status. Older whitepapers and story identifiers describe design history or intent; they are not release acceptance.
