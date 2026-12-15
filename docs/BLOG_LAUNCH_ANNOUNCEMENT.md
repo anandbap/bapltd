@@ -230,9 +230,9 @@ So nobody has to infer it:
 
 ## Are we production ready?
 
-Not yet. BAP is a **Windows pilot candidate**. The local end-to-end resource flow passed 43 of 43 checks in our [December 2 validation](PRODUCTION_READINESS_2026-12-02.md), and that same report lists the gates still open: managed agent launch with protected key custody, latency qualification, release provenance and recovery, and deployment qualification with a real IdP and TLS.
+Not yet. BAP is a **Windows pilot candidate**.
 
-The status labels above were compiled from the source and the project's own readiness records. They are a map of the code, and your pilot should verify the parts you plan to rely on.
+The status labels above were compiled from the source. They are a map of the code, and your pilot should verify the parts you plan to rely on.
 
 ## Read further
 

@@ -93,10 +93,8 @@ for one pass or `bapedge zsp inbox --watch` to keep watching. Agent-origin and
 nonterminal inbox launches are rejected; requesting a grant with `zsp authorize`
 remains supported for agents. The exact reviewed request is rechecked at commit.
 
-These local terminal controls cannot prove physical human presence against an
-agent with same-account PTY/process control. The one-time challenge must not be
-presented as equivalent to approval through an independently authenticated human
-channel. See the remediation item in `JIRA_STORIES.md` for that remaining boundary.
+These are local terminal controls. They are not equivalent to approval through an
+independently authenticated human channel.
 
 ### What stops an agent reaching these controls (2026-11-20)
 

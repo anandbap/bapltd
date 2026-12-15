@@ -440,7 +440,7 @@ runtime acceptance on those operating systems.
 ### 2.12 Actual Layer Evidence and Diagnostics
 
 `bap status` and `bap plugin layers` report five interception layers, derived from
-live producer observations (see [vision gap analysis](VISION_GAP_ANALYSIS.md) §2):
+live producer observations:
 1. native hooks and plugins, 2. BAP MCP, 3. terminal shims, 4. execution broker and
 OS boundary, 5. resource gateway PEP. A layer reads `OBSERVED` only when it has
 produced real events in the last 24 hours; otherwise `NOT_OBSERVED` (or `AVAILABLE`
