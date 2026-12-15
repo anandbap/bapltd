@@ -159,3 +159,8 @@ desktop.ini
 # local grant demo build output
 .grant-demo/
 .ipynb_checkpoints/
+
+# Local-only security notes. Never commit these.
+/localonly-sbugs.txt
+/docs/ZSP_SPEC_GAP_ANALYSIS.md
+/docs/zsp_agent_platform_coding_specification.md
