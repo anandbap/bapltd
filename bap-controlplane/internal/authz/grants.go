@@ -26,8 +26,14 @@ type TokenMinter struct {
 	publicJWK          jose.JWK
 	workstationKey     *mldsa.PrivateKey // ML-DSA-65; nil when this build has no ML-DSA
 	workstationJWK     jose.JWK
-	signWorkstationPQ  bool // set at startup by SetWorkstationSignature
-	legacySecret      []byte // verifies pre-EdDSA workstation credentials only
+	signWorkstationPQ  bool              // set at startup by SetWorkstationSignature
+	grantKeyPQ         *mldsa.PrivateKey // ML-DSA-65; nil when this build has no ML-DSA
+	grantJWKPQ         jose.JWK
+	signGrantsPQ       bool   // set at startup by SetGrantSignature
+	revocations        uint64 // counts grants revoked, so cached status lists know when they are stale
+	statusCache        *signedStatusList
+	grantExpiry        map[string]int64 // grant -> exp, for pruning
+	legacySecret       []byte           // verifies pre-EdDSA workstation credentials only
 	issuer             string
 	defaultAudience    string
 	statusIdx          map[string]int // grant -> status list index
@@ -60,6 +66,7 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 		issuer:            "http://localhost:8080",
 		defaultAudience:   DefaultGrantAudience,
 		statusIdx:         make(map[string]int),
+		grantExpiry:       make(map[string]int64),
 		defaultTTL:        defaultTTL,
 		consumedGrants:    make(map[string]*grantUsage),
 		revokedGrants:     make(map[string]string),
@@ -72,6 +79,8 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 	// A build without ML-DSA (Go FIPS module v1.0.0) still runs with EdDSA.
 	if tm.workstationKey, tm.workstationJWK, err = workstationIssuer(secretKey); err != nil {
 		log.Printf("[bapcontrolplane] ML-DSA-65 is unavailable: %v", err)
+	} else if tm.grantKeyPQ, tm.grantJWKPQ, err = grantIssuerPQ(secretKey); err != nil {
+		log.Printf("[bapcontrolplane] ML-DSA-65 grant key is unavailable: %v", err)
 	}
 	epoch := make([]byte, 16)
 	if _, err := rand.Read(epoch); err != nil {
@@ -93,7 +102,27 @@ func (tm *TokenMinter) cleanupLoop() {
 				delete(tm.consumedGrants, id)
 			}
 		}
+		tm.pruneExpiredLocked(now)
 		tm.mu.Unlock()
+	}
+}
+
+// pruneExpiredLocked forgets grants that have expired: an expired token is refused on its own, so
+// its status entry, revocation and lineage are no longer needed. A child never outlives its parent,
+// so dropping a parent's revocation cannot revive a child. The caller holds tm.mu.
+func (tm *TokenMinter) pruneExpiredLocked(now time.Time) {
+	// The margin allows for clocks that differ between this process and a gateway.
+	cutoff := now.Add(-5 * time.Minute).Unix()
+	for id, exp := range tm.grantExpiry {
+		if exp >= cutoff {
+			continue
+		}
+		delete(tm.grantExpiry, id)
+		delete(tm.statusIdx, id)
+		delete(tm.revokedGrants, id)
+		delete(tm.grantChildren, id)
+		delete(tm.grantParent, id)
+		delete(tm.grantRoot, id)
 	}
 }
 
@@ -489,6 +518,7 @@ func (tm *TokenMinter) revokeGrantLocked(grantID, reason string) []string {
 	var revoked []string
 	if _, already := tm.revokedGrants[grantID]; !already {
 		tm.revokedGrants[grantID] = reason
+		tm.revocations++
 		revoked = append(revoked, grantID)
 	}
 
@@ -597,7 +627,7 @@ func VerifyAttenuation(parentScopes, childScopes []string, parentResource, child
 type DelegateOption func(*delegateOptions)
 
 type delegateOptions struct {
-	childJKT                         string
+	childJKT                        string
 	instance, parentInst, assurance string
 }
 

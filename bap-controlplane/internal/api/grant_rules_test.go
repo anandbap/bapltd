@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"bap-controlplane/internal/authz"
+	"bap-controlplane/internal/instances"
 	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/session"
 	"bap-controlplane/pkg/jose"
@@ -91,6 +93,89 @@ func TestGrantRulesDecideWhatAnAgentTypeMayBeGranted(t *testing.T) {
 	}
 	if inst.Definition != "test" {
 		t.Fatal("unexpected fixture")
+	}
+}
+
+func TestGrantCedarForbidOverridesARule(t *testing.T) {
+	s, agent, hostKey := oauthFixture(t)
+	if _, err := s.sessionStore.Start(session.SessionStartRequest{SessionID: "sess-x", AppID: agent.AppID, InstanceID: agent.InstanceID, UserEmail: agent.OwnerEmail}); err != nil {
+		t.Fatal(err)
+	}
+	cred, _, err := s.minter.MintWorkstationSession(agent, "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, key := testPresenterKey(t)
+	testInstance(t, s, agent, pub, "")
+	exchange := func(resource string) (int, string) {
+		form := url.Values{
+			"grant_type": {types.RFC8693GrantTypeTokenExchange}, "subject_token": {cred},
+			"subject_token_type": {"urn:ietf:params:oauth:token-type:jwt"}, "resource": {"https://gw.test"},
+			"authorization_details": {`[{"type":"urn:bap:operation:v1","actions":["HTTP:GET"],"identifier":"` + resource + `"}]`},
+			"session_id":            {"sess-x"},
+		}
+		r := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		proof, _ := jose.NewDPoP(key, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
+		r.Header.Set("DPoP", proof)
+		proveHost(t, r, hostKey, cred)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	rules := []policy.GrantRule{{AgentType: "test", Action: "HTTP:GET", Resource: "/orders/*"}}
+	deny := `forbid(principal, action, resource) when { context.resource like "/orders/private/*" };`
+	if w := setGrantRules(t, s, "oauth-admin", policy.GrantRules{Enforce: true, Rules: rules, Cedar: &deny}); w.Code != http.StatusOK {
+		t.Fatalf("set rules: %d %s", w.Code, w.Body.String())
+	}
+	if code, body := exchange("/orders/7"); code != http.StatusOK {
+		t.Fatalf("the rule must allow this: %d %s", code, body)
+	}
+	if code, body := exchange("/orders/private/7"); code != http.StatusForbidden || !strings.Contains(body, "grant rules") {
+		t.Fatalf("the forbid must beat the rule: %d %s", code, body)
+	}
+	broken := `forbid(`
+	if w := setGrantRules(t, s, "oauth-admin", policy.GrantRules{Enforce: true, Rules: rules, Cedar: &broken}); w.Code != http.StatusBadRequest {
+		t.Fatalf("policies that do not parse must not be saved: %d %s", w.Code, w.Body.String())
+	}
+	if code, _ := exchange("/orders/private/7"); code != http.StatusForbidden {
+		t.Fatal("a refused update changed the policies")
+	}
+}
+
+func TestASubagentCannotNameItselfIntoAnotherTypesAccess(t *testing.T) {
+	s := setupTestServer()
+	s.SetAdminSecurity("test-admin", true)
+	register := func(definition, parent string) *instances.Instance {
+		pub, _ := testPresenterKey(t)
+		in, err := s.instances.Register(instances.Request{Host: "host", HostKey: "test", Definition: definition, Parent: parent,
+			JKT: authz.PresenterJKT(pub), PublicKey: pub, Claim: instances.AssuranceProcess})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	rules := policy.GrantRules{Enforce: true, Rules: []policy.GrantRule{
+		{AgentType: "finance", Action: "HTTP:GET", Resource: "/payroll"},
+		{AgentType: "intern", Action: "HTTP:GET", Resource: "/wiki"},
+		{AgentType: "finance", Action: "HTTP:GET", Resource: "/wiki"},
+	}}
+	if w := setGrantRules(t, s, "test-admin", rules); w.Code != http.StatusOK {
+		t.Fatalf("set rules: %d %s", w.Code, w.Body.String())
+	}
+	intern := register("intern", "")
+	imposter := register("finance", intern.ID)
+	grandchild := register("finance", imposter.ID)
+	for _, in := range []*instances.Instance{imposter, grandchild} {
+		if s.grantRuleRefusal(in, "HTTP:GET", "/payroll") == "" {
+			t.Fatalf("%s got finance's access through an intern", in.ID)
+		}
+		if reason := s.grantRuleRefusal(in, "HTTP:GET", "/wiki"); reason != "" {
+			t.Fatalf("what both the subagent and its ancestors may do was refused: %s", reason)
+		}
+	}
+	if reason := s.grantRuleRefusal(register("finance", ""), "HTTP:GET", "/payroll"); reason != "" {
+		t.Fatalf("a real finance agent was refused: %s", reason)
 	}
 }
 

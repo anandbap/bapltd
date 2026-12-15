@@ -39,6 +39,8 @@ func (s *TokenMinter) RestoreCheckpoint(raw []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.revokedGrants = state.Revoked
+	s.revocations++
+	s.statusCache = nil
 	s.workstationGrants = state.Workstations
 
 	return nil
