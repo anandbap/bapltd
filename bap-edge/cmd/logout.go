@@ -85,9 +85,9 @@ func RunLogout(args []string) error {
 	httpClient := httptransport.New(5 * time.Second)
 	if *insecureTLS {
 		httpClient = &http.Client{
-			Transport: &http.Transport{
+			Transport: httptransport.Hybrid(&http.Transport{
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-			},
+			}),
 			Timeout: 5 * time.Second,
 		}
 	} else if *caCertPath != "" {
@@ -95,9 +95,9 @@ func RunLogout(args []string) error {
 			pool := x509.NewCertPool()
 			if pool.AppendCertsFromPEM(caData) {
 				httpClient = &http.Client{
-					Transport: &http.Transport{
+					Transport: httptransport.Hybrid(&http.Transport{
 						TLSClientConfig: &tls.Config{RootCAs: pool},
-					},
+					}),
 					Timeout: 5 * time.Second,
 				}
 			}

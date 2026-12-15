@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"bap-controlplane/internal/dbcert"
+	"bap-controlplane/internal/tlsutil"
 )
 
 type fakeControl struct {
@@ -144,6 +145,11 @@ func start(t *testing.T, p *Proxy) string {
 // connect opens a session and returns the first message the proxy answers with.
 func connect(t *testing.T, addr string, cert tls.Certificate, params ...string) (net.Conn, byte, string, error) {
 	t.Helper()
+	return connectWith(t, addr, &tls.Config{InsecureSkipVerify: true, Certificates: []tls.Certificate{cert}}, params...)
+}
+
+func connectWith(t *testing.T, addr string, config *tls.Config, params ...string) (net.Conn, byte, string, error) {
+	t.Helper()
 	raw, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +166,7 @@ func connect(t *testing.T, addr string, cert tls.Certificate, params ...string) 
 	if _, err := io.ReadFull(raw, answer); err != nil || answer[0] != 'S' {
 		t.Fatalf("no TLS offered: %q %v", answer, err)
 	}
-	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, Certificates: []tls.Certificate{cert}})
+	conn := tls.Client(raw, config)
 	body := binary.BigEndian.AppendUint32(nil, 3<<16)
 	body = append(body, strings.Join(params, "\x00")+"\x00\x00"...)
 	startup := binary.BigEndian.AppendUint32(nil, uint32(len(body)+4))
@@ -185,7 +191,7 @@ func TestOnlyACertificateOfTheDatabaseCAGetsASession(t *testing.T) {
 	ca, pool := newCA(t)
 	other, _ := newCA(t)
 	control := &fakeControl{}
-	config := serverTLS(serverCert(t), pool)
+	config := serverTLS(serverCert(t), pool, tlsutil.Observe)
 	addr := start(t, &Proxy{TLS: config, Dial: fakeDatabase, Control: control, Server: "bankdb", Interval: 20 * time.Millisecond})
 	good := clientCert(t, ca, "bankdb", "finance_reader")
 	asReader := []string{"user", "finance_reader", "database", "bankdb"}
@@ -223,7 +229,7 @@ func TestOnlyACertificateOfTheDatabaseCAGetsASession(t *testing.T) {
 func TestStatementsAreRecordedAndAccessCanBeWithdrawn(t *testing.T) {
 	ca, pool := newCA(t)
 	control := &fakeControl{}
-	addr := start(t, &Proxy{TLS: serverTLS(serverCert(t), pool), Dial: fakeDatabase, Control: control, Server: "bankdb",
+	addr := start(t, &Proxy{TLS: serverTLS(serverCert(t), pool, tlsutil.Observe), Dial: fakeDatabase, Control: control, Server: "bankdb",
 		Interval: 20 * time.Millisecond})
 	cert := clientCert(t, ca, "bankdb", "finance_reader")
 	open := func() net.Conn {

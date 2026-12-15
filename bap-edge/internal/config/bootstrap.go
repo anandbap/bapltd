@@ -61,9 +61,9 @@ func probeEndpoint(url string, timeout time.Duration, skipTLS bool) bool {
 
 	client := httptransport.New(timeout)
 	if httptransport.MockTransport == nil && skipTLS {
-		client.Transport = &http.Transport{
+		client.Transport = httptransport.Hybrid(&http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		}
+		})
 	}
 
 	healthURL := url + "/health"

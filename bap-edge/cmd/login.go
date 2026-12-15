@@ -137,9 +137,9 @@ func RunLogin(args []string) error {
 				if !isDeregistered && checkURL != "" {
 					probeClient := httptransport.New(5 * time.Second)
 					if *insecureTLS {
-						probeClient.Transport = &http.Transport{
+						probeClient.Transport = httptransport.Hybrid(&http.Transport{
 							TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-						}
+						})
 					}
 
 					// Check central revocations
@@ -227,9 +227,9 @@ func RunLogin(args []string) error {
 	httpClient := httptransport.New(10 * time.Second)
 	if *insecureTLS {
 		httpClient = &http.Client{
-			Transport: &http.Transport{
+			Transport: httptransport.Hybrid(&http.Transport{
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-			},
+			}),
 			Timeout: 10 * time.Second,
 		}
 	} else if *caCertPath != "" {
@@ -237,9 +237,9 @@ func RunLogin(args []string) error {
 			pool := x509.NewCertPool()
 			if pool.AppendCertsFromPEM(caData) {
 				httpClient = &http.Client{
-					Transport: &http.Transport{
+					Transport: httptransport.Hybrid(&http.Transport{
 						TLSClientConfig: &tls.Config{RootCAs: pool},
-					},
+					}),
 					Timeout: 10 * time.Second,
 				}
 			}
