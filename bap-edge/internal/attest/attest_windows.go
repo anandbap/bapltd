@@ -3,32 +3,13 @@
 package attest
 
 import (
-	"fmt"
+	"errors"
 	"net"
-	"os"
 )
 
-// InspectPeer provides Windows compatibility for Unix domain sockets.
-// Because Windows AF_UNIX sockets do not provide SO_PEERCRED, this returns the current
-// process executable information or simulated caller info for testing.
+// InspectPeer is not available on Windows: AF_UNIX sockets there carry no peer credentials. It
+// refuses rather than describing some other process as the caller. The identity service
+// (internal/identityd) identifies Windows callers from the loopback connection instead.
 func InspectPeer(conn net.Conn) (*PeerInfo, error) {
-	pid := os.Getpid()
-	exePath, err := os.Executable()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get executable path: %w", err)
-	}
-
-	hash, err := ComputeFileSHA256(exePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to compute hash of %s: %w", exePath, err)
-	}
-
-	return &PeerInfo{
-		PID:        pid,
-		UID:        0,
-		GID:        0,
-		BinaryPath: exePath,
-		BinaryHash: hash,
-	}, nil
+	return nil, errors.New("peer attestation over a unix socket is not supported on Windows")
 }
-

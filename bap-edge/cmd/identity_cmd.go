@@ -151,10 +151,14 @@ func identityStart(path string, args []string) error {
 	child := exec.Command(command[0], command[1:]...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	child.Env = append(os.Environ(), identityd.AddrEnv+"="+addr)
-	if err := child.Start(); err != nil {
+	if err := identityd.StartHeld(child); err != nil {
 		return err
 	}
-	if _, err := identityd.Do(addr, path, map[string]any{"definition": *definition, "pid": child.Process.Pid}); err != nil {
+	_, err = identityd.Do(addr, path, map[string]any{"definition": *definition, "pid": child.Process.Pid})
+	if err == nil {
+		err = identityd.Release(child.Process.Pid)
+	}
+	if err != nil {
 		_ = child.Process.Kill()
 		_, _ = child.Process.Wait()
 		return err

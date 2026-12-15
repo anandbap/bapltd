@@ -50,6 +50,23 @@ type Instance struct {
 	RootPID    int
 	Parent     *Instance
 	key        ed25519.PrivateKey
+	box        box // nil where the platform has no containment
+}
+
+// box is an operating-system grouping of an instance's processes that survives re-parenting.
+type box interface {
+	Contains(pid int) bool
+	Active() bool
+	Close()
+}
+
+func (i *Instance) descendsFrom(a *Instance) bool {
+	for ; i != nil; i = i.Parent {
+		if i == a {
+			return true
+		}
+	}
+	return false
 }
 
 // Service holds instance keys and answers local requests.
@@ -57,6 +74,7 @@ type Service struct {
 	cfg    Config
 	mu     sync.Mutex
 	byRoot map[int]*Instance
+	ended  []*Instance // root process gone, processes it left behind still running
 }
 
 // New returns a Service.
@@ -80,6 +98,11 @@ func (s *Service) Handler() http.Handler {
 }
 
 var errNotAgent = errors.New("the caller is not inside a registered agent instance")
+
+var (
+	errEnded     = errors.New("the caller was left running by an agent instance that has ended")
+	errAmbiguous = errors.New("the caller's parent process and its job object name different agent instances")
+)
 
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -133,15 +156,38 @@ func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for root := range s.byRoot {
+	inst, err := s.attribute(pid)
+	return inst, pid, err
+}
+
+// attribute decides which instance a process belongs to. The job object is the stronger answer,
+// because a process can orphan itself or name another process as its parent; the parent walk covers
+// processes started before their root was put in its job. The caller holds s.mu.
+func (s *Service) attribute(pid int) (*Instance, error) {
+	for root, inst := range s.byRoot {
 		if !Alive(root) {
 			delete(s.byRoot, root)
+			if inst.box != nil {
+				s.ended = append(s.ended, inst)
+			}
 		}
 	}
+	kept := s.ended[:0]
+	for _, inst := range s.ended {
+		if inst.box.Active() {
+			kept = append(kept, inst)
+		} else {
+			inst.box.Close()
+		}
+	}
+	s.ended = kept
+
+	var walked *Instance
 	cur := pid
 	for depth := 0; depth < 64 && cur > 0; depth++ {
 		if inst, ok := s.byRoot[cur]; ok {
-			return inst, pid, nil
+			walked = inst
+			break
 		}
 		parent, err := ParentOf(cur)
 		if err != nil || parent == cur {
@@ -149,7 +195,32 @@ func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 		}
 		cur = parent
 	}
-	return nil, pid, errNotAgent
+	// Jobs nest, so a subagent's process is in its ancestors' jobs too. Take the deepest.
+	var boxed *Instance
+	for _, inst := range s.byRoot {
+		if inst.box != nil && inst.box.Contains(pid) && (boxed == nil || inst.descendsFrom(boxed)) {
+			boxed = inst
+		}
+	}
+	for _, inst := range s.ended {
+		if inst.box.Contains(pid) && (boxed == nil || inst.descendsFrom(boxed)) {
+			return nil, errEnded
+		}
+	}
+	switch {
+	case walked == nil && boxed == nil:
+		return nil, errNotAgent
+	case boxed == nil:
+		return walked, nil
+	case walked == nil || boxed.descendsFrom(walked):
+		return boxed, nil
+	case walked.descendsFrom(boxed):
+		if walked.box != nil && !walked.box.Contains(pid) {
+			return boxed, nil
+		}
+		return walked, nil
+	}
+	return nil, errAmbiguous
 }
 
 // isDescendant reports whether pid is below (or equal to) ancestor in the process tree.
@@ -254,11 +325,22 @@ func (s *Service) register(definition string, rootPID int, parent *Instance) (*I
 	if err != nil {
 		return nil, err
 	}
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	// Before the control plane is asked: an instance whose processes cannot be contained is not
+	// created at all.
+	contained, err := newBox(rootPID)
+	if err != nil {
+		return nil, fmt.Errorf("the agent's processes cannot be tracked: %w", err)
+	}
+	registered := false
+	defer func() {
+		if !registered && contained != nil {
+			contained.Close()
+		}
+	}()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	_ = pub
 	uri := s.cfg.ControlPlane + "/api/v1/instances/register"
 	proof, err := jose.NewDPoP(key, "POST", uri, host, time.Now())
 	if err != nil {
@@ -281,7 +363,8 @@ func (s *Service) register(definition string, rootPID int, parent *Instance) (*I
 		return nil, err
 	}
 	inst := &Instance{ID: out.ID, Definition: definition, Assurance: out.Assurance, JKT: proofkey.JKT(key),
-		RootPID: rootPID, Parent: parent, key: key}
+		RootPID: rootPID, Parent: parent, key: key, box: contained}
+	registered = true
 	s.mu.Lock()
 	s.byRoot[rootPID] = inst
 	s.mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"bap-edge/internal/state"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -125,16 +126,21 @@ func (e *AntiBypassEngine) recordViolation(viol *AntiBypassViolation) error {
 	_ = os.MkdirAll(dir, 0755)
 	logFile := filepath.Join(dir, "bypass_violations.jsonl")
 
-	entry := fmt.Sprintf(`{"violation_id":"%s","session_id":"%s","vector":"%s","reason":"%s","command":"%s","timestamp":"%s"}`+"\n",
-		viol.ViolationID, viol.SessionID, viol.Vector, strings.ReplaceAll(viol.Reason, `"`, `\"`),
-		strings.ReplaceAll(viol.Command, `"`, `\"`), viol.Timestamp.Format(time.RFC3339))
-
-	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-	if err == nil {
-		defer f.Close()
-		_, _ = f.WriteString(entry)
+	// The command is attacker-controlled. Encoding it keeps a newline or quote in it from writing
+	// extra records or fields into the log.
+	entry, err := json.Marshal(viol)
+	if err != nil {
+		return err
 	}
-	return nil
+	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(append(entry, '\n')); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func generateViolationID(prefix string) string {
