@@ -56,7 +56,6 @@ Execution & Protocol Integration:
   bapsh        Execute command in restricted BAP-aware AST shell (alias: shell)
   check        Evaluate command against Cedar policy in decision-only mode (zero execution side effects)
   mcp          Run as Model Context Protocol (MCP) server for Claude Code, Copilot, Cursor, Antigravity
-  serve        Start the zero-trust attestation server on domain socket / named pipe
   sweep        Clean sweep orphaned sessions, purge dead process locks, and flush offline audit
 
 Identity & Central Control Plane:
@@ -71,7 +70,6 @@ Identity & Central Control Plane:
   sync         Synchronize or inspect local policy cache from control plane (with offline fallback)
   config       View or update central control plane and gateway host URLs
   policy-setting Print an effective control-plane-managed setting (prompt-capture)
-  attest       Client test command: connect to attestation server and request OBO JWT
   verify-log   Verify cryptographic integrity and anti-tamper hash-chain of local audit log
   version      Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
   help         Display help information
@@ -202,11 +200,6 @@ func main() {
 	case "sync":
 		if err := cmd.RunSync(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error synchronizing policy: %v\n", err)
-			os.Exit(1)
-		}
-	case "serve":
-		if err := cmd.RunServe(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running server: %v\n", err)
 			os.Exit(1)
 		}
 	case "showcase":
@@ -372,11 +365,6 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error listing permissions: %v\n", err)
 			os.Exit(1)
 		}
-	case "attest":
-		if err := cmd.RunAttest(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running attestation client: %v\n", err)
-			os.Exit(1)
-		}
 	case "config":
 		if err := cmd.RunConfig(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error managing configuration: %v\n", err)
@@ -450,7 +438,7 @@ func requiresEnrolledWorkstation(command string, args []string) bool {
 	case "claude", "claude-code",
 		"codex", "openai-codex",
 		"antigravity", "agy",
-		"attest", "onboarding":
+		"onboarding":
 		return true
 	case "client", "clients":
 		if len(args) > 0 {

@@ -9,7 +9,13 @@ set -e
 CONTAINER_NAME="bap-envoy-pep"
 ENVOY_IMAGE="docker.io/envoyproxy/envoy:v1.31-latest"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONFIG_FILE="${SCRIPT_DIR}/envoy.yaml"
+if [[ ! "${BAP_GATEWAY_TOKEN:-}" =~ ^[A-Za-z0-9._~-]+$ ]]; then
+    echo "[ERROR] Set BAP_GATEWAY_TOKEN to the control plane's gateway token (letters, digits, . _ ~ -)."
+    exit 1
+fi
+CONFIG_FILE="$(mktemp -t bap-envoy.XXXXXX)"
+sed "s|__BAP_GATEWAY_TOKEN__|${BAP_GATEWAY_TOKEN}|" "${SCRIPT_DIR}/envoy.yaml" > "${CONFIG_FILE}"
+chmod 644 "${CONFIG_FILE}"
 
 echo "==============================================================================="
 echo "   BAP OPTION 1: ENVOY PROXY ON PODMAN / DOCKER"

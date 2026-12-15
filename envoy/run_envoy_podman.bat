@@ -9,7 +9,12 @@ setlocal enabledelayedexpansion
 set "CONTAINER_NAME=bap-envoy-pep"
 set "ENVOY_IMAGE=docker.io/envoyproxy/envoy:v1.31-latest"
 set "SCRIPT_DIR=%~dp0"
-set "CONFIG_FILE=%SCRIPT_DIR%envoy.yaml"
+if "%BAP_GATEWAY_TOKEN%"=="" (
+    echo [ERROR] Set BAP_GATEWAY_TOKEN to the control plane's gateway token first.
+    exit /b 1
+)
+set "CONFIG_FILE=%TEMP%\bap-envoy.yaml"
+powershell -NoProfile -Command "(Get-Content -Raw '%SCRIPT_DIR%envoy.yaml').Replace('__BAP_GATEWAY_TOKEN__', $env:BAP_GATEWAY_TOKEN) | Set-Content -NoNewline $env:CONFIG_FILE"
 
 echo ===============================================================================
 echo    BAP OPTION 1: ENVOY PROXY ON PODMAN / DOCKER (WINDOWS)

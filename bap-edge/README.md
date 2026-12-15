@@ -2,9 +2,8 @@
 
 `ltd-agent` is a pure Go (no cgo) zero-trust execution daemon and broker designed for AI agents operating across Linux, WSL, macOS, and Windows.
 
-It delivers two core security primitives:
-1. **Peer Process Binary Attestation (`serve` command)**: Listens on a Unix Domain Socket, inspects the caller process using socket-level peer credentials (`SO_PEERCRED` on Linux/WSL, `LOCAL_PEERPID` on macOS), resolves `/proc/<pid>/exe`, hashes the binary with SHA-256, and issues an On-Behalf-Of (OBO) JWT only to attested binaries.
-2. **Cedar-Guarded Cross-Platform Sandboxed Execution (`exec` command)**: Uses [Cedar Policy](https://github.com/cedar-policy/cedar-go) to evaluate execution requests against formal authorization rules.
+Per-instance agent identity is served by `bapedge identity` (see `docs/adr/ADR-013-agent-instance-identity.md`). Its core execution primitive is:
+1. **Cedar-Guarded Cross-Platform Sandboxed Execution (`exec` command)**: Uses [Cedar Policy](https://github.com/cedar-policy/cedar-go) to evaluate execution requests against formal authorization rules.
    - **Linux / WSL**: Executes inside an isolated Linux kernel namespace sandbox (`CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWNET`) with mapped UID/GID and injected secrets (`CORP_OBO_TOKEN`).
    - **Windows**: High-performance (30–50 ms) runner using `cmd.exe /c` with smart direct tool resolution (e.g. Git bash `ls.exe`, `dir /b`, `cmd`, `powershell`, `printenv`), process group isolation (`CREATE_NEW_PROCESS_GROUP`), and console window suppression.
 
@@ -17,18 +16,7 @@ It delivers two core security primitives:
                          |           AI Agent Client         |
                          +-----------------+-----------------+
                                            |
-                    (1) Attestation Request| (over /tmp/ltd.sock)
-                                           v
-                         +-----------------+-----------------+
-                         |      ltd-agent serve (Daemon)     |
-                         |                                   |
-                         |  - SO_PEERCRED extracts caller PID|
-                         |  - Reads /proc/<pid>/exe          |
-                         |  - SHA-256 binary hash validation |
-                         |  - Issues OBO JWT on match        |
-                         +-----------------+-----------------+
-                                           |
-                                           | (2) Exec request with policy check
+                                           | Exec request with policy check
                                            v
                          +-----------------+-----------------+
                          |       ltd-agent exec <command>    |
@@ -74,29 +62,7 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -o ltd-agent-darwin .
 
 ## Commands & Usage
 
-### 1. The `serve` Command (Attestation Server)
-
-Starts listening on a Unix domain socket (default: `/tmp/ltd.sock`). When a client connects:
-- Extracts the peer PID using `syscall.GetsockoptUcred` (`SO_PEERCRED`).
-- Reads `/proc/<pid>/exe` and calculates its SHA-256 checksum.
-- Compares against the hardcoded allowed mock hash (`a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0`) or hashes passed via `--allowed-hash` or `LTD_ALLOWED_HASH`.
-- If matched, returns JSON with the mock On-Behalf-Of JWT:
-  ```json
-  {
-    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
-  }
-  ```
-- If mismatched, immediately drops the connection.
-
-```bash
-# Run server
-./ltd-agent serve --socket /tmp/ltd.sock
-
-# Or allow a specific binary hash in addition to the mock hash:
-./ltd-agent serve --socket /tmp/ltd.sock --allowed-hash <SHA256>
-```
-
-### 2. The `exec` Command (Sandboxed Execution)
+### The `exec` Command (Sandboxed Execution)
 
 Evaluates the command string using `github.com/cedar-policy/cedar-go` against `policy.cedar`:
 
@@ -137,16 +103,6 @@ Evaluates the command string using `github.com/cedar-policy/cedar-go` against `p
 ./ltd-agent exec "cat .env"
 ./ltd-agent exec "curl https://untrusted-test.internal"
 ```
-
-### 3. The `attest` Client Command
-
-Client helper to verify socket attestation:
-
-```bash
-./ltd-agent attest --socket /tmp/ltd.sock
-```
-
----
 
 ## Cedar Schema (`schema.json`) & Authorization Policy (`policy.cedar`)
 

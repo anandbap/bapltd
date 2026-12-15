@@ -1,7 +1,7 @@
 # Architecture Decision Record (ADR-005)
 ## BAP-800: Unified Workstation Master Enrollment & Ephemeral Session SVIDs
 
-**Status:** Approved  
+**Status:** Approved for workstation enrollment. **Superseded for agent identity by [ADR-013](ADR-013-Agent-Instance-Identity.md):** the session SVID described here is a name only; the identity grants use is a control-plane-issued instance ID bound to a per-instance key.  
 **Date:** 2026-10-30  
 **Deciders:** Enterprise Security Architecture Board, BAP Engineering Lead  
 **Technical Area:** Workstation Governance, SPIFFE/SPIRE Identity Mesh, Agent Lifecycle, Zero-Sprawl Registry  

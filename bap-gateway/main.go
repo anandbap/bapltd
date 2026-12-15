@@ -607,6 +607,10 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		valid, claims, err := validateGrantWithDetails(cfg, r, token, action, resource, sessID, requestDigest)
 		durationMs := time.Since(start).Milliseconds()
 
+		if errors.Is(err, errReplayCacheFull) {
+			writeOverloaded(w, err)
+			return
+		}
 		if !valid || err != nil {
 			reason := "Invalid, expired, or replayed BAP Grant"
 			if err != nil {
@@ -780,6 +784,10 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		valid, claims, err := validateGrantWithDetails(cfg, r, token, action, resource, sessID, requestDigest, "X-BAP-Target-URL")
 		durationMs := time.Since(start).Milliseconds()
 
+		if errors.Is(err, errReplayCacheFull) {
+			writeOverloaded(w, err)
+			return
+		}
 		if !valid || err != nil {
 			reason := "Invalid, expired, or replayed BAP Grant"
 			if err != nil {
@@ -881,16 +889,21 @@ var errOfflineReplay = errors.New("GrantAlreadyBurned")
 var (
 	offlineSeenMu     sync.Mutex
 	offlineSeenGrants = make(map[string]int64)
+	offlineNextSweep  int64
 )
 
 func markOfflineGrantUsed(grantID string, exp int64) bool {
 	offlineSeenMu.Lock()
 	defer offlineSeenMu.Unlock()
-	now := time.Now().Unix()
-	for id, e := range offlineSeenGrants {
-		if e > 0 && e < now {
-			delete(offlineSeenGrants, id)
+	// Expired grants are refused before this point, so dropping their entries late is harmless;
+	// scanning on every request is not.
+	if now := time.Now().Unix(); now >= offlineNextSweep {
+		for id, e := range offlineSeenGrants {
+			if e > 0 && e < now {
+				delete(offlineSeenGrants, id)
+			}
 		}
+		offlineNextSweep = now + 10
 	}
 	if _, seen := offlineSeenGrants[grantID]; seen {
 		return false
@@ -1109,6 +1122,8 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			status := http.StatusForbidden
 			if errors.Is(err, errOfflineReplay) {
 				status = http.StatusUnauthorized
+			} else if errors.Is(err, errReplayCacheFull) {
+				status = http.StatusServiceUnavailable
 			}
 			deny(status, "BAP Grant verification failed: "+reason)
 			return
@@ -1138,6 +1153,16 @@ func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExcha
 			"security_boundary": "Downstream JIT Credential Isolation Enforced",
 		})
 	}
+}
+
+func writeOverloaded(w http.ResponseWriter, err error) {
+	w.Header().Set("Retry-After", "5")
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"error":        "Overloaded",
+		"gateway":      "bap-gateway-pep",
+		"pep_decision": "DENY",
+		"message":      err.Error(),
+	})
 }
 
 func writeUnreadableRequest(w http.ResponseWriter, err error) {

@@ -49,7 +49,7 @@ An outbound destination allowlist proxy used by the native runner is separate fr
 
 Enrollment through OTC or a configured identity-provider flow establishes a workstation identity, enrolled origin and policy trust anchor. Lifecycle/reporting calls use the enrolled bearer credential. The server verifies proof and stored session ownership rather than accepting the owner asserted in a request body.
 
-SPIFFE-shaped identifiers and local agent-principal signing code exist. Those identifiers alone do not establish a deployment of a SPIFFE CA, universal mTLS, device-held proof of possession or automatic certificate rotation. Development/simulated login flows are not evidence that corporate SSO was qualified.
+Agents that act on protected resources have a per-instance identity: a SPIFFE-format ID minted by the control plane and bound to a key held by the identity service, which grants and database login certificates are bound to ([ADR-013](docs/adr/ADR-013-Agent-Instance-Identity.md)). Other SPIFFE-shaped strings (session and local principal names) are labels and prove nothing. BAP does not run SPIRE, issue standard SVIDs or publish a SPIFFE trust bundle. Development/simulated login flows are not evidence that corporate SSO was qualified.
 
 There are distinct cryptographic uses:
 

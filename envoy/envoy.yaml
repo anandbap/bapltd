@@ -17,6 +17,10 @@ static_resources:
           "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
           stat_prefix: bap_ingress_http
           codec_type: AUTO
+          # The path that is authorized must be the path that is routed.
+          normalize_path: true
+          merge_slashes: true
+          path_with_escaped_slashes_action: REJECT_REQUEST
           route_config:
             name: bap_protected_routes
             virtual_hosts:
@@ -50,16 +54,23 @@ static_resources:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
               http_service:
+                # Envoy appends the path it will forward upstream to path_prefix and keeps the method.
+                # BAP authorizes that. Never forward x-original-* from the client.
+                path_prefix: "/api/v1/auth/envoy"
                 server_uri:
-                  uri: "http://host.containers.internal:8080/api/v1/auth/envoy"
+                  uri: "http://host.containers.internal:8080"
                   cluster: bap_controlplane_authz_cluster
                   timeout: 0.5s
                 authorization_request:
                   allowed_headers:
                     patterns:
                     - exact: "authorization"
+                    - exact: "dpop"
                     - exact: "x-bap-session-id"
-                    - exact: "x-original-uri"
+                  headers_to_add:
+                  # Replaced with $BAP_GATEWAY_TOKEN by run_envoy_podman.sh / .bat.
+                  - key: "x-bap-gateway-token"
+                    value: "__BAP_GATEWAY_TOKEN__"
                 authorization_response:
                   allowed_upstream_headers:
                     patterns:

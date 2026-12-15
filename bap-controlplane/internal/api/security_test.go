@@ -106,7 +106,7 @@ func TestAgentTargetRevokesLinkedSession(t *testing.T) {
 	if !s.sessionStore.IsRevoked(sess.SessionID) {
 		t.Fatal("registry agent changed state but linked session authority was not revoked")
 	}
-	if !strings.Contains(w.Body.String(), "workload process was not terminated") {
+	if !strings.Contains(w.Body.String(), "workload process was not terminated by the control plane") {
 		t.Fatalf("response did not explain revoke semantics: %s", w.Body.String())
 	}
 }

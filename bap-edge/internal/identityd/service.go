@@ -102,7 +102,27 @@ func callerPID(r *http.Request) (int, error) {
 	if !ca.IP.IsLoopback() {
 		return 0, errors.New("only local callers are served")
 	}
-	return CallerPID(ca, sa)
+	pid, err := CallerPID(ca, sa)
+	if err != nil {
+		return 0, err
+	}
+	// A loopback port is open to every account on the machine, and this service holds the
+	// workstation's host credential. Serve only the user it runs as.
+	if err := checkOwner(pid); err != nil {
+		return 0, err
+	}
+	return pid, nil
+}
+
+var errOtherUser = errors.New("the caller does not run as the identity service's user")
+
+// checkOwner is a variable so tests can stand in for another account.
+var checkOwner = func(pid int) error {
+	same, err := sameUser(pid)
+	if err != nil || !same {
+		return errOtherUser
+	}
+	return nil
 }
 
 // instanceFor finds the instance the calling process belongs to.
@@ -173,8 +193,14 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "definition and pid are required")
 		return
 	}
-	caller, err := callerPID(r)
-	if err != nil {
+	// Only a process outside every instance may start a top-level one. An agent that could would
+	// shed its parent's scope and put the new instance outside subtree revocation.
+	existing, caller, err := s.instanceFor(r)
+	if err == nil {
+		fail(w, http.StatusForbidden, "the caller already belongs to instance "+existing.ID+"; start a subagent instead")
+		return
+	}
+	if !errors.Is(err, errNotAgent) {
 		fail(w, http.StatusForbidden, err.Error())
 		return
 	}

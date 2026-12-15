@@ -931,6 +931,16 @@ func runWatchLoop(watchPID int, serverURL, sessionID, appID string, instanceIDOp
 			cleanupSessionMarker(sessionID, watchPID)
 			return
 		}
+		if statusHB == "stopped" {
+			// An administrator stopped this session. End the workload, but write no revocation
+			// marker: the user may start a new session.
+			fmt.Fprintf(os.Stderr, "[bapedge watch] Session %s stopped by administrator.\n", sessionID)
+			if watchPID > 0 {
+				killProcessPID(watchPID)
+			}
+			cleanupSessionMarker(sessionID, watchPID)
+			return
+		}
 		syncRevocationsFast(serverURL, "policy.cedar")
 		revokedByState := isSessionRevokedInState(sessionID)
 
@@ -1090,6 +1100,9 @@ func pulseHeartbeat(serverURL, sessionID string) (string, string, int64) {
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&res); err == nil {
 		if res.Status == "closed" {
+			if res.Action == "kill" {
+				return "stopped", res.Reason, res.ScanEpoch
+			}
 			return "closed", res.Reason, res.ScanEpoch
 		}
 		if res.Status == "revoked" || res.Action == "terminate" {

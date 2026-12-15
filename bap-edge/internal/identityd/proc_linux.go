@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // CallerPID returns the process that owns the client end of a loopback TCP connection. It finds the
@@ -92,6 +93,19 @@ func ParentOf(pid int) (int, error) {
 func Alive(pid int) bool {
 	_, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
 	return err == nil
+}
+
+// sameUser reports whether pid runs as the same user as this process.
+func sameUser(pid int) (bool, error) {
+	info, err := os.Stat(fmt.Sprintf("/proc/%d", pid))
+	if err != nil {
+		return false, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false, errors.New("cannot read the process owner")
+	}
+	return int(st.Uid) == os.Geteuid(), nil
 }
 
 // Supported says whether this platform can bind a caller to a process.

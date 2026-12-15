@@ -2,7 +2,7 @@
 
 Date: November 27, 2026
 
-Status: **Proposed.** Not implemented. The decisions below need owner approval before BAP-1502 and BAP-1503 build on them. Ticket: BAP-1501.
+Status: **Partly superseded by [ADR-013](ADR-013-Agent-Instance-Identity.md)**, which implements per-instance identity at `process` assurance with a same-user identity service. Still proposed and not implemented from this ADR: the launcher service under its own account, per-instance AppContainer SID, hardware-held keys and signed launch Facts. The Context section describes the code as of November 27, 2026 and is no longer current. Ticket: BAP-1501.
 
 ## Context
 
@@ -10,7 +10,7 @@ BAP enrolls workstations and issues bounded grants, but cannot show that a speci
 
 - Remote grants are HMAC-signed bearer tokens ([grants.go](../../bap-controlplane/internal/authz/grants.go)). No key is bound to them.
 - The control plane accepts a reported binary hash and session ID. Neither proves which process is calling.
-- [IssueSVID](../../bap-controlplane/internal/attestation/spiffe.go) returns a placeholder certificate string with no key pair.
+- `IssueSVID` returned a placeholder certificate string with no key pair (removed December 15, 2026).
 - The [AppContainer runner](../../bap-edge/cmd/boundary_appcontainer.go) names its profile after the workspace, so two runs in one workspace share a SID.
 - The [AppContainer launch](../../bap-edge/internal/appcontainer/appcontainer_windows.go) used no Job Object and terminated only the direct process on timeout. This was fixed after the spike below.
 

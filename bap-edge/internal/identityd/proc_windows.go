@@ -113,5 +113,41 @@ func Alive(pid int) bool {
 	return code == stillActive
 }
 
+func userSID(t syscall.Token) (string, error) {
+	u, err := t.GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return u.User.Sid.String()
+}
+
+// sameUser reports whether pid runs as the same Windows account as this process.
+func sameUser(pid int) (bool, error) {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return false, err
+	}
+	defer syscall.CloseHandle(h)
+	var theirs syscall.Token
+	if err := syscall.OpenProcessToken(h, syscall.TOKEN_QUERY, &theirs); err != nil {
+		return false, err
+	}
+	defer theirs.Close()
+	mine, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return false, err
+	}
+	defer mine.Close()
+	a, err := userSID(theirs)
+	if err != nil {
+		return false, err
+	}
+	b, err := userSID(mine)
+	if err != nil {
+		return false, err
+	}
+	return a == b, nil
+}
+
 // Supported says whether this platform can bind a caller to a process.
 const Supported = true
