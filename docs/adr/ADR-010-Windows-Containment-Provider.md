@@ -21,7 +21,7 @@ does not currently work inside the AppContainer that `bap run` creates?
 | Allow network only through the approved route | BAP-1503 acceptance |
 | Fail launch if containment cannot be applied; clean up on termination | BAP-1503 acceptance |
 | Let permitted workspace operations succeed | BAP-1503 acceptance |
-| Run natively without administrator rights, Docker or WSL | Stated user constraint, [JIRA_STORIES.md](../../JIRA_STORIES.md) (ADR-001, BAP-1011) |
+| Run natively without administrator rights, Docker or WSL | Stated user constraint (ADR-001, BAP-1011) |
 | Support identifying one running instance | [ADR-007](ADR-007-Workload-Identity-And-Managed-Launch.md) decision 3, written for AppContainer |
 | Support both PowerShell and bash | [Owner direction](#owner-direction-november-27-2026) |
 

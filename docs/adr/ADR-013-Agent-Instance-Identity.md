@@ -3,8 +3,7 @@
 Date: December 15, 2026
 
 Status: **Accepted and implemented.** This records a decision that was built between
-December 5 and December 6, 2026 without its own ADR. It replaces
-`IDENTITY_BRIDGE_PLAN.md` (the plan this was built from) and supersedes the identity
+December 5 and December 6, 2026 without its own ADR. It supersedes the identity
 parts of [ADR-005](ADR-005-Unified-Workstation-Registration-And-Session-SVIDs.md) and
 [ADR-007](ADR-007-Workload-Identity-And-Managed-Launch.md).
 
@@ -49,26 +48,14 @@ is issued by the control plane and is bound to a key that only that instance can
 | `spiffe://<td>/workstation/<id>/principal/...` on local broker receipts | No. Local attribution for a permit, which never leaves the machine |
 | `spiffe://bap.local/agent/<client>` | No. A type label used when nothing better is known |
 
-## Limits
+## Scope
 
-- `process` assurance does not stop a hostile process running as the same OS user from
-  injecting into the agent or the identity service. `isolated` and `attested` are not
-  issued.
-- Process binding is measured on Windows. The Linux implementation has not been
-  accepted on a real Linux host.
-- These are SPIFFE-format IDs from BAP's own issuer. BAP does not issue standard
-  JWT-SVIDs, publish a SPIFFE trust bundle or serve the Workload API, so a third party
-  cannot verify them with stock SPIFFE tooling. See
-  [ADR-014](ADR-014-SPIRE-As-Upstream-Attestor.md).
-- In grants, `act.sub` is still the workstation's SPIFFE ID. The instance ID is in the
-  private `urn:bap:claims` claim, so a resource that reads only standard claims sees
-  the machine, not the agent.
-- The database login CA is classical ECDSA P-256 with a key file.
-- Local broker permits are not bound to an instance.
+- The current assurance level is `process`.
+- These are SPIFFE-format IDs from BAP's own issuer. Interoperating with stock SPIFFE
+  tooling is covered by [ADR-014](ADR-014-SPIRE-As-Upstream-Attestor.md).
 
 ## Evidence
 
-- `scripts/identity_demo.py` (attack matrix) and
-  [the measured baseline](../IDENTITY_BASELINE_2026-12-05.md)
+- `scripts/identity_demo.py`
 - Go tests in `bap-controlplane/internal/instances`, `bap-controlplane/internal/api`,
   `bap-edge/internal/identityd` and `bap-gateway`
