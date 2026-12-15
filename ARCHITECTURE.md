@@ -1,6 +1,6 @@
 # BAP architecture and technical design
 
-Reviewed against the working tree on **2026-11-14**; sections 3 and 4 amended **2026-12-05** for ADR-012 and the canonical layer model. The principle-by-principle assessment is in [VISION_GAP_ANALYSIS.md](docs/VISION_GAP_ANALYSIS.md). This document replaces the accumulated epic-by-epic architecture narrative; git history preserves that narrative. It describes the current implementation and its limits, rather than treating the roadmap as delivered behavior.
+Reviewed against the working tree on **2026-11-14**; sections 3 and 4 amended **2026-12-05** for ADR-012 and the canonical layer model. This document replaces the accumulated epic-by-epic architecture narrative; git history preserves that narrative. It describes the current implementation and its limits, rather than treating the roadmap as delivered behavior.
 
 The checkout contains unreleased changes. In particular, daemon policy polling, nonce-bound server-directed policy version recovery, hooks-first prompt arbitration, session-separated uploads and explicit-state cleanup fixes require matching builds/deployment. Restarting an older installed binary does not install them.
 
@@ -13,7 +13,7 @@ The checkout contains unreleased changes. In particular, daemon policy polling, 
 | Native evidence | The selected OS/client actually ran the boundary test, rather than only rendering or cross-compiling it. |
 | Operationally qualified | A particular installed bundle, identity flow, service configuration, storage and acceptance run were verified together. |
 
-The current product is a Windows pilot candidate. Windows AppContainer tests provide native boundary evidence. The checkout does not establish complete enterprise fleet coverage, native non-Windows parity, individual administrator SSO or a qualified multi-replica authority service. [The backlog](JIRA_STORIES.md) and [operator qualification](docs/MAINTAINER_PILOT_QUALIFICATION.md) retain those gates.
+The current product is a Windows pilot candidate. Windows AppContainer tests provide native boundary evidence. The checkout does not establish complete enterprise fleet coverage, native non-Windows parity, individual administrator SSO or a qualified multi-replica authority service. See [operator qualification](docs/MAINTAINER_PILOT_QUALIFICATION.md).
 
 The security boundary is the component that actually receives and checks an operation. A prompt, task description, source label, hostname or process observation is evidence/context, not executable authority.
 

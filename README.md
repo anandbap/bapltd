@@ -6,7 +6,7 @@ BAP provides policy checks, bounded local permits and gateway grants ([how they 
 
 ## Start here
 
-- [Vision gap analysis](docs/VISION_GAP_ANALYSIS.md): the five principles (own agent identity, zero standing privileges, grant for every task, intent is never authority, runtime-agnostic), the five interception layers, a scorecard, and open-source readiness.
+- [Vision](VISION.md)
 - [Agent instance identity (ADR-013)](docs/adr/ADR-013-Agent-Instance-Identity.md): how a SPIFFE-format name becomes a key-bound identity for each agent and subagent, and what it does not prove.
 - [Architecture and limitations](ARCHITECTURE.md): current components, trust boundaries, source evidence and outstanding work.
 - [Execution model](docs/EXECUTION_MODEL.md): decision-only hooks, broker execution and native sandbox providers.
@@ -14,7 +14,7 @@ BAP provides policy checks, bounded local permits and gateway grants ([how they 
 - [Independent reporting](docs/INDEPENDENT_LAYER_REPORTING.md) and [prompt arbitration](docs/LAYERED_FALLBACK_REPORTING_DESIGN.md).
 - [Security assurance FAQ](docs/FAQ_AND_SECURITY_ASSURANCE.md) and [telemetry privacy](docs/TELEMETRY_PRIVACY.md).
 - [Installed-product demo](DEMO_CLAUDE_CODEX_ZERO_TRUST.md), [pilot runbook](docs/PILOT_RUNBOOK.md), and [maintainer qualification](docs/MAINTAINER_PILOT_QUALIFICATION.md).
-- [Capability model](docs/CAPABILITY_MODEL.md), [capability claim matrix](docs/capability-matrix.json), and [backlog](JIRA_STORIES.md).
+- [Capability model](docs/CAPABILITY_MODEL.md) and [capability claim matrix](docs/capability-matrix.json).
 
 ## What exists and where it stops
 
