@@ -242,7 +242,7 @@ func spoolFileHookDecision(decision, reason string) error {
 				return err
 			}
 			go func() {
-				client := &http.Client{Timeout: 800 * time.Millisecond}
+				client := &http.Client{Timeout: 800 * time.Millisecond, Transport: defaultTransport()}
 				resp, err := client.Post(serverURL+"/api/activity/ingest", "application/json", bytes.NewReader(actBody))
 				if err == nil && resp != nil {
 					_ = resp.Body.Close()

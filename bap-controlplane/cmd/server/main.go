@@ -188,6 +188,10 @@ func runStart(args []string) {
 	if err != nil {
 		log.Fatalf("[bapcontrolplane] %v", err)
 	}
+	// The server's own calls (identity providers, SIEM) read the variable, so the flag applies to them.
+	if err := os.Setenv(tlsutil.TransportEnv, transport); err != nil {
+		log.Fatalf("[bapcontrolplane] %v", err)
+	}
 
 	if *detach && !*fg {
 		exe, err := os.Executable()

@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"bap-edge/internal/httptransport"
 	"bap-edge/internal/state"
 	"bytes"
 	"crypto/rand"
@@ -83,7 +84,7 @@ func ReportActivity(controlPlaneURL string, event *CanonicalActivityEvent) error
 			},
 		})
 		if err == nil {
-			client := &http.Client{Timeout: 3 * time.Second}
+			client := &http.Client{Timeout: 3 * time.Second, Transport: httptransport.Hybrid(nil)}
 			url := strings.TrimRight(controlPlaneURL, "/") + "/api/v1/audit/ingest"
 			req, rerr := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
 			if rerr == nil {

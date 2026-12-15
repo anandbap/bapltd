@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 )
 
 const (
@@ -26,12 +27,29 @@ func hybridTransport(tr *http.Transport) http.RoundTripper {
 	case "", "observe":
 		return tr
 	case transportRequireHybrid:
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{}
+		}
 		tr.TLSClientConfig.MinVersion = tls.VersionTLS13
 		tr.TLSClientConfig.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
 		return &hybridOnly{next: tr}
 	}
 	return &hybridOnly{err: fmt.Errorf("unknown %s value %q: use observe or %s", transportEnv, value, transportRequireHybrid)}
 }
+
+// defaultTransport applies BAP_TRANSPORT to a client with no TLS settings of its own. Under observe
+// it is nil, so the client uses Go's default transport.
+func defaultTransport() http.RoundTripper {
+	if value := strings.TrimSpace(os.Getenv(transportEnv)); value == "" || strings.EqualFold(value, "observe") {
+		return nil
+	}
+	return strictDefault()
+}
+
+// strictDefault is shared, so that clients made per event reuse connections.
+var strictDefault = sync.OnceValue(func() http.RoundTripper {
+	return hybridTransport(http.DefaultTransport.(*http.Transport).Clone())
+})
 
 type hybridOnly struct {
 	next http.RoundTripper

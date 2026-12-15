@@ -6,6 +6,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+
+	"bap-gateway/internal/httptransport"
 )
 
 type backendResponse struct {
@@ -49,6 +51,7 @@ func protectedBackend(cfg GatewayConfig) (http.HandlerFunc, error) {
 		return nil, fmt.Errorf("protected backend requires BAP_BACKEND_TOKEN of at least 32 characters")
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = httptransport.Hybrid(nil)
 	director := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		director(r)

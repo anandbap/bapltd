@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bap-controlplane/internal/tlsutil"
 )
 
 // SIEMEvent represents a security event normalized for SOC ingestion (BAP-722).
@@ -40,7 +42,7 @@ func NewSIEMExporter(webhookURL string) *SIEMExporter {
 	return &SIEMExporter{
 		webhookURL: webhookURL,
 		events:     make([]SIEMEvent, 0, 100),
-		client:     &http.Client{Timeout: 5 * time.Second},
+		client:     &http.Client{Timeout: 5 * time.Second, Transport: tlsutil.Hybrid(nil)},
 	}
 }
 

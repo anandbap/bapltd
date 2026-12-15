@@ -7,7 +7,13 @@ import (
 	"time"
 
 	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/tlsutil"
 )
+
+// idpClient calls an identity provider under the transport setting. A zero timeout means none.
+func idpClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: tlsutil.Hybrid(nil)}
+}
 
 // keyExchange names the TLS key exchange of the connection a request arrived on, as observed by this
 // process. It is empty when this process did not terminate TLS, for example behind Render.

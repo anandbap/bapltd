@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"bap-edge/internal/httptransport"
 )
 
 // AddrEnv names the variable that tells a process where its identity service listens. A process
@@ -37,7 +39,7 @@ func Call(addr, path string, in any) (int, []byte, error) {
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: httptransport.Hybrid(&http.Transport{DisableKeepAlives: true})}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("identity service not reachable at %s: %w", addr, err)
