@@ -486,7 +486,7 @@ do not manufacture another session to evade policy.
 ### 2.14 Agent Instance Identity (`bapedge identity`)
 
 Every agent process tree gets its own identity, its own Ed25519 key and its own
-grants. See [IDENTITY_BRIDGE_PLAN.md](IDENTITY_BRIDGE_PLAN.md). Instance keys live
+grants. See [ADR-013](adr/ADR-013-Agent-Instance-Identity.md). Instance keys live
 only in the memory of `identity serve`. The service attributes each caller from the
 operating system's connection table, not from anything the caller sends. Assurance is
 `process` (same OS user, no isolation); Linux support is built but untested.

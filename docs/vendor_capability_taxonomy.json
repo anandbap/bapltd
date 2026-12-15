@@ -15,7 +15,7 @@
       "id": "trust_workload_identity",
       "principle": "Trust",
       "name": "Workload Identity & Cryptographic Attestation",
-      "bap": { "grade": "verified", "evidence": "bap-controlplane/internal/attestation/spiffe.go", "notes": "Native X.509 SVID generation, SPIFFE trust domain verification, and rotating session credentials" },
+      "bap": { "grade": "partial", "evidence": "bap-controlplane/internal/instances/registry.go", "notes": "Control-plane-issued per-instance SPIFFE-format IDs bound to an instance key, at process assurance. No standard SVID issuance, trust bundle or external workload attestation" },
       "keycard": { "grade": "verified", "evidence": "https://www.keycard.ai/docs/identity", "notes": "JWT/OIDC workload assertion minting" },
       "runlayer": { "grade": "partial", "evidence": "https://runlayer.com/docs/auth", "notes": "Kubernetes service account token delegation" },
       "air_security": { "grade": "partial", "evidence": "https://airsecurity.io/docs/identity", "notes": "API key mapping at LLM gateway" }

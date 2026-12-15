@@ -7,6 +7,11 @@ Status: **Accepted. Phases 1 to 4 are implemented** for control-plane grants
 `bap.grant.v1` keep their formats for now. This ADR keeps ADR-008's enforcement
 semantics: one audience, the resource owns consumption, idempotency and receipts.
 
+Amended by [ADR-013](ADR-013-Agent-Instance-Identity.md): `cnf.jkt` is now the agent
+**instance** key, not the workstation key, and grants without an instance are refused.
+`act.sub` is still the workstation's SPIFFE ID; the instance ID is in `urn:bap:claims`.
+The agent JWT-SVID described below was not built.
+
 The Problem, Decision and Migration sections below are the proposal as accepted.
 Where the implementation differs, [Implementation](#implementation) says so.
 

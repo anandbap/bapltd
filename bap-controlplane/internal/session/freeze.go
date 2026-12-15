@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -11,6 +12,12 @@ const (
 )
 
 // StopSession permanently terminates a session. Once stopped, it cannot be resumed.
+// WasStopped reports whether a close reason means an administrator stopped the session or its root.
+func WasStopped(closeReason string) bool {
+	return closeReason == StoppedReason || closeReason == "Session stopped by administrator" ||
+		(strings.HasPrefix(closeReason, "Root orchestrator ") && strings.HasSuffix(closeReason, " stopped"))
+}
+
 func (s *Store) StopSession(id string) (*Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
