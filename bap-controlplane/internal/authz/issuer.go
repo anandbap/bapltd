@@ -49,6 +49,60 @@ func workstationIssuer(secret string) (*mldsa.PrivateKey, jose.JWK, error) {
 	return key, jwk, nil
 }
 
+// grantIssuerPQ derives the ML-DSA-65 key that signs grants and their status
+// list. It is separate from the workstation key: that one is never published
+// and signs nothing but workstation credentials.
+func grantIssuerPQ(secret string) (*mldsa.PrivateKey, jose.JWK, error) {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("bap.grant-issuer.mldsa65.v1"))
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), mac.Sum(nil))
+	if err != nil {
+		return nil, jose.JWK{}, err
+	}
+	jwk, err := jose.PublicJWK(key.Public())
+	if err != nil {
+		return nil, jose.JWK{}, err
+	}
+	return key, jwk, nil
+}
+
+// SetGrantSignature chooses the algorithm of new grants and of the status list:
+// "EdDSA" (also the empty string) or "ML-DSA-65". It never falls back. The
+// ML-DSA key is published in the JWKS only while it is chosen, so every
+// verifier must understand AKP keys before this is turned on. Call it before
+// serving requests; grants do not outlive a restart, so there is nothing
+// signed the other way to keep verifying.
+func (tm *TokenMinter) SetGrantSignature(alg string) error {
+	switch alg {
+	case "", jose.AlgEdDSA:
+		tm.signGrantsPQ = false
+	case jose.AlgMLDSA65:
+		if tm.grantKeyPQ == nil {
+			return errors.New("ML-DSA-65 grant signatures are unavailable in this build")
+		}
+		tm.signGrantsPQ = true
+	default:
+		return fmt.Errorf("unknown grant signature %q: use %s or %s", alg, jose.AlgEdDSA, jose.AlgMLDSA65)
+	}
+	return nil
+}
+
+// GrantSignature returns the algorithm of new grants.
+func (tm *TokenMinter) GrantSignature() string {
+	if tm.signGrantsPQ {
+		return jose.AlgMLDSA65
+	}
+	return jose.AlgEdDSA
+}
+
+// grantSigner returns the key that signs grants and the status list, and its kid.
+func (tm *TokenMinter) grantSigner() (crypto.Signer, string) {
+	if tm.signGrantsPQ {
+		return tm.grantKeyPQ, tm.grantJWKPQ.Kid
+	}
+	return tm.issuerKey, tm.publicJWK.Kid
+}
+
 // SetWorkstationSignature chooses the algorithm of new workstation credentials:
 // "EdDSA" (also the empty string) or "ML-DSA-65". It never falls back: a value
 // that cannot be honoured is an error. Credentials of either algorithm keep
@@ -81,6 +135,10 @@ func (tm *TokenMinter) WorkstationSignature() string {
 // is not published.
 func (tm *TokenMinter) verificationKeys() jose.JWKS {
 	set := tm.JWKS()
+	if tm.signGrantsPQ {
+		// Still needed here for Ed25519 workstation credentials.
+		set.Keys = append(set.Keys, tm.publicJWK)
+	}
 	if tm.workstationKey != nil {
 		set.Keys = append(set.Keys, tm.workstationJWK)
 	}
@@ -119,15 +177,23 @@ func (tm *TokenMinter) DefaultAudience() string {
 	return tm.defaultAudience
 }
 
-// JWKS returns the public keys that verify this issuer's tokens.
+// JWKS returns the public keys that verify this issuer's tokens. With ML-DSA
+// grants on, the Ed25519 key is left out: nothing a resource server verifies
+// is signed with it, so a forged Ed25519 grant must not verify anywhere.
 func (tm *TokenMinter) JWKS() jose.JWKS {
 	k := tm.publicJWK
+	if tm.signGrantsPQ {
+		k = tm.grantJWKPQ
+	}
 	k.Use = "sig"
 	return jose.JWKS{Keys: []jose.JWK{k}}
 }
 
-// KeyID returns the kid of the current signing key.
-func (tm *TokenMinter) KeyID() string { return tm.publicJWK.Kid }
+// KeyID returns the kid of the key that signs grants.
+func (tm *TokenMinter) KeyID() string {
+	_, kid := tm.grantSigner()
+	return kid
+}
 
 // AuthorityEpoch identifies this control-plane run. Grants of an earlier run
 // are refused, because their use counts were not kept.
@@ -139,12 +205,14 @@ func (tm *TokenMinter) StatusListURI() string {
 }
 
 // sign serializes and signs claims as an RFC 9068 access token. Grants are
-// signed with Ed25519; workstation credentials with the chosen algorithm.
+// signed with the grant algorithm; workstation credentials with their own.
 func (tm *TokenMinter) sign(c *GrantClaims) (string, error) {
-	var key crypto.Signer = tm.issuerKey
-	kid := tm.publicJWK.Kid
-	if c.TokenUse == "workstation" && tm.signWorkstationPQ {
-		key, kid = tm.workstationKey, tm.workstationJWK.Kid
+	key, kid := tm.grantSigner()
+	if c.TokenUse == "workstation" {
+		key, kid = tm.issuerKey, tm.publicJWK.Kid
+		if tm.signWorkstationPQ {
+			key, kid = tm.workstationKey, tm.workstationJWK.Kid
+		}
 	}
 	return jose.SignJSON(key, map[string]any{"typ": jose.TypAccessToken, "kid": kid}, c.wire())
 }
@@ -155,6 +223,9 @@ func (tm *TokenMinter) assignStatusLocked(c *GrantClaims) {
 	c.StatusIdx = tm.nextStatusIdx
 	c.StatusURI = tm.issuer + "/oauth2/status/" + tm.authorityEpoch
 	tm.statusIdx[c.GrantID] = tm.nextStatusIdx
+	if c.Exp > 0 {
+		tm.grantExpiry[c.GrantID] = c.Exp
+	}
 	tm.nextStatusIdx++
 }
 
@@ -181,6 +252,15 @@ func (tm *TokenMinter) parse(token string) (*GrantClaims, error) {
 	}
 	if signer.Kid == tm.workstationJWK.Kid && (w.BAP == nil || w.BAP.TokenUse != "workstation") {
 		return nil, fmt.Errorf("the workstation issuer key signs only workstation credentials")
+	}
+	workstation := w.BAP != nil && w.BAP.TokenUse == "workstation"
+	if tm.signGrantsPQ {
+		if signer.Kid == tm.grantJWKPQ.Kid && workstation {
+			return nil, fmt.Errorf("the grant issuer key does not sign workstation credentials")
+		}
+		if signer.Kid == tm.publicJWK.Kid && !workstation {
+			return nil, fmt.Errorf("grants are signed with ML-DSA-65; an Ed25519 grant is refused")
+		}
 	}
 	if w.Iss != tm.Issuer() {
 		return nil, fmt.Errorf("token issuer %q is not this control plane", w.Iss)
@@ -377,9 +457,18 @@ func (tm *TokenMinter) StatusListToken(epoch string, now time.Time) (string, err
 	if epoch != tm.authorityEpoch {
 		return "", errors.New("unknown status list")
 	}
+	// Every gateway fetches this list. Building it walks all grants under the lock that grant use
+	// also takes, so the signed list is reused until a revocation, until the grants outgrow it, or
+	// for 30 seconds. It is sized in blocks, so that a new grant does not invalidate it.
+	const block = 8192
 	tm.mu.Lock()
-	size := tm.nextStatusIdx
-	bits := make([]byte, (size+7)/8+1)
+	size := (tm.nextStatusIdx/block + 1) * block
+	generation := tm.revocations
+	if c := tm.statusCache; c != nil && c.generation == generation && c.size == size && now.Sub(c.built) < 30*time.Second && !now.Before(c.built) {
+		tm.mu.Unlock()
+		return c.token, nil
+	}
+	bits := make([]byte, size/8)
 	for grantID, idx := range tm.statusIdx {
 		if tm.revokedLocked(grantID) {
 			bits[idx/8] |= 1 << (idx % 8)
@@ -402,7 +491,26 @@ func (tm *TokenMinter) StatusListToken(epoch string, now time.Time) (string, err
 			"lst":  base64.RawURLEncoding.EncodeToString(buf.Bytes()),
 		},
 	}
-	return jose.SignJSON(tm.issuerKey, map[string]any{"typ": jose.TypStatusList, "kid": tm.publicJWK.Kid}, claims)
+	key, kid := tm.grantSigner()
+	token, err := jose.SignJSON(key, map[string]any{"typ": jose.TypStatusList, "kid": kid}, claims)
+	if err != nil {
+		return "", err
+	}
+	tm.mu.Lock()
+	// A revocation that landed while this list was being signed is not in it, so it is not kept.
+	if tm.revocations == generation {
+		tm.statusCache = &signedStatusList{token: token, generation: generation, size: size, built: now}
+	}
+	tm.mu.Unlock()
+	return token, nil
+}
+
+// signedStatusList is a status list token and the state it was built from.
+type signedStatusList struct {
+	token      string
+	generation uint64
+	size       int
+	built      time.Time
 }
 
 // revokedLocked reports whether a grant or an ancestor is revoked. The caller

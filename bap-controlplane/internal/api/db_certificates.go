@@ -132,13 +132,13 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 		refuse(err.Error())
 		return
 	}
-	rules := s.policyStore.GrantRules()
-	if !rules.Enforce {
+	rules := s.policyStore.GrantDecider()
+	if !rules.Enforced() {
 		refuse("grant rules: database certificates are issued only while grant rules are enforced")
 		return
 	}
-	if !rules.Allows(inst.Definition, dbcert.Action, req.Resource) {
-		refuse(fmt.Sprintf("grant rules: agent type %q is not allowed action %q on %q", inst.Definition, dbcert.Action, req.Resource))
+	if reason := s.lineageRefusal(rules, inst, dbcert.Action, req.Resource); reason != "" {
+		refuse(reason)
 		return
 	}
 	if err := authz.CheckBoundedTarget(agent.PermittedScopes, dbcert.Action, req.Resource); err != nil {

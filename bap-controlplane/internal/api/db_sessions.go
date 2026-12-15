@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -117,12 +116,12 @@ func (s *Server) databaseAccess(instanceID, resource string) error {
 			return errors.New("the owner's access is revoked")
 		}
 	}
-	rules := s.policyStore.GrantRules()
-	if !rules.Enforce {
+	rules := s.policyStore.GrantDecider()
+	if !rules.Enforced() {
 		return errors.New("grant rules are not enforced")
 	}
-	if !rules.Allows(inst.Definition, dbcert.Action, resource) {
-		return fmt.Errorf("no grant rule allows agent type %q on %s", inst.Definition, resource)
+	if reason := s.lineageRefusal(rules, inst, dbcert.Action, resource); reason != "" {
+		return errors.New(reason)
 	}
 	return authz.CheckBoundedTarget(host.PermittedScopes, dbcert.Action, resource)
 }

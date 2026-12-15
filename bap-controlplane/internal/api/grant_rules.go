@@ -1,23 +1,20 @@
 package api
 
 import (
-	"fmt"
 	"strings"
 	"time"
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/instances"
+	"bap-controlplane/internal/policy"
 )
 
 // grantRuleRefusal returns why the grant rules refuse this instance the operation, or "" when they
 // allow it. Every path that gives an agent instance authority must ask.
 func (s *Server) grantRuleRefusal(inst *instances.Instance, action, resource string) string {
-	if s.policyStore.GrantRules().Allows(inst.Definition, action, resource) {
+	reason := s.lineageRefusal(s.policyStore.GrantDecider(), inst, action, resource)
+	if reason == "" {
 		return ""
-	}
-	reason := fmt.Sprintf("grant rules: agent type %q is not allowed action %q on %q", inst.Definition, action, resource)
-	if action == "" || resource == "" {
-		reason = "grant rules: a grant must name its action and its resource"
 	}
 	if s.auditStore != nil {
 		_, _ = s.auditStore.Ingest([]audit.Event{{
@@ -26,6 +23,32 @@ func (s *Server) grantRuleRefusal(inst *instances.Instance, action, resource str
 		}})
 	}
 	return reason
+}
+
+// lineageRefusal asks the policies about the instance and about every instance above it. An agent
+// names the type of the subagents it starts, so a subagent's own type alone would let it pick up
+// whatever any other type is allowed.
+func (s *Server) lineageRefusal(d *policy.GrantDecider, inst *instances.Instance, action, resource string) string {
+	if reason := d.Refusal(grantSubject(inst), action, resource); reason != "" || !d.Enforced() {
+		return reason
+	}
+	for id, hops := inst.Parent, 0; id != ""; hops++ {
+		ancestor, ok := s.instances.Get(id)
+		if !ok || hops >= 64 {
+			return "grant rules: the instance's parent chain cannot be resolved"
+		}
+		if reason := d.Refusal(grantSubject(ancestor), action, resource); reason != "" {
+			return reason + " (checked for " + ancestor.ID + ", which started this subagent)"
+		}
+		id = ancestor.Parent
+	}
+	return ""
+}
+
+// grantSubject is what the grant policies may know about an instance. All of it comes from the
+// control plane's own record.
+func grantSubject(inst *instances.Instance) policy.GrantSubject {
+	return policy.GrantSubject{AgentType: inst.Definition, Assurance: inst.Assurance, Subagent: inst.Parent != "", Depth: inst.Depth}
 }
 
 // revokeNarrowedGrants revokes the grants of every agent type that has just lost a permission, so
@@ -39,8 +62,23 @@ func (s *Server) revokeNarrowedGrants(agentTypes []string) []string {
 		affected[t] = true
 	}
 	var revoked []string
-	for _, inst := range s.instances.List("") {
-		if !affected["*"] && !affected[inst.Definition] {
+	list := s.instances.List("")
+	types := map[string]string{} // instance -> definition
+	parents := map[string]string{}
+	for _, inst := range list {
+		types[inst.ID], parents[inst.ID] = inst.Definition, inst.Parent
+	}
+	// A subagent also loses what any instance above it loses.
+	lost := func(id string) bool {
+		for hops := 0; id != "" && hops < 64; id, hops = parents[id], hops+1 {
+			if affected[types[id]] {
+				return true
+			}
+		}
+		return false
+	}
+	for _, inst := range list {
+		if !affected["*"] && !lost(inst.ID) {
 			continue
 		}
 		for _, g := range inst.Grants {

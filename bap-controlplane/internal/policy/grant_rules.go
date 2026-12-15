@@ -3,6 +3,7 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 )
 
@@ -19,6 +20,10 @@ type GrantRule struct {
 type GrantRules struct {
 	Enforce bool        `json:"enforce"`
 	Rules   []GrantRule `json:"rules"`
+	// Cedar holds the admin's own policies, evaluated together with Rules (see grant_cedar.go). In an
+	// update, leaving it out keeps the current text, so a client that only edits Rules cannot remove
+	// a forbid. Send "" to clear it.
+	Cedar *string `json:"cedar,omitempty"`
 }
 
 // ErrGrantRule marks a rejected rule set.
@@ -29,31 +34,11 @@ const (
 	maxGrantRuleText = 200
 )
 
-// Allows reports whether an agent of this type may be given a grant for the operation.
+// Allows reports whether an agent of this type may be given a grant for the operation. It compiles
+// the rules; the server uses Store.GrantDecider, which is compiled once per change.
 func (g GrantRules) Allows(agentType, action, resource string) bool {
-	if !g.Enforce {
-		return true
-	}
-	// A grant that does not name its operation and target could be used for anything the host
-	// may do, which is what the rules exist to prevent.
-	if action == "" || resource == "" {
-		return false
-	}
-	for _, r := range g.Rules {
-		if (r.AgentType == "*" || r.AgentType == agentType) &&
-			(r.Action == "*" || strings.EqualFold(r.Action, action)) && ruleCovers(r.Resource, resource) {
-			return true
-		}
-	}
-	return false
-}
-
-func ruleCovers(pattern, resource string) bool {
-	if pattern == "*" || pattern == resource {
-		return true
-	}
-	prefix, wild := strings.CutSuffix(pattern, "*")
-	return wild && strings.HasPrefix(resource, prefix) && !strings.Contains(resource, "..")
+	d, _ := g.Compile()
+	return d.Refusal(GrantSubject{AgentType: agentType}, action, resource) == ""
 }
 
 // Narrowed returns the agent types that lose something when next replaces g. "*" means every type.
@@ -62,6 +47,11 @@ func (g GrantRules) Narrowed(next GrantRules) []string {
 		return nil
 	}
 	if !g.Enforce {
+		return []string{"*"}
+	}
+	// What a change to Cedar text takes away cannot be read off the text, so every grant is
+	// issued again under the new policies.
+	if strings.TrimSpace(g.cedarText()) != strings.TrimSpace(next.cedarText()) {
 		return []string{"*"}
 	}
 	kept := map[GrantRule]bool{}
@@ -81,6 +71,9 @@ func (g GrantRules) Narrowed(next GrantRules) []string {
 
 func normalizeGrantRules(in GrantRules) (GrantRules, error) {
 	out := GrantRules{Enforce: in.Enforce, Rules: []GrantRule{}}
+	if text := strings.TrimSpace(in.cedarText()); text != "" {
+		out.Cedar = &text
+	}
 	if len(in.Rules) > maxGrantRules {
 		return out, fmt.Errorf("%w: at most %d rules", ErrGrantRule, maxGrantRules)
 	}
@@ -112,19 +105,60 @@ func (s *Store) grantRulesLocked() GrantRules {
 	if s.grantRules != nil {
 		out.Enforce = s.grantRules.Enforce
 		out.Rules = append(out.Rules, s.grantRules.Rules...)
+		if s.grantRules.Cedar != nil {
+			text := *s.grantRules.Cedar
+			out.Cedar = &text
+		}
 	}
 	return out
 }
 
+// GrantDecider returns the current rules, compiled.
+func (s *Store) GrantDecider() *GrantDecider {
+	s.mu.RLock()
+	source, cached := s.grantRules, s.grantDecider
+	s.mu.RUnlock()
+	if cached != nil && cached.source == source {
+		return cached.decider
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.grantDecider; c != nil && c.source == s.grantRules {
+		return c.decider
+	}
+	d, err := s.grantRulesLocked().Compile()
+	if err != nil {
+		log.Printf("[policy] grant rules do not compile; refusing grants while they are enforced: %v", err)
+	}
+	s.grantDecider = &compiledGrantRules{source: s.grantRules, decider: d}
+	return d
+}
+
+// compiledGrantRules pairs a decider with the rules value it was compiled from. Rules are replaced,
+// never edited in place, so pointer identity says whether it is current.
+type compiledGrantRules struct {
+	source  *GrantRules
+	decider *GrantDecider
+}
+
 // SetGrantRules replaces the rules and returns the ones they replaced.
 func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
+	clearCedar := next.Cedar != nil && strings.TrimSpace(*next.Cedar) == ""
 	next, err = normalizeGrantRules(next)
 	if err != nil {
 		return GrantRules{}, err
 	}
+	keep := next.Cedar == nil && !clearCedar
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before = s.grantRulesLocked()
+	if keep {
+		next.Cedar = before.Cedar
+	}
+	// Refused here, while the admin can see why, and not later at the first grant request.
+	if _, err := next.Compile(); err != nil {
+		return before, err
+	}
 	previous := s.grantRules
 	s.grantRules = &next
 	if err := s.saveSettingsLocked(); err != nil {

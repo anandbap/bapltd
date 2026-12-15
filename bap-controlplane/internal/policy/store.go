@@ -103,6 +103,7 @@ type Store struct {
 
 	writeApproval *WriteApprovalSettings // nil means the defaults
 	grantRules    *GrantRules            // nil means not enforced
+	grantDecider  *compiledGrantRules    // grantRules compiled to Cedar; rebuilt when they change
 }
 
 // SetSigner enables asset-scoped Ed25519 signing of every sync response.
