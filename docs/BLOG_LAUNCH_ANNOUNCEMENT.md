@@ -107,14 +107,14 @@ How to read the status column:
 | Exact action and resource scope (RFC 9396) | Delivered | |
 | Single-use and counted grants, consumed atomically | Delivered, limited | Counted centrally, on a single control-plane node |
 | Audience restriction (RFC 8707) | Delivered | |
-| Token exchange endpoint (RFC 8693) | Delivered, limited | Cedar is not yet evaluated at issuance; registered scopes and grant rules decide |
+| Token exchange endpoint (RFC 8693) | Delivered, limited | Registered scopes set the ceiling; grant rules, evaluated as Cedar with optional admin policies, narrow it |
 | Introspection (RFC 7662) and AuthZEN 1.0 evaluation | Delivered | |
 | JWKS, issuer metadata (RFC 8414), resource metadata (RFC 9728) | Delivered, limited | One issuer key; no automated rotation ring yet |
 | Token Status List for offline revocation checks | Delivered, limited | Pull-based. Push (CAEP) is planned |
 | Agent-type grant rules | Delivered, limited | Agent type is self-declared by the registering process |
 | Delegated child grants with attenuation and use budgets | Delivered | A child can't exceed its parent |
 | BAP gateway as a reverse-proxy enforcement point | Delivered, limited | Protects the routes placed behind it |
-| Multi-tenant egress destination checks | Preview | Makes the allow/deny decision; does not forward traffic yet |
+| Multi-tenant egress destination checks | Preview | GitHub REST calls under `/repos/` can be forwarded with a token held by the gateway, opt-in, tested against a fake GitHub only. Other destinations get a decision and no forwarding |
 | Brokered downstream credentials (AWS, GitHub and others) | Preview | The exchange flow exists; it does not mint real provider credentials yet |
 | Envoy `ext_authz` | Preview | Endpoint authorizes the path and method Envoy forwards, and is unit tested. Read-only requests. Not yet run against a real Envoy |
 | SaaS token to session binding | Preview | Control-plane API |
@@ -194,7 +194,8 @@ See the [hands-on demo](DB_LOGIN_DEMO.md).
 | Hybrid TLS key exchange (X25519MLKEM768), observed | Delivered, limited | Where a proxy terminates TLS in front of BAP, BAP can't vouch for that leg |
 | `require-hybrid` transport mode | Opt-in | Refuses classical-only connections. For deployments where BAP terminates its own TLS |
 | ML-DSA-65 signed workstation credentials | Opt-in | RFC 9964. Proof keys are still Ed25519 |
-| ML-DSA grants, policy signatures and audit checkpoints | Not yet | On the [plan](security/pqc-implementation-plan.md) |
+| ML-DSA-65 signed grants and revocation list | Opt-in | `BAP_GRANT_SIG=ML-DSA-65`. Unit tested, not yet run in a deployment |
+| ML-DSA policy signatures and audit checkpoints | Not yet | On the [plan](security/pqc-implementation-plan.md) |
 
 We don't call BAP "quantum safe". Transport, identity, grants and audit each move separately, and we report them separately.
 
@@ -218,16 +219,14 @@ So nobody has to infer it:
 - Automated issuer key rotation
 - mTLS between BAP components
 - Push revocation
-- Cedar decisions at gateway grant issuance
 - Host-wide kernel enforcement. Landlock (not implemented), eBPF (simulation only), WFP (not implemented), Endpoint Security (not implemented), NetworkExtension (not implemented)
 
 ## What we're building next
 
-1. Cedar decisions at grant issuance, so one policy language decides both the command on the laptop and the call to the payments API.
-2. A supported Envoy integration.
-3. One real downstream credential broker, end to end.
-4. SPIFFE identities from SPIRE as a grant actor, for agents running on servers and Kubernetes.
-5. Temporal policy: "this agent read customer data, so no external calls for the rest of the session."
+1. A supported Envoy integration.
+2. GitHub App installation tokens for the egress path, so no long-lived token sits even at the gateway.
+3. SPIFFE identities from SPIRE as a grant actor, for agents running on servers and Kubernetes.
+4. Temporal policy: "this agent read customer data, so no external calls for the rest of the session."
 
 ## Are we production ready?
 

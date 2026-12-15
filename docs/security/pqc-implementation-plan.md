@@ -1,6 +1,6 @@
 # BAP post-quantum and crypto-agility: implementation plan
 
-Plan for `postquantum-chatgpt.md` (the spec). Based on a read of the repository on 2026-12-10 at `5ae6d481`; the identity root (section 4a) and the M0/M1 status were added on 2026-12-13 at `f8a9646e`. The only post-quantum signature implemented is the optional one for workstation credentials (M2a, off by default).
+Plan for `postquantum-chatgpt.md` (the spec). Based on a read of the repository on 2026-12-10 at `5ae6d481`; the identity root (section 4a) and the M0/M1 status were added on 2026-12-13 at `f8a9646e`. Two post-quantum signatures are implemented, both off by default: workstation credentials (M2a) and grants with their status list (M5, 2026-12-15).
 
 ## 1. Summary
 
@@ -15,7 +15,7 @@ Plan for `postquantum-chatgpt.md` (the spec). Based on a read of the repository 
 |---|---|---|
 | Mutual TLS | No server sets `ClientAuth`. Only the dashboard can optionally present a client certificate. | "Hybrid PQC mTLS" means building mTLS first. M1 delivers hybrid server-authenticated TLS; mTLS is a separate decision. |
 | SPIFFE/SPIRE | SPIFFE-shaped identifiers only. No SPIRE or go-spiffe. | Phase 5 has no certificate authority to extend. |
-| Cedar authorization | Cedar runs in the edge and validates policy in the control plane. Grant issuance does not evaluate it. | Posture requirements need a new decision point at issuance (M6). |
+| Cedar authorization | At the time of the read, grant issuance did not evaluate Cedar. Since 2026-12-15 the grant rules are evaluated as Cedar at issuance (`policy/grant_cedar.go`). | Posture requirements (M6) can be added to that decision point. |
 | Envoy | A demo `ext_authz` configuration in `envoy/`. | Not a production path. Document it as untested. |
 | AWS KMS | None. | Do not build a provider until there is a user for it. |
 | OpenTelemetry, metrics | None. | Report posture through audit events and the admin screen first. |
@@ -193,6 +193,8 @@ A derived key means whoever holds the server secret can sign. Evidence that must
 **Exit:** removing either signature is rejected; an old edge still works during the dual period. **Rollback:** stop requiring the second signature. Once an edge pins both, reverting needs a signed rotation, so rehearse it.
 
 ### M5: grant signatures
+
+Status 2026-12-15: implemented as `BAP_GRANT_SIG=ML-DSA-65`, control-plane wide and not yet per resource server. With it on, only the ML-DSA key is published and an Ed25519 grant is refused. Unit tested in the control plane and gateway; sizes, latency and a deployed run are outstanding.
 
 - Opt-in `grant_signature: ML-DSA-65` for the issuer, used only for resource servers that support it.
 - Agent instance keys and their DPoP proofs stay Ed25519. The workstation proof key does not (section 4a).
