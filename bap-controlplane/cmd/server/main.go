@@ -378,6 +378,10 @@ func runStart(args []string) {
 		log.Fatalf("BAP_WORKSTATION_SIG: %v", err)
 	}
 	log.Printf("[bapcontrolplane] New workstation credentials are signed with %s", minter.WorkstationSignature())
+	if err := minter.SetGrantSignature(strings.TrimSpace(os.Getenv("BAP_GRANT_SIG"))); err != nil {
+		log.Fatalf("BAP_GRANT_SIG: %v", err)
+	}
+	log.Printf("[bapcontrolplane] Grants are signed with %s (kid %s)", minter.GrantSignature(), minter.KeyID())
 
 	resolvedPolicy := *policyPath
 	if resolvedPolicy == "" {
