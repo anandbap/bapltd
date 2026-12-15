@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // BAP authority state (ZSP-REVIEW-01 hardening).
@@ -47,7 +48,25 @@ func normalizeAuthorityPath(p string) string {
 	return strings.ToLower(path.Clean(n))
 }
 
+// authorityDirsCache holds the last result of authorityDirs. Excluding the home directory resolves
+// symlinks, which costs about a millisecond on Windows, and this runs for every path an agent names.
+var authorityDirsCache struct {
+	sync.Mutex
+	key  string
+	dirs []string
+}
+
 func authorityDirs() []string {
+	key := strings.Join([]string{os.Getenv("BAP_ZSP_DIR"), os.Getenv("BAP_STATE_DIR"), os.Getenv("USERPROFILE"), os.Getenv("HOME")}, "\x00")
+	authorityDirsCache.Lock()
+	defer authorityDirsCache.Unlock()
+	if authorityDirsCache.key != key {
+		authorityDirsCache.key, authorityDirsCache.dirs = key, resolveAuthorityDirs()
+	}
+	return authorityDirsCache.dirs
+}
+
+func resolveAuthorityDirs() []string {
 	var dirs []string
 	if d := strings.TrimSpace(os.Getenv("BAP_ZSP_DIR")); d != "" {
 		dirs = append(dirs, d)
@@ -68,7 +87,8 @@ func authorityDirs() []string {
 }
 
 // IsBAPAuthorityPath reports whether p names BAP's own authority state (signing key, auto-approve
-// window, approval requests, grants, native decisions). It performs no filesystem access.
+// window, approval requests, grants, native decisions). It never looks up p on disk; the configured
+// state directories are resolved once per environment.
 func IsBAPAuthorityPath(p string) bool {
 	norm := normalizeAuthorityPath(p)
 	if norm == "" {
