@@ -355,9 +355,17 @@ func runStart(args []string) {
 	mux.HandleFunc("/api/v1/core-banking/", pepGuard(cfg, handleCoreBanking))
 
 	// Identity-Aware Egress Guard (BAP-530: PromptArmor Multi-Tenant Exfiltration Defense)
-	mux.HandleFunc("/api/v1/egress/proxy", pepEgressGuard(cfg, handleEgressProxy))
-	mux.HandleFunc("/api/v1/egress", pepEgressGuard(cfg, handleEgressProxy))
-	mux.HandleFunc("/egress/", pepEgressGuard(cfg, handleEgressProxy))
+	ghToken, err := githubToken()
+	if err != nil {
+		log.Fatalf("[bap-gateway] %v", err)
+	}
+	if ghToken != "" {
+		log.Printf("[bap-gateway] GitHub egress              : forwarding granted requests to api.github.com")
+	}
+	egressNext := egressHandler(ghToken, "", nil)
+	mux.HandleFunc("/api/v1/egress/proxy", pepEgressGuard(cfg, egressNext))
+	mux.HandleFunc("/api/v1/egress", pepEgressGuard(cfg, egressNext))
+	mux.HandleFunc("/egress/", pepEgressGuard(cfg, egressNext))
 
 	// Ephemeral JIT Token Brokering & Single-Use Grant Exchange Gateway (BAP-563)
 	exchangeGw := tokenexchange.NewTokenExchangeGateway(cfg.SecretKey)
