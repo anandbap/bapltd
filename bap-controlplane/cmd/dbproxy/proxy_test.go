@@ -17,6 +17,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,6 +193,9 @@ func TestOnlyACertificateOfTheDatabaseCAGetsASession(t *testing.T) {
 	other, _ := newCA(t)
 	control := &fakeControl{}
 	config := serverTLS(serverCert(t), pool, tlsutil.Observe)
+	// The proxy reads the config from its own goroutines, so the clock is set before it starts.
+	var skew atomic.Int64
+	config.Time = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) }
 	addr := start(t, &Proxy{TLS: config, Dial: fakeDatabase, Control: control, Server: "bankdb", Interval: 20 * time.Millisecond})
 	good := clientCert(t, ca, "bankdb", "finance_reader")
 	asReader := []string{"user", "finance_reader", "database", "bankdb"}
@@ -220,7 +224,7 @@ func TestOnlyACertificateOfTheDatabaseCAGetsASession(t *testing.T) {
 		}
 	}
 	// An hour from now the certificate has expired.
-	config.Time = func() time.Time { return time.Now().Add(time.Hour) }
+	skew.Store(int64(time.Hour))
 	if _, kind, _, err := connect(t, addr, good, asReader...); err == nil {
 		t.Fatalf("an expired certificate was accepted: %c", kind)
 	}
