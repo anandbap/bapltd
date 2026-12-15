@@ -52,7 +52,7 @@ Execution & Protocol Integration:
   client       Manage AI coding clients (login, logout, status, list, claude, codex, agy, copilot)
   review       Inspect recent agent sessions, policy decisions, and performance
   plugin       Manage native agent plugins for Claude Code & Copilot (BAP-806)
-  exec         Evaluate command against Cedar policy and run in sandboxed kernel namespace
+  exec         Evaluate command against Cedar policy and run it through the execution broker
   bapsh        Execute command in restricted BAP-aware AST shell (alias: shell)
   check        Evaluate command against Cedar policy in decision-only mode (zero execution side effects)
   mcp          Run as Model Context Protocol (MCP) server for Claude Code, Copilot, Cursor, Antigravity
