@@ -11,6 +11,7 @@ const (
 	BoxIdentitySocket = "/run/bap/identity.sock"
 	BoxGatewaySocket  = "/run/bap/gateway.sock"
 	BoxEgressSocket   = "/run/bap/egress.sock"
+	BoxShellSocket    = "/run/bap/shell.sock"
 	BoxHome           = "/tmp/home"
 )
 
@@ -23,6 +24,8 @@ type AgentBox struct {
 	GatewayAddr    string // 127.0.0.1:PORT the gateway has on the host, and keeps inside the box; "" for none
 	GatewaySocket  string // host path of the socket forwarded to GatewayAddr
 	EgressSocket   string // host path of the allowlisting proxy's socket; "" for no internet
+	ShellSocket    string // host path of the socket that decides about shell commands; "" for the normal shell
+	ShellPaths     []string // paths of the system's shells, which bapedge is mounted over when ShellSocket is set
 }
 
 // BwrapArgs renders the bubblewrap arguments that run argv in the box.
@@ -57,6 +60,16 @@ func (b AgentBox) BwrapArgs(argv []string) ([]string, error) {
 	args = append(args,
 		"--ro-bind", b.Self, BoxEdge,
 		"--bind", b.IdentitySocket, BoxIdentitySocket)
+	if b.ShellSocket != "" {
+		if len(b.ShellPaths) == 0 {
+			return nil, errors.New("no system shell was found to replace with bapsh")
+		}
+		// After every other mount that could contain these paths.
+		for _, p := range b.ShellPaths {
+			args = append(args, "--ro-bind", b.Self, p)
+		}
+		args = append(args, "--bind", b.ShellSocket, BoxShellSocket)
+	}
 	for _, kv := range EnvValues(b.Profile) {
 		for i := 0; i < len(kv); i++ {
 			if kv[i] == '=' {

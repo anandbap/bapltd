@@ -66,6 +66,21 @@ func runBoxedAgent(o agentOptions) error {
 		}
 		defer stop()
 	}
+	var decider *shellDecider
+	if o.bapsh {
+		// Policy, grants and approval requests are this user's own, outside the box.
+		if err := os.Setenv("BAP_WORKSPACE_ROOT", o.profile.Workspace); err != nil {
+			return err
+		}
+		decider = newShellDecider(o.profile.Workspace, o.definition)
+		box.ShellSocket = filepath.Join(runDir, "shell.sock")
+		box.ShellPaths = systemShellPaths()
+		stop, err := decider.serve(box.ShellSocket)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
 	args, err := box.BwrapArgs(o.command)
 	if err != nil {
 		return err
@@ -98,6 +113,9 @@ func runBoxedAgent(o agentOptions) error {
 			err = errors.New("the agent was revoked before it started")
 		}
 		return fmt.Errorf("cannot watch for this agent being revoked: %w", err)
+	}
+	if decider != nil {
+		decider.session.Store(started.ID)
 	}
 	if err := held.Release(); err != nil {
 		held.Abort()
@@ -146,6 +164,29 @@ func runBoxedAgent(o agentOptions) error {
 		return err
 	}
 	return nil
+}
+
+// systemShellPaths returns the files to mount bapsh over. /bin is often a link to /usr/bin, and the box
+// mounts both, so each shell is covered under both names, at the file its links lead to.
+func systemShellPaths() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, dir := range []string{"/usr/bin", "/bin"} {
+		for name := range boxShellNames {
+			p := filepath.Join(dir, name)
+			real, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				continue
+			}
+			dest := filepath.Join(dir, filepath.Base(real))
+			if info, err := os.Lstat(dest); err != nil || !info.Mode().IsRegular() || seen[dest] {
+				continue
+			}
+			seen[dest] = true
+			out = append(out, dest)
+		}
+	}
+	return out
 }
 
 func agentUsable(addr, id string) (bool, error) {
