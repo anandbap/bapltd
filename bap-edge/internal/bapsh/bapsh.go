@@ -458,6 +458,36 @@ type Options struct {
 	// Shadow, when set, runs the script in shadow (audit) mode: what enforcement would refuse is
 	// recorded and run. Nothing is refused.
 	Shadow *ShadowMode
+	// Dir is the directory a POSIX script starts in. Empty means WorkspaceRoot.
+	Dir string
+	// Params are shell options and positional parameters for a POSIX script, such as "-e", "--", "a".
+	Params []string
+	// Guard and GuardOpen, when set, replace the in-process checks for each command a POSIX script
+	// runs and each file the shell opens itself. A sandboxed bapsh uses them to have the decision
+	// made outside the sandbox. A non-nil error means the operation does not happen.
+	Guard     func(args []string, dir string) error
+	GuardOpen func(path string, write bool, dir string) error
+}
+
+// AuthorizeCommand makes the decision bapsh makes before running one command, for a caller that
+// executes the command elsewhere. nil means it may run.
+func AuthorizeCommand(args []string, dir, ws, sess, client string) error {
+	if len(args) == 0 || args[0] == "" {
+		return errors.New("no command")
+	}
+	if err := guardProtectedCommand(args, dir, ws); err != nil {
+		return err
+	}
+	return bapGuard(args, ws, sess, client, 0, nil, nil)
+}
+
+// AuthorizeOpen makes the decision bapsh makes before the shell opens a file itself.
+func AuthorizeOpen(path string, write bool, dir, ws string) error {
+	flags := os.O_RDONLY
+	if write {
+		flags = os.O_CREATE
+	}
+	return guardRedirection(path, flags, dir, ws)
 }
 
 // block returns err under enforcement. Shadow mode records it and returns nil: the operation runs.
@@ -747,7 +777,14 @@ func runPOSIX(
 	}
 
 	openHandler := func(hCtx context.Context, path string, flags int, perm os.FileMode) (io.ReadWriteCloser, error) {
-		if err := opts.block(guardRedirection(path, flags, interp.HandlerCtx(hCtx).Dir, ws)); err != nil {
+		if opts.GuardOpen != nil {
+			if !authz.IsStandardDevicePath(path) {
+				write := flags&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC|os.O_APPEND) != 0
+				if err := opts.GuardOpen(path, write, interp.HandlerCtx(hCtx).Dir); err != nil {
+					return nil, refuse(err)
+				}
+			}
+		} else if err := opts.block(guardRedirection(path, flags, interp.HandlerCtx(hCtx).Dir, ws)); err != nil {
 			return nil, refuse(err)
 		}
 		f, err := interp.DefaultOpenHandler()(hCtx, path, flags, perm)
@@ -767,6 +804,13 @@ func runPOSIX(
 	execHandler := func(hCtx context.Context, args []string) error {
 		if len(args) == 0 {
 			return nil
+		}
+
+		if opts.Guard != nil {
+			if err := opts.Guard(args, interp.HandlerCtx(hCtx).Dir); err != nil {
+				return refuse(err)
+			}
+			return interp.DefaultExecHandler(timeout)(hCtx, args)
 		}
 
 		// originalArgs = what the script wrote ("ls", "Copy-Item", …)
@@ -817,7 +861,14 @@ func runPOSIX(
 	var runnerOpts []interp.RunnerOption
 	runnerOpts = append(runnerOpts, interp.ExecHandler(execHandler))
 	runnerOpts = append(runnerOpts, interp.OpenHandler(openHandler))
-	runnerOpts = append(runnerOpts, interp.Dir(ws))
+	dir := opts.Dir
+	if dir == "" {
+		dir = ws
+	}
+	runnerOpts = append(runnerOpts, interp.Dir(dir))
+	if len(opts.Params) > 0 {
+		runnerOpts = append(runnerOpts, interp.Params(opts.Params...))
+	}
 	runnerOpts = append(runnerOpts, interp.StdIO(opts.Stdin, opts.Stdout, opts.Stderr))
 	runnerOpts = append(runnerOpts, interp.Env(expand.ListEnviron(envList...)))
 

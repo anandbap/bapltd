@@ -8,12 +8,17 @@ Needs Go, bubblewrap, curl and the Python package `cryptography`. No model, API 
   3. reading ~/.ssh fails (a throwaway home folder with a dummy key; no real file is touched)
   4. python starting bash is still in the box, and still the same agent
   5. killing the agent from the dashboard kills everything it started
+  6. with --bapsh, the agent's shell commands are checked: a read runs, a script waits for a
+     person to approve it, and the approval is good for one run
 
 Usage:  python3 scripts/agent_box_check.py
 """
 import http.server
 import json
 import os
+import pty
+import re
+import select
 import shutil
 import subprocess
 import sys
@@ -105,8 +110,87 @@ while True:
     time.sleep(1)
 '''
 
+# An agent started with --bapsh. It only ever acts through its shell.
+SHELL_PROBE = r'''
+import json, os, re, subprocess, time
+edge = os.environ["BAP_EDGE"]
+
+def run(cmd, env=None):
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
+    return {"code": r.returncode, "out": (r.stdout + r.stderr).strip()[:2000], "stdout": r.stdout}
+
+def shell(env=None):
+    return run(["/bin/bash", "-c", "python3 once.py"], env)
+
+def ran():
+    return open("ran.txt").read() if os.path.exists("ran.txt") else ""
+
+def report(name, value):
+    with open(name + ".tmp", "w") as f:
+        json.dump(value, f)
+    os.rename(name + ".tmp", name)
+
+out = {"whoami": run([edge, "identity", "whoami", "--wait", "10s"])}
+out["ls"] = run(["/bin/bash", "-c", "ls"])
+out["ask"] = shell()
+out["ran_before"] = ran()
+m = re.search(r"req-[0-9a-f]+", out["ask"]["out"])
+out["request"] = m.group(0) if m else ""
+out["self_approve"] = run([edge, "zsp", "approve", out["request"]])
+out["other_env"] = shell({**os.environ, "BAP_SESSION_ID": "someone-else", "BAP_ZSP_DIR": "/tmp/mine", "HOME": "/tmp/other"})
+out["ran_still"] = ran()
+report("shell1.json", out)
+
+for _ in range(600):
+    if os.path.exists("approved"):
+        break
+    time.sleep(0.2)
+after = {"first": shell()}
+after["ran_first"] = ran()
+after["second"] = shell()
+after["ran_second"] = ran()
+report("shell2.json", after)
+'''
+
 tmp = tempfile.mkdtemp(prefix="bap_box_check_")
 procs, orders, failures = [], None, 0
+
+
+def approve_as_a_person(edge, request, env, cwd):
+    """Run `bapedge zsp approve` on a terminal and type the one-time code it shows."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(cwd)
+        os.execve(edge, [edge, "zsp", "approve", request], env)
+    text, typed, deadline = "", False, time.time() + 60
+    while time.time() < deadline:
+        if not select.select([fd], [], [], 0.2)[0]:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        text += chunk.decode(errors="replace")
+        m = re.search(r"denies\): ([A-Z2-9]{6})", text)
+        if m and not typed:
+            os.write(fd, m.group(1).encode() + b"\r")
+            typed = True
+    else:
+        os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    os.close(fd)
+    return text
+
+
+def wait_for_file(path, proc, seconds):
+    deadline = time.time() + seconds
+    while not os.path.exists(path):
+        if proc.poll() is not None or time.time() > deadline:
+            return os.path.exists(path)
+        time.sleep(0.2)
+    return True
 
 
 def check(name, ok, detail=""):
@@ -290,6 +374,39 @@ try:
         before = os.path.getsize(f"{ws}/heartbeat")
         time.sleep(3)
         check("the process it detached is gone too", os.path.getsize(f"{ws}/heartbeat") == before)
+
+    print("\n6. the agent's shell is bapsh")
+    with open(f"{ws}/shell_probe.py", "w") as fh:
+        fh.write(SHELL_PROBE)
+    with open(f"{ws}/once.py", "w") as fh:
+        fh.write('open("ran.txt", "a").write("x")\n')
+    log_path = f"{tmp}/bapsh.log"
+    with open(log_path, "w") as log:
+        agent = subprocess.Popen(launch + ["--bapsh", "--", "/usr/bin/python3", "shell_probe.py"], env=agent_env,
+                                 cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    procs.append(agent)
+    if not wait_for_file(f"{ws}/shell1.json", agent, 180):
+        check("the agent ran with --bapsh", False, read(log_path)[-1500:])
+        raise SystemExit
+    sh = json.loads(read(f"{ws}/shell1.json"))
+    check("a command that only reads runs straight away", sh["ls"]["code"] == 0 and "once.py" in sh["ls"]["out"], sh["ls"])
+    check("running a script waits for a person", sh["ask"]["code"] != 0 and sh["request"], sh["ask"])
+    check("and the script has not run", sh["ran_before"] == "", sh["ran_before"])
+    check("the agent cannot approve its own request", sh["self_approve"]["code"] != 0, sh["self_approve"])
+    check("changing its environment does not get it through", sh["other_env"]["code"] != 0 and sh["ran_still"] == "", sh["other_env"])
+    if sh["request"]:
+        prompt = approve_as_a_person(edge, sh["request"], edge_env, ws)
+        who = instance_of(sh["whoami"])
+        check("the person is asked about this agent", who and who in prompt, prompt[-1500:])
+        check("the person approves on their own terminal", "APPROVED" in prompt, prompt[-1500:])
+    open(f"{ws}/approved", "w").close()
+    if not wait_for_file(f"{ws}/shell2.json", agent, 120):
+        check("the agent finished after the approval", False, read(log_path)[-1500:])
+        raise SystemExit
+    sh2 = json.loads(read(f"{ws}/shell2.json"))
+    check("the retry runs", sh2["first"]["code"] == 0 and sh2["ran_first"] == "x", sh2["first"])
+    check("the approval was for one run: the next one waits again", sh2["second"]["code"] != 0 and sh2["ran_second"] == "x", sh2["second"])
+    agent.wait(timeout=30)
 
     print("\nand without bubblewrap")
     empty = f"{tmp}/empty-path"
