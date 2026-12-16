@@ -90,6 +90,11 @@ Examples:
 `
 
 func main() {
+	// Inside `bapedge agent --bapsh`, bapedge is mounted as sh and bash.
+	if cmd.IsBoxShellName(os.Args[0]) {
+		os.Exit(cmd.RunBoxShell(os.Args[1:]))
+	}
+
 	// If invoked as bap-hook-adapter[.exe], default to running plugin adapter
 	if strings.Contains(strings.ToLower(os.Args[0]), "bap-hook-adapter") {
 		if err := cmd.RunPlugin(append([]string{"adapter"}, os.Args[1:]...)); err != nil {

@@ -23,6 +23,7 @@ type agentOptions struct {
 	definition string
 	gateway    string // host:port on this machine's loopback, or ""
 	addr       string
+	bapsh      bool
 	profile    capability.Profile
 	command    []string
 }
@@ -38,13 +39,14 @@ func RunAgent(args []string) error {
 }
 
 func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
-	const usage = "usage: bapedge agent [--name NAME] [--gateway http://127.0.0.1:8081] [--allow HOST]... [--read PATH]... -- COMMAND [ARGS...]"
+	const usage = "usage: bapedge agent [--name NAME] [--bapsh] [--gateway http://127.0.0.1:8081] [--allow HOST]... [--read PATH]... -- COMMAND [ARGS...]"
 	own, command := splitDashDash(args)
 	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
 	name := fs.String("name", "", "What kind of agent this is, shown in the dashboard and used in rules (default: the command's name)")
 	gateway := fs.String("gateway", os.Getenv("BAP_GATEWAY_URL"), "BAP gateway on this machine that the agent may call")
 	addr := fs.String("addr", "", "Identity service address")
 	ws := fs.String("workspace", workspace, "The one folder the agent can write")
+	useBapsh := fs.Bool("bapsh", false, "Run the agent's shell commands through bapsh: each command is checked against your policy, and asks for approval where the policy says so")
 	var allow, read, env stringList
 	fs.Var(&allow, "allow", "Internet host the agent may reach, such as its model's API (repeatable; default: none)")
 	fs.Var(&read, "read", "Extra folder the agent can read, such as a toolchain (repeatable)")
@@ -55,7 +57,7 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 	if len(command) == 0 || fs.NArg() != 0 {
 		return agentOptions{}, errors.New(usage)
 	}
-	o := agentOptions{definition: *name, addr: *addr, command: command}
+	o := agentOptions{definition: *name, addr: *addr, bapsh: *useBapsh, command: command}
 	if o.definition == "" {
 		o.definition = strings.TrimSuffix(filepath.Base(command[0]), ".exe")
 	}
