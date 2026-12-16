@@ -54,8 +54,34 @@ is issued by the control plane and is bound to a key that only that instance can
 - These are SPIFFE-format IDs from BAP's own issuer. Interoperating with stock SPIFFE
   tooling is covered by [ADR-014](ADR-014-SPIRE-As-Upstream-Attestor.md).
 
+## Keeping an instance's processes together
+
+Attribution is only as good as the answer to "which instance is this process part of", so
+`identity run` does three things on each supported platform:
+
+| | Windows | Linux |
+|---|---|---|
+| The agent executes nothing until it is registered | Root process created suspended | Root process is `bapedge` waiting on a pipe; it execs the agent in the same PID on release |
+| A descendant that orphans itself stays in the instance | Job object | `bapedge identity run` is a child subreaper, so orphans re-parent to it; it is recorded by PID and start time |
+| The end of the agent | Processes left behind are attributed to the ended instance and refused | `identity run` stops processes left behind before it exits |
+
+On Linux kernels that support it, the agent is also placed in a Landlock domain. Linux 6.12 or
+later is recommended.
+
+cgroups were considered for Linux and not used: an unprivileged user often has no delegated
+cgroup (WSL, containers, CI), and registration fails closed, so agents would not start there.
+
+## Direction: MCP as the interface, the sandbox as the enforcement
+
+`bapedge identity mcp` gives an agent BAP-mediated API calls without per-agent hooks. The same
+shape extends to escalated commands (a `bap_exec` tool). Offering a tool does not restrict
+anything by itself: this is an enforcement point only when the agent's native shell and network
+access are restricted by the OS or by the agent's own sandbox. `bap_exec` is not implemented.
+
 ## Evidence
 
+- `scripts/identity_linux_check.py` (Linux, real processes, runs in CI)
+- `scripts/codex_api_demo.py` (agent to protected API, end to end)
 - `scripts/identity_demo.py`
 - Go tests in `bap-controlplane/internal/instances`, `bap-controlplane/internal/api`,
   `bap-edge/internal/identityd` and `bap-gateway`

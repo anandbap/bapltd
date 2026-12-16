@@ -40,7 +40,8 @@ func TestDetachedProcessKeepsItsInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := StartHeld(root); err != nil {
+	held, err := StartHeld(root)
+	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Process.Kill()
@@ -58,7 +59,7 @@ func TestDetachedProcessKeepsItsInstance(t *testing.T) {
 		t.Fatalf("a process outside the job was attributed: %v", err)
 	}
 
-	if err := Release(root.Process.Pid); err != nil {
+	if err := held.Release(); err != nil {
 		t.Fatal(err)
 	}
 	line, err := bufio.NewReader(stdout).ReadString('\n')

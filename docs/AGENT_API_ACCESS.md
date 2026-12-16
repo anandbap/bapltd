@@ -1,0 +1,189 @@
+# Giving an AI agent access to your APIs through BAP
+
+This guide shows how to put an existing API behind BAP and let an agent use it: Codex, another
+MCP client, or an agent with no MCP support at all. Nothing is written in the API itself.
+
+## How it works
+
+```
+ agent (Codex)                 on the machine                  server side
++--------------+   MCP   +------------------------+      +-----------+      +---------+
+|  bap_request | ------> | bapedge identity mcp   | ---> | gateway   | ---> | your    |
+|  GET /orders |         | 1. what operation?     |      | verifies, |      | API     |
++--------------+         | 2. one-use grant       |      | adds the  |      |         |
+                         | 3. sign the request    |      | API token |      +---------+
+                         | 4. send it             |      +-----------+
+                         +-----------+------------+            |
+                                     |  grant request          |  grant check
+                                     v                         v
+                              +-------------------------------------+
+                              | control plane: rules, revocation    |
+                              +-------------------------------------+
+```
+
+The agent makes one tool call. It never sees the grant, the signing key or the API's token.
+
+## 1. Describe the API
+
+`apis.json`, read by the gateway:
+
+```json
+{
+  "apis": [{
+    "name": "orders-api",
+    "url": "http://orders.internal:8080",
+    "token_env": "ORDERS_API_TOKEN",
+    "actions": {
+      "orders.read":   ["GET /orders", "GET /orders/*"],
+      "orders.refund": ["POST /orders/*/refund"]
+    }
+  }]
+}
+```
+
+- `actions` names what can be done. A request that matches no pattern is refused.
+- `*` matches exactly one path segment.
+- `token_env` is the environment variable, on the gateway only, that holds the API's own token.
+  `token_header` is optional; the default is `Authorization: Bearer <token>`.
+
+```sh
+ORDERS_API_TOKEN=... bapgateway serve --apis apis.json
+```
+
+## 2. Say which agents may do what
+
+Grant rules live in the control plane and take effect without a restart:
+
+```json
+{"grant_rules": {"enforce": true, "rules": [
+  {"agent_type": "codex", "action": "orders.read", "resource": "/orders/*"}
+]}}
+```
+
+`POST /api/v1/admin/policy/settings` with the admin token. The enrolled machine's permitted scopes
+must also cover the action and the resource.
+
+## 3. Connect the agent
+
+Once per machine: `bapedge login`.
+
+### Codex, or any agent that speaks MCP
+
+Codex talks to BAP as an MCP server. That is the whole integration:
+
+```sh
+codex mcp add bap -- bapedge identity mcp --gateway https://your-gateway
+```
+
+It gives the agent two tools: `bap_list` (what is available) and `bap_request` (call it).
+
+The agent has to be started through BAP, so that it has an identity:
+
+```sh
+bapedge identity run --definition codex -- codex --no-daemon
+```
+
+`--no-daemon` matters. Codex's shared background server runs outside this process tree, and a tool
+started by it has no identity.
+
+### An agent without MCP
+
+MCP is a convenience. There are three cases:
+
+1. **It should not have access.** Do nothing. It has no grant and no API token, so it is refused.
+2. **It should have access and can run commands.** Start it with `bapedge identity run`, and from
+   inside it:
+   - `bapedge identity grant --action orders.read --resource /orders/1001 --max-uses 1` returns a grant;
+   - `bapedge identity present` signs the request for that grant and returns the headers to send;
+   - send the HTTP request to the gateway with those headers.
+3. **It should have access and cannot be changed at all.** This needs a local proxy that performs
+   step 2 on its behalf. That is not built yet.
+
+## 4. The shortcut, so nobody types `bapedge`
+
+Make the word `codex` mean "start Codex through BAP".
+
+Linux, in `~/.bashrc`:
+
+```sh
+codex() { bapedge identity run --definition codex -- "$(type -P codex)" --no-daemon "$@"; }
+```
+
+Linux, company-wide, as `/usr/local/bin/codex` with the real binary moved off `PATH`:
+
+```sh
+#!/bin/sh
+exec bapedge identity run --definition codex -- /opt/codex/bin/codex --no-daemon "$@"
+```
+
+Windows, in the PowerShell `$PROFILE`:
+
+```powershell
+function codex { $real = (Get-Command codex -CommandType Application)[0].Source; bapedge identity run --definition codex -- $real --no-daemon @args }
+```
+
+The shortcut is for convenience. An agent started without it has no identity and is refused at the
+gateway.
+
+## 5. Try it
+
+The demo starts a fake orders API, a control plane, a gateway and an identity service on
+`127.0.0.1`, and removes them afterwards. No BAP installation is needed.
+
+| | Windows | Linux |
+|---|---|---|
+| Scripted agent, no model, about 15 seconds | `.\start_codex_api_demo.bat --no-codex` | `sh start_codex_api_demo.sh --no-codex` |
+| Real Codex, scored automatically | `.\start_codex_api_demo.bat` | `sh start_codex_api_demo.sh` |
+| Real Codex, you type the prompts | `.\start_codex_api_demo.bat --ui` | `sh start_codex_api_demo.sh --ui` |
+
+It needs Go and Python 3 (plus the `cryptography` package on Linux). The real-Codex modes need Codex
+CLI installed and logged in; on WSL that means Codex installed inside Linux, not the Windows one.
+
+With `--ui`, the terminal you run it in is the administrator's console: press `1` to allow refunds,
+`2` to take them away, `3` to revoke Codex. On Windows Codex opens in a new window; on Linux the
+script prints the command to run in a second terminal.
+
+### With a LangChain agent, free and local
+
+[scripts/langchain_agent.py](../scripts/langchain_agent.py) is an ordinary LangChain agent with one
+tool. It uses no MCP: the tool asks BAP for a grant, asks BAP to sign the request, and sends it. The
+model is Llama 3.1 running locally on [Ollama](https://ollama.com), so no API key is needed.
+
+On Linux, with Go and Ollama installed:
+
+```sh
+ollama pull llama3.1:8b
+python3 -m venv .venv
+. .venv/bin/activate
+pip install cryptography langchain langgraph
+sh start_codex_api_demo.sh --langchain
+```
+
+| | |
+|---|---|
+| Scored automatically, a couple of minutes | `sh start_codex_api_demo.sh --langchain` |
+| You type the prompts | `sh start_codex_api_demo.sh --langchain --ui` |
+| No model at all, which is what CI runs | `sh start_codex_api_demo.sh --langchain --scripted-model` |
+
+## 6. Platform notes
+
+| | Windows | Linux |
+|---|---|---|
+| The agent runs only after it is registered | Created suspended | Waits on a pipe, then execs |
+| A process that detaches is still the same agent | Job object | Child subreaper |
+| Additional process hardening | Job object | Landlock, on kernels that support it (recommended: Linux 6.12 or later) |
+| When the agent exits, what it left running | Stays attributed to it and is refused | Is stopped |
+
+On Linux the agent runs with `no_new_privs` when Landlock is applied, so `sudo` does not work inside
+it. macOS is not supported for agent identity yet.
+
+The Linux behavior is tested against real processes by `scripts/identity_linux_check.py`, which runs
+in CI.
+
+## 7. What this does and does not cover
+
+BAP decides whether an agent may perform an operation on an API behind the gateway. It does not by
+itself stop an agent from doing things that never reach the gateway, such as editing local files or
+calling a service that accepts the agent's traffic directly. Put the credential for a protected
+system only in the gateway, and restrict the agent's own network and shell access where that
+matters.

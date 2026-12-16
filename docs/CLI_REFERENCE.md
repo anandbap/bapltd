@@ -489,7 +489,8 @@ Every agent process tree gets its own identity, its own Ed25519 key and its own
 grants. See [ADR-013](adr/ADR-013-Agent-Instance-Identity.md). Instance keys live
 only in the memory of `identity serve`. The service attributes each caller from the
 operating system's connection table, not from anything the caller sends. Assurance is
-`process` (same OS user, no isolation); Linux support is built but untested.
+`process` (same OS user, no isolation). Tested on Windows 11 and on Ubuntu under WSL2, with
+`scripts/identity_linux_check.py` run in CI; platform differences are listed in [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md#6-platform-notes).
 
 | Command | Purpose |
 |---|---|
@@ -499,6 +500,7 @@ operating system's connection table, not from anything the caller sends. Assuran
 | `bapedge identity whoami` | `[--wait <duration>]`; print the caller's instance ID, definition, key thumbprint and assurance. Refuses a caller that is not inside an instance. |
 | `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N] [--session <id>] [--audience <aud>] [--addr <host:port>]`; request a grant bound to the caller's own key. |
 | `bapedge identity present` | Sign a proof for a grant with the caller's key (also used by `bapedge grant present` inside an instance). Refuses a grant bound to another instance's key. |
+| `bapedge identity mcp` | `--gateway <url> [--addr <host:port>] [--log <file>]`; stdio MCP server for the agent, with tools `bap_list` and `bap_request`. Each call gets a one-use grant as the calling instance, is signed, and is sent to the gateway. See [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md). |
 
 The workstation key no longer mints or presents grants. The control plane issues only grants bound to a registered agent instance (`/api/v1/instances/grants`, or token exchange with the instance key; the workstation key and `/api/v1/grants/acquire` get 403), delegation needs an instance-bound parent and a registered child instance, and the gateway rejects any grant with no `instance` claim. `bapedge grant present` outside `bapedge identity run` refuses with "not inside an agent instance". Enrollment and `--no-token` proofs still use the host key. `bapedge delegate` cannot sign for an instance yet: start a subagent with `bapedge identity spawn` and request its grant with `bapedge identity grant`. Python SDK: `acquire_grant` outside an instance raises and names `bapedge identity run`. `bapedge identity run` starts the identity service if none is running.
 
@@ -643,6 +645,7 @@ bapgateway version             # Display version and build info
 | `--controlplane <url>` | `http://localhost:8080` | BAP Control Plane base URL. |
 | `--secret <key>` | *(empty)* | HMAC secret key for offline JWT verification. |
 | `--consume` | `true` | Atomically consume single-use task grants via control plane on egress. With `false`, each gateway process accepts a grant once. |
+| `--apis <file>` | `$BAP_GATEWAY_APIS` | JSON file of APIs to protect: backend URL, the env var holding its token, and which method and path patterns are which action. Unmatched requests are refused. Cannot be combined with `--backend-url`. See [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md). |
 
 Set `BAP_GATEWAY_TOKEN` to the same value on the gateway and the control plane. Without it, or the administrator token, every grant consumption is refused.
 

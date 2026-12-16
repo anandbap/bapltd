@@ -23,6 +23,7 @@ import http.server
 import json
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -135,11 +136,15 @@ def scripted_agent(cfg_path):
         p.wait(timeout=10)
 
 
-def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, revoke_agent, procs):
+def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, revoke_agent, procs,
+               name='Codex', definition='codex', agent_cmd=None):
     """--ui: real Codex in its own window, and this terminal becomes the administrator's console."""
     work = os.path.join(tmp, "workspace")
     os.makedirs(work, exist_ok=True)
-    if codex:
+    stand_in = not codex and agent_cmd is None
+    if agent_cmd is not None:
+        pass
+    elif codex:
         def lit(s):
             return "'" + s + "'"
         cmd = servers["bap"]
@@ -159,9 +164,23 @@ def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, 
                      "import json,subprocess,sys,time; time.sleep(1); "
                      "subprocess.run(json.loads(sys.argv[1]), input=sys.argv[2]+chr(10), text=True, capture_output=True); "
                      "time.sleep(600)", json.dumps(servers["bap"]), msg]
-    agent = subprocess.Popen([edge, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + agent_cmd,
-                             env=edge_env, cwd=tmp, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
-    procs.append(agent)
+    launch = [edge, "identity", "run", "--definition", definition, "--addr", addr, "--"] + agent_cmd
+    agent = None
+    if os.name == "nt":
+        agent = subprocess.Popen(launch, env=edge_env, cwd=tmp, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        where = name + " is opening in a new window."
+    else:
+        # There is no portable way to open a terminal window, and Codex needs one to itself.
+        script = os.path.join(tmp, "run-codex.sh")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\nexport BAP_STATE_DIR=" + shlex.quote(edge_env["BAP_STATE_DIR"])
+                     + "\nexec " + " ".join(map(shlex.quote, launch)) + "\n")
+        os.chmod(script, 0o700)
+        where = "Open a second terminal and start " + name + " there with:\n\n   sh " + shlex.quote(script) + "\n"
+        if stand_in:
+            agent = subprocess.Popen(["sh", script], env=edge_env, cwd=tmp)
+    if agent:
+        procs.append(agent)
 
     stop = threading.Event()
 
@@ -182,41 +201,41 @@ def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, 
             time.sleep(0.3)
 
     threading.Thread(target=show_calls, daemon=True).start()
-    print("""
-Codex is opening in a new window. If it asks whether you trust the folder, say yes.
+    print("\n" + where + """
+If it asks whether you trust the folder, say yes.
 
-Type these into Codex, one at a time:
-   use the bap tool to get order 1001
-   refund order 1001 with bap                  (refused: no rule yet)
+Type these into the agent, one at a time:
+   get order 1001
+   refund order 1001                           (refused: no rule yet)
    [press 1 here, then ask it again]           (allowed)
    [press 3 here, then: get order 1001 again]  (refused: Codex is revoked)
 
-You are the admin. Every call Codex makes will appear below.
-   1 = allow Codex to refund    2 = take refunds away    3 = revoke Codex    q = quit
+You are the admin. Every call the agent makes will appear below.
+   1 = allow the agent to refund    2 = take refunds away    3 = revoke the agent    q = quit
 """)
     try:
         while True:
             key = input("admin> ").strip().lower()
             if key == "1":
                 set_rules("orders.read", "orders.refund")
-                print("   rule added: codex may read and refund orders")
+                print("   rule added: the agent may read and refund orders")
             elif key == "2":
                 set_rules("orders.read")
-                print("   rule removed: codex may only read orders")
+                print("   rule removed: the agent may only read orders")
             elif key == "3":
                 revoke_agent()
-                print("   Codex is revoked. Its window is still open: ask it for anything.")
+                print("   The agent is revoked. It is still running: ask it for anything.")
             elif key == "q":
                 break
     except (EOFError, KeyboardInterrupt):
         pass
     finally:
         stop.set()
-        if agent.poll() is None:
+        if agent and agent.poll() is None:
             if os.name == "nt":
                 subprocess.run(["taskkill", "/PID", str(agent.pid), "/T", "/F"], capture_output=True)
             else:
-                agent.kill()
+                agent.terminate()  # bapedge passes this on to the agent and cleans up after it
             agent.wait(timeout=10)
 
 
@@ -256,6 +275,11 @@ def version_of(cmd):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--no-codex", action="store_true", help="use a scripted agent instead of Codex")
+    ap.add_argument("--langchain", action="store_true",
+                    help="use a LangChain agent on a free local Ollama model instead of Codex (no MCP)")
+    ap.add_argument("--model", default="llama3.1:8b", help="Ollama model for --langchain (default llama3.1:8b)")
+    ap.add_argument("--scripted-model", action="store_true",
+                    help="with --langchain: the real LangChain agent with a scripted model, for CI")
     ap.add_argument("--ui", action="store_true",
                     help="open real Codex in its own window and drive it yourself; this terminal is the admin console")
     ap.add_argument("--timeout", type=int, default=420, help="seconds to allow the agent (default 420)")
@@ -278,8 +302,26 @@ def main():
         sys.exit(f"Missing dependency ({exc}). Run start_codex_api_demo.bat, or: python -m pip install cryptography")
 
     codex = shutil.which("codex")
-    if not args.no_codex and not codex:
+    agent_type = "codex"
+    if args.langchain:
+        args.no_codex, codex, agent_type = False, None, "langchain"
+        import importlib.util
+        if not importlib.util.find_spec("langchain") or not importlib.util.find_spec("langgraph"):
+            sys.exit("LangChain is not installed for this Python. Run: python -m pip install langchain langgraph")
+        if not args.scripted_model:
+            import urllib.request
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=5) as resp:
+                    have = [m["name"] for m in json.load(resp).get("models", [])]
+            except OSError:
+                sys.exit("Ollama is not running. Install it from https://ollama.com, then: ollama pull " + args.model)
+            if args.model not in have and args.model + ":latest" not in have:
+                sys.exit("The model is not downloaded yet. Run: ollama pull " + args.model)
+    elif not args.no_codex and not codex:
         sys.exit("The `codex` command was not found. Install Codex CLI and run `codex login`, or use --no-codex.")
+    if codex and not args.no_codex and sys.platform.startswith("linux") and os.path.realpath(codex).startswith("/mnt/"):
+        sys.exit(f"The `codex` on PATH is the Windows one ({codex}). It would run outside Linux, so this demo would\n"
+                 "prove nothing. Install Codex CLI inside Linux and run `codex login` there, or use --no-codex.")
 
     report_path = os.path.join(g.ROOT, "localonly-api-demo-report.txt")
     lines, checks = [], []
@@ -293,12 +335,15 @@ def main():
         log(f"  [{'PASS' if ok else 'FAIL'}] {name}")
         log(f"         {detail}")
 
-    log("BAP protecting an ordinary API, agent: " + ("scripted (no model)" if args.no_codex else "Codex CLI"))
+    label = "scripted (no model)" if args.no_codex else "Codex CLI"
+    if args.langchain:
+        label = "LangChain, " + ("scripted model" if args.scripted_model else args.model + " on Ollama")
+    log("BAP protecting an ordinary API, agent: " + label)
     log(f"  date    {time.strftime('%Y-%m-%d %H:%M:%S')}")
     log(f"  system  {platform.platform()}, Python {platform.python_version()}")
     log(f"  go      {version_of(['go', 'version'])}")
     log(f"  commit  {version_of(['git', 'log', '-1', '--format=%h %s'])}")
-    if not args.no_codex:
+    if codex and not args.no_codex:
         log(f"  codex   {version_of([codex, '--version'])}")
 
     tmp = tempfile.mkdtemp(prefix="bap_api_demo_")
@@ -358,7 +403,7 @@ def main():
             raise RuntimeError(f"register-edge: HTTP {status} {reg}")
 
         def set_rules(*actions):
-            rules = [{"agent_type": "codex", "action": a, "resource": "/orders/*"} for a in actions]
+            rules = [{"agent_type": agent_type, "action": a, "resource": "/orders/*"} for a in actions]
             st, out = g.call(cp + "/api/v1/admin/policy/settings", "POST",
                              {"grant_rules": {"enforce": True, "rules": rules}}, admin)
             if st != 200:
@@ -421,11 +466,21 @@ def main():
         me = os.path.abspath(__file__)
         servers = {"bap": [edge, "identity", "mcp", "--gateway", gw, "--addr", addr, "--log", calls_log],
                    "admin": [sys.executable, me, "--admin-mcp", tmp]}
+        langchain_cmd = [sys.executable, os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
+                         "--tmp", tmp, "--log", calls_log, "--model", args.model]
+        if args.scripted_model:
+            langchain_cmd.append("--scripted-model")
         if args.ui:
-            watch_live(None if args.no_codex else codex, edge, addr, edge_env, tmp, servers, calls_log,
-                       set_rules, revoke_agent, procs)
+            if args.langchain:
+                watch_live(None, edge, addr, edge_env, tmp, servers, calls_log, set_rules, revoke_agent, procs,
+                           "the LangChain agent", agent_type, langchain_cmd + ["--chat"])
+            else:
+                watch_live(None if args.no_codex else codex, edge, addr, edge_env, tmp, servers, calls_log,
+                           set_rules, revoke_agent, procs)
             raise StopIteration
-        if args.no_codex:
+        if args.langchain:
+            agent_cmd = langchain_cmd
+        elif args.no_codex:
             servers_file = os.path.join(tmp, "servers.json")
             with open(servers_file, "w", encoding="utf-8") as fh:
                 json.dump(servers, fh)
@@ -455,7 +510,7 @@ def main():
         done = threading.Event()
         watcher = threading.Thread(target=administrator, args=(done,), daemon=True)
         watcher.start()
-        agent = subprocess.Popen([edge, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + agent_cmd,
+        agent = subprocess.Popen([edge, "identity", "run", "--definition", agent_type, "--addr", addr, "--"] + agent_cmd,
                                  env=edge_env, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT)
         procs.append(agent)
@@ -474,7 +529,7 @@ def main():
         if os.path.exists(calls_log):
             with open(calls_log, encoding="utf-8") as fh:
                 calls = [json.loads(x) for x in fh if x.strip()]
-        if not calls and not args.no_codex:
+        if not calls and codex and not args.no_codex:
             log("\n  Codex never reached the BAP tool, so BAP was not tested.")
             if "cancelled" in agent_out.lower() or "approval" in agent_out.lower():
                 log("  It looks like Codex cancelled the tool calls for lack of approval (a known `codex exec` issue).")
