@@ -42,6 +42,13 @@ class PublishingWorkflowTests(unittest.TestCase):
             runners = [job['runs-on']] + job.get('strategy', {}).get('matrix', {}).get('os', [])
             self.assertNotIn('macos-latest', runners, name)
 
+    def test_release_also_publishes_the_server_wheel(self):
+        job = workflow('release.yml')['jobs']['publish-pypi-server']
+        self.assertEqual(job['needs'], ['publish-pypi'])
+        self.assertEqual(job['environment']['name'], 'pypi-server')
+        publish = next(s for s in job['steps'] if s.get('uses', '').startswith('pypa/gh-action-pypi-publish@'))
+        self.assertNotIn('password', publish['with'])
+
     def test_reusable_release_qualification_does_not_publish_twice(self):
         ci = workflow('ci.yml')
         self.assertEqual(ci['on']['workflow_call']['inputs']['validation_only']['default'], 'true')
