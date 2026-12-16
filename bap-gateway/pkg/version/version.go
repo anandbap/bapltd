@@ -4,14 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
-	"strconv"
-	"strings"
 )
 
 var (
 	// Version is the semantic release version (e.g. "v1.0.0").
 	// Injected at compile-time via -ldflags "-X 'bap-gateway/pkg/version.Version=...'"
-	Version = "v1.15.4"
+	Version = "v1.15.5"
 
 	// GitCommit is the git SHA hash.
 	GitCommit = "dev"
@@ -50,39 +48,4 @@ func (i Info) String() string {
 func (i Info) JSON() string {
 	b, _ := json.MarshalIndent(i, "", "  ")
 	return string(b)
-}
-
-func Compare(v1, v2 string) int {
-	clean1 := strings.TrimPrefix(strings.TrimSpace(v1), "v")
-	clean2 := strings.TrimPrefix(strings.TrimSpace(v2), "v")
-
-	if clean1 == "dev" || clean2 == "dev" || clean1 == "" || clean2 == "" {
-		return 0
-	}
-
-	parts1 := parseSemVerParts(clean1)
-	parts2 := parseSemVerParts(clean2)
-
-	for i := 0; i < 3; i++ {
-		if parts1[i] < parts2[i] {
-			return -1
-		}
-		if parts1[i] > parts2[i] {
-			return 1
-		}
-	}
-	return 0
-}
-
-func parseSemVerParts(s string) [3]int {
-	idx := strings.IndexAny(s, "-+")
-	if idx != -1 {
-		s = s[:idx]
-	}
-	parts := strings.Split(s, ".")
-	var res [3]int
-	for i := 0; i < len(parts) && i < 3; i++ {
-		res[i], _ = strconv.Atoi(parts[i])
-	}
-	return res
 }

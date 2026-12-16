@@ -543,11 +543,4 @@ func postTailedPrompt(client *http.Client, sessionID, serverURL, conv string, of
 	}
 }
 
-func extractPromptsFromTranscript(path string) []string {
-	prompts, _, _, _ := readNewTranscriptPrompts(path, map[string]int64{})
-	var results []string
-	results = append(results, prompts...)
-	return results
-}
-
 

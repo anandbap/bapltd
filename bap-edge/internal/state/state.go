@@ -234,11 +234,6 @@ func PromptsDir() string {
 	return d
 }
 
-// RiskStatePath returns the path to the local risk state tracking file.
-func RiskStatePath() string {
-	return filepath.Join(Dir(), "risk_state.json")
-}
-
 // MigrateLegacy migrates historical credentials, policy caches, and logs into .bapstate.
 func MigrateLegacy() {
 	migrateOnce.Do(func() {

@@ -107,7 +107,6 @@ type Server struct {
 	saasTokenMgr     *authz.SaaSTokenManager
 	intentMgr        *intent.IntentManager
 	escalationMgr    *hitl.EscalationManager
-	jwsTrustStore    *notary.JWSTrustStore
 	siemExporter     *audit.SIEMExporter
 	recoveryMu       sync.Mutex
 	recoveryRestores map[string]bool
@@ -187,7 +186,6 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
 		instances:       instances.New(),
 		agentActivity:   newAgentActivity(sessStore.PersistenceDB()),
-		jwsTrustStore:   notary.NewJWSTrustStore("https://controlplane.bap.internal", "https://gateway.bap.internal", os.Getenv("BAP_JWS_SIGNING_KEY")),
 		siemExporter:    audit.NewSIEMExporter(""),
 		envMode:         "dev",
 		deviceSessions:  make(map[string]*deviceAuthSession),
@@ -250,19 +248,8 @@ func (s *Server) IsProductionMode() bool {
 	return s.envMode == "prod"
 }
 
-func (s *Server) GetEnvironmentMode() string {
-	if s.envMode == "" {
-		return "dev"
-	}
-	return s.envMode
-}
-
 func (s *Server) SetMinEdgeVersion(v string) {
 	s.minEdgeVersion = strings.TrimSpace(v)
-}
-
-func (s *Server) GetMinEdgeVersion() string {
-	return s.minEdgeVersion
 }
 
 func (s *Server) SetAdminSecurity(token string, allowRemote bool) {
@@ -571,20 +558,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		resp["min_edge_version"] = s.minEdgeVersion
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-// BAP-701: handleJWKS publishes the JSON Web Key Set for enterprise trust stores
-func (s *Server) handleJWKS(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	if s.jwsTrustStore == nil {
-		writeError(w, http.StatusInternalServerError, "JWS trust store not configured")
-		return
-	}
-	jwks := s.jwsTrustStore.GetJWKS()
-	writeJSON(w, http.StatusOK, jwks)
 }
 
 // BAP-722: handleExportSIEM exports security events formatted for SOC/SIEM consumption

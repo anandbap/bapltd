@@ -87,12 +87,6 @@ func ComputeFileHash(path string) (string, error) {
 	return "sha256:" + hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// ComputeDataHash calculates the SHA-256 hash of byte slice.
-func ComputeDataHash(data []byte) string {
-	sum := sha256.Sum256(data)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
 // LoadManifest reads a manifest from disk. If the file does not exist, returns a new empty manifest.
 func LoadManifest(path string) (*PinManifest, error) {
 	if path == "" {

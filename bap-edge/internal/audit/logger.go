@@ -512,19 +512,6 @@ func replacePendingLog(path string, data []byte) error {
 	return replacePendingFile(tmp, path)
 }
 
-// ClearLog truncates the local log file to 0 bytes.
-func ClearLog(logPath string) error {
-	if logPath == "" {
-		logPath = DefaultLogPath()
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if _, err := os.Stat(logPath); os.IsNotExist(err) {
-		return nil
-	}
-	return os.Truncate(logPath, 0)
-}
-
 // ReadEntries parses and returns all valid AuditEntry records from the given logPath.
 func ReadEntries(logPath string) ([]AuditEntry, error) {
 	if logPath == "" {

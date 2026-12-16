@@ -196,20 +196,6 @@ func claudeWorkspacePath(workspace, path string) error {
 	return nil
 }
 
-func lockClaudeLifecycle(workspace string) (func(), error) {
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		release, err := acquireClaudeLifecycleLock(workspace)
-		if err == nil {
-			return release, nil
-		}
-		if !errors.Is(err, errRuntimeRunning) || time.Now().After(deadline) {
-			return nil, err
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-}
-
 // Unknown process identity is deliberately distinct from confirmed death.
 func claudeOwnerLive(pid int, birth string, processes []agentProcess, birthOf func(int) string) (bool, bool) {
 	if pid <= 0 || birth == "" {

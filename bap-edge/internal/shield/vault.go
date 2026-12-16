@@ -1,7 +1,6 @@
 package shield
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -130,27 +129,4 @@ func (v *ShieldVault) ScanWorkspaceCredentials(rootDir string) ([]string, error)
 	})
 
 	return found, err
-}
-
-// StripSensitiveEnv removes ambient credentials from child process environment maps
-func StripSensitiveEnv(envMap map[string]string) map[string]string {
-	clean := make(map[string]string)
-	for k, v := range envMap {
-		upper := strings.ToUpper(k)
-		if strings.HasPrefix(upper, "AWS_") ||
-			strings.HasPrefix(upper, "RAILWAY_") ||
-			strings.HasPrefix(upper, "GITHUB_TOKEN") ||
-			strings.HasPrefix(upper, "SLACK_") ||
-			strings.HasPrefix(upper, "OPENAI_") ||
-			strings.HasSuffix(upper, "_TOKEN") ||
-			strings.HasSuffix(upper, "_SECRET") {
-			continue // Strip ambient secret
-		}
-		clean[k] = v
-	}
-	return clean
-}
-
-func sanitizeBytes(b []byte) []byte {
-	return bytes.TrimSpace(b)
 }

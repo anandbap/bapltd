@@ -382,11 +382,6 @@ func tokenizeCommand(cmd string) []string {
 	return tokens
 }
 
-// TokenizeCommand parses a single command line into tokens, respecting quotes.
-func TokenizeCommand(cmd string) []string {
-	return tokenizeCommand(cmd)
-}
-
 // ResolveVariablePaths extracts variable assignments (e.g. $p = '...', $p = Join-Path ...)
 // and returns a map of variable name -> resolved absolute or canonical path.
 func ResolveVariablePaths(cmd, workspaceRoot string) map[string]string {
