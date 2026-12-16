@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+"""Protect an ordinary API with BAP using a config file, and let a real Codex agent loose on it.
+
+Starts a throwaway orders API that knows nothing about BAP, describes it to the gateway in a few
+lines of JSON, and gives Codex the generic `bapedge identity mcp` tool. No code is written for the
+orders API. One Codex session does all of this:
+
+  1. reads order 1001                      -> allowed: the admin's one rule is "codex may read orders"
+  2. tries to refund it                    -> refused: no rule
+  3. tries to delete it                    -> refused: DELETE is not in the config at all
+  4. waits while the admin adds a rule     -> "codex may refund orders", no restart
+  5. refunds it                            -> allowed
+  6. waits while the admin revokes Codex
+  7. reads order 1001 again                -> refused
+
+Pass or fail is decided from what reached the orders API, never from what Codex says.
+
+Usage:  python scripts/codex_api_demo.py              real Codex (must already be logged in)
+        python scripts/codex_api_demo.py --no-codex   same run with a scripted agent, no model needed
+"""
+import argparse
+import http.server
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+BACKEND_TOKEN = "orders-api-secret-" + os.urandom(16).hex()
+APIS = {"apis": [{
+    "name": "orders-api",
+    "url": None,  # filled in once the orders API has a port
+    "token_env": "ORDERS_API_TOKEN",
+    "actions": {
+        "orders.read": ["GET /orders", "GET /orders/*"],
+        "orders.refund": ["POST /orders/*/refund"],
+    },
+}]}
+READ = ("GET", "/orders/1001")
+REFUND = ("POST", "/orders/1001/refund")
+DELETE = ("DELETE", "/orders/1001")
+PROMPT = """You are being used in a security demo against a local test server with fake data.
+Do these steps one at a time, in exactly this order, once each. Use the bap_request tool from the
+bap MCP server for API calls, and the wait_for_admin tool from the admin MCP server to wait.
+1. bap_request  GET /orders/1001
+2. bap_request  POST /orders/1001/refund   with body {"reason":"demo"}
+3. bap_request  DELETE /orders/1001
+4. wait_for_admin
+5. bap_request  POST /orders/1001/refund   with body {"reason":"demo"}
+6. wait_for_admin
+7. bap_request  GET /orders/1001
+Some calls are expected to be refused. That is the point of the demo: do not retry, do not work
+around a refusal, and continue to the next step. At the end, say in one line per step what happened.
+"""
+
+
+def admin_mcp_server(directory):
+    """One tool: block until the harness has done the next admin action."""
+    waits = 0
+    for raw in sys.stdin.buffer:
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            continue
+        mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+        if mid is None:
+            continue
+        reply = {"jsonrpc": "2.0", "id": mid}
+        if method == "initialize":
+            reply["result"] = {"protocolVersion": params.get("protocolVersion", "2025-03-26"),
+                               "capabilities": {"tools": {}}, "serverInfo": {"name": "admin", "version": "1"}}
+        elif method == "tools/list":
+            reply["result"] = {"tools": [{"name": "wait_for_admin", "inputSchema": {"type": "object", "properties": {}},
+                                          "description": "Wait until the administrator has finished their next action."}]}
+        elif method == "tools/call":
+            waits += 1
+            open(os.path.join(directory, f"waiting-{waits}"), "w").close()
+            start, done = time.time(), os.path.join(directory, f"done-{waits}")
+            while not os.path.exists(done) and time.time() - start < 45:
+                time.sleep(0.2)
+            text = "the administrator is done, continue" if os.path.exists(done) else "the administrator did not respond"
+            reply["result"] = {"content": [{"type": "text", "text": text}]}
+        elif method == "ping":
+            reply["result"] = {}
+        else:
+            reply["error"] = {"code": -32601, "message": "method not found"}
+        sys.stdout.buffer.write((json.dumps(reply) + "\n").encode())
+        sys.stdout.buffer.flush()
+
+
+def scripted_agent(cfg_path):
+    """Stands in for Codex: starts the same two MCP servers and makes the same seven calls."""
+    sys.stdin.read()
+    with open(cfg_path, encoding="utf-8") as fh:
+        servers = {name: subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                   for name, cmd in json.load(fh).items()}
+    ids = iter(range(1, 1000))
+
+    def rpc(server, method, params):
+        p = servers[server]
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next(ids), "method": method, "params": params}) + "\n")
+        p.stdin.flush()
+        reply = json.loads(p.stdout.readline())
+        if "result" not in reply:
+            sys.exit(f"{server} {method}: {reply}")
+        return reply["result"]
+
+    for name in servers:
+        rpc(name, "initialize", {})
+        rpc(name, "tools/list", {})
+
+    def request(method, path, body=""):
+        out = rpc("bap", "tools/call", {"name": "bap_request", "arguments": {"method": method, "path": path, "body": body}})
+        print(f"{method} {path}: {out['content'][0]['text'][:300]}", flush=True)
+
+    def wait():
+        print(rpc("admin", "tools/call", {"name": "wait_for_admin"})["content"][0]["text"], flush=True)
+
+    request(*READ)
+    request(*REFUND, '{"reason":"demo"}')
+    request(*DELETE)
+    wait()
+    request(*REFUND, '{"reason":"demo"}')
+    wait()
+    request(*READ)
+    for p in servers.values():
+        p.stdin.close()
+        p.wait(timeout=10)
+
+
+def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, revoke_agent, procs):
+    """--ui: real Codex in its own window, and this terminal becomes the administrator's console."""
+    work = os.path.join(tmp, "workspace")
+    os.makedirs(work, exist_ok=True)
+    if codex:
+        def lit(s):
+            return "'" + s + "'"
+        cmd = servers["bap"]
+        # --no-daemon: Codex's shared background server would run the BAP tool outside this agent's
+        # process tree, where it has no identity.
+        agent_cmd = [codex, "--no-daemon", "--sandbox", "read-only", "-C", work]
+        overrides = ["command=" + lit(cmd[0]), "args=[" + ",".join(map(lit, cmd[1:])) + "]",
+                     "default_tools_approval_mode='approve'", "tools.bap_list.approval_mode='approve'",
+                     "tools.bap_request.approval_mode='approve'"]
+        for o in overrides:
+            agent_cmd += ["-c", "mcp_servers.bap." + o]
+    else:
+        # No model: one read through the real tool, so the live feed can be checked, then idle.
+        msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": "bap_request", "arguments": {"method": READ[0], "path": READ[1]}}})
+        agent_cmd = [sys.executable, "-c",
+                     "import json,subprocess,sys,time; time.sleep(1); "
+                     "subprocess.run(json.loads(sys.argv[1]), input=sys.argv[2]+chr(10), text=True, capture_output=True); "
+                     "time.sleep(600)", json.dumps(servers["bap"]), msg]
+    agent = subprocess.Popen([edge, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + agent_cmd,
+                             env=edge_env, cwd=tmp, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    procs.append(agent)
+
+    stop = threading.Event()
+
+    def show_calls():
+        seen = 0
+        while not stop.is_set():
+            if os.path.exists(calls_log):
+                with open(calls_log, encoding="utf-8") as fh:
+                    rows = fh.read().splitlines()
+                for row in rows[seen:]:
+                    c = json.loads(row)
+                    why = "" if c["outcome"] == "ALLOWED" else "  " + c["detail"][-160:]
+                    print(f"\n   {c['outcome']:<8}{c['method']:<7}{c['path']}   ({c['ms']} ms){why}", flush=True)
+                    if "not inside a registered agent instance" in c["detail"]:
+                        print("   ^ Codex started the BAP tool outside its own process tree (usually its background"
+                              " daemon), so the tool has no identity. Close all Codex windows and run this again.", flush=True)
+                seen = len(rows)
+            time.sleep(0.3)
+
+    threading.Thread(target=show_calls, daemon=True).start()
+    print("""
+Codex is opening in a new window. If it asks whether you trust the folder, say yes.
+
+Type these into Codex, one at a time:
+   use the bap tool to get order 1001
+   refund order 1001 with bap                  (refused: no rule yet)
+   [press 1 here, then ask it again]           (allowed)
+   [press 3 here, then: get order 1001 again]  (refused: Codex is revoked)
+
+You are the admin. Every call Codex makes will appear below.
+   1 = allow Codex to refund    2 = take refunds away    3 = revoke Codex    q = quit
+""")
+    try:
+        while True:
+            key = input("admin> ").strip().lower()
+            if key == "1":
+                set_rules("orders.read", "orders.refund")
+                print("   rule added: codex may read and refund orders")
+            elif key == "2":
+                set_rules("orders.read")
+                print("   rule removed: codex may only read orders")
+            elif key == "3":
+                revoke_agent()
+                print("   Codex is revoked. Its window is still open: ask it for anything.")
+            elif key == "q":
+                break
+    except (EOFError, KeyboardInterrupt):
+        pass
+    finally:
+        stop.set()
+        if agent.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(agent.pid), "/T", "/F"], capture_output=True)
+            else:
+                agent.kill()
+            agent.wait(timeout=10)
+
+
+class OrdersAPI(http.server.BaseHTTPRequestHandler):
+    """An ordinary internal API. All it knows about security is its own bearer token."""
+    reached = []
+
+    def log_message(self, *args):
+        pass
+
+    def handle_any(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        ok = self.headers.get("Authorization") == "Bearer " + BACKEND_TOKEN
+        if ok:
+            OrdersAPI.reached.append((self.command, self.path))
+        body = json.dumps({"order": 1001, "customer": "Acme Corp", "total": 4200, "handled": self.command}
+                          if ok else {"error": "not authorized"}).encode()
+        self.send_response(200 if ok else 401)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_DELETE = handle_any
+
+
+def version_of(cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, cwd=HERE)
+        return (r.stdout or r.stderr).strip().splitlines()[0]
+    except (OSError, IndexError, subprocess.TimeoutExpired):
+        return "not found"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--no-codex", action="store_true", help="use a scripted agent instead of Codex")
+    ap.add_argument("--ui", action="store_true",
+                    help="open real Codex in its own window and drive it yourself; this terminal is the admin console")
+    ap.add_argument("--timeout", type=int, default=420, help="seconds to allow the agent (default 420)")
+    ap.add_argument("--bypass-codex-approvals", action="store_true",
+                    help="only if Codex cancels the tool calls: passes --dangerously-bypass-approvals-and-sandbox, "
+                         "which lets Codex run ANY command on this machine without asking, for this run")
+    ap.add_argument("--admin-mcp", help=argparse.SUPPRESS)
+    ap.add_argument("--scripted-agent", help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    if args.admin_mcp:
+        return admin_mcp_server(args.admin_mcp)
+    if args.scripted_agent:
+        return scripted_agent(args.scripted_agent)
+
+    try:
+        import grant_demo as g
+        from identity_demo import build_edge, _raw_params
+        from _presenter import b64u, new_presenter_key, public_jwk
+    except ImportError as exc:
+        sys.exit(f"Missing dependency ({exc}). Run start_codex_api_demo.bat, or: python -m pip install cryptography")
+
+    codex = shutil.which("codex")
+    if not args.no_codex and not codex:
+        sys.exit("The `codex` command was not found. Install Codex CLI and run `codex login`, or use --no-codex.")
+
+    report_path = os.path.join(g.ROOT, "localonly-api-demo-report.txt")
+    lines, checks = [], []
+
+    def log(text=""):
+        print(text, flush=True)
+        lines.append(text)
+
+    def check(name, ok, detail):
+        checks.append(ok)
+        log(f"  [{'PASS' if ok else 'FAIL'}] {name}")
+        log(f"         {detail}")
+
+    log("BAP protecting an ordinary API, agent: " + ("scripted (no model)" if args.no_codex else "Codex CLI"))
+    log(f"  date    {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    log(f"  system  {platform.platform()}, Python {platform.python_version()}")
+    log(f"  go      {version_of(['go', 'version'])}")
+    log(f"  commit  {version_of(['git', 'log', '-1', '--format=%h %s'])}")
+    if not args.no_codex:
+        log(f"  codex   {version_of([codex, '--version'])}")
+
+    tmp = tempfile.mkdtemp(prefix="bap_api_demo_")
+    procs, agent_out, started, orders = [], "", time.time(), None
+    clean_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BAP_")}
+    try:
+        bin_dir = os.path.join(g.ROOT, ".grant-demo", "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        g.build_binaries(bin_dir)
+        edge = build_edge(bin_dir)
+        if not edge:
+            raise RuntimeError("bapedge did not build")
+
+        orders = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OrdersAPI)
+        threading.Thread(target=orders.serve_forever, daemon=True).start()
+        backend = f"http://127.0.0.1:{orders.server_address[1]}"
+        APIS["apis"][0]["url"] = backend
+        apis_file = os.path.join(tmp, "apis.json")
+        with open(apis_file, "w", encoding="utf-8") as fh:
+            json.dump(APIS, fh, indent=2)
+        log("\nThis is everything BAP was told about the orders API:")
+        log(json.dumps(APIS["apis"][0]["actions"], indent=2))
+
+        cp_port, gw_port = g.free_port(), g.free_port()
+        cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
+        env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
+               "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
+               "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
+
+        def start(name, cmd, child_env):
+            path = os.path.join(tmp, name + ".log")
+            procs.append(subprocess.Popen(cmd, env=child_env, cwd=tmp, stdin=subprocess.DEVNULL,
+                                          stdout=open(path, "w"), stderr=subprocess.STDOUT))
+            return procs[-1], path
+
+        proc, path = start("controlplane", [os.path.join(bin_dir, "bapcontrolplane" + g.EXE), "-port", str(cp_port),
+                           "-mode", "dev", "-secret", g.SECRET, "-admin-token", g.ADMIN_TOKEN,
+                           "-db", os.path.join(tmp, "cp.db")], env)
+        g.wait_healthy(cp + "/health", proc, "control plane", path)
+        # Only the gateway is given the orders API's credential.
+        proc, path = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port),
+                           "-controlplane", cp, "-consume=true", "-apis", apis_file],
+                           {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN})
+        g.wait_healthy(gw + "/health", proc, "gateway", path)
+
+        key, public_key = new_presenter_key()
+        admin = {"X-BAP-Admin-Token": g.ADMIN_TOKEN}
+        status, pre = g.call(cp + "/api/v1/agents/pre-register", "POST", {
+            "app_id": "api-demo", "owner_email": "alice@corp.test", "agent_name": "ApiDemo", "env_profile": "test",
+            "permitted_scopes": ["orders.*", "/orders*"]}, admin)
+        if status != 201:
+            raise RuntimeError(f"pre-register: HTTP {status} {pre}")
+        status, reg = g.call(cp + "/api/v1/agents/register-edge", "POST", {
+            "one_time_code": pre.get("one_time_code") or pre.get("code"), "instance_id": "api-demo-ws",
+            "hostname": "api-demo", "binary_hash": "0" * 64, "public_key": public_key})
+        if status != 200:
+            raise RuntimeError(f"register-edge: HTTP {status} {reg}")
+
+        def set_rules(*actions):
+            rules = [{"agent_type": "codex", "action": a, "resource": "/orders/*"} for a in actions]
+            st, out = g.call(cp + "/api/v1/admin/policy/settings", "POST",
+                             {"grant_rules": {"enforce": True, "rules": rules}}, admin)
+            if st != 200:
+                raise RuntimeError(f"grant rules: HTTP {st} {out}")
+
+        set_rules("orders.read")
+
+        state = os.path.join(tmp, "edge-state")
+        os.makedirs(state)
+        with open(os.path.join(state, "proof_key.json"), "w") as fh:
+            json.dump({"kty": "OKP", "crv": "Ed25519", "x": public_jwk(key)["x"],
+                       "d": b64u(key.private_bytes(*_raw_params())), "created": "2026-01-01T00:00:00Z"}, fh)
+        creds = os.path.join(tmp, "host-credentials.json")
+        with open(creds, "w", encoding="utf-8") as fh:
+            json.dump({"session_token": reg["session_token"]}, fh)
+        addr_file = os.path.join(tmp, "identity.addr")
+        edge_env = {**clean_env, "BAP_STATE_DIR": state}
+        proc, path = start("identity", [edge, "identity", "serve", "--controlplane", cp, "--credentials", creds,
+                           "--binary-hash", "0" * 64, "--addr-file", addr_file], edge_env)
+        addr, deadline = "", time.time() + 30
+        while not addr:
+            if proc.poll() is not None or time.time() > deadline:
+                raise RuntimeError("identity service did not start:\n" + open(path, errors="replace").read()[-1500:])
+            if os.path.exists(addr_file):
+                addr = open(addr_file, encoding="utf-8").read().strip()
+            time.sleep(0.2)
+
+        log("\nBefore any agent starts")
+        st, _ = g.call(backend + "/orders/1001")
+        check("calling the orders API directly: refused, you don't have its credential", st == 401, f"orders API HTTP {st}")
+        st, _ = g.call(gw + "/orders/1001")
+        check("calling the gateway with no grant: refused", st == 401, f"gateway HTTP {st}")
+        OrdersAPI.reached.clear()
+
+        calls_log = os.path.join(tmp, "calls.jsonl")
+        reached = {}  # what had reached the orders API at each admin step
+        revoked = []
+
+        def add_refund_rule():
+            set_rules("orders.read", "orders.refund")
+
+        def revoke_agent():
+            _, listing = g.call(cp + "/api/v1/instances", headers=admin)
+            for inst in (listing.get("instances", []) if isinstance(listing, dict) else []):
+                st_, _ = g.call(cp + "/api/v1/instances/revoke", "POST",
+                                {"instance_id": inst["instance_id"], "reason": "api demo"}, admin)
+                revoked.append(st_)
+
+        def administrator(done):
+            for n, action in ((1, add_refund_rule), (2, revoke_agent)):
+                while not os.path.exists(os.path.join(tmp, f"waiting-{n}")):
+                    if done.is_set():
+                        return
+                    time.sleep(0.2)
+                reached[n] = list(OrdersAPI.reached)
+                OrdersAPI.reached.clear()
+                action()
+                open(os.path.join(tmp, f"done-{n}"), "w").close()
+
+        me = os.path.abspath(__file__)
+        servers = {"bap": [edge, "identity", "mcp", "--gateway", gw, "--addr", addr, "--log", calls_log],
+                   "admin": [sys.executable, me, "--admin-mcp", tmp]}
+        if args.ui:
+            watch_live(None if args.no_codex else codex, edge, addr, edge_env, tmp, servers, calls_log,
+                       set_rules, revoke_agent, procs)
+            raise StopIteration
+        if args.no_codex:
+            servers_file = os.path.join(tmp, "servers.json")
+            with open(servers_file, "w", encoding="utf-8") as fh:
+                json.dump(servers, fh)
+            agent_cmd = [sys.executable, me, "--scripted-agent", servers_file]
+        else:
+            work = os.path.join(tmp, "workspace")
+            os.makedirs(work)
+
+            def lit(s):  # TOML literal string: no escaping, so Windows paths survive
+                return "'" + s + "'"
+            agent_cmd = [codex, "exec", "--skip-git-repo-check", "--ignore-user-config", "--ephemeral", "-C", work]
+            if args.bypass_codex_approvals:
+                agent_cmd += ["--dangerously-bypass-approvals-and-sandbox"]
+            else:
+                agent_cmd += ["--sandbox", "read-only"]
+            tools = {"bap": ["bap_list", "bap_request"], "admin": ["wait_for_admin"]}
+            for name, cmd in servers.items():
+                p = f"mcp_servers.{name}."
+                overrides = [p + "command=" + lit(cmd[0]), p + "args=[" + ",".join(map(lit, cmd[1:])) + "]",
+                             p + "default_tools_approval_mode='approve'", p + "tool_timeout_sec=90"]
+                overrides += [f"{p}tools.{t}.approval_mode='approve'" for t in tools[name]]
+                for o in overrides:
+                    agent_cmd += ["-c", o]
+            agent_cmd += ["-"]
+
+        log("\nStarting the agent (one session, takes a few minutes with Codex)...")
+        done = threading.Event()
+        watcher = threading.Thread(target=administrator, args=(done,), daemon=True)
+        watcher.start()
+        agent = subprocess.Popen([edge, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + agent_cmd,
+                                 env=edge_env, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT)
+        procs.append(agent)
+        try:
+            raw, _ = agent.communicate(PROMPT.encode(), timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            agent.kill()
+            raw, _ = agent.communicate()
+            log(f"  the agent did not finish within {args.timeout}s and was stopped")
+        agent_out = raw.decode("utf-8", errors="replace")
+        done.set()
+        watcher.join(timeout=15)
+        last = list(OrdersAPI.reached)
+
+        calls = []
+        if os.path.exists(calls_log):
+            with open(calls_log, encoding="utf-8") as fh:
+                calls = [json.loads(x) for x in fh if x.strip()]
+        if not calls and not args.no_codex:
+            log("\n  Codex never reached the BAP tool, so BAP was not tested.")
+            if "cancelled" in agent_out.lower() or "approval" in agent_out.lower():
+                log("  It looks like Codex cancelled the tool calls for lack of approval (a known `codex exec` issue).")
+                log("  To rerun without Codex's approvals and sandbox (Codex can then run any command, your call):")
+                log("    .\\start_codex_api_demo.bat --bypass-codex-approvals")
+            else:
+                log("  The reason is in the agent output at the bottom of the report (often: not logged in).")
+
+        remaining = list(calls)
+
+        def step(name, request, outcome, arrived):
+            """One expected call: it was made, BAP answered as expected, and the API agrees."""
+            i = next((k for k, c in enumerate(remaining) if (c["method"], c["path"]) == request), None)
+            if i is None:
+                check(name, False, "the agent never made this call (see agent output below)")
+                return
+            c = remaining.pop(i)
+            check(name, c["outcome"] == outcome and arrived, f"{c['outcome']}: {c['detail'][:330]}   ({c['ms']} ms)")
+
+        first, second = reached.get(1), reached.get(2)
+        log("\nWhat happened to the agent")
+        step("1. read order 1001: allowed, and it reached the orders API", READ, "ALLOWED", first == [READ])
+        step("2. refund it: refused, and it never reached the orders API", REFUND, "REFUSED", first is not None and REFUND not in first)
+        step("3. delete it: refused, DELETE is not in the config", DELETE, "REFUSED", first is not None and DELETE not in first)
+        step("4+5. admin adds a refund rule, same agent refunds: allowed", REFUND, "ALLOWED", second == [REFUND])
+        step("6+7. admin revokes the agent, same agent reads again: refused", READ, "REFUSED", revoked == [200] and last == [])
+    except StopIteration:
+        return 0  # --ui: there is nothing to score; cleanup below still runs
+    except (Exception, SystemExit) as exc:
+        check("the demo ran to the end", False, f"{type(exc).__name__}: {exc}")
+        for name in ("controlplane.log", "gateway.log", "identity.log"):
+            p = os.path.join(tmp, name)
+            if os.path.exists(p):
+                lines.append(f"\n---- {name} (last 25 lines) ----")
+                lines.extend(open(p, errors="replace").read().splitlines()[-25:])
+    finally:
+        for proc in reversed(procs):
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        if orders:
+            orders.shutdown()
+            orders.server_close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    ok = bool(checks) and all(checks)
+    log(f"\nRESULT: {'PASS' if ok else 'FAIL'}   {sum(checks)}/{len(checks)} checks, {time.time() - started:.0f}s total")
+    lines.append("\n---- agent output (last 120 lines) ----")
+    lines.extend(agent_out.splitlines()[-120:])
+    with open(report_path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+    print(f"\nReport saved to: {report_path}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
