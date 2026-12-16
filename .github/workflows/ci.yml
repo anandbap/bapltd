@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        os: [ ubuntu-latest, windows-latest ]
 
     steps:
       - name: Checkout Code
@@ -197,7 +197,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, macos-latest ]
+        os: [ ubuntu-latest ]
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -213,6 +213,37 @@ jobs:
 
       - name: Launcher injection, startup cleanup and last-session restore
         run: bash scripts/check_launchers_posix.sh
+
+  # Informational: publishing does not wait for this job, because hosted Mac runners are often unavailable.
+  test-macos:
+    name: Tests (macos-latest, not required to publish)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'bap-controlplane/go.mod'
+          cache-dependency-path: '**/go.sum'
+
+      - name: Go tests
+        env:
+          BAP_REQUIRE_NATIVE_SHELLS: '1'
+        run: |
+          for module in bap-edge bap-controlplane cchook bap-gateway copilot; do
+            (cd "$module" && go test -v -race -timeout=5m ./...) || exit 1
+          done
+
+      - name: Launcher checks
+        run: |
+          for f in bap/launchers/run_claude_bap.sh bap/launchers/run_codex_cli_bap.sh bap/launchers/run_antigravity_cli_bap.sh bap/launchers/bap_posix_engine.sh bap/run_claude_bap.sh bap/run_antigravity_cli_bap.sh run_codex_cli_bap.sh run_antigravity_cli_bap.sh; do
+            bash -n "$f" || exit 1
+          done
+          bash scripts/check_launchers.sh
+          bash scripts/check_launchers_posix.sh
 
   test-python:
     name: Python Integration & E2E Suites
