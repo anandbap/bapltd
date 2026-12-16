@@ -22,6 +22,7 @@ Needs:  Python 3.9+, the `cryptography` package and Go (or --bin-dir with bapcon
 """
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
@@ -30,12 +31,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 try:
     from grant_demo import (ADMIN_TOKEN, EXE, GATEWAY_TOKEN, RECORDS, ROOT, SECRET, TOKEN_EXCHANGE,  # noqa: E402
-                            build_binaries, c, call, free_port, wait_healthy)
+                            build_binaries, c, free_port, wait_healthy)
+    from grant_demo import call as _send  # noqa: E402
     from _presenter import (b64u, dpop_proof, jwk_thumbprint, new_presenter_key, parse_jws,  # noqa: E402
                             presenter_headers, public_jwk, sign_jws, token_claims)
 except ImportError as exc:  # pragma: no cover
@@ -45,9 +48,23 @@ PREVENTED, EXPOSED, NOT_BUILT, INCONCLUSIVE, INFO = "PREVENTED", "EXPOSED", "NOT
 COLOR = {PREVENTED: "32", EXPOSED: "1;31", NOT_BUILT: "33", INCONCLUSIVE: "35", INFO: "36"}
 RESULTS = []
 VERBOSE = False
+UNANSWERED = []  # requests since the last row that got no HTTP reply
+
+
+def call(url, method="GET", body=None, headers=None, form=None):
+    """grant_demo.call, but a dropped connection returns status 0 instead of ending the run."""
+    try:
+        return _send(url, method, body, headers, form)
+    except (OSError, http.client.HTTPException) as exc:
+        UNANSWERED.append(f"{method} {urllib.parse.urlsplit(url).path}: {type(exc).__name__}")
+        return 0, "no reply"
 
 
 def record(rid, principle, title, status, evidence, needs="any"):
+    if UNANSWERED:
+        # A probe nobody answered shows neither a refusal nor a success.
+        status, evidence = INCONCLUSIVE, "no reply to " + "; ".join(UNANSWERED)
+        UNANSWERED.clear()
     RESULTS.append({"id": rid, "principle": principle, "title": title, "status": status,
                     "evidence": evidence, "holds_at": needs})
 

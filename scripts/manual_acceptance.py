@@ -5,6 +5,7 @@ Remote: python scripts/manual_acceptance.py --server https://host:8443 --edge /p
 Never falls back to another server or stops a process it did not create.
 """
 import argparse
+import base64
 import getpass
 import hashlib
 import json
@@ -75,6 +76,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="bap-acceptance-") as directory:
         work = Path(directory)
+        (work / "edge-state").mkdir()
+        test_env["BAP_STATE_DIR"] = str(work / "edge-state")  # its own proof key, not this machine's
         print(f"Disposable state: {work}", flush=True)
         try:
             if args.local:
@@ -88,12 +91,16 @@ def main():
                 port, gateway_port = free_port(), free_port()
                 server = f"{'https' if args.https else 'http'}://localhost:{port}"
                 gateway = f"http://localhost:{gateway_port}"
-                test_env.update(BAP_ADMIN_TOKEN=admin, BAP_SECRET_KEY=secrets.token_urlsafe(32), BAP_SERVER_URL=server)
-                command = [str(binaries["bapcontrolplane"]), "-port", str(port), "-db", str(work / "sessions.db"), "-policy", str(root / "bap-edge/policy.cedar"), "-schema", str(root / "bap-edge/schema.json")]
+                test_env.update(BAP_ADMIN_TOKEN=admin, BAP_SECRET_KEY=secrets.token_urlsafe(32), BAP_SERVER_URL=server,
+                                # production mode requires an offline budget and stable signing keys
+                                BAP_POLICY_MAX_AGE="24h", BAP_POLICY_SIGNING_SEED=secrets.token_hex(32),
+                                BAP_WORKLOAD_ISSUER_KEY=base64.b64encode(secrets.token_bytes(32)).decode())
+                command = [str(binaries["bapcontrolplane"]), "-port", str(port), "-db", str(work / "sessions.db"), "-policy", str(root / "bap-edge/policy.cedar"), "-schema", str(root / "bap-edge/schema.json"), "-initialize-authority"]
                 if args.https:
                     command += ["-https"]
                 log = open(work / "controlplane.log", "w", encoding="utf-8"); logs.append(log)
-                processes.append(subprocess.Popen(command, cwd=work, env=test_env, stdout=log, stderr=log, creationflags=creationflags))
+                server_env = {k: v for k, v in test_env.items() if k != "BAP_STATE_DIR"}  # the override is for bapedge
+                processes.append(subprocess.Popen(command, cwd=work, env=server_env, stdout=log, stderr=log, creationflags=creationflags))
                 if args.https:
                     args.ca_cert = work / "controlplane-cert.pem"
                     for _ in range(100):
@@ -144,7 +151,7 @@ def main():
 
             if args.local:
                 log = open(work / "gateway.log", "w", encoding="utf-8"); logs.append(log)
-                processes.append(subprocess.Popen([str(binaries["bapgateway"]), "-port", str(gateway_port), "-controlplane", server], cwd=work, env=test_env, stdout=log, stderr=log, creationflags=creationflags))
+                processes.append(subprocess.Popen([str(binaries["bapgateway"]), "-port", str(gateway_port), "-controlplane", server], cwd=work, env=server_env, stdout=log, stderr=log, creationflags=creationflags))
                 for _ in range(50):
                     try:
                         request("/health", base=gateway); break
@@ -163,7 +170,13 @@ def main():
             grant_payload = {"agent_id": creds["agent_id"], "binary_hash": digest, "scopes": ["api:read"]}
             request("/api/v1/grants/acquire", grant_payload, expected=401)
             record("Public agent ID/hash cannot mint grants", True)
-            grant = request("/api/v1/grants/acquire", grant_payload, token=creds["session_token"])["token"]
+            # The credential is bound to the edge's proof key, so the edge signs for it.
+            host = subprocess.run([str(edge), "grant", "host-proof", "--method", "POST", "--url", server.rstrip("/") + "/api/v1/grants/acquire"],
+                                  input=creds["session_token"] + "\n", cwd=work, env={**test_env, "BAP_CREDENTIALS": str(credentials)},
+                                  capture_output=True, text=True, timeout=10)
+            if host.returncode != 0:
+                raise AssertionError("bapedge grant host-proof: " + host.stderr)
+            grant = request("/api/v1/grants/acquire", grant_payload, token=creds["session_token"], headers=json.loads(host.stdout))["token"]
             record("Enrolled credential acquires bounded grant", bool(grant))
             def present(url, method="GET"):
                 # The enrolled edge signs the DPoP proof (ADR-012); this script never holds the key.

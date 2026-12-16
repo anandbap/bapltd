@@ -158,3 +158,4 @@ desktop.ini
 
 # local grant demo build output
 .grant-demo/
+.ipynb_checkpoints/
