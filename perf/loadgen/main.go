@@ -223,6 +223,7 @@ func summarize(d []time.Duration) dist {
 }
 
 type stage struct {
+	Label     string         `json:"label"`
 	Agents    int            `json:"agents"`
 	Seconds   float64        `json:"seconds"`
 	OK        int            `json:"workflows_ok"`
@@ -234,7 +235,16 @@ type stage struct {
 	Errors    map[string]int `json:"errors,omitempty"`
 }
 
-func runStage(ws workstation, agents []agent, d time.Duration) stage {
+// runStage has every agent run workflows for d: back to back when every is zero, otherwise one
+// workflow per agent per every, with the agents' starts spread evenly over that interval.
+func runStage(ws workstation, agents []agent, d, every time.Duration) stage {
+	label := fmt.Sprintf("%d agents, nonstop", len(agents))
+	if len(agents) == 1 {
+		label = "1 agent, nonstop"
+	}
+	if every > 0 {
+		label = fmt.Sprintf("%d agents, 1 call every %s each", len(agents), every)
+	}
 	var (
 		mu                sync.Mutex
 		grants, uses, all []time.Duration
@@ -254,11 +264,22 @@ func runStage(ws workstation, agents []agent, d time.Duration) stage {
 	}
 	start := time.Now()
 	deadline := start.Add(d)
-	for _, a := range agents {
+	for i, a := range agents {
 		wg.Add(1)
-		go func(a agent) {
+		go func(i int, a agent) {
 			defer wg.Done()
+			next := start.Add(every * time.Duration(i) / time.Duration(len(agents)))
 			for time.Now().Before(deadline) {
+				if every > 0 {
+					if !next.Before(deadline) {
+						return
+					}
+					time.Sleep(time.Until(next))
+					next = next.Add(every)
+					if now := time.Now(); next.Before(now) {
+						next = now
+					}
+				}
 				t0 := time.Now()
 				token, err := ws.grant(a, 1)
 				if err != nil {
@@ -280,11 +301,11 @@ func runStage(ws workstation, agents []agent, d time.Duration) stage {
 					mu.Unlock()
 				}
 			}
-		}(a)
+		}(i, a)
 	}
 	wg.Wait()
 	secs := time.Since(start).Seconds()
-	return stage{len(agents), secs, len(all), failed, float64(len(all)) / secs, summarize(grants), summarize(uses), summarize(all), errs}
+	return stage{label, len(agents), secs, len(all), failed, float64(len(all)) / secs, summarize(grants), summarize(uses), summarize(all), errs}
 }
 
 // ---- correctness, under concurrency
@@ -477,7 +498,7 @@ func realAgents(ws workstation, bin string, n int) check {
 
 type report struct {
 	Version      string  `json:"version"`
-	Started     string  `json:"started"`
+	Started      string  `json:"started"`
 	Setup        string  `json:"setup"`
 	CPUs         int     `json:"cpus"`
 	Agents       int     `json:"agents"`
@@ -493,13 +514,13 @@ func (r report) markdown() string {
 	fmt.Fprintf(&b, "- Version under test: `%s`\n- Run: %s\n- Setup: %s\n- CPUs: %d, shared by everything in the test\n\n", r.Version, r.Started, r.Setup, r.CPUs)
 	fmt.Fprintf(&b, "One workflow = the agent gets a single-use grant from the control plane, then calls the gateway with it. The gateway verifies it, has the control plane spend it, and reads from the backend.\n\n")
 	fmt.Fprintf(&b, "## Registration\n\n%d agents registered in %.1f s (p50 %.1f ms, p99 %.1f ms).\n\n", r.Registered.Count, r.RegisterSecs, r.Registered.P50, r.Registered.P99)
-	fmt.Fprintf(&b, "## Whole workflow\n\n| Agents at once | Workflows | Per second | p50 | p95 | p99 | max | Failed |\n|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	fmt.Fprintf(&b, "## Whole workflow\n\n| Stage | Workflows | Per second | p50 | p95 | p99 | max | Failed |\n|:---|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, s := range r.Stages {
-		fmt.Fprintf(&b, "| %d | %d | %.0f | %.1f ms | %.1f ms | %.1f ms | %.0f ms | %d |\n", s.Agents, s.OK, s.PerSecond, s.Total.P50, s.Total.P95, s.Total.P99, s.Total.Max, s.Failed)
+		fmt.Fprintf(&b, "| %s | %d | %.0f | %.1f ms | %.1f ms | %.1f ms | %.0f ms | %d |\n", s.Label, s.OK, s.PerSecond, s.Total.P50, s.Total.P95, s.Total.P99, s.Total.Max, s.Failed)
 	}
-	fmt.Fprintf(&b, "\n## Where the time goes\n\n| Agents at once | Get grant p50 | Get grant p99 | Use grant p50 | Use grant p99 |\n|---:|---:|---:|---:|---:|\n")
+	fmt.Fprintf(&b, "\n## Where the time goes\n\n| Stage | Get grant p50 | Get grant p99 | Use grant p50 | Use grant p99 |\n|:---|---:|---:|---:|---:|\n")
 	for _, s := range r.Stages {
-		fmt.Fprintf(&b, "| %d | %.1f ms | %.1f ms | %.1f ms | %.1f ms |\n", s.Agents, s.Grant.P50, s.Grant.P99, s.Use.P50, s.Use.P99)
+		fmt.Fprintf(&b, "| %s | %.1f ms | %.1f ms | %.1f ms | %.1f ms |\n", s.Label, s.Grant.P50, s.Grant.P99, s.Use.P50, s.Use.P99)
 	}
 	fmt.Fprintf(&b, "\nUnder load these times include waiting in line behind other agents.\n\n## Checks\n\n| Check | Result | Detail |\n|---|---|---|\n")
 	for _, c := range r.Checks {
@@ -513,7 +534,7 @@ func (r report) markdown() string {
 		if len(s.Errors) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "\n## Errors with %d agents\n\n", s.Agents)
+		fmt.Fprintf(&b, "\n## Errors: %s\n\n", s.Label)
 		for msg, n := range s.Errors {
 			fmt.Fprintf(&b, "- %d x `%s`\n", n, strings.ReplaceAll(msg, "`", "'"))
 		}
@@ -544,11 +565,23 @@ func main() {
 	bapedge := flag.String("bapedge", "", "bapedge binary to also run real agents with")
 	realN := flag.Int("real-agents", 25, "how many real agents to run when -bapedge is set")
 	fake := flag.String("fake-backend", "", "serve a stub backend on this address (local smoke runs)")
+	paces := flag.String("paces", "10s,1s", "paced stages to run with all agents: one workflow per agent per interval")
 	flag.StringVar(&cp, "cp", "http://127.0.0.1:8080", "control plane URL")
 	flag.StringVar(&gw, "gateway", "http://127.0.0.1:8081", "gateway URL")
 	flag.Parse()
 	if *n < 1 {
 		die("-agents must be at least 1")
+	}
+	var intervals []time.Duration
+	for _, p := range strings.Split(*paces, ",") {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		every, err := time.ParseDuration(p)
+		if err != nil || every <= 0 {
+			die("-paces: %q is not an interval such as 1s", p)
+		}
+		intervals = append(intervals, every)
 	}
 	adminToken = os.Getenv("BAP_ADMIN_TOKEN")
 	client = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
@@ -635,10 +668,21 @@ func main() {
 	if *n > 1 {
 		levels = append(levels, *n)
 	}
-	for _, level := range levels {
-		fmt.Printf("running %d agent(s) for %s...\n", level, *d)
-		r.Stages = append(r.Stages, runStage(ws, agents[:level], *d))
+	for _, every := range intervals {
+		fmt.Printf("running %d agent(s), one call every %s each, for %s...\n", *n, every, *d)
+		r.Stages = append(r.Stages, runStage(ws, agents, *d, every))
 	}
+	for _, level := range levels {
+		fmt.Printf("running %d agent(s) nonstop for %s...\n", level, *d)
+		r.Stages = append(r.Stages, runStage(ws, agents[:level], *d, 0))
+	}
+	failed, total := 0, 0
+	for _, s := range r.Stages {
+		failed += s.Failed
+		total += s.Failed + s.OK
+	}
+	r.Checks = append(r.Checks, check{"No workflow fails under load", failed == 0 && total > 0,
+		fmt.Sprintf("%d failed out of %d attempts", failed, total)})
 
 	if err := os.MkdirAll(*outDir, 0o755); err != nil {
 		die("%v", err)

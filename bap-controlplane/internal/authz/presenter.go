@@ -45,24 +45,8 @@ func (tm *TokenMinter) MarkDPoPUsed(jkt, jti string, iat int64) error {
 }
 
 // markDPoPUsed records a proof's jti; a second use is a replay.
-func (tm *TokenMinter) markDPoPUsed(jkt, jti string, iat int64) error {
-	now := time.Now().Unix()
-	tm.mu.Lock()
-	defer tm.mu.Unlock()
-	if now-tm.presenterLastPrune >= 5 {
-		for k, issued := range tm.presenterNonces {
-			if issued < now-int64(DPoPWindow/time.Second)-5 {
-				delete(tm.presenterNonces, k)
-			}
-		}
-		tm.presenterLastPrune = now
-	}
-	key := jkt + "\x00" + jti
-	if _, used := tm.presenterNonces[key]; used || len(tm.presenterNonces) >= 100000 {
-		return fmt.Errorf("DPoP proof replayed (jti already used) or replay ledger full")
-	}
-	tm.presenterNonces[key] = iat
-	return nil
+func (tm *TokenMinter) markDPoPUsed(jkt, jti string, _ int64) error {
+	return tm.proofs.mark(jkt, jti, time.Now())
 }
 
 // ConsumePresentedWithDetails is the resource-facing entry point: it verifies
