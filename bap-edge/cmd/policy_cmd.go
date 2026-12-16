@@ -40,13 +40,6 @@ func RunPolicy(args []string) error {
 	return fmt.Errorf("usage: bapedge policy show | test \"<command>\"   (policy is changed on the control plane)")
 }
 
-func firstOr(s []string, d string) string {
-	if len(s) > 0 {
-		return s[0]
-	}
-	return d
-}
-
 // policyArgs separates --json from the positional arguments.
 func policyArgs(args []string) (asJSON bool, pos []string) {
 	for _, a := range args {

@@ -65,15 +65,6 @@ func testUse(h http.Handler, headers map[string]string, proof, token, action, re
 	return w
 }
 
-func testRandomID(t *testing.T) string {
-	t.Helper()
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		t.Fatal(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(raw[:])
-}
-
 func TestResourceAccessRequiresBoundPresenter(t *testing.T) {
 	s := setupTestServer()
 	s.SetAdminSecurity("presenter-admin", true)

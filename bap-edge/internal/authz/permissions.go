@@ -1,7 +1,6 @@
 package authz
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -379,46 +378,4 @@ func ListAllPermissions(workspaceRoot, sessionID string) []PathPermission {
 	}
 
 	return all
-}
-
-// RecordLegacySessionCommandApproval updates session approval files for CLI commands.
-func RecordLegacySessionCommandApproval(sessionID, fullCommand, executable, approvalType string) {
-	if sessionID == "" {
-		sessionID = "default"
-	}
-	safeID := strings.ReplaceAll(sessionID, ":", "_")
-	safeID = strings.ReplaceAll(safeID, "/", "_")
-	safeID = strings.ReplaceAll(safeID, "\\", "_")
-	path := filepath.Join(GetWorkspaceRoot(), ".bap", fmt.Sprintf("approvals_%s.json", safeID))
-	_ = os.MkdirAll(filepath.Dir(path), 0700)
-
-	type legacyRecord struct {
-		SessionID           string            `json:"session_id"`
-		ApprovedCommands    map[string]string `json:"approved_commands"`
-		ApprovedExecutables map[string]bool   `json:"approved_executables"`
-		TrustedPaths        []PathPermission  `json:"trusted_paths,omitempty"`
-	}
-
-	var rec legacyRecord
-	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &rec)
-	}
-	rec.SessionID = sessionID
-	if rec.ApprovedCommands == nil {
-		rec.ApprovedCommands = make(map[string]string)
-	}
-	if rec.ApprovedExecutables == nil {
-		rec.ApprovedExecutables = make(map[string]bool)
-	}
-	cmdHash := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(fullCommand))))
-	rec.ApprovedCommands[cmdHash] = approvalType
-	if approvalType == "session" {
-		normExec := strings.ToLower(strings.TrimSpace(executable))
-		if normExec != "" {
-			rec.ApprovedExecutables[normExec] = true
-		}
-	}
-	if b, err := json.MarshalIndent(rec, "", "  "); err == nil {
-		_ = os.WriteFile(path, b, 0600)
-	}
 }

@@ -37,14 +37,6 @@ var rank = map[string]int{AssuranceLabel: 0, AssuranceProcess: 1, AssuranceIsola
 // Known reports whether s is an assurance level.
 func Known(s string) bool { _, ok := rank[s]; return ok }
 
-// AtLeast reports whether have meets the minimum. An empty level counts as label.
-func AtLeast(have, min string) bool {
-	if have == "" {
-		have = AssuranceLabel
-	}
-	return rank[have] >= rank[min]
-}
-
 // Cap is the most this control plane will vouch for until a stronger provider is qualified.
 const Cap = AssuranceProcess
 

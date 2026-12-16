@@ -1,7 +1,6 @@
 package types
 
 import (
-	"strings"
 	"time"
 )
 
@@ -22,23 +21,6 @@ const (
 	StatusQuarantined       AgentStatus = "quarantined"
 	StatusDeregistered      AgentStatus = "deregistered"
 )
-
-// SanitizeInstanceID normalizes hostnames and labels into safe identifiers.
-func SanitizeInstanceID(s string) string {
-	var sb strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			sb.WriteRune(r)
-		} else {
-			sb.WriteRune('-')
-		}
-	}
-	res := strings.Trim(sb.String(), "-")
-	if res == "" {
-		return "workstation"
-	}
-	return res
-}
 
 type RegisteredAgent struct {
 	SupersededBy        string      `json:"superseded_by,omitempty"`

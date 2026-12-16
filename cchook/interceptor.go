@@ -576,82 +576,6 @@ func lastAssistantText(transcriptPath string) string {
 	return strings.TrimSpace(strings.Join(parts, "\n\n"))
 }
 
-// allUserPrompts extracts all unique user prompts from an Antigravity or Claude JSONL transcript in chronological order.
-func allUserPrompts(transcriptPath, conversationID string) []string {
-	if transcriptPath == "" && conversationID != "" {
-		homeDir, _ := os.UserHomeDir()
-		cand := filepath.Join(homeDir, ".gemini", "antigravity", "brain", conversationID, ".system_generated", "logs", "transcript.jsonl")
-		if _, err := os.Stat(cand); err == nil {
-			transcriptPath = cand
-		}
-	}
-	if transcriptPath == "" {
-		return nil
-	}
-	data, err := os.ReadFile(transcriptPath)
-	if err != nil {
-		return nil
-	}
-	lines := strings.Split(string(data), "\n")
-	var prompts []string
-	for _, rawLine := range lines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" {
-			continue
-		}
-		var entry struct {
-			Type    string `json:"type"`
-			Source  string `json:"source"`
-			Content string `json:"content"`
-			Message struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
-		if json.Unmarshal([]byte(line), &entry) != nil {
-			continue
-		}
-		var text string
-		// Antigravity format
-		if entry.Type == "USER_INPUT" || entry.Source == "USER_EXPLICIT" {
-			text = entry.Content
-			if start := strings.Index(text, "<USER_REQUEST>"); start != -1 {
-				start += len("<USER_REQUEST>")
-				if end := strings.Index(text[start:], "</USER_REQUEST>"); end != -1 {
-					text = text[start : start+end]
-				} else {
-					text = text[start:]
-				}
-			}
-			text = strings.TrimSpace(text)
-		} else if entry.Type == "user" {
-			// Claude Code format
-			var asString string
-			if json.Unmarshal(entry.Message.Content, &asString) == nil && asString != "" {
-				text = strings.TrimSpace(asString)
-			} else {
-				var blocks []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
-				}
-				if json.Unmarshal(entry.Message.Content, &blocks) == nil {
-					for _, b := range blocks {
-						if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-							text = strings.TrimSpace(b.Text)
-							break
-						}
-					}
-				}
-			}
-		}
-		if text != "" {
-			if len(prompts) == 0 || prompts[len(prompts)-1] != text {
-				prompts = append(prompts, text)
-			}
-		}
-	}
-	return prompts
-}
-
 // lastUserPromptText extracts the most recent user prompt from an Antigravity or Claude JSONL transcript.
 func lastUserPromptText(transcriptPath, conversationID string) string {
 	if transcriptPath == "" && conversationID != "" {
@@ -1866,34 +1790,6 @@ func isProtectedBAPAsset(pathStr string) bool {
 }
 
 const maxDevOverrideWindow = 12 * time.Hour
-
-// resolveEnvironment returns the deployment environment from BAP_ENVIRONMENT or the first config
-// that declares one. An unknown environment is treated as production.
-func resolveEnvironment() string {
-	if e := strings.ToLower(strings.TrimSpace(os.Getenv("BAP_ENVIRONMENT"))); e != "" {
-		return e
-	}
-	cfgCandidates := []string{filepath.Join(".bap", "bap-config.json"), filepath.Join(".bap", "config.json"), "bap-config.json", "../bap-config.json"}
-	if home, _ := os.UserHomeDir(); home != "" {
-		cfgCandidates = append(cfgCandidates,
-			filepath.Join(home, "bin", ".bapstate", "config.json"),
-			filepath.Join(home, "bin", "bap-config.json"),
-			filepath.Join(home, ".bapstate", "config.json"),
-			filepath.Join(home, ".bap", "config.json"),
-			filepath.Join(home, ".bap", "bap-config.json"))
-	}
-	for _, p := range cfgCandidates {
-		if data, err := os.ReadFile(p); err == nil {
-			var cfg struct {
-				Environment string `json:"environment"`
-			}
-			if json.Unmarshal(data, &cfg) == nil && cfg.Environment != "" {
-				return strings.ToLower(strings.TrimSpace(cfg.Environment))
-			}
-		}
-	}
-	return "production"
-}
 
 func resolveConfiguredAdminToken() string {
 	if t := strings.TrimSpace(os.Getenv("BAP_CISO_TOKEN")); t != "" {

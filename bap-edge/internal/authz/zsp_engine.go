@@ -377,20 +377,6 @@ func (e *ZSPEngine) CheckTaskGrant(grantID, attemptedAction, targetResource stri
 	return &copy, nil
 }
 
-// MarkGrantBurned revokes or burns an active grant in memory.
-func (e *ZSPEngine) MarkGrantBurned(grantID, reason string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	g, ok := e.grants[grantID]
-	if !ok {
-		return ErrZeroStandingPrivilegeViolation
-	}
-	g.IsBurned = true
-	g.RemainingUses = 0
-	g.BurnReason = reason
-	return nil
-}
-
 func actionMatchesGrant(allowed, attempted string) bool {
 	a := strings.ToLower(strings.TrimSpace(allowed))
 	t := strings.ToLower(strings.TrimSpace(attempted))

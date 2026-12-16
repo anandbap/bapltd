@@ -200,18 +200,6 @@ def token_claims(token):
     return flat
 
 
-# Kept for tests that compute the gateway's internal request digest.
-def derive_operation(method, path):
-    clean = path.rstrip("/")
-    if clean.startswith("/api/v1/financial-records"):
-        return ("financial.records.read" if method == "GET" else "financial.records.write"), "/api/v1/financial-records"
-    if clean.startswith("/api/v1/core-banking"):
-        if method == "GET":
-            return "core_banking.read", clean
-        return ("core_banking.transfer" if method == "POST" else "core_banking.write"), clean
-    return "HTTP:" + method, clean
-
-
 def operation_digest(method, url, body=b"", content_type="", content_encoding="", extra=()):
     parts = urlsplit(url)
     values = [b"bap-operation-v1", method.encode(), parts.path.encode(), parts.query.encode(),
