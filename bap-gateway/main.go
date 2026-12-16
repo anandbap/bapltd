@@ -55,6 +55,8 @@ type GatewayConfig struct {
 	// MinAssurance is the weakest instance assurance this gateway accepts: label, process, isolated
 	// or attested. A grant that states none counts as label. Empty accepts any.
 	MinAssurance string
+	// Derive names the action and resource of a request. Nil uses deriveOperation.
+	Derive func(method, path string) (action, resource string)
 	// keyExchange is set on a per-request copy of the config, for that request's audit events: the
 	// TLS key exchange of the client's connection, empty when this process did not terminate TLS.
 	keyExchange string
@@ -263,6 +265,7 @@ func runStart(args []string) {
 	consume := fs.Bool("consume", true, "Atomically consume single-use grants via control plane")
 	backendURL := fs.String("backend-url", "", "Explicit protected HTTP backend URL (no implicit forwarding)")
 	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
+	apisFile := fs.String("apis", os.Getenv("BAP_GATEWAY_APIS"), "JSON file naming the APIs to protect: backends, and which action each method and path is")
 	minAssurance := fs.String("min-assurance", os.Getenv("BAP_GATEWAY_MIN_ASSURANCE"), "Weakest instance assurance accepted: label, process, isolated, attested (default: any)")
 
 	tlsCert := fs.String("tls-cert", os.Getenv("BAP_GATEWAY_TLS_CERT"), "TLS certificate PEM file; serves HTTPS when set")
@@ -348,6 +351,17 @@ func runStart(args []string) {
 			log.Fatal(err)
 		}
 		mux.HandleFunc(cfg.BackendPrefix, protected)
+	}
+	if *apisFile != "" {
+		if cfg.BackendURL != "" {
+			log.Fatal("[bap-gateway] use --apis or --backend-url, not both")
+		}
+		apis, err := loadAPIs(*apisFile, os.Getenv)
+		if err != nil {
+			log.Fatalf("[bap-gateway] %v", err)
+		}
+		apis.mount(mux, cfg)
+		log.Printf("[bap-gateway] Protected APIs           : %d operations from %s", len(apis.routes), *apisFile)
 	}
 
 	// Protected Backend Endpoints (Guarded by Gateway PEP)
@@ -590,7 +604,11 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// BAP-411: PEP derives actual operation from trusted request characteristics, ignoring agent headers
-		action, resource := deriveOperation(r.Method, r.URL.Path)
+		derive := deriveOperation
+		if cfg.Derive != nil {
+			derive = cfg.Derive
+		}
+		action, resource := derive(r.Method, r.URL.Path)
 		if r.URL.RawQuery != "" {
 			resource += "?" + r.URL.RawQuery
 		}

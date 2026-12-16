@@ -43,6 +43,7 @@ func identityAddr(flagValue string) string {
 //	bapedge identity whoami [--wait 5s]          which instance is this process in
 //	bapedge identity grant --action A --resource R   get a grant for this instance
 //	bapedge identity present --method M --url U < token   signed headers for a grant of this instance
+//	bapedge identity mcp --gateway URL           MCP server: lets the agent call APIs behind the gateway
 func RunIdentity(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: bapedge identity serve|run|spawn|whoami|grant|present")
@@ -58,6 +59,8 @@ func RunIdentity(args []string) error {
 		return identityWhoami(args[1:])
 	case "grant":
 		return identityGrant(args[1:])
+	case "mcp":
+		return identityMCP(args[1:], os.Stdin, os.Stdout)
 	case "present":
 		if identityd.AddrFromEnv() == "" {
 			os.Setenv(identityd.AddrEnv, identityAddr(""))
