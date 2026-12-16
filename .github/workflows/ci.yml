@@ -122,6 +122,36 @@ jobs:
           node tests/test_activity_metrics.cjs
           node tests/test_v3_admin.cjs
 
+  # Agent identity on Linux, against real processes, and the protected-API demo with a scripted agent.
+  test-linux-identity:
+    name: Agent identity and protected API (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'bap-controlplane/go.mod'
+          cache-dependency-path: '**/go.sum'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: python -m pip install cryptography langchain langgraph
+
+      - name: Misbehaving agent checks
+        run: python scripts/identity_linux_check.py
+
+      # A real LangChain agent with a scripted model: no model download, API key or agent CLI.
+      - name: LangChain agent against a protected API
+        run: python scripts/codex_api_demo.py --langchain --scripted-model
+
   # BAP-1101: the macOS/Linux launchers inject hooks/policy per session and clean up at startup and exit.
   # Fake agent binaries are used, so no real Claude/Codex/Antigravity or control plane is needed.
   test-launchers-posix:

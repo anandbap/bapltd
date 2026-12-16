@@ -66,7 +66,16 @@ Local paths: [ZSP engine](bap-edge/internal/authz/zsp_engine.go), [principal/sto
 
 No blanket claim of zero task-grant exemptions is correct: signed read exemptions, per-machine approved effects, configured operating modes and human-activated development overrides affect the local grant gate. Credential/boundary rules are separate checks. Agents must not activate overrides; official release behavior and a development build must be distinguished.
 
-Per-instance workload identity and intent-bound grants are **proposed**: see [ADR-007](docs/adr/ADR-007-Workload-Identity-And-Managed-Launch.md) and [ADR-008](docs/adr/ADR-008-Managed-Grants-And-Resource-Consumption.md). They exist as libraries with portable tests; no launcher uses them, and `bap-edge/internal/managed/contract.go` states that no provider implements the managed contract.
+Per-instance identity is **implemented** at `process` assurance ([ADR-013](docs/adr/ADR-013-Agent-Instance-Identity.md)): `bapedge identity run` registers one instance per agent process tree, the on-host identity service holds its key, and grants are bound to that key. An agent reaches a protected API along this path:
+
+1. the agent calls the `bap_request` tool of `bapedge identity mcp` (or uses `identity grant` and `identity present` directly);
+2. the identity service identifies the calling process from the OS and obtains a grant for that instance, which the control plane issues only if the grant rules allow it and the instance is not revoked;
+3. the identity service signs the request;
+4. the gateway maps method and path to an action using its `--apis` configuration, verifies the grant and signature, consumes the grant at the control plane, and forwards the request with the API's own credential.
+
+Setup and platform differences: [docs/AGENT_API_ACCESS.md](docs/AGENT_API_ACCESS.md).
+
+Intent-bound grants and the managed launcher remain **proposed**: see [ADR-007](docs/adr/ADR-007-Workload-Identity-And-Managed-Launch.md) and [ADR-008](docs/adr/ADR-008-Managed-Grants-And-Resource-Consumption.md). They exist as libraries with portable tests; no launcher uses them, and `bap-edge/internal/managed/contract.go` states that no provider implements the managed contract.
 
 [ADR-012](docs/adr/ADR-012-Standards-Based-Grants.md) (accepted; phases 1-4 implemented for control-plane grants) replaces the HS256 shared-secret grant with Ed25519-signed JWT grants, a real JWKS at `/.well-known/jwks.json`, RFC 8414 and AuthZEN discovery metadata, and DPoP-style presenter proof (`bap grant present`). Resource-side proof of possession is therefore available on the control-plane grant path. The edge task grant (HMAC, local authority) and the ADR-008 `bap.grant.v1` envelope keep their own formats. Presenter-key custody for a managed agent is not yet qualified, so a stolen grant plus a stolen key is still usable by a hostile same-user process.
 

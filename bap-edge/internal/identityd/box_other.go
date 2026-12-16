@@ -1,7 +1,6 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package identityd
 
-// No containment yet on this platform: a process that detaches from its parent is not recognized as
-// part of its instance.
+// No containment on this platform, and no caller binding either: the service refuses every caller.
 func newBox(pid int) (box, error) { return nil, nil }
