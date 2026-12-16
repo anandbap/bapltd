@@ -1,17 +1,23 @@
 name: Performance test
 
-# Run by hand: Actions tab -> Performance test -> Run workflow. It is skipped for normal pushes and
-# pull requests. A pull request that changes the test itself gets a small run, to check it still works.
+# Run by hand: Actions tab -> Performance test -> Run workflow. Nothing else starts it.
+# It tests what is published: there is no checkout. BAP, the load test and the test's own setup files
+# all come from the bap-ltd and bap-ltd-server wheels on PyPI. No wheels, no run.
 on:
-  pull_request:
-    branches: [ main ]
-    paths: [ 'perf/**', '.github/workflows/perf.yml' ]
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Published version to test (empty = latest)'
+        type: string
+        default: ''
       agents:
-        description: 'Number of agents'
+        description: 'Number of agents under load'
         type: number
         default: 1000
+      real_agents:
+        description: 'Agents that also run the published bapedge end to end'
+        type: number
+        default: 25
       seconds:
         description: 'Seconds per load stage'
         type: number
@@ -21,47 +27,66 @@ on:
         type: boolean
         default: true
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: perf-test
   cancel-in-progress: false
 
 env:
-  GOTOOLCHAIN: local
-  GOPROXY: ${{ vars.BAP_GO_PROXY || 'https://proxy.golang.org,direct' }}
-  GOSUMDB: ${{ vars.BAP_GO_SUMDB || 'sum.golang.org' }}
-  PERF_IMAGE_BASE: ${{ vars.BAP_PERF_IMAGE_BASE || 'alpine:3.20' }}
+  PIP_INDEX_URL: ${{ vars.BAP_PYPI_INDEX || 'https://pypi.org/simple' }}
+  PIP_EXTRA_INDEX_URL: ''
+  PERF_IMAGE_BASE: ${{ vars.BAP_PERF_IMAGE_BASE || 'python:3.12-slim' }}
   PERF_IMAGE_POSTGRES: ${{ vars.BAP_PERF_IMAGE_POSTGRES || 'postgres:16-alpine' }}
   PERF_IMAGE_POSTGREST: ${{ vars.BAP_PERF_IMAGE_POSTGREST || 'postgrest/postgrest:v12.2.3' }}
 
 jobs:
+  published:
+    name: Is it published?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+    steps:
+      - id: find
+        env:
+          WANT: ${{ inputs.version }}
+        run: |
+          skip() {
+            echo "::notice::$1"
+            echo "### Performance test skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          get() { python3 -m pip download --no-deps --only-binary=:all: -d "$RUNNER_TEMP/wheels" "$1"; }
+          get "bap-ltd-server${WANT:+==$WANT}" || skip "No bap-ltd-server wheel ${WANT:-of any version} is published."
+          wheel=$(basename "$RUNNER_TEMP"/wheels/bap_ltd_server-*.whl)
+          version=$(echo "$wheel" | cut -d- -f2)
+          get "bap-ltd==$version" || skip "bap-ltd-server $version is published, but bap-ltd $version is not."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   perf:
-    name: Grant workflow, ${{ inputs.agents || 50 }} agents
+    name: bap-ltd ${{ needs.published.outputs.version }}, ${{ inputs.agents }} agents
+    needs: published
+    if: needs.published.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      PERF_VERSION: ${{ needs.published.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: 'bap-controlplane/go.mod'
-          cache-dependency-path: '**/go.sum'
-
-      - name: Build the code under test
-        env:
-          CGO_ENABLED: '0'
+      - name: Install from PyPI
         run: |
-          bin="$PWD/perf/.bin"
-          mkdir -p "$bin" perf/results
-          go -C bap-controlplane build -o "$bin/bapcontrolplane" ./cmd/server
-          go -C bap-gateway build -o "$bin/bapgateway" .
-          go -C perf/loadgen build -o "$bin/loadgen" .
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --only-binary=:all: "bap-ltd-server==$PERF_VERSION"
+          kit=$("$RUNNER_TEMP/venv/bin/python" -c 'import bap_ltd_server, os; print(os.path.join(os.path.dirname(bap_ltd_server.__file__), "perf"))')
+          mkdir perf
+          cp "$kit"/Dockerfile "$kit"/docker-compose.yml "$kit"/init.sql "$kit"/apis.json perf/
+          mkdir perf/results
 
       - name: Create throwaway secrets
+        working-directory: perf
         env:
-          DURABLE: ${{ github.event_name != 'workflow_dispatch' || inputs.durable }}
+          DURABLE: ${{ inputs.durable }}
         run: |
           rand() { openssl rand -hex 24; }
           b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -79,18 +104,21 @@ jobs:
             echo "PERF_JWT_SECRET=$jwt_secret"
             echo "PERF_BACKEND_TOKEN=$head.$body.$sig"
             echo "PERF_DURABLE_FLAGS=$flags"
-          } > perf/.env
+          } > .env
 
       - name: Deploy
         working-directory: perf
-        run: docker compose up -d db dbapi controlplane gateway
+        run: |
+          docker compose build controlplane
+          docker compose up -d db dbapi controlplane gateway
 
       - name: Run the test
         working-directory: perf
         env:
-          AGENTS: ${{ inputs.agents || 50 }}
-          SECONDS_PER_STAGE: ${{ inputs.seconds || 10 }}
-          DURABLE: ${{ github.event_name != 'workflow_dispatch' || inputs.durable }}
+          AGENTS: ${{ inputs.agents }}
+          REAL_AGENTS: ${{ inputs.real_agents }}
+          SECONDS_PER_STAGE: ${{ inputs.seconds }}
+          DURABLE: ${{ inputs.durable }}
         run: |
           ( while true; do
               date -u +%H:%M:%S
@@ -99,10 +127,11 @@ jobs:
             done ) > results/container-stats.txt 2>&1 &
           sampler=$!
           code=0
-          docker compose --profile run run --rm agents /bap/loadgen \
+          docker compose --profile run run --rm agents bap-loadtest \
             -cp http://controlplane:8080 -gateway http://gateway:8081 \
             -agents "$AGENTS" -duration "${SECONDS_PER_STAGE}s" -out /results \
-            -commit "$GITHUB_SHA" \
+            -bapedge bapedge-bin -real-agents "$REAL_AGENTS" \
+            -version "$PERF_VERSION" \
             -setup "GitHub-hosted runner; agents, control plane, gateway and Postgres each in their own container; durable=$DURABLE" \
             || code=$?
           kill "$sampler" || true
@@ -110,8 +139,9 @@ jobs:
 
       - name: Collect logs
         if: always()
-        working-directory: perf
         run: |
+          [ -d perf ] || exit 0
+          cd perf
           for s in controlplane gateway dbapi db; do
             docker compose logs --no-color --tail 500 "$s" > "results/$s.log" 2>&1 || true
           done
@@ -121,12 +151,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bap-performance-report
+          name: bap-performance-report-${{ needs.published.outputs.version }}
           path: perf/results/
           if-no-files-found: warn
           retention-days: 30
 
       - name: Destroy
         if: always()
-        working-directory: perf
-        run: docker compose --profile run down -v --remove-orphans
+        run: |
+          [ -f perf/.env ] || exit 0
+          cd perf
+          docker compose --profile run down -v --remove-orphans --rmi local
