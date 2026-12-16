@@ -1105,6 +1105,12 @@ func RunExec(args []string) {
 			*sourceFlag = discoveredAppID
 		}
 	}
+	var claudeSession string
+	if discoveredAppID == "" {
+		if claudeSession = claudeCodeSessionID(*sourceFlag, observed); claudeSession != "" {
+			*sourceFlag = "claude-code"
+		}
+	}
 	if (*sourceFlag == "cli" || *sourceFlag == "") && discoveredAppID == "" {
 		if _, err := os.Stat("GEMINI.md"); err == nil {
 			*sourceFlag = "antigravity"
@@ -1124,6 +1130,11 @@ func RunExec(args []string) {
 		if existing := findActiveNativeSession(*sourceFlag, ppid); existing != "" {
 			*sessionFlag = existing
 		}
+	}
+
+	if *sessionFlag == "" {
+		// Before the session files below, which may belong to some other run in this folder.
+		*sessionFlag = claudeSession
 	}
 
 	if *sessionFlag == "" {
