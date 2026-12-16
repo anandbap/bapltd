@@ -67,6 +67,7 @@ type Server struct {
 	pilotRosterRevision string
 	registry            *registry.Store
 	instances           *instances.Registry
+	agentActivity       *agentActivity
 	otcStore            *otc.Store
 	minter              *authz.TokenMinter
 	policyStore         *policy.Store
@@ -185,6 +186,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		writeApprovals:  writeapproval.NewStore(),
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
 		instances:       instances.New(),
+		agentActivity:   newAgentActivity(sessStore.PersistenceDB()),
 		jwsTrustStore:   notary.NewJWSTrustStore("https://controlplane.bap.internal", "https://gateway.bap.internal", os.Getenv("BAP_JWS_SIGNING_KEY")),
 		siemExporter:    audit.NewSIEMExporter(""),
 		envMode:         "dev",
@@ -379,6 +381,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/grants/revoke", s.requireAdminAuth(s.handleRevokeGrant))
 	s.mux.HandleFunc("/api/v1/instances", s.requireAdminViewer(s.handleListInstances))
 	s.mux.HandleFunc("/api/v1/instances/register", s.handleRegisterInstance)
+	s.mux.HandleFunc("/api/v1/admin/agents/overview", s.requireAdminAuth(s.handleAgentOverview))
+	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
+	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)
 	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
 	s.mux.HandleFunc("/api/v1/instances/db-certificate", s.handleDatabaseCertificate)
 	s.mux.HandleFunc("/api/v1/db/ca", s.handleDatabaseCA)

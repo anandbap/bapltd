@@ -151,6 +151,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.instances.Usable(inst.ID) {
+		s.recordAgentCall(inst, req.Action, req.Resource, "Instance, or an ancestor of it, is revoked")
 		writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
 		return
 	}
@@ -160,6 +161,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reason := s.grantRuleRefusal(inst, req.Action, req.Resource); reason != "" {
+		s.recordAgentCall(inst, req.Action, req.Resource, reason)
 		writeError(w, http.StatusForbidden, reason)
 		return
 	}
@@ -182,6 +184,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.instances.RecordGrant(inst.ID, resp.GrantID)
+	s.recordAgentCall(inst, req.Action, req.Resource, "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"grant": resp, "instance_id": inst.ID, "assurance": inst.Assurance,
 	})

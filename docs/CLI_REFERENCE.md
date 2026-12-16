@@ -633,6 +633,8 @@ bapgateway restart [flags]     # Restart the Gateway PEP instance
 bapgateway enable              # Validate configuration and connectivity
 bapgateway serve [flags]       # Run in foreground (alias for 'start --foreground')
 bapgateway version             # Display version and build info
+bapgateway import-openapi -url URL -token-env VAR [-name NAME] [-out apis.json] openapi.json
+                               # Write an --apis file from an OpenAPI or Swagger 2 JSON document
 ```
 
 ### 5.2 Flags & Options for `start` / `serve`

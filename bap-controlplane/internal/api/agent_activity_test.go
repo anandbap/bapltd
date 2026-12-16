@@ -1,0 +1,114 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"bap-controlplane/internal/authz"
+	"bap-controlplane/internal/instances"
+	"bap-controlplane/internal/policy"
+)
+
+func TestSuggestedResource(t *testing.T) {
+	for in, want := range map[string]string{
+		"/orders":             "/orders",
+		"/orders/1001":        "/orders/*",
+		"/orders/1001/refund": "/orders/*",
+		"/orders/1001?full=1": "/orders/*",
+		"/users/7f9c24e8-3b12-4fef-91e0-56c2d5a1b7aa/keys": "/users/*",
+		"/customers/alice": "/customers/alice",
+		"/2024":            "/2024",
+		"/orders/*":        "",
+		"*":                "",
+		"":                 "",
+	} {
+		if got := suggestedResource(in); got != want {
+			t.Errorf("suggestedResource(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestWatchThenApproveRefusesWhatWasNeverSeen(t *testing.T) {
+	s := setupTestServer()
+	s.SetAdminSecurity("test-admin", true)
+	s.agentActivity = newAgentActivity(nil)
+	pub, _ := testPresenterKey(t)
+	inst, err := s.instances.Register(instances.Request{Host: "host", HostKey: "test", Definition: "support",
+		JKT: authz.PresenterJKT(pub), PublicKey: pub, Claim: instances.AssuranceProcess})
+	if err != nil {
+		t.Fatal(err)
+	}
+	try := func(action, resource string) string {
+		reason := s.grantRuleRefusal(inst, action, resource)
+		s.recordAgentCall(inst, action, resource, reason)
+		return reason
+	}
+	overview := func() (out struct {
+		Enforce   bool               `json:"enforce"`
+		Rules     []policy.GrantRule `json:"rules"`
+		Suggested []suggestedRule    `json:"suggested"`
+		Calls     []agentCall        `json:"calls"`
+	}) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/admin/agents/overview", nil)
+		r.Header.Set("Authorization", "Bearer test-admin")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatalf("overview: %d %s", w.Code, w.Body.String())
+		}
+		return out
+	}
+
+	for _, c := range [][2]string{{"orders.read", "/orders/1001"}, {"orders.read", "/orders/1002"}, {"orders.refund", "/orders/1001/refund"}} {
+		if reason := try(c[0], c[1]); reason != "" {
+			t.Fatalf("watch mode refused %v: %s", c, reason)
+		}
+	}
+	watched := overview()
+	if len(watched.Suggested) != 2 || watched.Suggested[0].Seen != 2 || len(watched.Calls) != 3 {
+		t.Fatalf("after watching: %+v", watched)
+	}
+
+	var rules []policy.GrantRule
+	for _, sug := range watched.Suggested {
+		rules = append(rules, sug.GrantRule)
+	}
+	if w := setGrantRules(t, s, "test-admin", policy.GrantRules{Enforce: true, Rules: rules}); w.Code != http.StatusOK {
+		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
+	}
+	if reason := try("orders.read", "/orders/9999"); reason != "" {
+		t.Fatalf("what was approved is refused: %s", reason)
+	}
+	if try("orders.delete", "/orders/1001") == "" {
+		t.Fatal("an action that was never seen while watching was allowed")
+	}
+	after := overview()
+	if !after.Enforce || len(after.Suggested) != 0 || after.Calls[0].Allowed {
+		t.Fatalf("after approving, and with a refused call: %+v", after)
+	}
+}
+
+func TestAgentOverviewNeedsTheAdministrator(t *testing.T) {
+	s := setupTestServer()
+	s.SetAdminSecurity("test-admin", true)
+	for _, token := range []string{"", "wrong"} {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/admin/agents/overview", nil)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusUnauthorized && w.Code != http.StatusForbidden {
+			t.Fatalf("token %q read the overview: %d", token, w.Code)
+		}
+	}
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agents", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BAP agents") || w.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("dashboard page: %d", w.Code)
+	}
+}

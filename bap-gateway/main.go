@@ -229,6 +229,11 @@ func main() {
 		runEnable(args)
 	case "serve", "run":
 		runStart(args)
+	case "import-openapi":
+		if err := runImportOpenAPI(args, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "import-openapi:", err)
+			os.Exit(1)
+		}
 	case "fake-model":
 		runFakeModel(args)
 	case "version", "-v", "--version":
