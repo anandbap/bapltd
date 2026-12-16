@@ -1,0 +1,132 @@
+name: Performance test
+
+# Run by hand: Actions tab -> Performance test -> Run workflow. It is skipped for normal pushes and
+# pull requests. A pull request that changes the test itself gets a small run, to check it still works.
+on:
+  pull_request:
+    branches: [ main ]
+    paths: [ 'perf/**', '.github/workflows/perf.yml' ]
+  workflow_dispatch:
+    inputs:
+      agents:
+        description: 'Number of agents'
+        type: number
+        default: 1000
+      seconds:
+        description: 'Seconds per load stage'
+        type: number
+        default: 60
+      durable:
+        description: 'Control plane commits to disk before it answers (as in production)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-test
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+  GOPROXY: ${{ vars.BAP_GO_PROXY || 'https://proxy.golang.org,direct' }}
+  GOSUMDB: ${{ vars.BAP_GO_SUMDB || 'sum.golang.org' }}
+  PERF_IMAGE_BASE: ${{ vars.BAP_PERF_IMAGE_BASE || 'alpine:3.20' }}
+  PERF_IMAGE_POSTGRES: ${{ vars.BAP_PERF_IMAGE_POSTGRES || 'postgres:16-alpine' }}
+  PERF_IMAGE_POSTGREST: ${{ vars.BAP_PERF_IMAGE_POSTGREST || 'postgrest/postgrest:v12.2.3' }}
+
+jobs:
+  perf:
+    name: Grant workflow, ${{ inputs.agents || 50 }} agents
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'bap-controlplane/go.mod'
+          cache-dependency-path: '**/go.sum'
+
+      - name: Build the code under test
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          bin="$PWD/perf/.bin"
+          mkdir -p "$bin" perf/results
+          go -C bap-controlplane build -o "$bin/bapcontrolplane" ./cmd/server
+          go -C bap-gateway build -o "$bin/bapgateway" .
+          go -C perf/loadgen build -o "$bin/loadgen" .
+
+      - name: Create throwaway secrets
+        env:
+          DURABLE: ${{ github.event_name != 'workflow_dispatch' || inputs.durable }}
+        run: |
+          rand() { openssl rand -hex 24; }
+          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          jwt_secret=$(rand)
+          head=$(printf '%s' '{"alg":"HS256","typ":"JWT"}' | b64url)
+          body=$(printf '%s' '{"role":"perf_reader"}' | b64url)
+          sig=$(printf '%s' "$head.$body" | openssl dgst -sha256 -hmac "$jwt_secret" -binary | b64url)
+          flags=""
+          if [ "$DURABLE" = "true" ]; then flags="-durable -initialize-authority"; fi
+          {
+            echo "PERF_SECRET=$(rand)"
+            echo "PERF_ADMIN_TOKEN=$(rand)"
+            echo "PERF_GATEWAY_TOKEN=$(rand)"
+            echo "PERF_DB_PASSWORD=$(rand)"
+            echo "PERF_JWT_SECRET=$jwt_secret"
+            echo "PERF_BACKEND_TOKEN=$head.$body.$sig"
+            echo "PERF_DURABLE_FLAGS=$flags"
+          } > perf/.env
+
+      - name: Deploy
+        working-directory: perf
+        run: docker compose up -d db dbapi controlplane gateway
+
+      - name: Run the test
+        working-directory: perf
+        env:
+          AGENTS: ${{ inputs.agents || 50 }}
+          SECONDS_PER_STAGE: ${{ inputs.seconds || 10 }}
+          DURABLE: ${{ github.event_name != 'workflow_dispatch' || inputs.durable }}
+        run: |
+          ( while true; do
+              date -u +%H:%M:%S
+              docker stats --no-stream --format '{{.Name}}  cpu={{.CPUPerc}}  mem={{.MemUsage}}'
+              sleep 5
+            done ) > results/container-stats.txt 2>&1 &
+          sampler=$!
+          code=0
+          docker compose --profile run run --rm agents /bap/loadgen \
+            -cp http://controlplane:8080 -gateway http://gateway:8081 \
+            -agents "$AGENTS" -duration "${SECONDS_PER_STAGE}s" -out /results \
+            -commit "$GITHUB_SHA" \
+            -setup "GitHub-hosted runner; agents, control plane, gateway and Postgres each in their own container; durable=$DURABLE" \
+            || code=$?
+          kill "$sampler" || true
+          exit "$code"
+
+      - name: Collect logs
+        if: always()
+        working-directory: perf
+        run: |
+          for s in controlplane gateway dbapi db; do
+            docker compose logs --no-color --tail 500 "$s" > "results/$s.log" 2>&1 || true
+          done
+          if [ -f results/report.md ]; then cat results/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Publish the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bap-performance-report
+          path: perf/results/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Destroy
+        if: always()
+        working-directory: perf
+        run: docker compose --profile run down -v --remove-orphans
