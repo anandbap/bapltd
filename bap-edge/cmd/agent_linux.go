@@ -81,6 +81,12 @@ func runBoxedAgent(o agentOptions) error {
 		}
 		defer stop()
 	}
+	if o.confine {
+		box.ProgramDir = filepath.Join(runDir, "bin")
+		if err := writeProgramLinks(box.ProgramDir, o.command[0]); err != nil {
+			return err
+		}
+	}
 	args, err := box.BwrapArgs(o.command)
 	if err != nil {
 		return err
@@ -162,6 +168,36 @@ func runBoxedAgent(o agentOptions) error {
 			os.Exit(code)
 		}
 		return err
+	}
+	return nil
+}
+
+// writeProgramLinks creates one link to bapedge per installed program, for a confined agent's PATH.
+// Shells get none (they are bapsh already), and neither does the agent's own runtime.
+func writeProgramLinks(dir, runtimeName string) error {
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	skip := map[string]bool{"bapedge": true, filepath.Base(runtimeName): true}
+	if found, err := exec.LookPath(runtimeName); err == nil {
+		if real, err := filepath.EvalSymlinks(found); err == nil {
+			skip[filepath.Base(real)] = true
+		}
+	}
+	for _, from := range systemProgramDirs {
+		entries, err := os.ReadDir(from)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() || skip[name] || boxShellNames[name] {
+				continue
+			}
+			if err := os.Symlink(capability.BoxEdge, filepath.Join(dir, name)); err != nil && !os.IsExist(err) {
+				return err
+			}
+		}
 	}
 	return nil
 }

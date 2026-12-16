@@ -272,6 +272,7 @@ func runBoxShell(args []string, socket string, stdin io.Reader, stdout, stderr i
 		Mode: bapsh.ShellModePOSIX, WorkspaceRoot: cwd, Dir: cwd, Params: params,
 		Stdin: stdin, Stdout: stdout, Stderr: stderr, Timeout: 24 * time.Hour,
 		GuardOpen: guardOpen,
+		Exec:      confinedShellExec,
 		Guard: func(argv []string, dir string) error {
 			if isSystemShell(argv[0]) {
 				return nil
