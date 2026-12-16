@@ -49,7 +49,7 @@ func runBoxedAgent(o agentOptions) error {
 	}
 	defer os.RemoveAll(runDir)
 
-	box := capability.AgentBox{Profile: o.profile, Self: self, IdentitySocket: svc.Socket, GatewayAddr: o.gateway}
+	box := capability.AgentBox{Profile: o.profile, Self: self, IdentitySocket: svc.Socket, GatewayAddr: o.gateway, Confine: o.confine}
 	if o.gateway != "" {
 		box.GatewaySocket = filepath.Join(runDir, "gateway.sock")
 		stop, err := egress.ForwardTCP(box.GatewaySocket, o.gateway)

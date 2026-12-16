@@ -345,6 +345,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "bap shim: %v\n", err)
 		}
 		os.Exit(code)
+	case "__confine": // in-sandbox: __confine -- cmd args...
+		if err := cmd.RunConfine(args); err != nil {
+			fmt.Fprintf(os.Stderr, "bap confine: %v\n", err)
+			os.Exit(126)
+		}
 	case "agent":
 		if err := cmd.RunAgent(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)

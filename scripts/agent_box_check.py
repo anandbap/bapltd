@@ -10,6 +10,7 @@ Needs Go, bubblewrap, curl and the Python package `cryptography`. No model, API 
   5. killing the agent from the dashboard kills everything it started
   6. with --bapsh, the agent's shell commands are checked: a read runs, a script waits for a
      person to approve it, and the approval is good for one run
+  7. with --confine, the agent cannot start other installed programs itself
 
 Usage:  python3 scripts/agent_box_check.py
 """
@@ -150,6 +151,28 @@ after["ran_first"] = ran()
 after["second"] = shell()
 after["ran_second"] = ran()
 report("shell2.json", after)
+'''
+
+# An agent that tries to start installed programs itself. Run once without --confine and once with it.
+CONFINE_PROBE = r'''
+import glob, json, os, ssl, subprocess, sys
+
+def attempt(cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except OSError as e:
+        return {"ran": False, "why": type(e).__name__}
+    return {"ran": r.returncode == 0, "why": (r.stdout + r.stderr).strip()[:500]}
+
+loader = (glob.glob("/lib64/ld-linux-*") + glob.glob("/lib/ld-linux-*"))[0]
+out = {
+    "curl": attempt(["/usr/bin/curl", "--version"]),
+    "curl_by_loader": attempt([loader, "/usr/bin/curl", "--version"]),
+    "id": attempt(["/usr/bin/id"]),
+    "runtime": attempt([sys.executable, "-c", "import json, ssl; print('ok')"]),
+}
+with open("confine.json", "w") as f:
+    json.dump(out, f)
 '''
 
 tmp = tempfile.mkdtemp(prefix="bap_box_check_")
@@ -407,6 +430,27 @@ try:
     check("the retry runs", sh2["first"]["code"] == 0 and sh2["ran_first"] == "x", sh2["first"])
     check("the approval was for one run: the next one waits again", sh2["second"]["code"] != 0 and sh2["ran_second"] == "x", sh2["second"])
     agent.wait(timeout=30)
+
+    print("\n7. with --confine, the agent cannot start other programs itself")
+    with open(f"{ws}/confine_probe.py", "w") as fh:
+        fh.write(CONFINE_PROBE)
+    for flags in ([], ["--confine"]):
+        if os.path.exists(f"{ws}/confine.json"):
+            os.remove(f"{ws}/confine.json")
+        r = subprocess.run(launch + flags + ["--", "/usr/bin/python3", "confine_probe.py"], env=agent_env, cwd=ws,
+                           capture_output=True, text=True, timeout=120)
+        if not os.path.exists(f"{ws}/confine.json"):
+            check(f"the agent ran {' '.join(flags)}", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
+            raise SystemExit
+        cf = json.loads(read(f"{ws}/confine.json"))
+        if not flags:
+            check("without the flag these programs run, so the checks below mean something",
+                  cf["curl"]["ran"] and cf["curl_by_loader"]["ran"] and cf["id"]["ran"], cf)
+            continue
+        check("its own runtime still works, including starting itself again", cf["runtime"]["ran"], cf["runtime"])
+        check("starting curl is blocked", not cf["curl"]["ran"], cf["curl"])
+        check("starting id is blocked", not cf["id"]["ran"], cf["id"])
+        check("loading curl through the system loader is blocked", not cf["curl_by_loader"]["ran"], cf["curl_by_loader"])
 
     print("\nand without bubblewrap")
     empty = f"{tmp}/empty-path"

@@ -24,6 +24,7 @@ type agentOptions struct {
 	gateway    string // host:port on this machine's loopback, or ""
 	addr       string
 	bapsh      bool
+	confine    bool
 	profile    capability.Profile
 	command    []string
 }
@@ -47,6 +48,7 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 	addr := fs.String("addr", "", "Identity service address")
 	ws := fs.String("workspace", workspace, "The one folder the agent can write")
 	useBapsh := fs.Bool("bapsh", false, "Run the agent's shell commands through bapsh: each command is checked against your policy, and asks for approval where the policy says so")
+	confine := fs.Bool("confine", false, "Experimental: the agent can start only its own runtime and bapedge, no other installed program (needs Landlock)")
 	var allow, read, env stringList
 	fs.Var(&allow, "allow", "Internet host the agent may reach, such as its model's API (repeatable; default: none)")
 	fs.Var(&read, "read", "Extra folder the agent can read, such as a toolchain (repeatable)")
@@ -57,7 +59,10 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 	if len(command) == 0 || fs.NArg() != 0 {
 		return agentOptions{}, errors.New(usage)
 	}
-	o := agentOptions{definition: *name, addr: *addr, bapsh: *useBapsh, command: command}
+	o := agentOptions{definition: *name, addr: *addr, bapsh: *useBapsh, confine: *confine, command: command}
+	if o.bapsh && o.confine {
+		return agentOptions{}, errors.New("--confine cannot be combined with --bapsh yet")
+	}
 	if o.definition == "" {
 		o.definition = strings.TrimSuffix(filepath.Base(command[0]), ".exe")
 	}
