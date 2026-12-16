@@ -2,10 +2,12 @@ package identityd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -34,12 +36,20 @@ func Call(addr, path string, in any) (int, []byte, error) {
 		}
 		method, body = http.MethodPost, bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, "http://"+addr+path, body)
+	host, transport := addr, &http.Transport{DisableKeepAlives: true}
+	// A boxed agent has no route to the service's loopback port. It is given the service's unix socket.
+	if socket, ok := strings.CutPrefix(addr, "unix:"); ok {
+		host = "127.0.0.1"
+		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		}
+	}
+	req, err := http.NewRequest(method, "http://"+host+path, body)
 	if err != nil {
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 30 * time.Second, Transport: httptransport.Hybrid(&http.Transport{DisableKeepAlives: true})}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: httptransport.Hybrid(transport)}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, fmt.Errorf("identity service not reachable at %s: %w", addr, err)

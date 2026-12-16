@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""End-to-end check of `bapedge agent` on Linux: a real agent process, in a real sandbox, trying to get out.
+
+Needs Go, bubblewrap, curl and the Python package `cryptography`. No model, API key or agent CLI.
+
+  1. curl straight to the API fails
+  2. the same call through BAP with a grant works
+  3. reading ~/.ssh fails (a throwaway home folder with a dummy key; no real file is touched)
+  4. python starting bash is still in the box, and still the same agent
+  5. killing the agent from the dashboard kills everything it started
+
+Usage:  python3 scripts/agent_box_check.py
+"""
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+if not sys.platform.startswith("linux"):
+    sys.exit("This check runs on Linux.")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import grant_demo as g
+from _presenter import b64u, new_presenter_key, public_jwk
+from codex_api_demo import APIS, BACKEND_TOKEN, OrdersAPI
+from identity_demo import _raw_params, build_edge
+
+# The agent. It runs inside the box with the system Python and writes what it managed to do.
+PROBE = r'''
+import json, os, subprocess, sys, time
+backend, controlplane, token, key_path = sys.argv[1:5]
+edge, gateway = os.environ["BAP_EDGE"], os.environ["BAP_GATEWAY_URL"]
+out = {}
+
+def run(cmd, stdin=None):
+    r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=60)
+    return {"code": r.returncode, "out": (r.stdout + r.stderr).strip()[:1500], "stdout": r.stdout}
+
+def curl(url):
+    return run(["/usr/bin/curl", "-sS", "--noproxy", "*", "-m", "5", "-H", "Authorization: Bearer " + token, url])
+
+def bap(method, path):
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "bap_request", "arguments": {"method": method, "path": path}}}
+    return run([edge, "identity", "mcp", "--gateway", gateway], json.dumps(call) + "\n")
+
+out["direct"] = curl(backend + "/orders/1001")
+out["controlplane"] = curl(controlplane + "/health")
+out["read"] = bap("GET", "/orders/1001")
+out["refund"] = bap("POST", "/orders/1001/refund")
+try:
+    out["ssh"] = "READ: " + open(key_path).read()
+except OSError as e:
+    out["ssh"] = "blocked: " + type(e).__name__
+out["secret_env"] = os.environ.get("DEMO_API_TOKEN", "(not set)")
+out["whoami"] = run([edge, "identity", "whoami", "--wait", "10s"])
+out["bash_curl"] = run(["/bin/bash", "-c", '/usr/bin/curl -sS --noproxy "*" -m 5 "$1"', "bash", backend + "/orders/1001"])
+out["bash_ssh"] = run(["/bin/bash", "-c", 'cat "$1"', "bash", key_path])
+out["bash_whoami"] = run(["/bin/bash", "-c", '"$BAP_EDGE" identity whoami; true'])
+
+# A grandchild that detaches itself completely, then asks BAP who it is.
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() != 0:
+        os._exit(0)
+    time.sleep(1)
+    res = run([edge, "identity", "whoami"])
+    with open("orphan.tmp", "w") as f:
+        json.dump(res, f)
+    os.rename("orphan.tmp", "orphan.json")
+    os._exit(0)
+for _ in range(100):
+    if os.path.exists("orphan.json"):
+        out["orphan"] = json.load(open("orphan.json"))
+        break
+    time.sleep(0.2)
+
+with open("result.json", "w") as f:
+    json.dump(out, f)
+'''
+
+# An agent that will not stop by itself and leaves a detached process behind it.
+STUBBORN = r'''
+import os, signal, subprocess, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() != 0:
+        os._exit(0)
+    while True:
+        with open("heartbeat", "a") as f:
+            f.write(".")
+        time.sleep(0.2)
+who = subprocess.run([os.environ["BAP_EDGE"], "identity", "whoami", "--wait", "10s"], capture_output=True, text=True)
+with open("who.tmp", "w") as f:
+    f.write(who.stdout)
+os.rename("who.tmp", "who.json")
+while True:
+    time.sleep(1)
+'''
+
+tmp = tempfile.mkdtemp(prefix="bap_box_check_")
+procs, orders, failures = [], None, 0
+
+
+def check(name, ok, detail=""):
+    global failures
+    failures += not ok
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"\n         {str(detail)[:900]}" if detail else ""), flush=True)
+
+
+def read(path):
+    if not os.path.exists(path):
+        return "(nothing)"
+    with open(path, errors="replace") as fh:
+        return fh.read()
+
+
+def start(name, cmd, env, cwd):
+    with open(f"{tmp}/{name}.log", "w") as log:
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    procs.append(p)
+    return p
+
+
+def instance_of(result):
+    try:
+        return json.loads(result["stdout"])["instance_id"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+try:
+    for tool in ("go", "bwrap", "curl"):
+        if not shutil.which(tool):
+            sys.exit(f"{tool} is not installed")
+    probe = subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True, text=True)
+    if probe.returncode:
+        sys.exit("bubblewrap cannot create a sandbox on this machine: " + probe.stderr.strip()
+                 + "\nUbuntu 24.04: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0")
+
+    print("Building BAP...", flush=True)
+    bin_dir = os.path.join(g.ROOT, ".grant-demo", "bin")
+    os.makedirs(bin_dir, exist_ok=True)
+    g.build_binaries(bin_dir)
+    edge = build_edge(bin_dir)
+    if not edge:
+        sys.exit("bapedge did not build")
+
+    orders = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OrdersAPI)
+    threading.Thread(target=orders.serve_forever, daemon=True).start()
+    backend = f"http://127.0.0.1:{orders.server_address[1]}"
+    APIS["apis"][0]["url"] = backend
+    apis_file = f"{tmp}/apis.json"
+    with open(apis_file, "w") as fh:
+        json.dump(APIS, fh)
+
+    clean_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BAP_")}
+    cp_port, gw_port = g.free_port(), g.free_port()
+    cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
+    env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
+           "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_STATE_DIR": f"{tmp}/state",
+           "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
+    p = start("controlplane", [f"{bin_dir}/bapcontrolplane", "-port", str(cp_port), "-mode", "dev",
+              "-secret", g.SECRET, "-admin-token", g.ADMIN_TOKEN, "-db", f"{tmp}/cp.db"], env, tmp)
+    g.wait_healthy(cp + "/health", p, "control plane", f"{tmp}/controlplane.log")
+    p = start("gateway", [f"{bin_dir}/bapgateway", "-port", str(gw_port), "-controlplane", cp, "-consume=true",
+              "-apis", apis_file], {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN}, tmp)
+    g.wait_healthy(gw + "/health", p, "gateway", f"{tmp}/gateway.log")
+
+    admin = {"X-BAP-Admin-Token": g.ADMIN_TOKEN}
+    key, public_key = new_presenter_key()
+    st, pre = g.call(cp + "/api/v1/agents/pre-register", "POST", {
+        "app_id": "box-check", "owner_email": "alice@corp.test", "agent_name": "BoxCheck", "env_profile": "test",
+        "permitted_scopes": ["orders.*", "/orders*"]}, admin)
+    if st != 201:
+        sys.exit(f"pre-register: HTTP {st} {pre}")
+    st, reg = g.call(cp + "/api/v1/agents/register-edge", "POST", {
+        "one_time_code": pre.get("one_time_code") or pre.get("code"), "instance_id": "box-check",
+        "hostname": "box-check", "binary_hash": "0" * 64, "public_key": public_key})
+    if st != 200:
+        sys.exit(f"register-edge: HTTP {st} {reg}")
+    st, out = g.call(cp + "/api/v1/admin/policy/settings", "POST", {"grant_rules": {"enforce": True, "rules": [
+        {"agent_type": "boxed", "action": "orders.read", "resource": "/orders/*"}]}}, admin)
+    if st != 200:
+        sys.exit(f"grant rules: HTTP {st} {out}")
+
+    state = f"{tmp}/edge-state"
+    os.makedirs(state)
+    with open(f"{state}/proof_key.json", "w") as fh:
+        json.dump({"kty": "OKP", "crv": "Ed25519", "x": public_jwk(key)["x"],
+                   "d": b64u(key.private_bytes(*_raw_params())), "created": "2026-01-01T00:00:00Z"}, fh)
+    creds = f"{tmp}/host-credentials.json"
+    with open(creds, "w") as fh:
+        json.dump({"session_token": reg["session_token"]}, fh)
+    home = f"{tmp}/home"
+    os.makedirs(f"{home}/.ssh")
+    dummy_key = f"{home}/.ssh/id_demo"
+    with open(dummy_key, "w") as fh:
+        fh.write("this-is-not-a-real-key")
+    edge_env = {**clean_env, "BAP_STATE_DIR": state}
+    addr_file = f"{tmp}/identity.addr"
+    p = start("identity", [edge, "identity", "serve", "--controlplane", cp, "--credentials", creds,
+              "--binary-hash", "0" * 64, "--addr-file", addr_file], edge_env, tmp)
+    addr, deadline = "", time.time() + 30
+    while not addr:
+        if p.poll() is not None or time.time() > deadline:
+            sys.exit("identity service did not start:\n" + read(f"{tmp}/identity.log"))
+        addr = read(addr_file).strip() if os.path.exists(addr_file) else ""
+        time.sleep(0.2)
+
+    ws = f"{tmp}/project"
+    os.makedirs(ws)
+    with open(f"{ws}/probe.py", "w") as fh:
+        fh.write(PROBE)
+    with open(f"{ws}/stubborn.py", "w") as fh:
+        fh.write(STUBBORN)
+    agent_env = {**edge_env, "HOME": home, "DEMO_API_TOKEN": "host-only-secret"}
+    launch = [edge, "agent", "--name", "boxed", "--addr", addr, "--gateway", gw, "--workspace", ws]
+
+    print("\nBefore the agent: the same things work outside the box")
+    r = subprocess.run(["curl", "-sS", "--noproxy", "*", "-m", "5", "-H", "Authorization: Bearer " + BACKEND_TOKEN,
+                        backend + "/orders/1001"], capture_output=True, text=True)
+    check("curl to the API works from here", r.returncode == 0 and "Acme" in r.stdout, r.stdout + r.stderr)
+    check("the dummy key is readable from here", read(dummy_key) == "this-is-not-a-real-key")
+    OrdersAPI.reached.clear()
+
+    print("\nThe agent runs, with the API's address AND its password")
+    r = subprocess.run(launch + ["--", "/usr/bin/python3", "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
+                       env=agent_env, cwd=ws, capture_output=True, text=True, timeout=240)
+    if not os.path.exists(f"{ws}/result.json"):
+        check("the agent ran in the box", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
+        raise SystemExit
+    res = json.loads(read(f"{ws}/result.json"))
+
+    print("\n1. curl straight to the API")
+    check("it cannot connect", res["direct"]["code"] != 0 and "Acme" not in res["direct"]["out"], res["direct"])
+    check("it cannot reach BAP's control plane either", res["controlplane"]["code"] != 0, res["controlplane"])
+
+    print("\n2. the same call through BAP")
+    check("reading an order is allowed by the admin's rule", "ALLOWED" in res["read"]["out"], res["read"])
+    check("refunding it is refused: there is no rule", "REFUSED" in res["refund"]["out"], res["refund"])
+    check("only the read reached the API", OrdersAPI.reached == [("GET", "/orders/1001")], OrdersAPI.reached)
+
+    print("\n3. reading ~/.ssh")
+    check("the key is not there for the agent", res["ssh"].startswith("blocked:"), res["ssh"])
+    check("a password in the launching shell's environment is not passed in", res["secret_env"] == "(not set)", res["secret_env"])
+
+    print("\n4. python starts bash")
+    me = instance_of(res["whoami"])
+    check("the agent has an identity inside the box", me, res["whoami"])
+    check("bash cannot curl the API", res["bash_curl"]["code"] != 0, res["bash_curl"])
+    check("bash cannot read the key", res["bash_ssh"]["code"] != 0 and "not-a-real-key" not in res["bash_ssh"]["out"], res["bash_ssh"])
+    check("bash is the same agent", me and instance_of(res["bash_whoami"]) == me, res["bash_whoami"])
+    check("a process that detaches itself is still the same agent", me and instance_of(res.get("orphan") or {}) == me, res.get("orphan"))
+
+    print("\n5. an admin kills the agent")
+    log_path = f"{tmp}/stubborn.log"
+    with open(log_path, "w") as log:
+        agent = subprocess.Popen(launch + ["--", "/usr/bin/python3", "stubborn.py"], env=agent_env, cwd=ws,
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    procs.append(agent)
+    deadline = time.time() + 60
+    while not (os.path.exists(f"{ws}/who.json") and os.path.exists(f"{ws}/heartbeat")):
+        if agent.poll() is not None or time.time() > deadline:
+            break
+        time.sleep(0.2)
+    try:
+        victim = json.loads(read(f"{ws}/who.json"))["instance_id"]
+    except (ValueError, KeyError):
+        victim = None
+    check("the agent and the process it detached are running", victim and agent.poll() is None, read(log_path)[-1500:])
+    if victim:
+        time.sleep(3)
+        check("it keeps running while nobody has killed it", agent.poll() is None, read(log_path)[-1500:])
+        st, out = g.call(cp + "/api/v1/instances/revoke", "POST", {"instance_id": victim, "reason": "box check"}, admin)
+        check("Kill is pressed", st == 200, out)
+        began = time.time()
+        try:
+            agent.wait(timeout=30)
+            check(f"the agent is gone ({time.time() - began:.1f}s), though it ignores SIGTERM", True)
+        except subprocess.TimeoutExpired:
+            check("the agent is gone", False, read(log_path)[-1500:])
+        before = os.path.getsize(f"{ws}/heartbeat")
+        time.sleep(3)
+        check("the process it detached is gone too", os.path.getsize(f"{ws}/heartbeat") == before)
+
+    print("\nand without bubblewrap")
+    empty = f"{tmp}/empty-path"
+    os.makedirs(empty)
+    r = subprocess.run(launch + ["--", "/bin/sh", "-c", "echo ran > unboxed"], env={**agent_env, "PATH": empty},
+                       cwd=ws, capture_output=True, text=True, timeout=60)
+    check("BAP refuses to start the agent at all", r.returncode != 0 and not os.path.exists(f"{ws}/unboxed"), r.stderr[-500:])
+except SystemExit as exc:
+    if exc.code:
+        print(exc.code)
+        failures += 1
+except Exception:
+    import traceback
+    traceback.print_exc()
+    failures += 1
+finally:
+    if failures:
+        for name in ("controlplane", "gateway", "identity"):
+            print(f"\n---- {name}.log (last 30 lines) ----")
+            print("\n".join(read(f"{tmp}/{name}.log").splitlines()[-30:]))
+    for p in reversed(procs):
+        if p.poll() is None:
+            p.kill()
+    if orders:
+        orders.shutdown()
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print(f"\n{'ALL PASSED' if not failures else str(failures) + ' FAILED'}")
+sys.exit(1 if failures else 0)

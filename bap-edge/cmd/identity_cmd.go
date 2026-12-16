@@ -120,6 +120,11 @@ func identityServe(args []string) error {
 		return err
 	}
 	addr := ln.Addr().String()
+	if stop, err := svc.ListenBoxed(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: `bapedge agent` will not work with this service: %v\n", err)
+	} else {
+		defer stop()
+	}
 	if err := os.MkdirAll(filepath.Dir(*addrFile), 0o700); err == nil {
 		_ = os.WriteFile(*addrFile, []byte(addr+"\n"), 0o600)
 	}

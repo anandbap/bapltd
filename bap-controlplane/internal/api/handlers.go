@@ -372,6 +372,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
 	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)
 	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
+	s.mux.HandleFunc("/api/v1/instances/status", s.handleInstanceStatus)
 	s.mux.HandleFunc("/api/v1/instances/db-certificate", s.handleDatabaseCertificate)
 	s.mux.HandleFunc("/api/v1/db/ca", s.handleDatabaseCA)
 	s.mux.HandleFunc("/api/v1/db/sessions", s.requireGatewayOrAdmin(s.handleDatabaseSessions))

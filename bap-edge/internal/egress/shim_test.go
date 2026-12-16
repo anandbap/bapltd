@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -85,9 +86,10 @@ func TestParseShimArgs(t *testing.T) {
 		{"--socket e --model-socket m -- run", ShimOptions{Socket: "e", ModelSocket: "m"}, "run"},
 		// Options after the separator belong to the command.
 		{"--socket e -- run --model-socket other", ShimOptions{Socket: "e"}, "run --model-socket other"},
+		{"--forward 127.0.0.1:8081=/g -- run", ShimOptions{Forwards: []string{"127.0.0.1:8081=/g"}}, "run"},
 	} {
 		options, argv := ParseShimArgs(strings.Fields(tc.args))
-		if options != tc.options || strings.Join(argv, " ") != tc.argv {
+		if !reflect.DeepEqual(options, tc.options) || strings.Join(argv, " ") != tc.argv {
 			t.Errorf("%q: %+v %q", tc.args, options, argv)
 		}
 	}
