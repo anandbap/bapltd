@@ -152,6 +152,9 @@ jobs:
       - name: LangChain agent against a protected API
         run: python scripts/codex_api_demo.py --langchain --scripted-model
 
+      - name: OpenAPI import, watch mode, approve rules, kill switch
+        run: python scripts/agent_dashboard_demo.py --check
+
   # BAP-1101: the macOS/Linux launchers inject hooks/policy per session and clean up at startup and exit.
   # Fake agent binaries are used, so no real Claude/Codex/Antigravity or control plane is needed.
   test-launchers-posix:

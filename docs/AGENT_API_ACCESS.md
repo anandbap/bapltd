@@ -165,7 +165,59 @@ sh start_codex_api_demo.sh --langchain
 | You type the prompts | `sh start_codex_api_demo.sh --langchain --ui` |
 | No model at all, which is what CI runs | `sh start_codex_api_demo.sh --langchain --scripted-model` |
 
-## 6. Platform notes
+### The dashboard, watch mode and OpenAPI import in one run
+
+```sh
+python scripts/agent_dashboard_demo.py
+```
+
+It protects a test API from its OpenAPI file, starts an agent that calls it every few seconds, and
+opens the dashboard. It prints the admin token and the four things to click. It needs Go and
+`pip install cryptography langchain langgraph`, and no model. Add `--check` to run the same steps
+automatically, which is what CI does.
+
+## 6. The dashboard and watch mode
+
+The control plane serves a dashboard at `/agents`, for example `http://127.0.0.1:8080/agents`. Sign in
+with the admin token. It shows:
+
+- **Agents**, with a **Kill** button that revokes an agent and everything it started.
+- **Calls**, newest first: each grant an agent asked for, allowed or refused, and why. A request the
+  gateway has no operation for never becomes a grant request, so it is not listed here.
+- **Rules**, and **suggested rules**.
+
+You don't have to write rules before you know what your agents do:
+
+1. Leave rules off. This is **watch mode**: nothing is refused by grant rules, and BAP notes which
+   agent type used which action on which resource.
+2. After a while, open the dashboard. It proposes rules from what it saw, for example
+   `support-bot may orders.read on /orders/*`. An ID in a path becomes `*`.
+3. Untick anything you don't want, and click **Approve selected and start blocking**. From then on,
+   whatever no rule allows is refused.
+
+Read the suggestions before approving them. They describe what agents did, which is not always what
+they should be able to do.
+
+## 7. Protect an API from its OpenAPI file
+
+```sh
+bapgateway import-openapi -url http://orders.internal:9000 -token-env ORDERS_API_TOKEN -out apis.json openapi.json
+bapgateway start --apis apis.json
+```
+
+Actions are named from the path and method: `orders.read`, `orders.create`, `orders.update`,
+`orders.delete`, and `orders.refund` for `POST /orders/{id}/refund`. Review the file before you use it.
+
+The command prints any operation it could not include. The gateway refuses those until you add them
+by hand. This happens when:
+
+- two operations match the same requests, such as `GET /orders/{id}` and `GET /orders/export`
+- a parameter is only part of a path segment, such as `/files/{name}.json`
+- the path starts with a parameter, or with a name the gateway uses itself, such as `/api`
+
+The file must be JSON. Convert a YAML document first.
+
+## 8. Platform notes
 
 | | Windows | Linux |
 |---|---|---|
@@ -180,7 +232,7 @@ it. macOS is not supported for agent identity yet.
 The Linux behavior is tested against real processes by `scripts/identity_linux_check.py`, which runs
 in CI.
 
-## 7. What this does and does not cover
+## 9. What this does and does not cover
 
 BAP decides whether an agent may perform an operation on an API behind the gateway. It does not by
 itself stop an agent from doing things that never reach the gateway, such as editing local files or
