@@ -400,3 +400,63 @@ jobs:
           packages-dir: pypi-dist/
           skip-existing: true
           verbose: true
+
+  # The control plane and gateway package, at the same version as bap-ltd. Same job as in ci.yml.
+  # PyPI trusted publishing matches on the workflow file, so release.yml needs its own publisher entry.
+  publish-pypi-server:
+    name: Publish server wheel to PyPI
+    needs: [publish-pypi]
+    if: ${{ vars.BAP_PUBLISH_SERVER == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi-server
+      url: https://pypi.org/p/bap-ltd-server
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'bap-controlplane/go.mod'
+          cache-dependency-path: '**/go.sum'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build the server wheel
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          bin="$PWD/packaging/pypi-server/bap_ltd_server/bin"
+          mkdir -p "$bin"
+          go -C bap-controlplane build -trimpath -ldflags '-s -w' -o "$bin/bapcontrolplane" ./cmd/server
+          go -C bap-gateway build -trimpath -ldflags '-s -w' -o "$bin/bapgateway" .
+          go -C perf/loadgen build -trimpath -ldflags '-s -w' -o "$bin/bap-loadtest" .
+          export BAP_SERVER_VERSION=$(python -c 'import re; print(re.search(r"__version__\s*=\s*[\"\x27]([^\"\x27]+)", open("bap/__init__.py").read()).group(1))')
+          python -m pip install setuptools wheel
+          (cd packaging/pypi-server && python setup.py bdist_wheel --dist-dir ../../server-dist)
+          ls -lh server-dist/
+
+      - name: Check the wheel installs and contains what it should
+        run: |
+          python -m venv "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check/bin/pip" install server-dist/*.whl
+          pkg=$("$RUNNER_TEMP/check/bin/python" -c 'import bap_ltd_server, os; print(os.path.dirname(bap_ltd_server.__file__))')
+          for f in bin/bapcontrolplane bin/bapgateway bin/bap-loadtest perf/Dockerfile perf/docker-compose.yml perf/init.sql perf/apis.json; do
+            test -f "$pkg/$f" || { echo "missing from the wheel: $f"; exit 1; }
+          done
+
+      - name: Publish Package to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: server-dist/
+          skip-existing: true
