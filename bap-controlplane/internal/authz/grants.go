@@ -21,33 +21,32 @@ type grantUsage struct {
 }
 
 type TokenMinter struct {
-	authorityEpoch     string
-	issuerKey          ed25519.PrivateKey
-	publicJWK          jose.JWK
-	workstationKey     *mldsa.PrivateKey // ML-DSA-65; nil when this build has no ML-DSA
-	workstationJWK     jose.JWK
-	signWorkstationPQ  bool              // set at startup by SetWorkstationSignature
-	grantKeyPQ         *mldsa.PrivateKey // ML-DSA-65; nil when this build has no ML-DSA
-	grantJWKPQ         jose.JWK
-	signGrantsPQ       bool   // set at startup by SetGrantSignature
-	revocations        uint64 // counts grants revoked, so cached status lists know when they are stale
-	statusCache        *signedStatusList
-	grantExpiry        map[string]int64 // grant -> exp, for pruning
-	legacySecret       []byte           // verifies pre-EdDSA workstation credentials only
-	issuer             string
-	defaultAudience    string
-	statusIdx          map[string]int // grant -> status list index
-	nextStatusIdx      int
-	defaultTTL         time.Duration
-	mu                 sync.Mutex
-	consumedGrants     map[string]*grantUsage
-	revokedGrants      map[string]string   // grantID -> reason
-	grantChildren      map[string][]string // parentGrantID -> []childGrantID
-	grantParent        map[string]string   // childGrantID -> parentGrantID
-	grantRoot          map[string]string   // childGrantID -> rootGrantID
-	workstationGrants  map[string]string   // app/instance -> current login grant
-	presenterNonces    map[string]int64
-	presenterLastPrune int64
+	authorityEpoch    string
+	issuerKey         ed25519.PrivateKey
+	publicJWK         jose.JWK
+	workstationKey    *mldsa.PrivateKey // ML-DSA-65; nil when this build has no ML-DSA
+	workstationJWK    jose.JWK
+	signWorkstationPQ bool              // set at startup by SetWorkstationSignature
+	grantKeyPQ        *mldsa.PrivateKey // ML-DSA-65; nil when this build has no ML-DSA
+	grantJWKPQ        jose.JWK
+	signGrantsPQ      bool   // set at startup by SetGrantSignature
+	revocations       uint64 // counts grants revoked, so cached status lists know when they are stale
+	statusCache       *signedStatusList
+	grantExpiry       map[string]int64 // grant -> exp, for pruning
+	legacySecret      []byte           // verifies pre-EdDSA workstation credentials only
+	issuer            string
+	defaultAudience   string
+	statusIdx         map[string]int // grant -> status list index
+	nextStatusIdx     int
+	defaultTTL        time.Duration
+	mu                sync.Mutex
+	consumedGrants    map[string]*grantUsage
+	revokedGrants     map[string]string   // grantID -> reason
+	grantChildren     map[string][]string // parentGrantID -> []childGrantID
+	grantParent       map[string]string   // childGrantID -> parentGrantID
+	grantRoot         map[string]string   // childGrantID -> rootGrantID
+	workstationGrants map[string]string   // app/instance -> current login grant
+	proofs            *replayCache
 }
 
 func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
@@ -74,7 +73,7 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 		grantParent:       make(map[string]string),
 		grantRoot:         make(map[string]string),
 		workstationGrants: make(map[string]string),
-		presenterNonces:   make(map[string]int64),
+		proofs:            newReplayCache(proofRetention, proofCacheLimit),
 	}
 	// A build without ML-DSA (Go FIPS module v1.0.0) still runs with EdDSA.
 	if tm.workstationKey, tm.workstationJWK, err = workstationIssuer(secretKey); err != nil {
