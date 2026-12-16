@@ -26,6 +26,7 @@ type AgentBox struct {
 	EgressSocket   string // host path of the allowlisting proxy's socket; "" for no internet
 	ShellSocket    string // host path of the socket that decides about shell commands; "" for the normal shell
 	ShellPaths     []string // paths of the system's shells, which bapedge is mounted over when ShellSocket is set
+	Confine        bool     // let the agent start only its own runtime and bapedge
 }
 
 // BwrapArgs renders the bubblewrap arguments that run argv in the box.
@@ -97,6 +98,10 @@ func (b AgentBox) BwrapArgs(argv []string) ([]string, error) {
 		args = append(args, BoxEdge, "__shim")
 		args = append(args, shim...)
 		args = append(args, "--")
+	}
+	// Last, so it applies to the agent and not to the relay.
+	if b.Confine {
+		args = append(args, BoxEdge, "__confine", "--")
 	}
 	return append(args, argv...), nil
 }
