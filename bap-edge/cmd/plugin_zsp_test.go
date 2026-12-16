@@ -208,32 +208,19 @@ func TestRunZSPValidationDefaultMaxUsesAndAncestorPIDSession(t *testing.T) {
 	}
 
 	// 3. Ancestor PID walk resolves the agent session ID across subshell boundaries.
-	tmpWS := t.TempDir()
-	origWD, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(tmpWS); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(origWD) })
-
-	markerDir := filepath.Join(tmpWS, ".bap", "sessions")
-	if err := os.MkdirAll(markerDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(markerDir, "pid-9001.json"), []byte(`{"session_id":"sess-ancestor-9001"}`), 0644); err != nil {
-		t.Fatal(err)
-	}
+	// The ancestor is this test process: a marker only counts while its process is running.
+	useTempStateDir(t)
+	ancestor := os.Getpid()
+	writeTestSessionRecord(t, sessionPIDMarkerPath(ancestor), ancestor, processBirth(ancestor))
 
 	processes := []agentProcess{
-		{PID: 9001, ParentPID: 100},
-		{PID: 9002, ParentPID: 9001},
-		{PID: 9003, ParentPID: 9002},
+		{PID: ancestor, ParentPID: 0},
+		{PID: 999999902, ParentPID: ancestor},
+		{PID: 999999903, ParentPID: 999999902},
 	}
-	pids := collectAncestorPIDs(9003, processes)
-	if got := resolveSessionIDFromPIDMarkers(pids...); got != "sess-ancestor-9001" {
-		t.Fatalf("expected ancestor PID marker to resolve \"sess-ancestor-9001\", got %q (pids=%v)", got, pids)
+	pids := collectAncestorPIDs(999999903, processes)
+	if got := resolveSessionIDFromPIDMarkers(pids...); got != "sess-recorded" {
+		t.Fatalf("expected ancestor PID marker to resolve \"sess-recorded\", got %q (pids=%v)", got, pids)
 	}
 }
 
