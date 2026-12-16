@@ -314,7 +314,7 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    needs: [test-go, test-launchers-posix, test-python]
+    needs: [test-go, test-launchers-posix, test-linux-agent-box, test-python]
     runs-on: ubuntu-latest
     if: ${{ !inputs.validation_only && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
     environment:
