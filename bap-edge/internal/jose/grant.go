@@ -124,3 +124,22 @@ type GrantToken struct {
 	Status               *StatusRef        `json:"status,omitempty"`
 	BAP                  *BAPContext       `json:"urn:bap:claims,omitempty"`
 }
+
+// Operation returns the token's BAP operation detail, if any.
+func (g *GrantToken) Operation() *OperationDetail {
+	for i := range g.AuthorizationDetails {
+		if g.AuthorizationDetails[i].Type == OperationDetailType {
+			return &g.AuthorizationDetails[i]
+		}
+	}
+	return nil
+}
+
+// Agent returns the acting agent: act.sub when the token is delegated,
+// otherwise sub.
+func (g *GrantToken) Agent() string {
+	if g.Act != nil && g.Act.Sub != "" {
+		return g.Act.Sub
+	}
+	return g.Sub
+}
