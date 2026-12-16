@@ -1,0 +1,84 @@
+# The performance test's machines, as containers on two private networks:
+#
+#   agents  --front-->  controlplane
+#   agents  --front-->  gateway  --back-->  dbapi + db (Postgres)
+#
+# The agents have no route to the database. Started by .github/workflows/perf.yml, which builds the
+# binaries into perf/.bin and generates the secrets.
+name: bap-perf
+
+services:
+  db:
+    image: ${PERF_IMAGE_POSTGRES:-postgres:16-alpine}
+    environment:
+      POSTGRES_PASSWORD: ${PERF_DB_PASSWORD}
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [back]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  dbapi:
+    image: ${PERF_IMAGE_POSTGREST:-postgrest/postgrest:v12.2.3}
+    environment:
+      PGRST_DB_URI: postgres://postgres:${PERF_DB_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_POOL: "50"
+      PGRST_JWT_SECRET: ${PERF_JWT_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [back]
+
+  controlplane:
+    image: ${PERF_IMAGE_BASE:-alpine:3.20}
+    working_dir: /tmp
+    volumes:
+      - ./.bin:/bap:ro
+    command: >
+      /bap/bapcontrolplane -port 8080 -mode dev -allow-remote-admin ${PERF_DURABLE_FLAGS}
+      -secret ${PERF_SECRET} -admin-token ${PERF_ADMIN_TOKEN} -db /tmp/controlplane.db
+    environment:
+      BAP_SECRET_KEY: ${PERF_SECRET}
+      BAP_ADMIN_TOKEN: ${PERF_ADMIN_TOKEN}
+      BAP_GATEWAY_TOKEN: ${PERF_GATEWAY_TOKEN}
+      BAP_STATE_DIR: /tmp/state
+      BAP_ISSUER_URL: http://controlplane:8080
+      BAP_ENFORCEMENT_MODE: enforce
+    networks: [front]
+
+  gateway:
+    image: ${PERF_IMAGE_BASE:-alpine:3.20}
+    working_dir: /tmp
+    volumes:
+      - ./.bin:/bap:ro
+      - ./apis.json:/perf/apis.json:ro
+    command: >
+      /bap/bapgateway -port 8081 -controlplane http://controlplane:8080 -consume=true
+      -apis /perf/apis.json -public-url http://gateway:8081
+    environment:
+      BAP_SECRET_KEY: ${PERF_SECRET}
+      BAP_GATEWAY_TOKEN: ${PERF_GATEWAY_TOKEN}
+      BAP_STATE_DIR: /tmp/state
+      BAP_ENFORCEMENT_MODE: enforce
+      PERF_BACKEND_TOKEN: ${PERF_BACKEND_TOKEN}
+    depends_on: [controlplane]
+    networks: [front, back]
+
+  agents:
+    image: ${PERF_IMAGE_BASE:-alpine:3.20}
+    profiles: [run]
+    volumes:
+      - ./.bin:/bap:ro
+      - ./results:/results
+    environment:
+      BAP_ADMIN_TOKEN: ${PERF_ADMIN_TOKEN}
+    networks: [front]
+
+networks:
+  front: {}
+  back:
+    internal: true

@@ -1,0 +1,8 @@
+{"apis": [{
+  "name": "orders-db",
+  "url": "http://dbapi:3000",
+  "token_env": "PERF_BACKEND_TOKEN",
+  "actions": {
+    "orders.read": ["GET /rpc/get_order"]
+  }
+}]}

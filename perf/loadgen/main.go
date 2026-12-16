@@ -1,0 +1,550 @@
+// Command loadgen measures the BAP grant workflow against a running control plane and gateway:
+// register agents, have each get a single-use grant, and use it through the gateway.
+// It talks to both only over HTTP, as an agent would, and writes a markdown and a JSON report.
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	action = "orders.read"
+	path   = "/rpc/get_order"
+)
+
+var (
+	cp, gw, adminToken string
+	client             *http.Client
+	b64                = base64.RawURLEncoding
+)
+
+type key struct {
+	priv ed25519.PrivateKey
+	x    string
+}
+
+func newKey() key {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return key{priv, b64.EncodeToString(pub)}
+}
+
+func (k key) std() string {
+	return base64.StdEncoding.EncodeToString(k.priv.Public().(ed25519.PublicKey))
+}
+
+// proof is an RFC 9449 DPoP proof for one request; with a token it carries ath.
+func (k key) proof(method, u, token string) string {
+	jti := make([]byte, 16)
+	_, _ = rand.Read(jti)
+	claims := map[string]any{"jti": b64.EncodeToString(jti), "htm": method, "htu": u, "iat": time.Now().Unix()}
+	if token != "" {
+		h := sha256.Sum256([]byte(token))
+		claims["ath"] = b64.EncodeToString(h[:])
+	}
+	head, _ := json.Marshal(map[string]any{"typ": "dpop+jwt", "alg": "EdDSA",
+		"jwk": map[string]string{"kty": "OKP", "crv": "Ed25519", "x": k.x}})
+	body, _ := json.Marshal(claims)
+	in := b64.EncodeToString(head) + "." + b64.EncodeToString(body)
+	return in + "." + b64.EncodeToString(ed25519.Sign(k.priv, []byte(in)))
+}
+
+func send(method, u string, headers map[string]string, body string) (int, []byte, error) {
+	req, err := http.NewRequest(method, u, strings.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, raw, err
+}
+
+func admin(u string, in, out any, want int) error {
+	raw, _ := json.Marshal(in)
+	st, body, err := send("POST", u, map[string]string{"Content-Type": "application/json", "X-BAP-Admin-Token": adminToken}, string(raw))
+	if err != nil {
+		return err
+	}
+	if st != want {
+		return fmt.Errorf("%s: HTTP %d %s", u, st, body)
+	}
+	if out != nil {
+		return json.Unmarshal(body, out)
+	}
+	return nil
+}
+
+type workstation struct {
+	key        key
+	credential string
+}
+
+func enroll() (workstation, error) {
+	ws := workstation{key: newKey()}
+	var pre map[string]any
+	if err := admin(cp+"/api/v1/agents/pre-register", map[string]any{
+		"app_id": "perf", "owner_email": "perf@example.test", "agent_name": "PerfAgent", "env_profile": "test",
+		"permitted_scopes": []string{"orders.*", "/rpc*"}}, &pre, 201); err != nil {
+		return ws, err
+	}
+	code, _ := pre["one_time_code"].(string)
+	if code == "" {
+		code, _ = pre["code"].(string)
+	}
+	raw, _ := json.Marshal(map[string]any{"one_time_code": code, "instance_id": "perf-workstation",
+		"hostname": "perf", "binary_hash": strings.Repeat("0", 64), "public_key": ws.key.std()})
+	st, body, err := send("POST", cp+"/api/v1/agents/register-edge", map[string]string{"Content-Type": "application/json"}, string(raw))
+	if err != nil {
+		return ws, err
+	}
+	var reg struct {
+		Token string `json:"session_token"`
+	}
+	if st != 200 || json.Unmarshal(body, &reg) != nil || reg.Token == "" {
+		return ws, fmt.Errorf("register-edge: HTTP %d %s", st, body)
+	}
+	ws.credential = reg.Token
+	return ws, admin(cp+"/api/v1/admin/policy/settings", map[string]any{"grant_rules": map[string]any{"enforce": true,
+		"rules": []map[string]string{{"agent_type": "perf-agent", "action": action, "resource": path}}}}, nil, 200)
+}
+
+type agent struct {
+	id  int
+	key key
+}
+
+func (ws workstation) register(id int) (agent, error) {
+	a := agent{id: id, key: newKey()}
+	u := cp + "/api/v1/instances/register"
+	raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": a.key.std(),
+		"assurance_claim": "process", "proof": a.key.proof("POST", u, ws.credential)})
+	st, body, err := send("POST", u, map[string]string{"Content-Type": "application/json",
+		"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", u, ws.credential)}, string(raw))
+	if err != nil {
+		return a, err
+	}
+	if st != 200 {
+		return a, fmt.Errorf("register: HTTP %d %s", st, trim(body))
+	}
+	return a, nil
+}
+
+func (ws workstation) grant(a agent, uses int) (string, error) {
+	u := cp + "/oauth2/token"
+	if tokenEndpoint != "" {
+		u = tokenEndpoint
+	}
+	form := url.Values{
+		"grant_type":            {"urn:ietf:params:oauth:grant-type:token-exchange"},
+		"subject_token":         {ws.credential},
+		"subject_token_type":    {"urn:ietf:params:oauth:token-type:jwt"},
+		"resource":              {"urn:bap:gateway"},
+		"authorization_details": {fmt.Sprintf(`[{"type":"urn:bap:operation:v1","actions":[%q],"identifier":%q,"limits":{"max_uses":%d}}]`, action, path, uses)},
+		"session_id":            {fmt.Sprintf("perf-%d", a.id)},
+	}
+	st, body, err := send("POST", u, map[string]string{"Content-Type": "application/x-www-form-urlencoded",
+		"DPoP": a.key.proof("POST", u, ""), "X-BAP-Host-Proof": ws.key.proof("POST", u, ws.credential)}, form.Encode())
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Token string `json:"access_token"`
+	}
+	if st != 200 || json.Unmarshal(body, &out) != nil || out.Token == "" {
+		return "", fmt.Errorf("grant: HTTP %d %s", st, trim(body))
+	}
+	return out.Token, nil
+}
+
+var tokenEndpoint string
+
+func use(a agent, token, proof string) (int, []byte, error) {
+	if proof == "" {
+		proof = a.key.proof("GET", gw+path, token)
+	}
+	return send("GET", gw+path, map[string]string{"Authorization": "DPoP " + token, "DPoP": proof,
+		"X-BAP-Session-ID": fmt.Sprintf("perf-%d", a.id)}, "")
+}
+
+func trim(b []byte) string {
+	s := strings.Join(strings.Fields(string(b)), " ")
+	if len(s) > 220 {
+		s = s[:220]
+	}
+	return s
+}
+
+// ---- measurement
+
+type dist struct {
+	Count int     `json:"count"`
+	P50   float64 `json:"p50_ms"`
+	P95   float64 `json:"p95_ms"`
+	P99   float64 `json:"p99_ms"`
+	Max   float64 `json:"max_ms"`
+}
+
+func summarize(d []time.Duration) dist {
+	if len(d) == 0 {
+		return dist{}
+	}
+	sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
+	at := func(q float64) float64 { return float64(d[int(q*float64(len(d)-1))].Microseconds()) / 1000 }
+	return dist{len(d), at(0.50), at(0.95), at(0.99), at(1)}
+}
+
+type stage struct {
+	Agents    int            `json:"agents"`
+	Seconds   float64        `json:"seconds"`
+	OK        int            `json:"workflows_ok"`
+	Failed    int            `json:"workflows_failed"`
+	PerSecond float64        `json:"workflows_per_second"`
+	Grant     dist           `json:"get_grant"`
+	Use       dist           `json:"use_grant"`
+	Total     dist           `json:"whole_workflow"`
+	Errors    map[string]int `json:"errors,omitempty"`
+}
+
+func runStage(ws workstation, agents []agent, d time.Duration) stage {
+	var (
+		mu                sync.Mutex
+		grants, uses, all []time.Duration
+		errs              = map[string]int{}
+		failed            int
+		wg                sync.WaitGroup
+	)
+	fail := func(msg string) {
+		mu.Lock()
+		failed++
+		if _, seen := errs[msg]; seen || len(errs) < 15 {
+			errs[msg]++
+		} else {
+			errs["(other)"]++
+		}
+		mu.Unlock()
+	}
+	start := time.Now()
+	deadline := start.Add(d)
+	for _, a := range agents {
+		wg.Add(1)
+		go func(a agent) {
+			defer wg.Done()
+			for time.Now().Before(deadline) {
+				t0 := time.Now()
+				token, err := ws.grant(a, 1)
+				if err != nil {
+					fail(err.Error())
+					time.Sleep(50 * time.Millisecond)
+					continue
+				}
+				t1 := time.Now()
+				st, body, err := use(a, token, "")
+				t2 := time.Now()
+				switch {
+				case err != nil:
+					fail("gateway: " + err.Error())
+				case st != 200:
+					fail(fmt.Sprintf("gateway: HTTP %d %s", st, trim(body)))
+				default:
+					mu.Lock()
+					grants, uses, all = append(grants, t1.Sub(t0)), append(uses, t2.Sub(t1)), append(all, t2.Sub(t0))
+					mu.Unlock()
+				}
+			}
+		}(a)
+	}
+	wg.Wait()
+	secs := time.Since(start).Seconds()
+	return stage{len(agents), secs, len(all), failed, float64(len(all)) / secs, summarize(grants), summarize(uses), summarize(all), errs}
+}
+
+// ---- correctness, under concurrency
+
+type check struct {
+	Name   string `json:"name"`
+	Passed bool   `json:"passed"`
+	Detail string `json:"detail"`
+}
+
+func checks(ws workstation, agents []agent) []check {
+	n := len(agents)
+	if n > 200 {
+		n = 200
+	}
+	var once, reused, errored atomic.Int64
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 25)
+	for _, a := range agents[:n] {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(a agent) {
+			defer func() { <-sem; wg.Done() }()
+			token, err := ws.grant(a, 1)
+			if err != nil {
+				errored.Add(1)
+				return
+			}
+			codes := make(chan int, 2)
+			for i := 0; i < 2; i++ {
+				go func() {
+					st, _, err := use(a, token, "")
+					if err != nil {
+						st = 0
+					}
+					codes <- st
+				}()
+			}
+			ok := 0
+			for i := 0; i < 2; i++ {
+				if <-codes == 200 {
+					ok++
+				}
+			}
+			switch ok {
+			case 1:
+				once.Add(1)
+			case 2:
+				reused.Add(1)
+			default:
+				errored.Add(1)
+			}
+		}(a)
+	}
+	wg.Wait()
+	out := []check{{"A single-use grant sent twice at the same moment works exactly once",
+		reused.Load() == 0 && once.Load() == int64(n),
+		fmt.Sprintf("%d grants: %d worked once, %d worked twice, %d inconclusive", n, once.Load(), reused.Load(), errored.Load())}}
+
+	a := agents[0]
+	replay := check{Name: "A replayed proof is refused"}
+	if token, err := ws.grant(a, 3); err != nil {
+		replay.Detail = err.Error()
+	} else {
+		p := a.key.proof("GET", gw+path, token)
+		first, _, _ := use(a, token, p)
+		second, _, _ := use(a, token, p)
+		replay.Passed = first == 200 && (second == 401 || second == 403)
+		replay.Detail = fmt.Sprintf("first HTTP %d, same proof again HTTP %d", first, second)
+	}
+	out = append(out, replay)
+
+	stolen := check{Name: "A grant presented with another agent's key is refused"}
+	if token, err := ws.grant(a, 1); err != nil {
+		stolen.Detail = err.Error()
+	} else {
+		st, _, _ := use(a, token, newKey().proof("GET", gw+path, token))
+		stolen.Passed = st == 401 || st == 403
+		stolen.Detail = fmt.Sprintf("HTTP %d", st)
+	}
+	out = append(out, stolen)
+
+	st, _, _ := send("GET", gw+path, nil, "")
+	return append(out, check{"A call with no grant is refused", st == 401 || st == 403, fmt.Sprintf("HTTP %d", st)})
+}
+
+// ---- report
+
+type report struct {
+	Commit       string  `json:"commit"`
+	Started      string  `json:"started"`
+	Setup        string  `json:"setup"`
+	CPUs         int     `json:"cpus"`
+	Agents       int     `json:"agents"`
+	Registered   dist    `json:"registration"`
+	RegisterSecs float64 `json:"registration_seconds"`
+	Stages       []stage `json:"stages"`
+	Checks       []check `json:"checks"`
+}
+
+func (r report) markdown() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# BAP grant workflow: performance report\n\n")
+	fmt.Fprintf(&b, "- Commit: `%s`\n- Run: %s\n- Setup: %s\n- CPUs: %d, shared by everything in the test\n\n", r.Commit, r.Started, r.Setup, r.CPUs)
+	fmt.Fprintf(&b, "One workflow = the agent gets a single-use grant from the control plane, then calls the gateway with it. The gateway verifies it, has the control plane spend it, and reads from the backend.\n\n")
+	fmt.Fprintf(&b, "## Registration\n\n%d agents registered in %.1f s (p50 %.1f ms, p99 %.1f ms).\n\n", r.Registered.Count, r.RegisterSecs, r.Registered.P50, r.Registered.P99)
+	fmt.Fprintf(&b, "## Whole workflow\n\n| Agents at once | Workflows | Per second | p50 | p95 | p99 | max | Failed |\n|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+	for _, s := range r.Stages {
+		fmt.Fprintf(&b, "| %d | %d | %.0f | %.1f ms | %.1f ms | %.1f ms | %.0f ms | %d |\n", s.Agents, s.OK, s.PerSecond, s.Total.P50, s.Total.P95, s.Total.P99, s.Total.Max, s.Failed)
+	}
+	fmt.Fprintf(&b, "\n## Where the time goes\n\n| Agents at once | Get grant p50 | Get grant p99 | Use grant p50 | Use grant p99 |\n|---:|---:|---:|---:|---:|\n")
+	for _, s := range r.Stages {
+		fmt.Fprintf(&b, "| %d | %.1f ms | %.1f ms | %.1f ms | %.1f ms |\n", s.Agents, s.Grant.P50, s.Grant.P99, s.Use.P50, s.Use.P99)
+	}
+	fmt.Fprintf(&b, "\nUnder load these times include waiting in line behind other agents.\n\n## Checks\n\n| Check | Result | Detail |\n|---|---|---|\n")
+	for _, c := range r.Checks {
+		res := "pass"
+		if !c.Passed {
+			res = "FAIL"
+		}
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", c.Name, res, c.Detail)
+	}
+	for _, s := range r.Stages {
+		if len(s.Errors) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\n## Errors with %d agents\n\n", s.Agents)
+		for msg, n := range s.Errors {
+			fmt.Fprintf(&b, "- %d x `%s`\n", n, strings.ReplaceAll(msg, "`", "'"))
+		}
+	}
+	return b.String()
+}
+
+func die(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "loadgen: "+format+"\n", args...)
+	os.Exit(2)
+}
+
+func waitHealthy(u string) {
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		if st, _, err := send("GET", u, nil, ""); err == nil && st == 200 {
+			return
+		}
+	}
+	die("%s did not become healthy", u)
+}
+
+func main() {
+	n := flag.Int("agents", 1000, "number of agents")
+	d := flag.Duration("duration", 60*time.Second, "how long each load stage runs")
+	outDir := flag.String("out", "results", "folder for report.md and report.json")
+	setup := flag.String("setup", "local processes", "one line describing where this ran")
+	commit := flag.String("commit", "unknown", "commit under test")
+	fake := flag.String("fake-backend", "", "serve a stub backend on this address (local smoke runs)")
+	flag.StringVar(&cp, "cp", "http://127.0.0.1:8080", "control plane URL")
+	flag.StringVar(&gw, "gateway", "http://127.0.0.1:8081", "gateway URL")
+	flag.Parse()
+	if *n < 1 {
+		die("-agents must be at least 1")
+	}
+	adminToken = os.Getenv("BAP_ADMIN_TOKEN")
+	client = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+		MaxIdleConns: 2*(*n) + 100, MaxIdleConnsPerHost: *n + 50, IdleConnTimeout: 90 * time.Second}}
+	if *fake != "" {
+		ln, err := net.Listen("tcp", *fake)
+		if err != nil {
+			die("%v", err)
+		}
+		go func() {
+			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"id":1}`)) }))
+		}()
+	}
+
+	waitHealthy(cp + "/health")
+	waitHealthy(gw + "/health")
+	if st, body, err := send("GET", cp+"/.well-known/oauth-authorization-server", nil, ""); err == nil && st == 200 {
+		var meta struct {
+			Token string `json:"token_endpoint"`
+		}
+		if json.Unmarshal(body, &meta) == nil {
+			tokenEndpoint = meta.Token
+		}
+	}
+	ws, err := enroll()
+	if err != nil {
+		die("enroll: %v", err)
+	}
+
+	fmt.Printf("registering %d agents...\n", *n)
+	agents := make([]agent, *n)
+	times := make([]time.Duration, *n)
+	var wg sync.WaitGroup
+	var regErr atomic.Value
+	sem := make(chan struct{}, 50)
+	regStart := time.Now()
+	for i := range agents {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer func() { <-sem; wg.Done() }()
+			t0 := time.Now()
+			a, err := ws.register(i)
+			if err != nil {
+				regErr.Store(err.Error())
+				return
+			}
+			agents[i], times[i] = a, time.Since(t0)
+		}(i)
+	}
+	wg.Wait()
+	if msg := regErr.Load(); msg != nil {
+		die("an agent could not register: %v", msg)
+	}
+	regSecs := time.Since(regStart).Seconds()
+
+	// The backend may still be starting. Nothing is measured until one workflow has worked.
+	var last string
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(time.Second) {
+		token, err := ws.grant(agents[0], 1)
+		if err != nil {
+			last = err.Error()
+		} else if st, body, err := use(agents[0], token, ""); err == nil && st == 200 {
+			break
+		} else {
+			last = fmt.Sprintf("gateway: HTTP %d %s %v", st, trim(body), err)
+		}
+		if time.Now().After(deadline) {
+			die("not one workflow succeeded: %s", last)
+		}
+	}
+
+	r := report{Commit: *commit, Started: time.Now().UTC().Format(time.RFC3339), Setup: *setup, CPUs: runtime.NumCPU(),
+		Agents: *n, Registered: summarize(times), RegisterSecs: regSecs}
+	r.Checks = checks(ws, agents)
+	levels := []int{1}
+	if *n > 100 {
+		levels = append(levels, 100)
+	}
+	if *n > 1 {
+		levels = append(levels, *n)
+	}
+	for _, level := range levels {
+		fmt.Printf("running %d agent(s) for %s...\n", level, *d)
+		r.Stages = append(r.Stages, runStage(ws, agents[:level], *d))
+	}
+
+	if err := os.MkdirAll(*outDir, 0o755); err != nil {
+		die("%v", err)
+	}
+	raw, _ := json.MarshalIndent(r, "", "  ")
+	md := r.markdown()
+	if err := os.WriteFile(filepath.Join(*outDir, "report.json"), raw, 0o644); err != nil {
+		die("%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(*outDir, "report.md"), []byte(md), 0o644); err != nil {
+		die("%v", err)
+	}
+	fmt.Println(md)
+	for _, c := range r.Checks {
+		if !c.Passed {
+			os.Exit(1)
+		}
+	}
+}
