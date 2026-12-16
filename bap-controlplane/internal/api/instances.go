@@ -190,6 +190,34 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleInstanceStatus tells an enrolled host whether one of its own instances may keep running. The
+// host's launcher asks, so that revoking a contained agent also stops its processes.
+func (s *Server) handleInstanceStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	agent, _, status, msg := s.hostFromBearer(r)
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var req struct {
+		InstanceID string `json:"instance_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "instance_id is required")
+		return
+	}
+	inst, ok := s.instances.Get(req.InstanceID)
+	if !ok || inst.Host != agent.AgentID {
+		writeError(w, http.StatusForbidden, "Unknown instance for this host")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instance_id": inst.ID, "usable": s.instances.Usable(inst.ID)})
+}
+
 func (s *Server) handleListInstances(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")

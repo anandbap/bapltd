@@ -21,10 +21,14 @@ import (
 const heldEnv = "BAP_IDENTITY_HELD"
 
 func init() {
-	if os.Getenv(heldEnv) == "1" {
+	if v := os.Getenv(heldEnv); v == "1" || v == heldBox {
 		runHeld()
 	}
 }
+
+// heldBox marks a held process that will exec the sandbox. A PID namespace already keeps the agent
+// from signalling BAP's processes, so no Landlock domain is put around the sandbox program.
+const heldBox = "box"
 
 // runHeld never returns. Without a release it exits, and the agent has executed nothing.
 func runHeld() {
@@ -36,9 +40,12 @@ func runHeld() {
 		os.Exit(126)
 	}
 	_ = gate.Close()
+	boxed := os.Getenv(heldEnv) == heldBox
 	_ = os.Unsetenv(heldEnv)
-	if err := denySignalsToOutside(); err != nil {
-		fmt.Fprintf(os.Stderr, "bap: this kernel cannot stop the agent from signalling BAP's own processes (%v)\n", err)
+	if !boxed {
+		if err := denySignalsToOutside(); err != nil {
+			fmt.Fprintf(os.Stderr, "bap: this kernel cannot stop the agent from signalling BAP's own processes (%v)\n", err)
+		}
 	}
 	err := syscall.Exec(os.Args[1], os.Args[2:], os.Environ())
 	fmt.Fprintf(os.Stderr, "bap: start %s: %v\n", os.Args[1], err)
@@ -90,7 +97,15 @@ type Held struct {
 // StartHeld starts c without letting it run the command. Call Release once the instance is
 // registered, or Abort. This process becomes the "child subreaper": a descendant that orphans itself
 // is re-parented here and not to init, so it is still recognized as part of the agent.
-func StartHeld(c *exec.Cmd) (*Held, error) {
+func StartHeld(c *exec.Cmd) (*Held, error) { return startHeld(c, "1") }
+
+// StartHeldBox is StartHeld for a command that is itself the sandbox the agent will run in.
+func StartHeldBox(c *exec.Cmd) (*Held, error) { return startHeld(c, heldBox) }
+
+// Kill ends the agent's root process. Wait then stops whatever it left behind.
+func (h *Held) Kill() { _ = h.c.Process.Kill() }
+
+func startHeld(c *exec.Cmd, mode string) (*Held, error) {
 	if c.Err != nil {
 		return nil, c.Err
 	}
@@ -116,7 +131,7 @@ func StartHeld(c *exec.Cmd) (*Held, error) {
 	if c.Env == nil {
 		c.Env = os.Environ()
 	}
-	c.Env = append(c.Env, heldEnv+"=1")
+	c.Env = append(c.Env, heldEnv+"="+mode)
 	c.ExtraFiles = []*os.File{r}
 	if err := c.Start(); err != nil {
 		_ = w.Close()

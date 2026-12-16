@@ -99,6 +99,35 @@ MCP is a convenience. There are three cases:
 3. **It should have access and cannot be changed at all.** This needs a local proxy that performs
    step 2 on its behalf. That is not built yet.
 
+### Running the agent in a sandbox (Linux)
+
+`bapedge identity run` gives the agent an identity. It does not limit what the process can touch on
+the machine. `bapedge agent` does both:
+
+```sh
+cd ~/code/my-project
+bapedge agent --name support-bot --gateway http://127.0.0.1:8081 -- python3 agent.py
+```
+
+Inside the sandbox:
+
+| | The agent gets |
+|---|---|
+| Files | the current folder, plus system programs read-only. Not the home folder. `--read PATH` adds a folder, read-only |
+| Network | the BAP gateway at the same address. Nothing else, unless a host is named with `--allow api.example.com` |
+| Environment | a short list of ordinary variables. `--env NAME` adds one; names that look like secrets are never passed |
+| Programs it starts | the same sandbox and the same identity, including ones that detach themselves |
+| Kill in the dashboard | the agent and everything it started are stopped, within a few seconds |
+
+It needs [bubblewrap](https://github.com/containers/bubblewrap). Without it the agent is not started.
+
+Current limits: Linux only; the gateway must listen on `127.0.0.1`; a sandboxed agent cannot register
+subagents; `--allow` uses `HTTPS_PROXY`, so it works for programs that honor that variable. Files
+inside the folder you give the agent are visible to it, so do not start it in a folder that holds
+secrets.
+
+`scripts/agent_box_check.py` runs a real agent against these rules, and CI runs it.
+
 ## 4. The shortcut, so nobody types `bapedge`
 
 Make the word `codex` mean "start Codex through BAP".

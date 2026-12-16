@@ -340,6 +340,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "bap shim: %v\n", err)
 		}
 		os.Exit(code)
+	case "agent":
+		if err := cmd.RunAgent(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 	case "egress":
 		if err := cmd.RunEgress(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)

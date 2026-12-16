@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // ServeUnix serves the proxy on a unix socket (0600). The socket is the ONLY thing bind-mounted into a
@@ -32,8 +33,22 @@ func Relay(listenAddr, socket string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	go pipeTo(l, socket)
+	go pipeTo(l, "unix", socket)
 	return l, nil
+}
+
+// ForwardTCP listens on a new unix socket and pipes each connection to one fixed TCP address. It is
+// how a sandbox is given a single host service, such as the BAP gateway, and nothing else. It returns a
+// stop function.
+func ForwardTCP(path, target string) (func(), error) {
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(path, 0o600)
+	go pipeTo(l, "tcp", target)
+	return func() { _ = l.Close(); _ = os.Remove(path) }, nil
 }
 
 // ForwardUnix listens on a new unix socket and pipes each connection to the socket at target. The runner
@@ -46,19 +61,19 @@ func ForwardUnix(path, target string) (func(), error) {
 		return nil, err
 	}
 	_ = os.Chmod(path, 0o600)
-	go pipeTo(l, target)
+	go pipeTo(l, "unix", target)
 	return func() { _ = l.Close(); _ = os.Remove(path) }, nil
 }
 
-// pipeTo connects everything l accepts to the unix socket, until l is closed.
-func pipeTo(l net.Listener, socket string) {
+// pipeTo connects everything l accepts to target, until l is closed.
+func pipeTo(l net.Listener, network, target string) {
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			return
 		}
 		go func() {
-			u, err := net.Dial("unix", socket)
+			u, err := net.Dial(network, target)
 			if err != nil {
 				c.Close()
 				return
@@ -79,16 +94,21 @@ const modelPlaceholder = "bap-placeholder-not-a-credential"
 type ShimOptions struct {
 	Socket      string // egress proxy
 	ModelSocket string // optional model gateway (ADR-009)
+	// Forwards are host services the sandbox was given, each as "127.0.0.1:PORT=/path/to/socket".
+	Forwards []string
 }
 
-// ParseShimArgs reads `--socket PATH [--model-socket PATH] [--] cmd args...`.
+// ParseShimArgs reads `[--socket PATH] [--model-socket PATH] [--forward ADDR=PATH]... [--] cmd args...`.
 func ParseShimArgs(args []string) (ShimOptions, []string) {
 	var o ShimOptions
-	for len(args) >= 2 && (args[0] == "--socket" || args[0] == "--model-socket") {
-		if args[0] == "--socket" {
+	for len(args) >= 2 && (args[0] == "--socket" || args[0] == "--model-socket" || args[0] == "--forward") {
+		switch args[0] {
+		case "--socket":
 			o.Socket = args[1]
-		} else {
+		case "--model-socket":
 			o.ModelSocket = args[1]
+		default:
+			o.Forwards = append(o.Forwards, args[1])
 		}
 		args = args[2:]
 	}
@@ -116,14 +136,30 @@ func RunShim(o ShimOptions, argv []string) (int, error) {
 	if len(argv) == 0 {
 		return 2, fmt.Errorf("shim: no command")
 	}
-	l, err := Relay("127.0.0.1:0", o.Socket)
-	if err != nil {
-		return 2, err
-	}
-	defer l.Close()
 	env := os.Environ()
-	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
-		env = append(env, k+"=http://"+l.Addr().String())
+	if o.Socket != "" || len(o.Forwards) == 0 {
+		l, err := Relay("127.0.0.1:0", o.Socket)
+		if err != nil {
+			return 2, err
+		}
+		defer l.Close()
+		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+			env = append(env, k+"=http://"+l.Addr().String())
+		}
+	}
+	for _, f := range o.Forwards {
+		addr, socket, ok := strings.Cut(f, "=")
+		if !ok {
+			return 2, fmt.Errorf("shim: --forward wants ADDR=SOCKET, got %q", f)
+		}
+		fl, err := Relay(addr, socket)
+		if err != nil {
+			return 2, fmt.Errorf("shim: forward %s: %w", addr, err)
+		}
+		defer fl.Close()
+	}
+	if len(o.Forwards) > 0 {
+		env = append(env, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
 	}
 	if o.ModelSocket != "" {
 		model, err := Relay("127.0.0.1:0", o.ModelSocket)
