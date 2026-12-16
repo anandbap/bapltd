@@ -94,6 +94,10 @@ func main() {
 	if cmd.IsBoxShellName(os.Args[0]) {
 		os.Exit(cmd.RunBoxShell(os.Args[1:]))
 	}
+	// Inside `bapedge agent --confine`, the installed programs on the agent's PATH are links to bapedge.
+	if cmd.IsBoxProgramName(os.Args[0]) {
+		os.Exit(cmd.RunBoxProgram(os.Args))
+	}
 
 	// If invoked as bap-hook-adapter[.exe], default to running plugin adapter
 	if strings.Contains(strings.ToLower(os.Args[0]), "bap-hook-adapter") {
@@ -345,7 +349,12 @@ func main() {
 			fmt.Fprintf(os.Stderr, "bap shim: %v\n", err)
 		}
 		os.Exit(code)
-	case "__confine": // in-sandbox: __confine -- cmd args...
+	case "__helper": // in-sandbox: runs programs for a confined agent
+		if err := cmd.RunHelper(); err != nil {
+			fmt.Fprintf(os.Stderr, "bap helper: %v\n", err)
+			os.Exit(1)
+		}
+	case "__confine": // in-sandbox: __confine [--ask] -- cmd args...
 		if err := cmd.RunConfine(args); err != nil {
 			fmt.Fprintf(os.Stderr, "bap confine: %v\n", err)
 			os.Exit(126)

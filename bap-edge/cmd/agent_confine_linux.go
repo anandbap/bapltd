@@ -6,12 +6,14 @@ import (
 	"debug/elf"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -23,10 +25,11 @@ import (
 // It restricts itself with Landlock and then becomes COMMAND. On success it does not return. If the
 // restriction cannot be applied, COMMAND is not run.
 func RunConfine(args []string) error {
-	_, argv := splitDashDash(args)
+	own, argv := splitDashDash(args)
 	if len(argv) == 0 {
-		return errors.New("usage: bapedge __confine -- COMMAND [ARGS...]")
+		return errors.New("usage: bapedge __confine [--ask] -- COMMAND [ARGS...]")
 	}
+	ask := len(own) == 1 && own[0] == "--ask"
 	if abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION); errno != 0 || abi < 1 {
 		return fmt.Errorf("--confine needs Landlock, which this kernel does not offer (%v). Nothing was run", errno)
 	}
@@ -53,6 +56,12 @@ func RunConfine(args []string) error {
 
 	// no_new_privs and Landlock apply to the calling thread, and exec keeps that thread's restrictions.
 	runtime.LockOSThread()
+	if ask {
+		// Before the restriction below, so the helper can start the programs that are allowed.
+		if err := startHelper(); err != nil {
+			return fmt.Errorf("start the helper that runs approved programs: %w. Nothing was run", err)
+		}
+	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("no_new_privs: %w", err)
 	}
@@ -93,10 +102,29 @@ func RunConfine(args []string) error {
 	return syscall.Exec(program, argv, os.Environ())
 }
 
+// startHelper starts `bapedge __helper` and waits until it is listening.
+func startHelper() error {
+	helper := exec.Command(capability.BoxEdge, "__helper")
+	helper.Stderr = os.Stderr
+	// Tied to this thread, which goes on to become the agent: when the agent ends, so does the helper.
+	helper.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if err := helper.Start(); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if conn, err := net.Dial("unix", capability.BoxHelperSocket); err == nil {
+			_ = conn.Close()
+			return nil
+		}
+	}
+	_ = helper.Process.Kill()
+	return errors.New("it did not come up within 10s")
+}
+
 // confinedRuntime resolves the agent's program, and lists what has to stay executable for it to run:
 // the program, the loader named in its ELF header, and bapedge.
 func confinedRuntime(name string) (string, []string, error) {
-	found, err := exec.LookPath(name)
+	found, err := lookPathOutsideProgramLinks(name)
 	if err != nil {
 		return "", nil, err
 	}
@@ -104,25 +132,86 @@ func confinedRuntime(name string) (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	f, err := elf.Open(real)
+	needs, err := filesToRun(real, 0)
 	if err != nil {
-		return "", nil, fmt.Errorf("--confine needs the program that runs the agent, such as `python3 agent.py`: %s is not a binary", name)
+		return "", nil, err
 	}
-	defer f.Close()
-	runnable := []string{real, capability.BoxEdge}
-	for _, seg := range f.Progs {
-		if seg.Type != elf.PT_INTERP {
+	return found, append(needs, capability.BoxEdge), nil
+}
+
+// filesToRun lists what has to be executable for the file at real to run: the file itself and, for a
+// binary, its loader or, for a script, its interpreter and whatever that needs.
+func filesToRun(real string, depth int) ([]string, error) {
+	if depth > 4 {
+		return nil, fmt.Errorf("%s: too many levels of interpreters", real)
+	}
+	if f, err := elf.Open(real); err == nil {
+		defer f.Close()
+		out := []string{real}
+		for _, seg := range f.Progs {
+			if seg.Type != elf.PT_INTERP {
+				continue
+			}
+			raw := make([]byte, seg.Filesz)
+			if _, err := seg.ReadAt(raw, 0); err != nil {
+				return nil, fmt.Errorf("read the loader path of %s: %w", real, err)
+			}
+			loader, err := filepath.EvalSymlinks(strings.TrimRight(string(raw), "\x00"))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, loader)
+		}
+		return out, nil
+	}
+	head := make([]byte, 256)
+	f, err := os.Open(real)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := f.Read(head)
+	_ = f.Close()
+	line, _, _ := strings.Cut(string(head[:n]), "\n")
+	fields := strings.Fields(strings.TrimPrefix(line, "#!"))
+	if !strings.HasPrefix(line, "#!") || len(fields) == 0 {
+		return nil, fmt.Errorf("--confine cannot run %s: it is neither a binary nor a script with a #! line", real)
+	}
+	interpreters := fields[:1]
+	if filepath.Base(fields[0]) == "env" && len(fields) > 1 {
+		program, err := lookPathOutsideProgramLinks(fields[1])
+		if err != nil {
+			return nil, err
+		}
+		interpreters = []string{fields[0], program}
+	}
+	out := []string{real}
+	for _, interpreter := range interpreters {
+		path, err := filepath.EvalSymlinks(interpreter)
+		if err != nil {
+			return nil, err
+		}
+		more, err := filesToRun(path, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, more...)
+	}
+	return out, nil
+}
+
+// lookPathOutsideProgramLinks is exec.LookPath without the links to bapedge that are first on a
+// confined agent's PATH: the program to confine is the real one.
+func lookPathOutsideProgramLinks(name string) (string, error) {
+	if strings.Contains(name, "/") {
+		return exec.LookPath(name)
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" || dir == capability.BoxProgramDir {
 			continue
 		}
-		raw := make([]byte, seg.Filesz)
-		if _, err := seg.ReadAt(raw, 0); err != nil {
-			return "", nil, fmt.Errorf("read the loader path of %s: %w", real, err)
+		if found, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return found, nil
 		}
-		loader, err := filepath.EvalSymlinks(strings.TrimRight(string(raw), "\x00"))
-		if err != nil {
-			return "", nil, err
-		}
-		runnable = append(runnable, loader)
 	}
-	return found, runnable, nil
+	return "", fmt.Errorf("%s: command not found", name)
 }

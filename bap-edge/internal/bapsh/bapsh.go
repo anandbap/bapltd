@@ -467,6 +467,10 @@ type Options struct {
 	// made outside the sandbox. A non-nil error means the operation does not happen.
 	Guard     func(args []string, dir string) error
 	GuardOpen func(path string, write bool, dir string) error
+	// Exec, when set, is offered each command of a POSIX script first. If it reports true it has decided
+	// about the command and, where allowed, run it elsewhere; code is the exit status, and a non-nil
+	// error is a refusal. If it reports false, the command takes the usual path.
+	Exec func(ctx context.Context, args []string, dir string, stdin io.Reader, stdout, stderr io.Writer) (handled bool, code int, err error)
 }
 
 // AuthorizeCommand makes the decision bapsh makes before running one command, for a caller that
@@ -804,6 +808,20 @@ func runPOSIX(
 	execHandler := func(hCtx context.Context, args []string) error {
 		if len(args) == 0 {
 			return nil
+		}
+
+		if opts.Exec != nil {
+			hc := interp.HandlerCtx(hCtx)
+			handled, code, err := opts.Exec(hCtx, args, hc.Dir, hc.Stdin, hc.Stdout, hc.Stderr)
+			if handled {
+				if err != nil {
+					return refuse(err)
+				}
+				if code != 0 {
+					return interp.NewExitStatus(uint8(code))
+				}
+				return nil
+			}
 		}
 
 		if opts.Guard != nil {
