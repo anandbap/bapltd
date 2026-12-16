@@ -75,6 +75,7 @@ type Service struct {
 	mu     sync.Mutex
 	byRoot map[int]*Instance
 	ended  []*Instance // root process gone, processes it left behind still running
+	socket string      // unix socket for boxed agents; "" until ListenBoxed succeeds
 }
 
 // New returns a Service.
@@ -94,8 +95,72 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/v1/spawn", s.handleSpawn)
 	mux.HandleFunc("/v1/grant", s.handleGrant)
 	mux.HandleFunc("/v1/present", s.handlePresent)
+	mux.HandleFunc("/v1/socket", s.handleSocket)
+	mux.HandleFunc("/v1/status", s.handleStatus)
 	return mux
 }
+
+// boxedHandler is what the unix socket serves. A boxed agent can ask who it is, ask for a grant and
+// have a request signed. It cannot register anything.
+func (s *Service) boxedHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/whoami", s.handleWhoami)
+	mux.HandleFunc("/v1/grant", s.handleGrant)
+	mux.HandleFunc("/v1/present", s.handlePresent)
+	return mux
+}
+
+// handleSocket tells a launcher where the socket for boxed agents is.
+func (s *Service) handleSocket(w http.ResponseWriter, r *http.Request) {
+	if _, err := callerPID(r); err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	s.mu.Lock()
+	path := s.socket
+	s.mu.Unlock()
+	if path == "" {
+		fail(w, http.StatusNotImplemented, "this identity service has no socket for boxed agents")
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"socket": path})
+}
+
+// handleStatus asks the control plane whether an instance may keep running. A launcher polls it to
+// stop a boxed agent that was revoked.
+func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if _, err := callerPID(r); err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	var req struct {
+		ID string `json:"instance_id"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.ID == "" {
+		fail(w, http.StatusBadRequest, "instance_id is required")
+		return
+	}
+	host, err := s.hostToken()
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	var out struct {
+		Usable *bool `json:"usable"`
+	}
+	if err := s.post(s.cfg.ControlPlane+"/api/v1/instances/status", host, "", map[string]string{"instance_id": req.ID}, &out); err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if out.Usable == nil {
+		fail(w, http.StatusBadGateway, "the control plane did not say whether the instance is usable")
+		return
+	}
+	reply(w, http.StatusOK, map[string]bool{"usable": *out.Usable})
+}
+
+// peerKey holds the process ID the kernel reported for the other end of a unix socket connection.
+type peerKey struct{}
 
 var errNotAgent = errors.New("the caller is not inside a registered agent instance")
 
@@ -116,6 +181,13 @@ func fail(w http.ResponseWriter, status int, msg string) {
 
 // callerPID is the operating system's answer to "which process is on the other end of this connection".
 func callerPID(r *http.Request) (int, error) {
+	if pid, ok := r.Context().Value(peerKey{}).(int); ok {
+		// From the unix socket. The listener already checked the peer's user.
+		if pid <= 0 {
+			return 0, errors.New("cannot resolve the connection")
+		}
+		return pid, nil
+	}
 	server, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	sa, ok1 := server.(*net.TCPAddr)
 	ca, err := net.ResolveTCPAddr("tcp", r.RemoteAddr)

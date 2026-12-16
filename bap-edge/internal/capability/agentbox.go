@@ -1,0 +1,89 @@
+package capability
+
+import (
+	"errors"
+	"path/filepath"
+)
+
+// Paths inside an agent's box.
+const (
+	BoxEdge           = "/run/bap/bapedge"
+	BoxIdentitySocket = "/run/bap/identity.sock"
+	BoxGatewaySocket  = "/run/bap/gateway.sock"
+	BoxEgressSocket   = "/run/bap/egress.sock"
+	BoxHome           = "/tmp/home"
+)
+
+// AgentBox is the sandbox `bapedge agent` runs an agent in (Linux, bubblewrap). The agent has its own
+// network namespace. What it can reach is exactly the sockets listed here.
+type AgentBox struct {
+	Profile        Profile
+	Self           string // bapedge on the host, mounted read-only as the relay and as the agent's BAP client
+	IdentitySocket string // host path of the identity service's socket for boxed agents
+	GatewayAddr    string // 127.0.0.1:PORT the gateway has on the host, and keeps inside the box; "" for none
+	GatewaySocket  string // host path of the socket forwarded to GatewayAddr
+	EgressSocket   string // host path of the allowlisting proxy's socket; "" for no internet
+}
+
+// BwrapArgs renders the bubblewrap arguments that run argv in the box.
+func (b AgentBox) BwrapArgs(argv []string) ([]string, error) {
+	if err := b.Profile.Validate(); err != nil {
+		return nil, err
+	}
+	if b.Self == "" || b.IdentitySocket == "" || len(argv) == 0 {
+		return nil, errors.New("an agent box needs the bapedge path, the identity socket and a command")
+	}
+	if (b.GatewayAddr == "") != (b.GatewaySocket == "") {
+		return nil, errors.New("an agent box needs both the gateway's address and its socket, or neither")
+	}
+	ws := filepath.ToSlash(b.Profile.Workspace)
+	args := []string{"--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+		"--ro-bind", "/usr", "/usr",
+		"--ro-bind-try", "/bin", "/bin", "--ro-bind-try", "/sbin", "/sbin",
+		"--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
+		"--ro-bind-try", "/etc/alternatives", "/etc/alternatives", "--ro-bind-try", "/etc/hosts", "/etc/hosts",
+		"--ro-bind-try", "/etc/ssl", "/etc/ssl", "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+		"--ro-bind-try", "/etc/passwd", "/etc/passwd", "--ro-bind-try", "/etc/group", "/etc/group",
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", BoxHome}
+	// After --tmpfs /tmp, so a workspace or read path under /tmp is still mounted.
+	for _, ro := range b.Profile.ReadOnly {
+		p := expandHome(ro)
+		args = append(args, "--ro-bind", p, p)
+	}
+	args = append(args, "--bind", ws, ws, "--chdir", ws)
+	for _, w := range b.Profile.ExtraWrite {
+		args = append(args, "--bind", expandHome(w), expandHome(w))
+	}
+	args = append(args,
+		"--ro-bind", b.Self, BoxEdge,
+		"--bind", b.IdentitySocket, BoxIdentitySocket)
+	for _, kv := range EnvValues(b.Profile) {
+		for i := 0; i < len(kv); i++ {
+			if kv[i] == '=' {
+				args = append(args, "--setenv", kv[:i], kv[i+1:])
+				break
+			}
+		}
+	}
+	// Set last, so nothing passed through from the host replaces them.
+	args = append(args, "--setenv", "HOME", BoxHome, "--setenv", "TMPDIR", "/tmp",
+		"--setenv", "BAP_IDENTITY_ADDR", "unix:"+BoxIdentitySocket, "--setenv", "BAP_EDGE", BoxEdge)
+	var shim []string
+	if b.GatewaySocket != "" {
+		args = append(args, "--bind", b.GatewaySocket, BoxGatewaySocket,
+			"--setenv", "BAP_GATEWAY_URL", "http://"+b.GatewayAddr)
+		shim = append(shim, "--forward", b.GatewayAddr+"="+BoxGatewaySocket)
+	}
+	if b.EgressSocket != "" {
+		args = append(args, "--bind", b.EgressSocket, BoxEgressSocket,
+			"--ro-bind-try", "/etc/resolv.conf", "/etc/resolv.conf")
+		shim = append(shim, "--socket", BoxEgressSocket)
+	}
+	args = append(args, "--")
+	if len(shim) > 0 {
+		args = append(args, BoxEdge, "__shim")
+		args = append(args, shim...)
+		args = append(args, "--")
+	}
+	return append(args, argv...), nil
+}
