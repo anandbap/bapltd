@@ -33,6 +33,15 @@ class PublishingWorkflowTests(unittest.TestCase):
         self.assertEqual(publish['with']['password'], '${{ secrets.PYPI_API_TOKEN }}')
         self.assertEqual(publish['with']['skip-existing'], 'true')
 
+    def test_publishing_does_not_wait_for_macos(self):
+        jobs = workflow('ci.yml')['jobs']
+        needs = jobs['publish-pypi']['needs']
+        self.assertNotIn('test-macos', needs)
+        for name in needs:
+            job = jobs[name]
+            runners = [job['runs-on']] + job.get('strategy', {}).get('matrix', {}).get('os', [])
+            self.assertNotIn('macos-latest', runners, name)
+
     def test_reusable_release_qualification_does_not_publish_twice(self):
         ci = workflow('ci.yml')
         self.assertEqual(ci['on']['workflow_call']['inputs']['validation_only']['default'], 'true')
