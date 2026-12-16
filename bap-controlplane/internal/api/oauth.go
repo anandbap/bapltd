@@ -367,6 +367,7 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 		req.Constraints = &types.GrantConstraints{MaxUses: d.Limits.MaxUses, MaxAmount: d.Limits.MaxAmount}
 	}
 	if reason := s.grantRuleRefusal(inst, req.Action, req.Resource); reason != "" {
+		s.recordAgentCall(inst, req.Action, req.Resource, reason)
 		writeOAuthError(w, http.StatusForbidden, "access_denied", reason)
 		return
 	}
@@ -378,6 +379,7 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.instances.RecordGrant(inst.ID, resp.GrantID)
+	s.recordAgentCall(inst, req.Action, req.Resource, "")
 	issued, _ := s.minter.Verify(resp.Token)
 	out := map[string]any{
 		"access_token":      resp.Token,

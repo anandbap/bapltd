@@ -1,16 +1,88 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
 
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/instances"
 	"bap-controlplane/internal/policy"
+	"bap-controlplane/internal/session"
+	"bap-controlplane/pkg/jose"
+	"bap-controlplane/pkg/types"
 )
+
+func TestWatchModeSeesGrantsFromTokenExchange(t *testing.T) {
+	s, agent, hostKey := oauthFixture(t)
+	s.agentActivity = newAgentActivity(nil)
+	if _, err := s.sessionStore.Start(session.SessionStartRequest{SessionID: "sess-x", AppID: agent.AppID, InstanceID: agent.InstanceID, UserEmail: agent.OwnerEmail}); err != nil {
+		t.Fatal(err)
+	}
+	cred, _, err := s.minter.MintWorkstationSession(agent, "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, key := testPresenterKey(t)
+	testInstance(t, s, agent, pub, "")
+	form := url.Values{
+		"grant_type": {types.RFC8693GrantTypeTokenExchange}, "subject_token": {cred},
+		"subject_token_type": {"urn:ietf:params:oauth:token-type:jwt"}, "resource": {"https://gw.test"},
+		"authorization_details": {`[{"type":"urn:bap:operation:v1","actions":["HTTP:GET"],"identifier":"/orders/7"}]`},
+		"session_id":            {"sess-x"},
+	}
+	r := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	proof, _ := jose.NewDPoP(key, http.MethodPost, "https://cp.test/oauth2/token", "", time.Now())
+	r.Header.Set("DPoP", proof)
+	proveHost(t, r, hostKey, cred)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("exchange: %d %s", w.Code, w.Body.String())
+	}
+	calls, suggested := s.agentActivity.snapshot(nil)
+	want := policy.GrantRule{AgentType: "test", Action: "HTTP:GET", Resource: "/orders/*"}
+	if len(calls) != 1 || len(suggested) != 1 || suggested[0].GrantRule != want {
+		t.Fatalf("calls %+v, suggested %+v", calls, suggested)
+	}
+}
+
+func TestWatchModeObservationsSurviveARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	open := func() *agentActivity {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		a := newAgentActivity(db)
+		if a.db == nil {
+			t.Fatal("observations are not persisted")
+		}
+		return a
+	}
+	rule := policy.GrantRule{AgentType: "support", Action: "orders.read", Resource: "/orders/*"}
+	first := open()
+	first.observe(rule)
+	first.observe(rule)
+	second := open()
+	if _, got := second.snapshot(nil); len(got) != 1 || got[0].GrantRule != rule || got[0].Seen != 2 {
+		t.Fatalf("after a restart: %+v", got)
+	}
+	second.observe(rule)
+	if _, got := open().snapshot(nil); len(got) != 1 || got[0].Seen != 3 {
+		t.Fatalf("after a second restart: %+v", got)
+	}
+}
 
 func TestSuggestedResource(t *testing.T) {
 	for in, want := range map[string]string{

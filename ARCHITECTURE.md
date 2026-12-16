@@ -73,6 +73,8 @@ Per-instance identity is **implemented** at `process` assurance ([ADR-013](docs/
 3. the identity service signs the request;
 4. the gateway maps method and path to an action using its `--apis` configuration, verifies the grant and signature, consumes the grant at the control plane, and forwards the request with the API's own credential.
 
+The control plane serves a dashboard for these agents at `/agents` (instances, their grant decisions, revocation, grant rules). While grant rules are not enforced it records what instances are granted and proposes rules from it, which take effect only when an administrator saves them with enforcement on.
+
 Setup and platform differences: [docs/AGENT_API_ACCESS.md](docs/AGENT_API_ACCESS.md).
 
 Intent-bound grants and the managed launcher remain **proposed**: see [ADR-007](docs/adr/ADR-007-Workload-Identity-And-Managed-Launch.md) and [ADR-008](docs/adr/ADR-008-Managed-Grants-And-Resource-Consumption.md). They exist as libraries with portable tests; no launcher uses them, and `bap-edge/internal/managed/contract.go` states that no provider implements the managed contract.
