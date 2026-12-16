@@ -2118,6 +2118,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	// The subagent's own type must be allowed what it is being handed.
 	if reason := s.grantRuleRefusal(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource)); reason != "" {
+		s.recordAgentCall(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource), reason)
 		writeError(w, http.StatusForbidden, "Delegation rejected: "+reason)
 		return
 	}
@@ -2155,6 +2156,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	// Recorded against the subagent, so that revoking it or narrowing its type's rules reaches this grant.
 	s.instances.RecordGrant(childInst.ID, childGrantID)
+	s.recordAgentCall(childInst, childClaims.Action, childClaims.Resource, "")
 
 	// An existing session keeps its record; delegation only creates the child's.
 	if req.SessionID != "" && !sessionExists && s.sessionStore != nil {
