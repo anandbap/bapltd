@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -16,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -369,11 +371,113 @@ func checks(ws workstation, agents []agent) []check {
 	return append(out, check{"A call with no grant is refused", st == 401 || st == 403, fmt.Sprintf("HTTP %d", st)})
 }
 
+// ---- real agents
+
+// realAgents runs n agents with the bapedge binary a user installs: the identity service, and then for
+// each agent `bapedge identity run`, which makes one call through `bapedge identity mcp`.
+func realAgents(ws workstation, bin string, n int) check {
+	out := check{Name: "Agents running the installed bapedge get a grant and read through the gateway"}
+	dir, err := os.MkdirTemp("", "bap-loadtest-")
+	if err != nil {
+		out.Detail = err.Error()
+		return out
+	}
+	defer os.RemoveAll(dir)
+	write := func(name string, v any) string {
+		p := filepath.Join(dir, name)
+		raw, _ := json.Marshal(v)
+		if werr := os.WriteFile(p, raw, 0o600); werr != nil && err == nil {
+			err = werr
+		}
+		return p
+	}
+	write("proof_key.json", map[string]string{"kty": "OKP", "crv": "Ed25519", "x": ws.key.x,
+		"d": b64.EncodeToString(ws.key.priv.Seed()), "created": "2026-01-01T00:00:00Z"})
+	creds := write("credentials.json", map[string]string{"session_token": ws.credential})
+	if err != nil {
+		out.Detail = err.Error()
+		return out
+	}
+	var env []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "BAP_") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "BAP_STATE_DIR="+dir)
+
+	var serveLog strings.Builder
+	addrFile := filepath.Join(dir, "identity.addr")
+	serve := exec.Command(bin, "identity", "serve", "--controlplane", cp, "--credentials", creds,
+		"--binary-hash", strings.Repeat("0", 64), "--addr-file", addrFile)
+	serve.Env, serve.Stdout, serve.Stderr = env, &serveLog, &serveLog
+	if err := serve.Start(); err != nil {
+		out.Detail = "bapedge did not start: " + err.Error()
+		return out
+	}
+	exited := make(chan struct{})
+	go func() { _ = serve.Wait(); close(exited) }()
+	defer func() { _ = serve.Process.Kill(); <-exited }()
+	addr := ""
+	for deadline := time.Now().Add(30 * time.Second); addr == "" && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		select {
+		case <-exited:
+			out.Detail = "bapedge identity serve stopped: " + trim([]byte(serveLog.String()))
+			return out
+		default:
+		}
+		if raw, err := os.ReadFile(addrFile); err == nil {
+			addr = strings.TrimSpace(string(raw))
+		}
+	}
+	if addr == "" {
+		out.Detail = "bapedge identity serve did not start within 30s"
+		return out
+	}
+
+	call := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bap_request","arguments":{"method":"GET","path":%q}}}`+"\n", path)
+	var (
+		mu    sync.Mutex
+		ok    int
+		first string
+		wg    sync.WaitGroup
+	)
+	sem := make(chan struct{}, 5)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, bin, "identity", "run", "--addr", addr, "--definition", "perf-agent",
+				"--", bin, "identity", "mcp", "--gateway", gw)
+			cmd.Env, cmd.Stdin = env, strings.NewReader(call)
+			cmd.WaitDelay = 5 * time.Second
+			said, err := cmd.CombinedOutput()
+			mu.Lock()
+			defer mu.Unlock()
+			if strings.Contains(string(said), "ALLOWED") {
+				ok++
+			} else if first == "" {
+				first = fmt.Sprintf("%s %v", trim(said), err)
+			}
+		}()
+	}
+	wg.Wait()
+	out.Passed = ok == n
+	out.Detail = fmt.Sprintf("%d of %d agents", ok, n)
+	if first != "" {
+		out.Detail += "; first failure: " + strings.ReplaceAll(first, "|", "/")
+	}
+	return out
+}
+
 // ---- report
 
 type report struct {
-	Commit       string  `json:"commit"`
-	Started      string  `json:"started"`
+	Version      string  `json:"version"`
+	Started     string  `json:"started"`
 	Setup        string  `json:"setup"`
 	CPUs         int     `json:"cpus"`
 	Agents       int     `json:"agents"`
@@ -386,7 +490,7 @@ type report struct {
 func (r report) markdown() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# BAP grant workflow: performance report\n\n")
-	fmt.Fprintf(&b, "- Commit: `%s`\n- Run: %s\n- Setup: %s\n- CPUs: %d, shared by everything in the test\n\n", r.Commit, r.Started, r.Setup, r.CPUs)
+	fmt.Fprintf(&b, "- Version under test: `%s`\n- Run: %s\n- Setup: %s\n- CPUs: %d, shared by everything in the test\n\n", r.Version, r.Started, r.Setup, r.CPUs)
 	fmt.Fprintf(&b, "One workflow = the agent gets a single-use grant from the control plane, then calls the gateway with it. The gateway verifies it, has the control plane spend it, and reads from the backend.\n\n")
 	fmt.Fprintf(&b, "## Registration\n\n%d agents registered in %.1f s (p50 %.1f ms, p99 %.1f ms).\n\n", r.Registered.Count, r.RegisterSecs, r.Registered.P50, r.Registered.P99)
 	fmt.Fprintf(&b, "## Whole workflow\n\n| Agents at once | Workflows | Per second | p50 | p95 | p99 | max | Failed |\n|---:|---:|---:|---:|---:|---:|---:|---:|\n")
@@ -436,7 +540,9 @@ func main() {
 	d := flag.Duration("duration", 60*time.Second, "how long each load stage runs")
 	outDir := flag.String("out", "results", "folder for report.md and report.json")
 	setup := flag.String("setup", "local processes", "one line describing where this ran")
-	commit := flag.String("commit", "unknown", "commit under test")
+	version := flag.String("version", "local build", "published version under test")
+	bapedge := flag.String("bapedge", "", "bapedge binary to also run real agents with")
+	realN := flag.Int("real-agents", 25, "how many real agents to run when -bapedge is set")
 	fake := flag.String("fake-backend", "", "serve a stub backend on this address (local smoke runs)")
 	flag.StringVar(&cp, "cp", "http://127.0.0.1:8080", "control plane URL")
 	flag.StringVar(&gw, "gateway", "http://127.0.0.1:8081", "gateway URL")
@@ -515,9 +621,13 @@ func main() {
 		}
 	}
 
-	r := report{Commit: *commit, Started: time.Now().UTC().Format(time.RFC3339), Setup: *setup, CPUs: runtime.NumCPU(),
+	r := report{Version: *version, Started: time.Now().UTC().Format(time.RFC3339), Setup: *setup, CPUs: runtime.NumCPU(),
 		Agents: *n, Registered: summarize(times), RegisterSecs: regSecs}
 	r.Checks = checks(ws, agents)
+	if *bapedge != "" && *realN > 0 {
+		fmt.Printf("running %d agents with %s...\n", *realN, *bapedge)
+		r.Checks = append(r.Checks, realAgents(ws, *bapedge, *realN))
+	}
 	levels := []int{1}
 	if *n > 100 {
 		levels = append(levels, 100)

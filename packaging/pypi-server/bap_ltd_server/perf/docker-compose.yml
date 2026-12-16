@@ -3,8 +3,8 @@
 #   agents  --front-->  controlplane
 #   agents  --front-->  gateway  --back-->  dbapi + db (Postgres)
 #
-# The agents have no route to the database. Started by .github/workflows/perf.yml, which builds the
-# binaries into perf/.bin and generates the secrets.
+# Every BAP container runs the published wheels. The agents have no route to the database.
+# Run by .github/workflows/perf.yml, which generates the secrets into .env.
 name: bap-perf
 
 services:
@@ -34,12 +34,15 @@ services:
     networks: [back]
 
   controlplane:
-    image: ${PERF_IMAGE_BASE:-alpine:3.20}
-    working_dir: /tmp
-    volumes:
-      - ./.bin:/bap:ro
+    image: bap-perf:${PERF_VERSION}
+    build:
+      context: .
+      args:
+        VERSION: ${PERF_VERSION}
+        BASE: ${PERF_IMAGE_BASE:-python:3.12-slim}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     command: >
-      /bap/bapcontrolplane -port 8080 -mode dev -allow-remote-admin ${PERF_DURABLE_FLAGS}
+      bapcontrolplane -port 8080 -mode dev -allow-remote-admin ${PERF_DURABLE_FLAGS}
       -secret ${PERF_SECRET} -admin-token ${PERF_ADMIN_TOKEN} -db /tmp/controlplane.db
     environment:
       BAP_SECRET_KEY: ${PERF_SECRET}
@@ -51,14 +54,13 @@ services:
     networks: [front]
 
   gateway:
-    image: ${PERF_IMAGE_BASE:-alpine:3.20}
-    working_dir: /tmp
-    volumes:
-      - ./.bin:/bap:ro
-      - ./apis.json:/perf/apis.json:ro
+    image: bap-perf:${PERF_VERSION}
+    pull_policy: never
     command: >
-      /bap/bapgateway -port 8081 -controlplane http://controlplane:8080 -consume=true
+      bapgateway -port 8081 -controlplane http://controlplane:8080 -consume=true
       -apis /perf/apis.json -public-url http://gateway:8081
+    volumes:
+      - ./apis.json:/perf/apis.json:ro
     environment:
       BAP_SECRET_KEY: ${PERF_SECRET}
       BAP_GATEWAY_TOKEN: ${PERF_GATEWAY_TOKEN}
@@ -69,10 +71,10 @@ services:
     networks: [front, back]
 
   agents:
-    image: ${PERF_IMAGE_BASE:-alpine:3.20}
+    image: bap-perf:${PERF_VERSION}
+    pull_policy: never
     profiles: [run]
     volumes:
-      - ./.bin:/bap:ro
       - ./results:/results
     environment:
       BAP_ADMIN_TOKEN: ${PERF_ADMIN_TOKEN}
