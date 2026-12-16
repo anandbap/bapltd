@@ -52,7 +52,7 @@ func collectAncestorPIDs(ppid int, processes []agentProcess) []int {
 }
 
 func resolveSessionIDFromPIDMarkers(pids ...int) string {
-	dirs := []string{state.SessionsDir(), filepath.Join(".bap", "sessions")}
+	dirs := []string{state.SessionsDir()}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		dirs = append(dirs,
 			filepath.Join(home, "bin", ".bapstate", "sessions"),
@@ -69,13 +69,8 @@ func resolveSessionIDFromPIDMarkers(pids ...int) string {
 			if dir == "" {
 				continue
 			}
-			if data, err := os.ReadFile(filepath.Join(dir, fileName)); err == nil {
-				var info struct {
-					SessionID string `json:"session_id"`
-				}
-				if json.Unmarshal(data, &info) == nil && info.SessionID != "" {
-					return info.SessionID
-				}
+			if r, ok := readSessionRecord(filepath.Join(dir, fileName)); ok && r.PID == pid && r.ownerAlive() {
+				return r.SessionID
 			}
 		}
 	}
@@ -105,15 +100,8 @@ func resolveDefaultZSPSessionID(explicit string) string {
 	if existing := findActiveNativeSession("", ppid); existing != "" {
 		return existing
 	}
-	for _, cand := range []string{state.WorkspaceSessionPath(), filepath.Join(".bap", "session.json"), ".bap-session.json", "../.bap-session.json"} {
-		if data, err := os.ReadFile(cand); err == nil {
-			var info struct {
-				SessionID string `json:"session_id"`
-			}
-			if json.Unmarshal(data, &info) == nil && info.SessionID != "" {
-				return info.SessionID
-			}
-		}
+	if s := recordedWorkspaceSession(); s != "" {
+		return s
 	}
 	if hasObserved && observed.PID > 0 {
 		if sid := observedSessionID(observationHost(), observed); sid != "" {
@@ -134,15 +122,8 @@ func resolveRequestingSessionID(targetSession, clientType string) string {
 	if existing := findActiveNativeSession(clientType, ppid); existing != "" && existing != targetSession {
 		return existing
 	}
-	for _, cand := range []string{state.WorkspaceSessionPath(), filepath.Join(".bap", "session.json")} {
-		if data, err := os.ReadFile(cand); err == nil {
-			var info struct {
-				SessionID string `json:"session_id"`
-			}
-			if json.Unmarshal(data, &info) == nil && info.SessionID != "" && info.SessionID != targetSession {
-				return info.SessionID
-			}
-		}
+	if s := recordedWorkspaceSession(); s != "" && s != targetSession {
+		return s
 	}
 	return targetSession
 }

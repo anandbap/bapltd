@@ -23,6 +23,7 @@ func TestAntigravitySessionDeduplication_AdoptsExistingSession(t *testing.T) {
 		"session_id":      sessID,
 		"app_id":          "antigravity",
 		"pid":             pid,
+		"process_birth":   processBirth(pid),
 		"started_at":      time.Now().UTC(),
 		"reporting_layer": "plugin",
 	}

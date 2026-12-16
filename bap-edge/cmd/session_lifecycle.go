@@ -94,7 +94,7 @@ func IsSessionActive(sessionID string) bool {
 // matching the given appID (e.g. "antigravity") and process hierarchy.
 func findActiveNativeSession(appID string, ppid int) string {
 	normApp := normalizeClientAppID(appID)
-	sessionDirs := []string{state.SessionsDir(), filepath.Join(".bap", "sessions")}
+	sessionDirs := []string{state.SessionsDir()}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		sessionDirs = append(sessionDirs,
 			filepath.Join(home, "bin", ".bapstate", "sessions"),
@@ -118,24 +118,14 @@ func findActiveNativeSession(appID string, ppid int) string {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || strings.HasPrefix(e.Name(), "pid-") {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-			if err != nil {
-				continue
-			}
-			var sInfo struct {
-				SessionID string    `json:"session_id"`
-				PID       int       `json:"pid"`
-				AppID     string    `json:"app_id"`
-				StartedAt time.Time `json:"started_at"`
-			}
-			if json.Unmarshal(data, &sInfo) == nil && sInfo.SessionID != "" {
+			if sInfo, ok := readSessionRecord(filepath.Join(dir, e.Name())); ok {
 				if strings.HasPrefix(sInfo.SessionID, "observed-") {
 					continue
 				}
 				if normApp != "" && normalizeClientAppID(sInfo.AppID) != normApp && !strings.EqualFold(sInfo.AppID, appID) {
 					continue
 				}
-				if !isProcessAlive(sInfo.PID) {
+				if !sInfo.ownerAlive() {
 					continue
 				}
 				if ppid > 0 && sInfo.PID > 0 {
@@ -148,23 +138,10 @@ func findActiveNativeSession(appID string, ppid int) string {
 	}
 
 	// 2. Check workspace session fallback file
-	for _, cand := range []string{state.WorkspaceSessionPath(), filepath.Join(".bap", "session.json")} {
-		if data, err := os.ReadFile(cand); err == nil {
-			var sInfo struct {
-				SessionID string `json:"session_id"`
-				PID       int    `json:"pid"`
-				AppID     string `json:"app_id"`
-			}
-			if json.Unmarshal(data, &sInfo) == nil && sInfo.SessionID != "" {
-				if normApp == "" || normalizeClientAppID(sInfo.AppID) == normApp || strings.EqualFold(sInfo.AppID, appID) {
-					if ppid > 0 && sInfo.PID > 0 {
-						if sInfo.PID == ppid || sInfo.PID == os.Getpid() || isDescendantOf(ppid, sInfo.PID, byPID) || isDescendantOf(sInfo.PID, ppid, byPID) {
-							return sInfo.SessionID
-						}
-					} else if isProcessAlive(sInfo.PID) || IsWatcherAlive(sInfo.SessionID) {
-						return sInfo.SessionID
-					}
-				}
+	if sInfo, ok := readSessionRecord(state.WorkspaceSessionPath()); ok && sInfo.ownerAlive() {
+		if normApp == "" || normalizeClientAppID(sInfo.AppID) == normApp || strings.EqualFold(sInfo.AppID, appID) {
+			if ppid <= 0 || sInfo.PID == ppid || sInfo.PID == os.Getpid() || isDescendantOf(ppid, sInfo.PID, byPID) || isDescendantOf(sInfo.PID, ppid, byPID) {
+				return sInfo.SessionID
 			}
 		}
 	}
