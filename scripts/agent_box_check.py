@@ -11,6 +11,7 @@ Needs Go, bubblewrap, curl and the Python package `cryptography`. No model, API 
   6. with --bapsh, the agent's shell commands are checked: a read runs, a script waits for a
      person to approve it, and the approval is good for one run
   7. with --confine, the agent cannot start other installed programs itself
+  8. with --confine, it can ask for one instead: a person approves, and it runs once
 
 Usage:  python3 scripts/agent_box_check.py
 """
@@ -173,6 +174,71 @@ out = {
 }
 with open("confine.json", "w") as f:
     json.dump(out, f)
+'''
+
+# An agent started with --confine that asks for installed programs the ordinary way.
+ASK_PROBE = r'''
+import glob, json, os, re, subprocess, time
+edge = os.environ["BAP_EDGE"]
+
+def run(cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except OSError as e:
+        return {"code": -1, "out": type(e).__name__, "stdout": ""}
+    return {"code": r.returncode, "out": (r.stdout + r.stderr).strip()[:2000], "stdout": r.stdout}
+
+def ran():
+    return open("asked.txt").read() if os.path.exists("asked.txt") else ""
+
+def report(name, value):
+    with open(name + ".tmp", "w") as f:
+        json.dump(value, f)
+    os.rename(name + ".tmp", name)
+
+def helper_environ():
+    found = []
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            cmdline = open(d + "/cmdline", "rb").read()
+        except OSError:
+            continue
+        if b"__helper" not in cmdline.split(b"\0"):
+            continue
+        for name in ("environ", "mem"):
+            try:
+                open(d + "/" + name, "rb").close()
+                found.append(name + " opened")
+            except OSError:
+                found.append(name + " refused")
+    return found
+
+out = {"whoami": run([edge, "identity", "whoami", "--wait", "10s"])}
+out["ls"] = run(["ls"])
+out["sh_ls"] = run(["/bin/sh", "-c", "ls"])
+out["sh_pipe"] = run(["/bin/bash", "-c", 'x=$(ls); echo "got: $x"'])
+out["own_ls"] = run(["/bin/sh", "-c", "./ls"])
+out["own_ran"] = os.path.exists("own-ls-ran")
+out["script"] = run(["which", "perl"])
+out["missing"] = run(["/bin/sh", "-c", "no-such-program || echo carried on"])
+out["sh_ask"] = run(["/bin/bash", "-c", "perl once.pl"])
+out["ask"] = run(["perl", "once.pl"])
+out["ran_before"] = ran()
+m = re.search(r"req-[0-9a-f]+", out["ask"]["out"])
+out["request"] = m.group(0) if m else ""
+out["self_approve"] = run([edge, "zsp", "approve", out["request"]])
+out["helper"] = helper_environ()
+report("ask1.json", out)
+
+for _ in range(600):
+    if os.path.exists("ask-approved"):
+        break
+    time.sleep(0.2)
+after = {"first": run(["perl", "once.pl"])}
+after["ran_first"] = ran()
+after["second"] = run(["perl", "once.pl"])
+after["ran_second"] = ran()
+report("ask2.json", after)
 '''
 
 tmp = tempfile.mkdtemp(prefix="bap_box_check_")
@@ -451,6 +517,46 @@ try:
         check("starting curl is blocked", not cf["curl"]["ran"], cf["curl"])
         check("starting id is blocked", not cf["id"]["ran"], cf["id"])
         check("loading curl through the system loader is blocked", not cf["curl_by_loader"]["ran"], cf["curl_by_loader"])
+
+    print("\n8. with --confine, the agent asks for a program, a person approves, it runs")
+    with open(f"{ws}/ask_probe.py", "w") as fh:
+        fh.write(ASK_PROBE)
+    with open(f"{ws}/once.pl", "w") as fh:
+        fh.write('open(my $f, ">>", "asked.txt") or die $!; print $f "x"; close $f; print "it ran\\n";\n')
+    with open(f"{ws}/ls", "w") as fh:
+        fh.write("#!/bin/sh\necho x > own-ls-ran\n")
+    os.chmod(f"{ws}/ls", 0o755)
+    log_path = f"{tmp}/ask.log"
+    with open(log_path, "w") as log:
+        agent = subprocess.Popen(launch + ["--confine", "--", "/usr/bin/python3", "ask_probe.py"], env=agent_env,
+                                 cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    procs.append(agent)
+    if not wait_for_file(f"{ws}/ask1.json", agent, 180):
+        check("the agent ran with --confine", False, read(log_path)[-1500:])
+        raise SystemExit
+    a = json.loads(read(f"{ws}/ask1.json"))
+    check("a program that only reads runs straight away", a["ls"]["code"] == 0 and "once.pl" in a["ls"]["out"], a["ls"])
+    check("so does the same thing through sh", a["sh_ls"]["code"] == 0 and "once.pl" in a["sh_ls"]["out"], a["sh_ls"])
+    check("and its output can be captured by the shell", a["sh_pipe"]["code"] == 0 and "got:" in a["sh_pipe"]["out"] and "once.pl" in a["sh_pipe"]["out"], a["sh_pipe"])
+    check("a file in the project named ls is not run as ls", a["own_ls"]["code"] != 0 and not a["own_ran"], a["own_ls"])
+    check("an installed program that is itself a script runs", a["script"]["code"] == 0 and "perl" in a["script"]["out"], a["script"])
+    check("a missing program does not end the shell script", a["missing"]["code"] == 0 and "carried on" in a["missing"]["out"], a["missing"])
+    check("perl waits for a person, through bash", a["sh_ask"]["code"] != 0 and "req-" in a["sh_ask"]["out"], a["sh_ask"])
+    check("perl waits for a person, started directly by name", a["ask"]["code"] != 0 and a["request"], a["ask"])
+    check("and it has not run", a["ran_before"] == "", a["ran_before"])
+    check("the agent cannot approve its own request", a["self_approve"]["code"] != 0, a["self_approve"])
+    check("the agent cannot open the helper's environment or memory", a["helper"] and all(x.endswith("refused") for x in a["helper"]), a["helper"])
+    if a["request"]:
+        prompt = approve_as_a_person(edge, a["request"], edge_env, ws)
+        check("the person approves on their own terminal", "APPROVED" in prompt, prompt[-1500:])
+    open(f"{ws}/ask-approved", "w").close()
+    if not wait_for_file(f"{ws}/ask2.json", agent, 120):
+        check("the agent finished after the approval", False, read(log_path)[-1500:])
+        raise SystemExit
+    a2 = json.loads(read(f"{ws}/ask2.json"))
+    check("the retry runs, and its output reaches the agent", a2["first"]["code"] == 0 and "it ran" in a2["first"]["stdout"] and a2["ran_first"] == "x", a2["first"])
+    check("the approval was for one run: the next one waits again", a2["second"]["code"] != 0 and a2["ran_second"] == "x", a2["second"])
+    agent.wait(timeout=30)
 
     print("\nand without bubblewrap")
     empty = f"{tmp}/empty-path"

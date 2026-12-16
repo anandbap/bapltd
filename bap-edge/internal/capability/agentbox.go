@@ -3,6 +3,7 @@ package capability
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 )
 
 // Paths inside an agent's box.
@@ -13,6 +14,8 @@ const (
 	BoxEgressSocket   = "/run/bap/egress.sock"
 	BoxShellSocket    = "/run/bap/shell.sock"
 	BoxHome           = "/tmp/home"
+	BoxProgramDir     = "/run/bap/bin"         // links to bapedge, one per installed program, for a confined agent
+	BoxHelperSocket   = "/tmp/.bap-helper.sock" // where a confined agent asks for a program to be run
 )
 
 // AgentBox is the sandbox `bapedge agent` runs an agent in (Linux, bubblewrap). The agent has its own
@@ -26,7 +29,8 @@ type AgentBox struct {
 	EgressSocket   string // host path of the allowlisting proxy's socket; "" for no internet
 	ShellSocket    string // host path of the socket that decides about shell commands; "" for the normal shell
 	ShellPaths     []string // paths of the system's shells, which bapedge is mounted over when ShellSocket is set
-	Confine        bool     // let the agent start only its own runtime and bapedge
+	Confine        bool     // let the agent start only its own runtime and bapedge; other programs are asked for
+	ProgramDir     string   // host path of the directory of program links, mounted at BoxProgramDir when Confine is set
 }
 
 // BwrapArgs renders the bubblewrap arguments that run argv in the box.
@@ -39,6 +43,9 @@ func (b AgentBox) BwrapArgs(argv []string) ([]string, error) {
 	}
 	if (b.GatewayAddr == "") != (b.GatewaySocket == "") {
 		return nil, errors.New("an agent box needs both the gateway's address and its socket, or neither")
+	}
+	if b.Confine && (b.ShellSocket == "" || b.ProgramDir == "") {
+		return nil, errors.New("a confined agent box needs the shell socket and the program links")
 	}
 	ws := filepath.ToSlash(b.Profile.Workspace)
 	args := []string{"--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
@@ -82,6 +89,15 @@ func (b AgentBox) BwrapArgs(argv []string) ([]string, error) {
 	// Set last, so nothing passed through from the host replaces them.
 	args = append(args, "--setenv", "HOME", BoxHome, "--setenv", "TMPDIR", "/tmp",
 		"--setenv", "BAP_IDENTITY_ADDR", "unix:"+BoxIdentitySocket, "--setenv", "BAP_EDGE", BoxEdge)
+	if b.Confine {
+		path := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+		for _, kv := range EnvValues(b.Profile) {
+			if v, ok := strings.CutPrefix(kv, "PATH="); ok && v != "" {
+				path = v
+			}
+		}
+		args = append(args, "--ro-bind", b.ProgramDir, BoxProgramDir, "--setenv", "PATH", BoxProgramDir+":"+path)
+	}
 	var shim []string
 	if b.GatewaySocket != "" {
 		args = append(args, "--bind", b.GatewaySocket, BoxGatewaySocket,
@@ -101,7 +117,7 @@ func (b AgentBox) BwrapArgs(argv []string) ([]string, error) {
 	}
 	// Last, so it applies to the agent and not to the relay.
 	if b.Confine {
-		args = append(args, BoxEdge, "__confine", "--")
+		args = append(args, BoxEdge, "__confine", "--ask", "--")
 	}
 	return append(args, argv...), nil
 }
