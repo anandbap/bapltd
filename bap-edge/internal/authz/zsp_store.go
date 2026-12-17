@@ -596,7 +596,7 @@ func submitTaskEnvelopeBound(
 	engine.SetPermissionPolicy(pol)
 	if delegationType == DelegationRememberedRule && binding != nil {
 		// Matched again here, so that naming the delegation type alone authorizes nothing.
-		engine.rememberedRule = MatchRememberedRule(zspDir, promptText, binding.WorkspaceRoot, binding.Shell)
+		engine.rememberedRule = matchRule(zspDir, sessionID, promptText, binding.WorkspaceRoot, binding.Shell)
 	}
 	grant, err := engine.AuthorizeTaskEnvelope(env, maxUses, ttl)
 	if err != nil {
@@ -911,6 +911,14 @@ func VerifyOrConsumeSessionZSP(
 	)
 }
 
+// ErrSessionNotOwned means the caller named a session that a different running agent owns.
+var ErrSessionNotOwned = errors.New("BAP POLICY DENIAL: session belongs to another running agent")
+
+// SessionOwnership, when set by the command layer, is asked before a session's permissions are spent.
+// A session id is only a name; the command layer answers from what the operating system reports
+// about the caller's process tree. Nil means no check (library and test use).
+var SessionOwnership func(sessionID string) error
+
 // VerifyOrConsumeSessionZSPChecks enforces Zero Standing Privileges across every action/resource
 // check resolved from an invocation. A single command execution burns one grant use only after
 // every sub-action passes verification.
@@ -922,6 +930,11 @@ func VerifyOrConsumeSessionZSPChecks(
 	processAncestry []string,
 	shell ...string,
 ) (*types.CryptographicAgentSVID, *types.TaskGrant, *types.AuditLineageProof, error) {
+	if consume && SessionOwnership != nil {
+		if err := SessionOwnership(sessionID); err != nil {
+			return nil, nil, nil, fmt.Errorf("%w: %v", ErrSessionNotOwned, err)
+		}
+	}
 	if zspDir == "" {
 		zspDir = ResolveZSPDir()
 	}

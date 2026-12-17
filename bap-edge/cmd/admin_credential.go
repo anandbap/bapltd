@@ -8,6 +8,9 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"bap-edge/internal/config"
+	"bap-edge/internal/policystore"
 )
 
 // The few commands that enroll a workstation without a person signing in need the control plane's
@@ -30,6 +33,38 @@ func readAdminToken(command, file string) (string, error) {
 		return "", fmt.Errorf("%s needs the control plane's administrator token: set %s or pass --admin-token-file <path>", command, adminTokenEnv)
 	}
 	return token, nil
+}
+
+// requireInsecureTLSGrant refuses --insecure (skip certificate verification) against any control plane
+// but this machine, unless the control plane has switched that danger-zone option on. Verification
+// is already skipped for this machine alone, so nothing a developer does locally needs the grant;
+// a machine that has no control plane yet can never skip verification toward a remote one (use
+// --ca-cert for a private CA).
+func requireInsecureTLSGrant(insecure bool, server string) error {
+	if !insecure {
+		return nil
+	}
+	if u, err := url.Parse(strings.TrimSpace(server)); err == nil && localHost(u.Hostname()) {
+		return nil
+	}
+	ok, why := false, "no danger-zone gate is registered"
+	if config.DangerGate != nil {
+		ok, why = config.DangerGate(policystore.DangerInsecureTLS)
+	}
+	if ok {
+		return nil
+	}
+	return fmt.Errorf("--insecure toward %s is a danger-zone option: %s. Use --ca-cert for a private certificate authority", server, why)
+}
+
+// localHost reports whether a host name is this machine (localhost, a *.localhost name or a loopback address).
+func localHost(host string) bool {
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // checkAdminEndpoint accepts an address the token may be sent to: this machine, or HTTPS with the

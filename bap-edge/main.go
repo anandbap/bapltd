@@ -70,6 +70,7 @@ Identity & Central Control Plane:
   sync         Synchronize or inspect local policy cache from control plane (with offline fallback)
   config       View or update central control plane and gateway host URLs
   policy-setting Print an effective control-plane-managed setting (prompt-capture)
+  history      Show what happened in agent sessions: what BAP allowed, held and blocked, with suggestions
   verify-log   Verify cryptographic integrity and anti-tamper hash-chain of local audit log
   version      Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
   help         Display help information
@@ -103,7 +104,8 @@ func main() {
 	if strings.Contains(strings.ToLower(os.Args[0]), "bap-hook-adapter") {
 		if err := cmd.RunPlugin(append([]string{"adapter"}, os.Args[1:]...)); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running plugin adapter: %v\n", err)
-			os.Exit(1)
+			// Hook clients treat exit 2 as "block the call" and exit 1 as "carry on".
+			os.Exit(2)
 		}
 		return
 	}
@@ -278,6 +280,11 @@ func main() {
 		}
 	case "check", "authorize":
 		cmd.RunCheck(args)
+	case "managed":
+		if err := cmd.RunManaged(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 	case "mcp":
 		if err := cmd.RunMCP(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running MCP server: %v\n", err)
@@ -432,6 +439,11 @@ func main() {
 	case "session-end":
 		if err := cmd.RunSessionEnd(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error ending session: %v\n", err)
+			os.Exit(1)
+		}
+	case "history":
+		if err := cmd.RunHistory(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 	case "verify-log":

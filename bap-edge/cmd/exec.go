@@ -72,6 +72,7 @@ type execContext struct {
 	callerHash          string
 	zspPrincipal        string
 	zspGrantID          string
+	zspApproval         string // who approved the permit that was used; empty if nobody had to
 	manualRunRequired   bool
 	sandboxProfile      string // what was applied to the command that ran; empty if none ran
 }
@@ -867,10 +868,12 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		CanonicalResource:   decomp.CanonicalResource,
 		ContentHash:         ec.contentHash,
 		Decision:            decision,
+		PolicyDecision:      policyDecisionFor(decision, resp.Reason, ec.zspApproval, ec.shadowDenied, ec.shadowReason),
+		Approval:            ec.zspApproval,
 		Reason:              resp.Reason,
 		DurationMs:          durationMs,
 		ExitCode:            code,
-		Lineage:             resp.Receipt.Lineage,
+		Lineage:           resp.Receipt.Lineage,
 		LineageTree:         resp.Receipt.LineageTree,
 		RootAgentID:         resp.Receipt.RootAgentID,
 		ParentGrantID:       resp.Receipt.ParentGrantID,
@@ -1041,7 +1044,7 @@ func RunExec(args []string) {
 	callerHashFlag := fs.String("caller-hash", os.Getenv("BAP_CALLER_HASH"), "Cryptographic SHA256 hash of calling agent binary")
 	toolNameFlag := fs.String("tool", "", "Native agent tool name for non-shell check (e.g. Read, Write, Edit, Glob, Grep, LS)")
 	targetFlag := fs.String("target", "", "Target file or directory path for --tool check")
-	consumeFlag := fs.Bool("consume", false, "Consume one TaskGrant use during decision-only check (for native tools)")
+	consumeFlag := fs.Bool("consume", false, "Consume one TaskGrant use during a decision-only check, for a caller that runs the command or tool itself")
 	toolUseID := fs.String("tool-use-id", "", "Stable native tool invocation ID")
 	toolInputDigest := fs.String("tool-input-sha256", "", "SHA-256 of complete canonical native input")
 	toolOutcome := fs.String("tool-outcome", "", "Close a native invocation after success or failure")
@@ -1062,6 +1065,16 @@ func RunExec(args []string) {
 	}
 	if epCfg.Locked {
 		*modeFlag = epCfg.EnforcementMode // an administrator's lock is not a default
+	} else if m := strings.ToLower(strings.TrimSpace(*modeFlag)); m != "" && m != "enforce" {
+		// --mode is one more local way to ask for audit mode: same rule as the environment and the files.
+		ok, why := false, "no danger-zone gate is registered"
+		if config.DangerGate != nil {
+			ok, why = config.DangerGate(config.DangerAuditMode)
+		}
+		if !ok {
+			fmt.Fprintf(os.Stderr, "[BAP] --mode %s ignored: audit mode is a danger-zone option and %s. Enforcing.\n", m, why)
+			*modeFlag = "enforce"
+		}
 	}
 	if *reportingLayer != "broker" && *reportingLayer != "hook" && *reportingLayer != "shim" {
 		fmt.Fprintln(os.Stderr, "Invalid reporting layer")
@@ -1081,6 +1094,7 @@ func RunExec(args []string) {
 	callerStarted := time.Now()
 	var observed agentProcess
 	processes, err := listAgentProcesses()
+	processTableKnown := err == nil
 	if err == nil {
 		observed, _ = observedCaller(ppid, processes)
 	}
@@ -1121,6 +1135,8 @@ func RunExec(args []string) {
 		}
 	}
 
+	explicitSession := strings.TrimSpace(*sessionFlag) // typed or inherited by the caller: only a name
+
 	if *sessionFlag == "" {
 		// Check if a native hook marker exists for ppid or ancestor agent process
 		*sessionFlag = resolveSessionIDFromPIDMarkers(collectAncestorPIDs(ppid, processes)...)
@@ -1149,6 +1165,38 @@ func RunExec(args []string) {
 		*sessionFlag = fmt.Sprintf("sess-%s-%d", prefix, os.Getpid())
 		if observed.PID > 0 {
 			*sessionFlag = observedSessionID(observationHost(), observed)
+		}
+	}
+
+	// A session id the caller names is a claim. If a live registered agent owns that session and this
+	// caller is not inside it, the claim is somebody else's session: refuse it.
+	noteClaimedSession(explicitSession)
+	if explicitSession != "" {
+		if ok, why := callerOwnsClaimedSession(explicitSession, ppid, processes, processTableKnown); !ok {
+			if authz.IsShadowMode(*modeFlag) {
+				fmt.Fprintf(os.Stderr, "[BAP] audit mode: would refuse: %s\n", why)
+			} else {
+				tempEC := &execContext{
+					startTime:       startTime,
+					source:          *sourceFlag,
+					sessionID:       explicitSession,
+					enforcementMode: strings.ToLower(strings.TrimSpace(*modeFlag)),
+					forceJSON:       *jsonFlag,
+					forceRaw:        *rawFlag,
+					parentPID:       ppid,
+					workloadPID:     observed.PID,
+					reportingLayer:  *reportingLayer,
+					callerBinary:    callerBin,
+					callerHash:      callerHash,
+				}
+				tempEC.exit(types.ExecResponse{
+					Allowed:  false,
+					Decision: "deny",
+					Reason:   "BAP POLICY DENIAL: " + why,
+					Mode:     strings.ToLower(strings.TrimSpace(*modeFlag)),
+				}, 1)
+				return
+			}
 		}
 	}
 
@@ -1337,6 +1385,7 @@ func RunExec(args []string) {
 					}
 				} else if grant != nil {
 					ec.zspGrantID = grant.GrantID
+					ec.zspApproval = approvalSourceFor(grant)
 				}
 			}
 
@@ -1606,7 +1655,8 @@ func RunExec(args []string) {
 			fullCommand,
 			workspaceRoot,
 			zspChecks,
-			!ec.decisionOnly,
+			// A check that the caller will act on by running the command itself spends the use.
+			!ec.decisionOnly || *consumeFlag,
 			[]string{fmt.Sprintf("parent:%d", ec.parentPID), fmt.Sprintf("broker:%d", os.Getpid())},
 			ec.shell,
 		)
@@ -1654,8 +1704,11 @@ func RunExec(args []string) {
 			}
 		} else if grant != nil {
 			ec.zspGrantID = grant.GrantID
+			ec.zspApproval = approvalSourceFor(grant)
 			if !ec.decisionOnly {
 				executionAuthorization = authz.NewExecutionAuthorization(grant, zspChecks, workspaceRoot, ec.sessionID)
+			}
+			if !ec.decisionOnly || *consumeFlag {
 				recordRememberedUse(ec.sessionID, ec.source, grant)
 			}
 		}

@@ -138,6 +138,8 @@ func Transmit(entry AuditEntry, serverURL string, logPath string) (bool, string,
 			"requested_actions":    entry.RequestedActions,
 			"allowed_actions":      entry.AllowedActions,
 			"zsp_concept":          entry.ZSPConcept,
+			"policy_decision":     entry.PolicyDecision,
+			"approval":            entry.Approval,
 		},
 	}
 
@@ -276,6 +278,8 @@ func FlushOfflineAudit(serverURL string, logPath string) (int, error) {
 				"requested_actions":    entry.RequestedActions,
 				"allowed_actions":      entry.AllowedActions,
 				"zsp_concept":          entry.ZSPConcept,
+				"policy_decision":     entry.PolicyDecision,
+				"approval":            entry.Approval,
 			})
 		}
 

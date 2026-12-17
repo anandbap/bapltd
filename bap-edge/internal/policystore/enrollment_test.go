@@ -224,9 +224,18 @@ func TestEnrollmentAgainstADifferentControlPlaneDoesNotReplaceThePin(t *testing.
 	if pin, _ := s.LoadPin(); pin.KeyID != real.keyID {
 		t.Fatal("pin must be unchanged")
 	}
+	// The old escape hatch is gone: an environment variable is something an agent can set.
 	t.Setenv("BAP_ALLOW_REPIN", "1")
+	if err := s.PinEnrollment(other.keyID, pubB64(other), "asset-A", other.srv.URL); !errors.Is(err, ErrPolicyTampered) {
+		t.Fatalf("BAP_ALLOW_REPIN must no longer allow a move to another control plane, got %v", err)
+	}
+	if pin, _ := s.LoadPin(); pin.KeyID != real.keyID {
+		t.Fatal("pin must still be unchanged")
+	}
+	// An administrator can move the machine by removing its enrollment.
+	s.RemovePin()
 	if err := s.PinEnrollment(other.keyID, pubB64(other), "asset-A", other.srv.URL); err != nil {
-		t.Fatalf("a deliberate move must be possible: %v", err)
+		t.Fatalf("after the administrator removed the enrollment a new one must work: %v", err)
 	}
 }
 

@@ -63,6 +63,17 @@ func isLocked(c *EndpointsConfig) bool {
 	return c != nil && (c.LockEndpoints || strings.EqualFold(strings.TrimSpace(c.Environment), "production"))
 }
 
+// LockedControlPlaneURL is the control plane an administrator locked this machine to in the
+// managed configuration, read from that file alone. Break-glass does not change it: an emergency
+// reporting override must not become a way to enroll the machine somewhere else.
+func LockedControlPlaneURL() (string, bool) {
+	m, _ := loadManaged()
+	if !isLocked(m) || strings.TrimSpace(m.ControlPlaneURL) == "" {
+		return "", false
+	}
+	return strings.TrimRight(m.ControlPlaneURL, "/"), true
+}
+
 // loadBreakGlass returns a currently valid override from the managed directory.
 func loadBreakGlass() *BreakGlass {
 	dir := managedDirFn()

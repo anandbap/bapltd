@@ -239,6 +239,9 @@ func parseDirectBrokerExec(command string) (brokerCommand, error) {
 // humanOnlyBrokerCommand mirrors humanOnlyBAPCommand in bap-edge/cmd/zsp_approval.go. It is applied
 // to the inner command of the direct exec form.
 func humanOnlyBrokerCommand(command string) (string, bool) {
+	if name, ok := setsIdentityEnv(command); ok {
+		return "set " + name, true
+	}
 	toks := strings.Fields(strings.ToLower(strings.NewReplacer("\"", " ", "'", " ").Replace(command)))
 	// The control plane's own administrator command changes the same toggles.
 	for i := 0; i+2 < len(toks); i++ {
@@ -264,7 +267,8 @@ func humanOnlyBrokerCommand(command string) (string, bool) {
 			continue
 		}
 		switch toks[i+1] {
-		case "trust", "untrust", "dev-override", "dev", "egress", "learn", "run", "recommend":
+		case "trust", "untrust", "dev-override", "dev", "egress", "learn", "run", "recommend",
+			"login", "register", "logout", "managed":
 			return toks[i+1], true
 		case "policy":
 			// Changing the permission toggles is a human decision; show/test are harmless.

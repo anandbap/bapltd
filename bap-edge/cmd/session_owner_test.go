@@ -49,6 +49,10 @@ func TestSessionIsReusedOnlyFromTheSameProcess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useTempStateDir(t)
+			// Session lookup also reads the home directory, where a live agent session may be recorded.
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			writeTestSessionRecord(t, state.WorkspaceSessionPath(), pid, tc.birth)
 			if got := recordedWorkspaceSession(); got != tc.want {
 				t.Fatalf("session.json: got %q, want %q", got, tc.want)
