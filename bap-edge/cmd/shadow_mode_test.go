@@ -8,6 +8,7 @@ import (
 
 	"bap-edge/internal/audit"
 	"bap-edge/internal/authz"
+	"bap-edge/internal/policystore"
 	"bap-edge/pkg/types"
 )
 
@@ -46,6 +47,7 @@ func recordedShadowReason(t *testing.T, log string) string {
 }
 
 func TestShadowModeRunsAndRecordsTheDecision(t *testing.T) {
+	grantDanger(t, policystore.DangerAuditMode)
 	f := newRetryFixture(t)
 	victim := filepath.Join(f.root, "victim.txt")
 	if err := os.WriteFile(victim, []byte("x"), 0600); err != nil {
@@ -68,6 +70,7 @@ func TestShadowModeRunsAndRecordsTheDecision(t *testing.T) {
 // Audit mode only observes: what enforcement always refuses (credentials, BAP's own files, mode
 // switches, the filesystem root) is recorded as shadow_deny and still runs.
 func TestShadowModeNeverRefuses(t *testing.T) {
+	grantDanger(t, policystore.DangerAuditMode)
 	for _, tc := range []struct {
 		command, recorded string
 	}{
@@ -91,6 +94,7 @@ func TestShadowModeNeverRefuses(t *testing.T) {
 }
 
 func TestShadowModeRunsProtectedChange(t *testing.T) {
+	grantDanger(t, policystore.DangerAuditMode)
 	f := newRetryFixture(t)
 	resp := f.broker(t, "sess-shadow-protected", shadowBapsh("rm policy.cedar")...)
 	if !resp.Allowed {
@@ -102,6 +106,7 @@ func TestShadowModeRunsProtectedChange(t *testing.T) {
 }
 
 func TestShadowModeNativeTools(t *testing.T) {
+	grantDanger(t, policystore.DangerAuditMode)
 	f := newRetryFixture(t)
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	log := filepath.Join(t.TempDir(), "audit.jsonl")

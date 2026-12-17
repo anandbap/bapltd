@@ -107,6 +107,9 @@ type SyncResponse struct {
 	ServerVersion  string  `json:"server_version,omitempty"`
 	MinEdgeVersion string  `json:"min_edge_version,omitempty"`
 	Message        string  `json:"message,omitempty"`
+	// DangerGrants are the loosening options an administrator switched on for THIS machine. Each is
+	// signed on its own, bound to the machine, the control plane's domain and key, and short-lived.
+	DangerGrants []DangerGrant `json:"danger_grants,omitempty"`
 }
 
 type Store struct {
@@ -702,6 +705,7 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 			return Bundle{}, false, err
 		}
 		s.adoptServerURL(serverURL)
+		s.StoreDangerGrants(syncResp.DangerGrants)
 		return *syncResp.Bundle, false, nil
 	}
 
@@ -712,6 +716,7 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 	}
 	s.touchLastSync() // freshness marker for RefreshIfStale; not part of the signed fields
 	s.adoptServerURL(serverURL)
+	s.StoreDangerGrants(syncResp.DangerGrants)
 	cedarData, _ := os.ReadFile(cedarPath)
 	schemaData, _ := os.ReadFile(schemaPath)
 	return Bundle{

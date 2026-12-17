@@ -134,7 +134,9 @@ class TestCrashRecoverySweep(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, f"Setup stdout: {res.stdout}\nstderr: {res.stderr}")
         self.assertIn("Initializing Developer Agent Environment", res.stdout)
-        self.assertIn("dangerouslySkipPermissions: FALSE", res.stdout)
+        # The file is a tamper tripwire, not enforcement, and setup now says so and points at managed mode.
+        self.assertIn("tamper tripwire", res.stdout)
+        self.assertIn("bapedge managed install", res.stdout)
 
         # Inspect generated managed-settings.json
         settings_path = os.path.join(target_ws, ".claude", "managed-settings.json")

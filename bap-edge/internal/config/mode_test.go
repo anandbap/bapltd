@@ -25,6 +25,55 @@ func isolateMode(t *testing.T) (work, workstation string) {
 	return work, workstation
 }
 
+// allowAudit stands in for a control plane that switched audit mode on for this machine.
+func allowAudit(t *testing.T) {
+	t.Helper()
+	old := DangerGate
+	DangerGate = func(id string) (bool, string) { return id == DangerAuditMode, "test grant" }
+	t.Cleanup(func() { DangerGate = old })
+}
+
+func denyAudit(t *testing.T, why string) {
+	t.Helper()
+	old := DangerGate
+	DangerGate = func(string) (bool, string) { return false, why }
+	t.Cleanup(func() { DangerGate = old })
+}
+
+// Audit mode loosens enforcement, so asking for it locally is not enough: the control plane has to
+// have switched it on for this machine. Without that every local source is ignored and said so.
+func TestModeAuditNeedsTheControlPlane(t *testing.T) {
+	for name, set := range map[string]func(t *testing.T, workstation string){
+		"workstation file": func(t *testing.T, ws string) { writeJSON(t, ws, map[string]any{"enforcement_mode": "audit"}) },
+		"BAP_ENFORCEMENT_MODE": func(t *testing.T, _ string) { t.Setenv("BAP_ENFORCEMENT_MODE", "audit") },
+		"BAP_MODE":             func(t *testing.T, _ string) { t.Setenv("BAP_MODE", "audit") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, workstation := isolateMode(t)
+			set(t, workstation)
+
+			denyAudit(t, "your control plane has not switched this on for this machine")
+			cfg := ResolveEndpoints()
+			if cfg.EnforcementMode != "enforce" {
+				t.Fatalf("audit mode was honoured without a grant: %+v", cfg)
+			}
+			if cfg.RefusedMode != "audit" || cfg.RefusedModeWhy == "" || cfg.ModeSource == "" {
+				t.Fatalf("the refusal must be explained: %+v", cfg)
+			}
+
+			DangerGate = nil // nothing registered: fail closed
+			if cfg := ResolveEndpoints(); cfg.EnforcementMode != "enforce" {
+				t.Fatalf("with no gate registered audit mode must still be refused: %+v", cfg)
+			}
+
+			allowAudit(t)
+			if cfg := ResolveEndpoints(); cfg.EnforcementMode != "audit" || cfg.RefusedMode != "" {
+				t.Fatalf("a granted audit mode must apply: %+v", cfg)
+			}
+		})
+	}
+}
+
 func TestModeRepositoryFileCannotSetAudit(t *testing.T) {
 	work, _ := isolateMode(t)
 	repoFile := filepath.Join(work, "bap-config.json")
@@ -39,6 +88,7 @@ func TestModeRepositoryFileCannotSetAudit(t *testing.T) {
 }
 
 func TestModeWorkstationAuditAppliesInEveryCheckout(t *testing.T) {
+	allowAudit(t)
 	work, workstation := isolateMode(t)
 	writeJSON(t, workstation, map[string]any{"enforcement_mode": "audit"})
 	// A worktree carries its own tracked copy that says enforce; it must not change the answer.
@@ -81,6 +131,7 @@ func TestModeLockedManagedConfigBeatsWorkstationFile(t *testing.T) {
 }
 
 func TestModeFileWithoutAModeDoesNotHideALaterOne(t *testing.T) {
+	allowAudit(t)
 	_, workstation := isolateMode(t)
 	writeJSON(t, workstation, map[string]any{"controlplane_url": "http://localhost:8080"})
 	home, _ := os.UserHomeDir()
