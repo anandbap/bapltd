@@ -209,6 +209,10 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 	if err := s.instances.Persist(sessStore.PersistenceDB()); err != nil {
 		log.Printf("[WARN] agent instance registry is in memory only: %v", err)
 	}
+	// A pending sweep demand and the last report survive a restart the same way.
+	if err := s.auditSync.Persist(sessStore.PersistenceDB()); err != nil {
+		log.Printf("[WARN] audit sync state is in memory only: %v", err)
+	}
 	s.initActivityEngine()
 	s.registerRoutes()
 
@@ -3027,6 +3031,7 @@ func (s *Server) handleAuditIngest(w http.ResponseWriter, r *http.Request) {
 	// A workstation may report its local checks, never a control-plane verdict.
 	for i := range events {
 		events[i].DefenseObservations = filterLocalDefense(events[i])
+		boundWorkstationEvidence(&events[i])
 		// Only the component that terminated TLS may name the key exchange. The gateway reports
 		// what it saw from its own client; any other reporter's value is replaced.
 		if serviceCaller {

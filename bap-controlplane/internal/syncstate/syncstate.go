@@ -8,11 +8,15 @@
 // A directive only asks a workstation to upload audit records it already holds. It cannot make the
 // workstation run anything or read anything else.
 //
-// State is in memory. After a restart the control plane forgets demands and last-seen times, and
-// recovers both at the next check-in, because every workstation announces itself again.
+// With a database attached (Persist), each check-in, request and report is written through, so a pending
+// demand and the last report survive a restart or redeploy. Without one the state is in memory only, and
+// what is lost comes back at the next check-in because every workstation announces itself again. Events
+// are not written individually: they arrive constantly, and the last-event time is recovered the same way.
 package syncstate
 
 import (
+	"database/sql"
+	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,6 +92,90 @@ type Store struct {
 	StaleAfter  time.Duration
 	Cooldown    time.Duration
 	SilentAfter time.Duration
+	db          *sql.DB
+}
+
+// stored is the written form of one workstation's state.
+type stored struct {
+	LastEventAt time.Time     `json:"last_event_at"`
+	LastHelloAt time.Time     `json:"last_hello_at"`
+	LastAutoAt  time.Time     `json:"last_auto_at"`
+	Manifest    Manifest      `json:"manifest"`
+	Pending     *storedDemand `json:"pending,omitempty"`
+	LastReport  *storedReport `json:"last_report,omitempty"`
+}
+
+type storedDemand struct {
+	ID          string    `json:"id"`
+	Reason      string    `json:"reason"`
+	RequestedAt time.Time `json:"requested_at"`
+	By          string    `json:"by"`
+}
+
+type storedReport struct {
+	Report
+	At  time.Time `json:"at"`
+	Why string    `json:"why,omitempty"`
+}
+
+// Persist attaches a database: it creates the table, loads every stored workstation, and from then on
+// writes each change through. A nil database leaves the store in memory only.
+func (s *Store) Persist(db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS audit_sync_state (instance TEXT PRIMARY KEY, body TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	rows, err := db.Query(`SELECT instance, body FROM audit_sync_state`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for rows.Next() {
+		var id, body string
+		if err := rows.Scan(&id, &body); err != nil {
+			return err
+		}
+		var in stored
+		if err := json.Unmarshal([]byte(body), &in); err != nil {
+			continue // one unreadable row must not stop the rest from loading
+		}
+		st := &state{lastEventAt: in.LastEventAt, lastHelloAt: in.LastHelloAt, lastAutoAt: in.LastAutoAt, manifest: in.Manifest}
+		if in.Pending != nil {
+			st.pending = &demand{ID: in.Pending.ID, Reason: in.Pending.Reason, RequestedAt: in.Pending.RequestedAt, By: in.Pending.By}
+		}
+		if in.LastReport != nil {
+			st.lastReport = &reportRecord{Report: in.LastReport.Report, At: in.LastReport.At, Why: in.LastReport.Why}
+		}
+		s.byInstance[id] = st
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	s.db = db
+	return nil
+}
+
+// save writes one workstation through to the database. The caller holds s.mu.
+func (s *Store) save(id string, st *state) {
+	if s.db == nil || st == nil {
+		return
+	}
+	in := stored{LastEventAt: st.lastEventAt, LastHelloAt: st.lastHelloAt, LastAutoAt: st.lastAutoAt, Manifest: st.manifest}
+	if st.pending != nil {
+		in.Pending = &storedDemand{ID: st.pending.ID, Reason: st.pending.Reason, RequestedAt: st.pending.RequestedAt, By: st.pending.By}
+	}
+	if st.lastReport != nil {
+		in.LastReport = &storedReport{Report: st.lastReport.Report, At: st.lastReport.At, Why: st.lastReport.Why}
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return
+	}
+	_, _ = s.db.Exec(`INSERT INTO audit_sync_state (instance, body) VALUES (?, ?) ON CONFLICT(instance) DO UPDATE SET body = excluded.body`, id, string(body))
 }
 
 func New() *Store {
@@ -124,6 +212,7 @@ func (s *Store) Hello(instance string, m Manifest, now time.Time) Directive {
 	defer s.mu.Unlock()
 	st := s.get(instance)
 	st.lastHelloAt, st.manifest = now, m
+	defer s.save(instance, st)
 	if st.pending != nil {
 		return Directive{Action: ActionSweep, Reason: st.pending.Reason, DemandID: st.pending.ID}
 	}
@@ -149,6 +238,7 @@ func (s *Store) Request(instances []string, by string, now time.Time) int {
 		if st.pending == nil {
 			s.seq++
 			st.pending = &demand{ID: "req-" + strconv.FormatInt(now.Unix(), 10) + "-" + strconv.Itoa(s.seq), Reason: ReasonAdmin, RequestedAt: now, By: by}
+			s.save(id, st)
 		}
 		n++
 	}
@@ -178,6 +268,7 @@ func (s *Store) Report(instance string, r Report, now time.Time) {
 	st.lastReport = &reportRecord{Report: r, At: now, Why: why}
 	st.manifest.Unsent = r.Remaining
 	st.manifest.Refused = r.Refused
+	s.save(instance, st)
 }
 
 // Instances lists every workstation this store knows.

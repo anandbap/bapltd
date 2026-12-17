@@ -55,6 +55,12 @@ type Entry struct {
 	// ApprovalDetail is which rule or window did it and who made that decision, when a rule did.
 	ApprovalDetail string `json:"approval_detail,omitempty"`
 	GrantID        string `json:"grant_id,omitempty"`
+	// Workstation evidence (self-reported): which program ran the action, its hash, the process chain
+	// and any error text. Evidence, not proof.
+	CallerBinary string   `json:"caller_binary,omitempty"`
+	CallerHash   string   `json:"caller_hash,omitempty"`
+	ProcessTree  []string `json:"process_tree,omitempty"`
+	Error        string   `json:"error,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	Danger   bool   `json:"danger,omitempty"`
 	Failed   bool   `json:"failed,omitempty"`
@@ -117,6 +123,9 @@ type Row struct {
 	PromptHash, UserEmail                                                              string
 	// ApprovalDetail names the rule or window behind a rule-based approval and who made it.
 	ApprovalDetail string
+	// Workstation evidence, passed through to the entry.
+	CallerBinary, CallerHash, ErrorMessage string
+	ProcessTree                            []string
 	PromptCaptured                                                                    bool
 	Time                                                                               time.Time
 	ExitCode                                                                           int
@@ -156,6 +165,7 @@ func Classify(r Row, opts Options) Entry {
 		Time: r.Time.UTC().Format(time.RFC3339Nano), Layer: r.Layer, Tool: r.Executable,
 		Decision: r.Decision, Approval: r.Approval, ApprovalDetail: clip(r.ApprovalDetail, 400), GrantID: r.GrantID, Reason: clip(r.Reason, 300),
 		EventID: r.EventID, ExitCode: r.ExitCode, Command: r.FullCommand,
+		CallerBinary: r.CallerBinary, CallerHash: r.CallerHash, ProcessTree: r.ProcessTree, Error: clip(r.ErrorMessage, 300),
 	}
 	if e.Layer == "" {
 		e.Layer = "broker"

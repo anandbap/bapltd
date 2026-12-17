@@ -94,6 +94,7 @@ func buildSessionHistory(id string, events []audit.Event, sess *session.Session,
 			UserPrompt: ev.UserPrompt, AgentResponse: ev.AgentResponse, PromptHash: ev.PromptHash,
 			UserEmail: ev.UserEmail, PromptCaptured: ev.PromptCaptured || ev.UserPrompt != "",
 			Time: ts, ExitCode: ev.ExitCode, Narrowed: ev.NarrowingApplied,
+			CallerBinary: ev.CallerBinary, CallerHash: ev.CallerHash, ProcessTree: ev.ProcessTree, ErrorMessage: ev.ErrorMessage,
 		})
 	}
 	if sess != nil {
