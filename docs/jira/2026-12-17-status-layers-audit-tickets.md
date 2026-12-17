@@ -108,7 +108,7 @@ meets the `dev:go:test` tier, although `approval_session.go` (`SessionScope`) al
 `-C <dir>` only when `<dir>` stays inside the workspace (`insideDir`); an outside directory must keep asking a human.
 Do this before installing a build, because a session rule records action names and would stop matching.
 
-### NEW-21 (Gap, Medium) Approval prompt never mentions "approve for this session" - OPEN
+### NEW-21 (Gap, Medium) Approval prompt never mentions "approve for this session" - FIXED in source (the installed build is older and still shows the old wording)
 The pending-approval text offers `bapedge zsp approve <id>` and the auto-approve window, but not
 `bapedge zsp approve <id> --session`, which is the narrower and safer option (one session, one workspace, one shell,
 signed, 4 h default, 12 h maximum). Show it when `CheckSessionApprovable` succeeds, with the scope it would cover.
@@ -118,10 +118,11 @@ Candidates: `gofmt -l/-d` and in-workspace `gofmt -w` (now classified narrowly),
 to leave an executable. Chains and pipes (`cd x; go vet | Select-Object ...`) are never session-approvable, so agents
 should issue plain commands; the review could flag agents that keep issuing non-rememberable commands.
 
-### NEW-23 (Bug, Medium) Auto-approve window open, but plain `go vet`/`go test` still waited for a human - OPEN
+### NEW-23 (Bug, Medium) Auto-approve window open, but plain `go vet`/`go test` still waited for a human - LIKELY FIXED by NEW-20, needs a check
+Not reproduced. The likely cause was `go -C <dir> test` being classified as an unknown action, which the window does not cover. That is fixed in source. To confirm: open a window with the dev build and run `go -C bap-edge vet ./cmd` through `bapedge-dev.exe exec`; it should need no approval.
 Observed 2026-12-17 with a window open until 19:16Z. Not yet explained; check the ledger once window events are recorded.
 
-### NEW-24 (Bug, High) New audit fields are dropped by both upload paths unless added by hand - FIXED for approval_detail
+### NEW-24 (Bug, High) New audit fields are dropped by both upload paths unless added by hand - FIXED (one shared field list; a test fails when a ledger field is neither uploaded nor listed as kept local, see NEW-31)
 `audit.Transmit` and `audit.FlushOfflineAudit` build their payload field by field, so `approval_detail` never reached
 the control plane. Regression test `TestFlushUploadsTheApprovalDetail`. Follow-up: build the payload from the struct
 (one list, no second copy) so the next field cannot be forgotten.
@@ -147,7 +148,8 @@ Fix direction: (1) make the installer write the adapter path that exists, or fai
 (2) make `status` check that every hook command in the active settings resolves to a file and say "hook command
 missing: <path>"; (3) treat an unresolvable PreToolUse hook as a finding in `history --review`, not just silence.
 
-### NEW-28 (Bug, Medium) Discovery receipts stay PENDING while the spool says 0 - OPEN
+### NEW-28 (Bug, Medium) Discovery receipts stay PENDING while the spool says 0 - MITIGATED, root cause unconfirmed
+Done: status labels now say the audit spool and scan receipts are separate; the report upload timeout rose from 2 to 15 seconds (a slow hosted control plane likely made every upload fail); the last upload error is saved and shown by `status` under the pending receipt. Open: confirm on a real machine whether receipts now acknowledge, and if not, what the error line says.
 Eight scan receipts never uploaded; `status` shows "Scan Receipt: PENDING" next to "Spool Backlog: 0 (all ingested)".
 The spool figure covers audit events only. Either upload the receipts or label the line "audit events".
 
@@ -182,7 +184,8 @@ or subreaper), documented as not isolation; (5) single control plane, SQLite, no
 the attestor and BAP the authority); KMS/HSM keys with kid rotation and a published key set; real TPM quotes; retire
 legacy tokens; then HA and the WIMSE/OAuth agent-identity drafts.
 
-### NEW-25 (Feature, High) Two-way audit sync: edge announces and catches up, control plane can demand a sweep - BUILT, not yet installed
+### NEW-25 (Feature, High) Two-way audit sync: edge announces and catches up, control plane can demand a sweep - BUILT, control plane deployed
+Sync state is now stored in the control plane's database, so a pending sweep request and the last report survive a restart or redeploy. Still to confirm on a live pair: the edge daemon must be the dev build (the installed one predates it).
 Built 2026-12-17. Control plane: `internal/syncstate` (rules), `POST /api/v1/audit/sync/hello` and `/result`
 (workstation), `POST /api/v1/admin/sync/request` and `GET /api/v1/admin/sync/status` (administrator), console panel
 "Is every workstation's record here?". Edge: `audit.CheckIn/Sweep/ReportSweep`, daemon worker every 30 s (first after

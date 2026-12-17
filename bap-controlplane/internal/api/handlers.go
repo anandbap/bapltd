@@ -209,6 +209,10 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 	if err := s.instances.Persist(sessStore.PersistenceDB()); err != nil {
 		log.Printf("[WARN] agent instance registry is in memory only: %v", err)
 	}
+	// A pending sweep demand and the last report survive a restart the same way.
+	if err := s.auditSync.Persist(sessStore.PersistenceDB()); err != nil {
+		log.Printf("[WARN] audit sync state is in memory only: %v", err)
+	}
 	s.initActivityEngine()
 	s.registerRoutes()
 
