@@ -68,9 +68,10 @@ func TestMain(m *testing.M) {
 	if d, err := os.MkdirTemp("", "bapstate"); err == nil {
 		os.Setenv("BAP_STATE_DIR", d)
 	}
-	// The workstation's own enforcement mode must not decide what these tests see.
-	os.Setenv("BAP_ENFORCEMENT_MODE", "enforce")
-	os.Exit(m.Run())
+	cleanup := isolateFromWorkstation()
+	code := m.Run()
+	cleanup()
+	os.Exit(code)
 }
 
 func skipIfContainmentUnsupported(t *testing.T, err error) {

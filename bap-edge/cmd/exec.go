@@ -72,6 +72,7 @@ type execContext struct {
 	callerHash          string
 	zspPrincipal        string
 	zspGrantID          string
+	zspApproval         string // who approved the permit that was used; empty if nobody had to
 	manualRunRequired   bool
 	sandboxProfile      string // what was applied to the command that ran; empty if none ran
 }
@@ -867,10 +868,12 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		CanonicalResource:   decomp.CanonicalResource,
 		ContentHash:         ec.contentHash,
 		Decision:            decision,
+		PolicyDecision:      policyDecisionFor(decision, resp.Reason, ec.zspApproval, ec.shadowDenied, ec.shadowReason),
+		Approval:            ec.zspApproval,
 		Reason:              resp.Reason,
 		DurationMs:          durationMs,
 		ExitCode:            code,
-		Lineage:             resp.Receipt.Lineage,
+		Lineage:           resp.Receipt.Lineage,
 		LineageTree:         resp.Receipt.LineageTree,
 		RootAgentID:         resp.Receipt.RootAgentID,
 		ParentGrantID:       resp.Receipt.ParentGrantID,
@@ -1337,6 +1340,7 @@ func RunExec(args []string) {
 					}
 				} else if grant != nil {
 					ec.zspGrantID = grant.GrantID
+					ec.zspApproval = approvalSourceFor(grant)
 				}
 			}
 
@@ -1655,6 +1659,7 @@ func RunExec(args []string) {
 			}
 		} else if grant != nil {
 			ec.zspGrantID = grant.GrantID
+			ec.zspApproval = approvalSourceFor(grant)
 			if !ec.decisionOnly {
 				executionAuthorization = authz.NewExecutionAuthorization(grant, zspChecks, workspaceRoot, ec.sessionID)
 			}
