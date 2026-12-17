@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"bap-edge/internal/spiffeid"
 	"bap-edge/internal/trustdomain"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -96,10 +97,10 @@ func (m *WorkstationIdentityMinter) MintAgentSVID(
 
 	now := time.Now().UTC()
 	principalID := fmt.Sprintf("agent-%s-%s", clientType, hex.EncodeToString(kp.PublicKey[:4]))
-	spiffeSubject := fmt.Sprintf("spiffe://%s/workstation/%s/principal/%s", m.trustDomain, workstationID, principalID)
+	spiffeSubject := spiffeid.WorkstationPrincipal(m.trustDomain, workstationID, principalID)
 
 	svid := &types.CryptographicAgentSVID{
-		Issuer:        fmt.Sprintf("spiffe://%s/ca", m.trustDomain),
+		Issuer:        spiffeid.CA(m.trustDomain),
 		Subject:       spiffeSubject,
 		HumanOwner:    humanOwner,
 		HumanOIDCSUB:  humanOIDCSUB,

@@ -6,11 +6,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/session"
+	"bap-controlplane/internal/spiffeid"
 )
 
 var errWorkstationProof = errors.New("invalid workstation credential")
@@ -36,7 +36,7 @@ func (s *Server) workstationIdentity(r *http.Request) (*authz.GrantClaims, error
 		return nil, errWorkstationProof
 	}
 	if claims.SPIFFEID == "" {
-		claims.SPIFFEID = "spiffe://" + s.registry.TrustDomain() + "/workstation/" + url.PathEscape(claims.InstanceID)
+		claims.SPIFFEID = spiffeid.Workstation(s.registry.TrustDomain(), claims.InstanceID)
 	}
 	return claims, nil
 }
@@ -145,9 +145,9 @@ func (s *Server) requireSessionIdentity(next http.HandlerFunc) http.HandlerFunc 
 			}
 			identity := claims.SPIFFEID
 			if identity == "" {
-				identity = "spiffe://" + s.registry.TrustDomain() + "/workstation/" + url.PathEscape(claims.InstanceID)
+				identity = spiffeid.Workstation(s.registry.TrustDomain(), claims.InstanceID)
 			}
-			object["session_svid"], _ = json.Marshal(identity + "/session/" + url.PathEscape(sid))
+			object["session_svid"], _ = json.Marshal(spiffeid.WithSession(identity, sid))
 		}
 		for key, value := range map[string]string{"user_id": claims.Sub, "user_email": claims.UserEmail, "spiffe_id": claims.SPIFFEID} {
 			object[key], _ = json.Marshal(value)
@@ -164,7 +164,7 @@ func (s *Server) requireSessionIdentity(next http.HandlerFunc) http.HandlerFunc 
 
 func (s *Server) recoveredSessionSVID(instance, spiffe, id string) string {
 	if spiffe == "" {
-		spiffe = "spiffe://" + s.registry.TrustDomain() + "/workstation/" + url.PathEscape(instance)
+		spiffe = spiffeid.Workstation(s.registry.TrustDomain(), instance)
 	}
-	return spiffe + "/session/" + url.PathEscape(id)
+	return spiffeid.WithSession(spiffe, id)
 }
