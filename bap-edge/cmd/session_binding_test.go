@@ -77,6 +77,53 @@ func TestSessionBindingOnlyPositiveEvidenceRefuses(t *testing.T) {
 	}
 }
 
+// The check authz asks applies to a session id the caller named (a flag or the environment) and to
+// nothing else, so a plain terminal that names no session never starts failing.
+func TestSessionBindingHookAppliesOnlyToClaimedSessions(t *testing.T) {
+	dir := t.TempDir()
+	pid, birth := agentA()
+	if birth == "" {
+		t.Skip("no process start time")
+	}
+	mark(t, dir, "sess-hook-claim", "claude", pid, birth) // owned by this test process, which is not its own ancestor
+	prev := ownershipDirs
+	ownershipDirs = func() []string { return []string{dir} }
+	t.Cleanup(func() { ownershipDirs = prev })
+	t.Setenv("BAP_SESSION_ID", "")
+	t.Setenv("LTD_SESSION_ID", "")
+
+	if err := checkSessionOwnership("sess-hook-claim"); err != nil {
+		t.Fatalf("a session id nobody claimed was refused: %v", err)
+	}
+	t.Setenv("BAP_SESSION_ID", "sess-hook-claim")
+	if err := checkSessionOwnership("sess-hook-claim"); err == nil {
+		t.Fatal("a session named through the environment, owned by another live process, was believed")
+	}
+	t.Setenv("BAP_SESSION_ID", "")
+	noteClaimedSession("sess-hook-claim") // named through a flag
+	if err := checkSessionOwnership("sess-hook-claim"); err == nil {
+		t.Fatal("a session named through a flag, owned by another live process, was believed")
+	}
+}
+
+// The process that started this test is an ancestor of it: a session it owns is ours to use.
+func TestSessionBindingHookAllowsTheOwnersOwnTree(t *testing.T) {
+	dir := t.TempDir()
+	ppid := os.Getppid()
+	birth := processBirth(ppid)
+	if birth == "" {
+		t.Skip("no process start time")
+	}
+	mark(t, dir, "sess-mine", "claude", ppid, birth)
+	prev := ownershipDirs
+	ownershipDirs = func() []string { return []string{dir} }
+	t.Cleanup(func() { ownershipDirs = prev })
+	noteClaimedSession("sess-mine")
+	if err := checkSessionOwnership("sess-mine"); err != nil {
+		t.Fatalf("the owner's own process tree was refused: %v", err)
+	}
+}
+
 // A shared terminal window is not an agent: registering it must not make every tab "its" session.
 func TestSessionBindingASharedTerminalDoesNotOwnASession(t *testing.T) {
 	dir := t.TempDir()

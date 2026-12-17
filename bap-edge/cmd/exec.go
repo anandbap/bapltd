@@ -1170,6 +1170,7 @@ func RunExec(args []string) {
 
 	// A session id the caller names is a claim. If a live registered agent owns that session and this
 	// caller is not inside it, the claim is somebody else's session: refuse it.
+	noteClaimedSession(explicitSession)
 	if explicitSession != "" {
 		if ok, why := callerOwnsClaimedSession(explicitSession, ppid, processes, processTableKnown); !ok {
 			if authz.IsShadowMode(*modeFlag) {
