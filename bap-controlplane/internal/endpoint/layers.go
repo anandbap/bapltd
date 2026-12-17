@@ -272,7 +272,7 @@ func (m *Manager) GenerateMDMProfile(platform string) map[string]any {
 			"payload_id":      "com.bap.security.endpoint.profile",
 			"settings": map[string]any{
 				"claude_code": map[string]any{
-					"managed_settings_path":   "/Library/Application Support/Claude/managed-settings.json",
+					"managed_settings_path":   "/Library/Application Support/ClaudeCode/managed-settings.json",
 					"dangerously_skip_permissions": false,
 					"pre_tool_use_hook_enforced":  true,
 					"immutable":                   true,
@@ -298,7 +298,7 @@ func (m *Manager) GenerateMDMProfile(platform string) map[string]any {
 		"payload_id":      "BAP-Windows-ZeroTrust-Endpoint-Policy",
 		"settings": map[string]any{
 			"claude_code": map[string]any{
-				"managed_settings_path":   `C:\ProgramData\Claude\managed-settings.json`,
+				"managed_settings_path":   `C:\Program Files\ClaudeCode\managed-settings.json`,
 				"dangerously_skip_permissions": false,
 				"pre_tool_use_hook_enforced":  true,
 				"immutable":                   true,
