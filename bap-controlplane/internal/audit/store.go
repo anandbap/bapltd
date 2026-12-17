@@ -33,6 +33,11 @@ type Event struct {
 	Arguments           string                     `json:"arguments,omitempty"`
 	FullCommand         string                     `json:"full_command"`
 	Decision            string                     `json:"decision"`
+	// PolicyDecision (allow | approval_required | deny) is what policy wanted, and Approval
+	// (human | session | remembered_rule | auto_approve) is how a required approval was met. Both are
+	// reported by the workstation, are not hashed, and exist so a session history can show them.
+	PolicyDecision string `json:"policy_decision,omitempty"`
+	Approval       string `json:"approval,omitempty"`
 	Reason              string                     `json:"reason,omitempty"`
 	UserPrompt          string                     `json:"user_prompt,omitempty"`
 	AgentResponse       string                     `json:"agent_response,omitempty"`

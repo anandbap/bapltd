@@ -401,6 +401,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/sessions/prompt", s.requireSessionIdentity(s.handleSessionPrompt))
 	s.mux.HandleFunc("/api/v1/sessions/response", s.requireSessionIdentity(s.handleSessionResponse))
 	s.mux.HandleFunc("/api/v1/sessions/transcript", s.handleSessionTranscript)
+	// Complete per-session timeline: admin reads any session, a workstation only its own by id.
+	s.mux.HandleFunc("/api/v1/sessions/history", s.handleSessionHistory)
 	s.mux.HandleFunc("/api/v1/sessions", s.requireAdminViewer(s.handleListSessions))
 	s.mux.HandleFunc("/api/v1/sessions/", s.handleGetSession)
 	s.mux.HandleFunc("/api/v1/principals", s.requireAdminViewer(s.handlePrincipals))
