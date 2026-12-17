@@ -8,6 +8,7 @@ import (
 
 	"bap-edge/internal/audit"
 	"bap-edge/internal/authz"
+	"bap-edge/internal/config"
 	"bap-edge/pkg/types"
 	"bap-edge/pkg/version"
 )
@@ -30,6 +31,9 @@ func TestPolicyDecisionIsTheSameInEnforceAndAudit(t *testing.T) {
 			t.Run(mode+"/"+tc.command, func(t *testing.T) {
 				if mode == "shadow" && !version.AuditModeAvailable() {
 					t.Skip("this build has no audit mode")
+				}
+				if mode == "shadow" {
+					grantDanger(t, config.DangerAuditMode) // this test is about what audit mode records
 				}
 				f := newRetryFixture(t)
 				for _, name := range []string{"victim.txt", ".env"} {
@@ -55,6 +59,26 @@ func TestPolicyDecisionIsTheSameInEnforceAndAudit(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The broker's own --mode flag is one more local way to ask for audit mode. Without a grant it
+// changes nothing: the command is held for approval exactly as in enforce mode.
+func TestAuditFlagWithoutAGrantStillEnforces(t *testing.T) {
+	if !version.AuditModeAvailable() {
+		t.Skip("this build has no audit mode")
+	}
+	f := newRetryFixture(t)
+	if err := os.WriteFile(filepath.Join(f.root, "victim.txt"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "audit.jsonl")
+	resp := f.broker(t, "sess-audit-ungranted", "--mode", "shadow", "--shell", "bapsh", "--shell-hint", "bash", "--audit-log", log, "rm victim.txt")
+	if resp.Allowed || resp.Decision != "pending_approval" {
+		t.Fatalf("an ungranted --mode shadow must still ask for approval, got allowed=%v decision=%q", resp.Allowed, resp.Decision)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "victim.txt")); err != nil {
+		t.Fatalf("the file was removed: %v", err)
 	}
 }
 

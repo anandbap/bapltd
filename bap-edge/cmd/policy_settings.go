@@ -107,6 +107,11 @@ func init() {
 	authz.ReadExemptProvider = managedReadExempt
 	authz.ApprovedEffectsProvider = managedApprovedEffects
 	httptransport.PromptContentProvider = func() bool { return cachedPromptCaptureMode() != PromptCaptureOff }
+	// Options that loosen enforcement exist only while this machine's control plane has switched them
+	// on (see policystore/danger.go). The administrator's locked domain, when there is one, decides
+	// which control plane that may be.
+	config.DangerGate = policystore.DangerAllowed
+	policystore.LockedServerProvider = config.LockedControlPlaneURL
 	// Policy sync is authenticated with the enrolled workstation credential (OTC or OIDC).
 	policystore.CredentialProvider = func() string {
 		data, err := os.ReadFile(DefaultCredentialsPath())

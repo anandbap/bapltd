@@ -69,6 +69,17 @@ These are not closed by managed mode. If one of them is in your threat model, a 
    VM is outside this. Application allowlisting (WDAC, AppLocker) is the tool for that.
 6. **Administrators are trusted.** They can uninstall or edit everything described here.
 7. **The older, user-installed hook is a different thing.** `~/.claude/settings.json` hooks installed
+   by `bap install` honour environment switches (`BAP_HOOKS=false` runs a reported "unmonitored"
+   mode with the credential and tamper floors still on) and are meant for developers who want BAP.
+   Do not treat them as enforcement. Since 1.15.11 they no longer look for `bapedge` in the current
+   folder before installed locations, and distribution builds (`AllowDevOverrides=false`) never run
+   a workspace binary. The separate Copilot interceptor has the same lookup order but is not yet
+   built with that flag in release.
+8. **`bapedge setup` writes `.claude/managed-settings.json` into the workspace.** It is a tamper
+   tripwire for integrity checks, not enforcement: the agent can write that folder and Claude Code
+   does not read managed settings from it. `bapedge managed install` is the enforcement path.
+9. **Auto-approve windows (`zsp autoapprove on`) do not apply to agent requests.** Use
+   `zsp approve <id> --session` for go test and go vet instead.
    by `bap install` honour environment switches and are meant for developers who want BAP. Do not
    treat them as enforcement.
 

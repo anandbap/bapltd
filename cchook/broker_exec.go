@@ -264,7 +264,8 @@ func humanOnlyBrokerCommand(command string) (string, bool) {
 			continue
 		}
 		switch toks[i+1] {
-		case "trust", "untrust", "dev-override", "dev", "egress", "learn", "run", "recommend":
+		case "trust", "untrust", "dev-override", "dev", "egress", "learn", "run", "recommend",
+			"login", "register", "logout", "managed":
 			return toks[i+1], true
 		case "policy":
 			// Changing the permission toggles is a human decision; show/test are harmless.

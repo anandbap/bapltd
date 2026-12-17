@@ -1223,6 +1223,25 @@ func resolveServerURL() string {
 // the broker agree: a locked managed config alone, else the environment, else the first
 // configuration file that can be read.
 func resolveEnforcementMode() string {
+	mode := requestedEnforcementMode()
+	if mode == "enforce" {
+		return mode
+	}
+	// A locked managed config is the administrator's own choice, not a local request.
+	if _, locked := managedHookMode(); locked {
+		return mode
+	}
+	// Anything but enforce loosens enforcement: it is a danger-zone option the control plane must
+	// have switched on for this machine. Otherwise the request is ignored and the hook enforces.
+	if ok, why := hookDangerAllowed(dangerAuditMode); !ok {
+		noteDangerRefused(dangerAuditMode, "enforcement mode "+mode, why)
+		return "enforce"
+	}
+	return mode
+}
+
+// requestedEnforcementMode is the mode the configuration asks for, before the danger-zone check.
+func requestedEnforcementMode() string {
 	normalize := func(m string) string {
 		if m = strings.ToLower(strings.TrimSpace(m)); m != "" {
 			return m
@@ -1867,6 +1886,20 @@ var AllowDevOverrides = "true"
 // window. It relaxes anti-tampering and task-grant checks so BAP itself can be
 // developed under BAP. Credential protection, revocation and Cedar policy stay in force.
 func devOverrideActive() (bool, string) {
+	active, msg := requestedDevOverride()
+	if !active {
+		return false, ""
+	}
+	// An open window relaxes enforcement, so it is a danger-zone option: the control plane decides.
+	if ok, why := hookDangerAllowed(dangerDevOverride); !ok {
+		noteDangerRefused(dangerDevOverride, "the developer override", why)
+		return false, ""
+	}
+	return true, msg
+}
+
+// requestedDevOverride is whether a window has been asked for, before the danger-zone check.
+func requestedDevOverride() (bool, string) {
 	if !strings.EqualFold(strings.TrimSpace(AllowDevOverrides), "true") {
 		return false, ""
 	}
@@ -3039,16 +3072,24 @@ func handleUserPromptHook(payload HookPayload) {
 // isHooksDisabled returns true if hook interception is bypassed via environment variables
 // (e.g. BAP_HOOKS=false, BAP_DISABLE_HOOKS=1, BAP_MODE=disabled, or --no-hooks).
 func isHooksDisabled() bool {
+	asked := ""
 	if hookEnv := strings.ToLower(strings.TrimSpace(os.Getenv("BAP_HOOKS"))); hookEnv == "false" || hookEnv == "off" || hookEnv == "0" {
-		return true
+		asked = "BAP_HOOKS=" + hookEnv
+	} else if disEnv := strings.ToLower(strings.TrimSpace(os.Getenv("BAP_DISABLE_HOOKS"))); disEnv == "1" || disEnv == "true" {
+		asked = "BAP_DISABLE_HOOKS=" + disEnv
+	} else if modeEnv := strings.ToLower(strings.TrimSpace(os.Getenv("BAP_MODE"))); modeEnv == "disabled" || modeEnv == "off" {
+		asked = "BAP_MODE=" + modeEnv
 	}
-	if disEnv := strings.ToLower(strings.TrimSpace(os.Getenv("BAP_DISABLE_HOOKS"))); disEnv == "1" || disEnv == "true" {
-		return true
+	if asked == "" {
+		return false
 	}
-	if modeEnv := strings.ToLower(strings.TrimSpace(os.Getenv("BAP_MODE"))); modeEnv == "disabled" || modeEnv == "off" {
-		return true
+	// Turning the hook off loosens enforcement, so it is a danger-zone option: the control plane
+	// decides, never the environment. Without its say-so the hook keeps governing the session.
+	if ok, why := hookDangerAllowed(dangerHooksDisabled); !ok {
+		noteDangerRefused(dangerHooksDisabled, asked, why)
+		return false
 	}
-	return false
+	return true
 }
 
 // isCedarInvariantViolation determines if an authorization denial was caused by an inviolable
@@ -3901,24 +3942,9 @@ func findBinary(name string) string {
 			return override
 		}
 	}
-	// 1. Check current working directory
-	if _, err := os.Stat(name); err == nil {
-		if abs, err := filepath.Abs(name); err == nil {
-			return abs
-		}
-		if runtime.GOOS == "windows" {
-			return ".\\" + name
-		}
-		return "./" + name
-	}
-	// 2. Check parent directory (e.g. repo root if running from cchook/)
-	if _, err := os.Stat(filepath.Join("..", name)); err == nil {
-		if abs, err := filepath.Abs(filepath.Join("..", name)); err == nil {
-			return abs
-		}
-		return filepath.Join("..", name)
-	}
-	// 2b. Check permanent user home and Program Files directories
+	// Installed locations come first. The hook runs as the user, outside any sandbox, so a program
+	// that the agent could have written into the workspace must never be found before them.
+	// 1. Check permanent user home and Program Files directories
 	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
 		for _, cand := range []string{
 			filepath.Join(homeDir, ".bap", "bin", name),
@@ -3942,44 +3968,50 @@ func findBinary(name string) string {
 			}
 		}
 	}
-	// 3. Check dist directories
-	for _, cand := range []string{
-		filepath.Join("dist", "windows-amd64", name),
-		filepath.Join("..", "dist", "windows-amd64", name),
-		filepath.Join("dist", "windows-amd64", "claude-client", name),
-		filepath.Join("..", "dist", "windows-amd64", "claude-client", name),
-		filepath.Join("..", "bap-edge", name),
-	} {
-		if _, err := os.Stat(cand); err == nil {
-			return cand
-		}
-	}
-	// 4. Check executable directory and ancestor folders
+	// 2. The directory this program was installed in.
+	exeDir := ""
 	if exePath, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exePath)
-		for _, rel := range []string{
-			name,
-			filepath.Join("..", name),
-			filepath.Join("..", "..", name),
-			filepath.Join("..", "claude-client", name),
-			filepath.Join("..", "..", "dist", "windows-amd64", name),
-			filepath.Join("..", "..", "bap-edge", name),
-		} {
+		exeDir = filepath.Dir(exePath)
+		for _, rel := range []string{name, filepath.Join("..", name), filepath.Join("..", "claude-client", name)} {
 			cand := filepath.Join(exeDir, rel)
 			if _, err := os.Stat(cand); err == nil {
 				return cand
 			}
 		}
 	}
-	// 5. Check system PATH
+	// 3. The system PATH. Go refuses an entry that resolves inside the current directory.
 	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
-
-	if runtime.GOOS == "windows" {
-		return ".\\" + name
+	// 4. Developer builds only: the repository's own build output, found relative to the workspace or
+	// this program. Distribution builds (AllowDevOverrides=false) never run a binary from there.
+	if strings.EqualFold(strings.TrimSpace(AllowDevOverrides), "true") {
+		cands := []string{
+			name,
+			filepath.Join("..", name),
+			filepath.Join("dist", "windows-amd64", name),
+			filepath.Join("..", "dist", "windows-amd64", name),
+			filepath.Join("dist", "windows-amd64", "claude-client", name),
+			filepath.Join("..", "dist", "windows-amd64", "claude-client", name),
+			filepath.Join("..", "bap-edge", name),
+		}
+		if exeDir != "" {
+			for _, rel := range []string{filepath.Join("..", "..", name), filepath.Join("..", "..", "dist", "windows-amd64", name), filepath.Join("..", "..", "bap-edge", name)} {
+				cands = append(cands, filepath.Join(exeDir, rel))
+			}
+		}
+		for _, cand := range cands {
+			if _, err := os.Stat(cand); err == nil {
+				if abs, err := filepath.Abs(cand); err == nil {
+					return abs
+				}
+				return cand
+			}
+		}
 	}
-	return "./" + name
+	// Not found. A bare name is looked up on PATH only; "./name" would have run whatever is in the
+	// current folder.
+	return name
 }
 
 // outputDecisionWithUpdatedInput prints formatted JSON response to stdout matching Claude Code PreToolUse schema,

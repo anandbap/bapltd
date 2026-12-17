@@ -100,9 +100,10 @@ func RunSetup(args []string) error {
 	if err := os.WriteFile(managedSettingsPath, settingsJSON, 0644); err != nil {
 		return fmt.Errorf("failed to write %s: %w", managedSettingsPath, err)
 	}
-	fmt.Printf("  [✓] Configured %s\n", managedSettingsPath)
-	fmt.Println("      - dangerouslySkipPermissions: FALSE (Hardened by BAP)")
-	fmt.Println("      - pre_tool_use hook:          bapedge exec")
+	fmt.Printf("  [✓] Wrote %s\n", managedSettingsPath)
+	fmt.Println("      This file is a tamper tripwire for `bapedge` integrity checks. It does NOT enforce anything:")
+	fmt.Println("      it sits in a folder the agent can write, and Claude Code does not read managed settings from it.")
+	fmt.Println("      For enforcement an agent cannot switch off, use: bapedge managed install   (see docs/managed-mode.md)")
 
 	// 2. Configure .bap/config.json
 	bapDir := filepath.Join(targetDir, ".bap")
@@ -174,6 +175,8 @@ type statusEnforcement struct {
 	Locked         bool   `json:"locked"`          // fixed by a locked managed config
 	AuditAvailable bool   `json:"audit_available"` // false in an -tags unlinkaudit build
 	Ignored        []string `json:"ignored_sources,omitempty"` // repository files that asked for audit and were ignored
+	Refused        string   `json:"refused_mode,omitempty"`    // a mode asked for locally and refused (a danger-zone option)
+	RefusedWhy     string   `json:"refused_why,omitempty"`
 }
 
 func resolveStatusEnforcement() statusEnforcement {
@@ -185,6 +188,8 @@ func resolveStatusEnforcement() statusEnforcement {
 		Locked:         cfg.Locked,
 		AuditAvailable: version.AuditModeAvailable(),
 		Ignored:        cfg.IgnoredModeSources,
+		Refused:        cfg.RefusedMode,
+		RefusedWhy:     cfg.RefusedModeWhy,
 	}
 	if s.Configured == "" {
 		s.Configured = "enforce"
@@ -200,6 +205,9 @@ func resolveStatusEnforcement() statusEnforcement {
 
 func (s statusEnforcement) describe() string {
 	out := s.describeMode()
+	if s.Refused != "" {
+		out += fmt.Sprintf(" - %q was asked for locally and refused: audit mode is a danger-zone option and %s", s.Refused, s.RefusedWhy)
+	}
 	if len(s.Ignored) > 0 {
 		out += fmt.Sprintf(" - ignored %s: audit is only honoured from workstation-level config (bapedge config set --mode audit), never from a repository file", strings.Join(s.Ignored, ", "))
 	}

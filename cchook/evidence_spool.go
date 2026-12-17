@@ -57,6 +57,7 @@ func prepareHookEvidence(payload HookPayload, sessionID, appID string) {
 	fileHookEvidence.UserPrompt = payload.UserPrompt
 	fileHookEvidence.PID = os.Getppid()
 	touchHookHeartbeat(sessionID)
+	flushDangerRefusals()
 }
 
 // hookHeartbeatName maps a session id to a safe file name. The MCP fallback reporter
@@ -175,6 +176,7 @@ func spoolFileHookDecision(decision, reason string) error {
 		"full_command":       fullCommand,
 		"tool_input":         localToolInput(e.InputDetails),
 		"decision":           decision,
+		"policy_decision":    hookPolicyDecision(decision, reason),
 		"reason":             reason,
 		"canonical_action":   action,
 		"canonical_resource": e.Path,
@@ -252,6 +254,26 @@ func spoolFileHookDecision(decision, reason string) error {
 	}
 
 	return nil
+}
+
+// hookPolicyDecision says what policy wanted, whatever the enforcement mode did about it:
+// "allow", "approval_required" or "deny". The same rule as bapedge's audit record: an outright
+// refusal outranks a request for approval, because approving would not have made it run.
+func hookPolicyDecision(decision, reason string) string {
+	if strings.EqualFold(decision, "allow") {
+		return "allow"
+	}
+	r := strings.ToLower(reason)
+	asksForApproval := strings.Contains(r, "humanapprovalrequired") || strings.Contains(r, "human approval required")
+	for _, hard := range []string{"policy denial", "security invariant", "credential", ".env", "tamper", "protected", "escapes", "filesystem root", "secret", "permanently denied"} {
+		if strings.Contains(r, hard) {
+			return "deny"
+		}
+	}
+	if asksForApproval {
+		return "approval_required"
+	}
+	return "deny"
 }
 
 func localToolInput(details string) any {

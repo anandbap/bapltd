@@ -12,6 +12,7 @@ import (
 
 	"bap-edge/internal/authz"
 	"bap-edge/internal/config"
+	"bap-edge/internal/policystore"
 	"bap-edge/pkg/version"
 )
 
@@ -162,6 +163,14 @@ func devOverrideActive() (bool, string) {
 
 	// GATING INVARIANT: Developer features must be allowed (strictly prohibited in production)
 	if allowed, _ := isDeveloperModeAllowed(); !allowed {
+		return false, ""
+	}
+	// A machine that has a control plane needs that control plane's say-so. A developer build with
+	// none keeps the override it always had.
+	if config.DangerGate == nil {
+		return false, ""
+	}
+	if ok, _ := config.DangerGate(policystore.DangerDevOverride); !ok {
 		return false, ""
 	}
 	return configuredDevOverride()
