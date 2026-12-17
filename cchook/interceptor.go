@@ -3209,6 +3209,16 @@ func evaluateNativeToolWithBapedge(sessionID, callerSource, toolName, targetPath
 }
 
 func main() {
+	// An administrator-installed hook shares nothing with the switchable developer hook below.
+	if len(os.Args) > 1 && os.Args[1] == managedHookCommand {
+		runManagedHookMain(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "managed-exec" {
+		runManagedExecMain(os.Args[2:])
+		return
+	}
+
 	// 1. Read event payload from stdin
 	inputBytes, err := io.ReadAll(os.Stdin)
 	if err != nil || len(inputBytes) == 0 {
