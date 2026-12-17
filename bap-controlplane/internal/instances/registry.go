@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bap-controlplane/internal/spiffeid"
 )
 
 // Assurance levels, weakest first. A resource may require a minimum.
@@ -190,7 +192,7 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	if td == "" {
 		td = "bap.internal"
 	}
-	id := fmt.Sprintf("spiffe://%s/host/%s/agent/%s/i-%x", td, sanitize(q.HostKey), def, raw)
+	id := spiffeid.HostAgentInstance(td, sanitize(q.HostKey), def, raw[:])
 	in := &Instance{
 		ID: id, Host: q.Host, Definition: def, Parent: q.Parent, Depth: depth, JKT: q.JKT,
 		PublicKey: q.PublicKey, Assurance: granted, Status: "active", CreatedAt: time.Now().UTC(),

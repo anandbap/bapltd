@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bap-edge/internal/spiffeid"
 	"bap-edge/internal/trustdomain"
 	"bap-edge/internal/httptransport"
 	"bytes"
@@ -688,7 +689,7 @@ func generateExecutionReceipt(ec *execContext, result string, exitCode int) *typ
 		if src == "" {
 			src = "agent"
 		}
-		identity = fmt.Sprintf("spiffe://%s/agent/%s", trustdomain.Domain(), src)
+		identity = spiffeid.AgentClient(trustdomain.Domain(), src)
 	}
 
 	userStr := uID

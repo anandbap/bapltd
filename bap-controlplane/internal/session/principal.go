@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bap-controlplane/internal/spiffeid"
 	"bap-controlplane/internal/trustdomain"
 	"crypto/rand"
 	"encoding/hex"
@@ -38,7 +39,7 @@ func (s *Store) RegisterPrincipal(p types.AgentPrincipal) (*types.AgentPrincipal
 		p.PrincipalID = GeneratePrincipalID(p.ClientType)
 	}
 	if p.PrincipalSVID == "" {
-		p.PrincipalSVID = fmt.Sprintf("spiffe://%s/principal/%s", trustdomain.Domain(), p.PrincipalID)
+		p.PrincipalSVID = spiffeid.Principal(trustdomain.Domain(), p.PrincipalID)
 	}
 	if p.Status == "" {
 		p.Status = "active"

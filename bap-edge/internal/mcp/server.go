@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bap-edge/internal/spiffeid"
 	"bap-edge/internal/trustdomain"
 	"bap-edge/internal/coverage"
 	"bufio"
@@ -877,7 +878,7 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 
 	// 4. Emit Audit Telemetry
 	startTime := time.Now()
-	uID, uEmail, spiffeID := "developer", "developer@enterprise.local", "spiffe://"+trustdomain.Domain()+"/agent/mcp"
+	uID, uEmail, spiffeID := "developer", "developer@enterprise.local", spiffeid.AgentClient(trustdomain.Domain(), "mcp")
 	if cfg.IdentityResolver != nil {
 		uID, uEmail, spiffeID = cfg.IdentityResolver()
 	}
