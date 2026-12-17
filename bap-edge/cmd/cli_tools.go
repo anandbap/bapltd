@@ -1414,6 +1414,9 @@ func RunStatus(args []string) error {
 	for _, l := range controlLinesWith(evidence, lastAttestation, time.Now()) {
 		fmt.Println(l)
 	}
+	if lastAttestation == nil {
+		fmt.Println(checkInNote(audit.LastCheckIn(auditLogPath)))
+	}
 	fmt.Println("\n  HOOK COMMANDS (do the registered hooks point at files that exist?):")
 	hookProblems, hookFiles := currentHookCommandCheck(authz.GetWorkspaceRoot())
 	for _, l := range hookCommandLines(hookProblems, hookFiles) {
