@@ -160,6 +160,14 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	if err := refuseAgentContext("approving or denying requests is a human-operator action and cannot run inside an agent session"); err != nil {
 		return err
 	}
+	var forSession bool
+	var sessionTTL time.Duration
+	var err error
+	if approve {
+		if args, forSession, sessionTTL, err = parseSessionFlags(args); err != nil {
+			return err
+		}
+	}
 	id, remember, ttl, err := parseDecideArgs(approve, args)
 	if err != nil {
 		return err
@@ -182,7 +190,14 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 		fmt.Fprintf(os.Stderr, "  This approval also authorizes linked requesting session: %q\n", p.RequestingSessionID)
 	}
 	goal := p.Goal
-	if approve {
+	if approve && forSession {
+		scope, note, err := sessionNote(authz.ResolveZSPDir(), *p, sessionTTL)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(os.Stderr, note)
+		goal += fmt.Sprintf("  [AND ALLOW %s for this session, %d hour(s)]", scope, int(sessionTTL.Hours()))
+	} else if approve {
 		note, err := coachNote(authz.ResolveZSPDir(), *p, remember, ttl)
 		if err != nil {
 			return err
@@ -210,6 +225,11 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 		if remember {
 			if err := rememberApproval(authz.ResolveZSPDir(), *req, ttl); err != nil {
 				return fmt.Errorf("request %s is approved for this once, but was not remembered: %w", req.ID, err)
+			}
+		}
+		if forSession {
+			if err := approveForSession(authz.ResolveZSPDir(), *req, sessionTTL); err != nil {
+				return fmt.Errorf("request %s is approved for this once, but not for the session: %w", req.ID, err)
 			}
 		}
 	} else {

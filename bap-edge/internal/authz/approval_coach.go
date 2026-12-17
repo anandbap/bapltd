@@ -59,7 +59,10 @@ type RememberedRule struct {
 	ExpiresAt time.Time         `json:"expires_at"`
 	CreatedBy string            `json:"created_by"`
 	RequestID string            `json:"request_id"`
-	Signature string            `json:"signature"`
+	// Session and Scope are set only on approve-for-this-session rules (see approval_session.go).
+	Session   string `json:"session,omitempty"`
+	Scope     string `json:"scope,omitempty"`
+	Signature string `json:"signature"`
 }
 
 func rulesDir(zspDir string) string { return filepath.Join(zspDir, "remembered") }
@@ -322,7 +325,7 @@ func MatchRememberedRule(zspDir, command, workspace string, shell ...string) *Re
 	}
 	ws := canonicalBatchWorkspace(workspace)
 	for _, r := range rules {
-		if r.Command != command || r.Workspace != ws || r.Shell != batchShell(shell) || !time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxRememberTTL {
+		if r.Session != "" || r.Command != command || r.Workspace != ws || r.Shell != batchShell(shell) || !time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxRememberTTL {
 			continue
 		}
 		files, err := PinnedFiles(command, workspace)
@@ -362,8 +365,10 @@ func ForgetCommand(zspDir, command, workspace string) (int, error) {
 		return 0, err
 	}
 	n, ws := 0, canonicalBatchWorkspace(workspace)
+	scope, scopeErr := SessionScope(command)
 	for _, r := range rules {
-		if r.Command == strings.TrimSpace(command) && r.Workspace == ws {
+		covers := r.Command == strings.TrimSpace(command) || (scopeErr == nil && r.Scope == scope)
+		if covers && r.Workspace == ws {
 			if err := ForgetRememberedRule(zspDir, r.ID); err != nil {
 				return n, err
 			}
@@ -417,7 +422,7 @@ func allIn(values, allowed []string) bool {
 // authorizeRememberedRule mints and spends a single-use permit when a remembered rule covers exactly
 // this command and its effects. matched is false when there is no such rule.
 func authorizeRememberedRule(zspDir, sessionID, clientType, command, workspace string, checks []ZSPActionCheck, consume bool, ancestry []string, shell ...string) (svid *types.CryptographicAgentSVID, grant *types.TaskGrant, proof *types.AuditLineageProof, matched bool, err error) {
-	rule := MatchRememberedRule(zspDir, command, workspace, shell...)
+	rule := matchRule(zspDir, sessionID, command, workspace, shell...)
 	if rule == nil || len(checks) == 0 {
 		return nil, nil, nil, false, nil
 	}

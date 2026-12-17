@@ -37,7 +37,13 @@ type AuditEntry struct {
 	Arguments           string                     `json:"arguments,omitempty"`
 	FullCommand         string                     `json:"full_command"`
 	ToolInput           json.RawMessage            `json:"tool_input,omitempty"`
-	Decision            string                     `json:"decision"` // "allow" or "deny"
+	Decision            string                     `json:"decision"` // what happened: "allow", "deny", "pending_approval", "shadow_deny", ...
+	// PolicyDecision is what policy wanted, whatever the enforcement mode then did about it:
+	// "allow", "approval_required" or "deny". The same request gets the same value in enforce and audit.
+	PolicyDecision      string                     `json:"policy_decision,omitempty"`
+	// Approval is how a required approval was met: "human", "session", "remembered_rule" or "auto_approve".
+	// GrantID names the permit. Empty when nothing needed approving or nobody approved.
+	Approval            string                     `json:"approval,omitempty"`
 	Reason              string                     `json:"reason,omitempty"`
 	DurationMs          int64                      `json:"duration_ms"`
 	ExitCode            int                        `json:"exit_code"`
