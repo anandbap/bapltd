@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
+	"bap-edge/internal/authz"
 	"bap-edge/internal/state"
 )
 
@@ -75,6 +77,63 @@ func sessionBindingConflict(dirs []string, claimed string, ancestors []int, ance
 	return true, fmt.Sprintf("session %q belongs to another running agent, and this caller is not inside it. "+
 		"A session id is a name, not an identity: it cannot be used to spend another session's permissions", claimed)
 }
+
+// Session ids this process was told to use, as opposed to ones BAP worked out from the process tree.
+// Only claimed ids are checked: a plain terminal that names nothing must not start failing.
+var (
+	claimedMu       sync.Mutex
+	claimedSessions = map[string]struct{}{}
+)
+
+// noteClaimedSession records a session id the caller supplied (a flag or the environment).
+func noteClaimedSession(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	claimedMu.Lock()
+	claimedSessions[id] = struct{}{}
+	claimedMu.Unlock()
+}
+
+func isClaimedSession(id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	if strings.TrimSpace(os.Getenv("BAP_SESSION_ID")) == id || strings.TrimSpace(os.Getenv("LTD_SESSION_ID")) == id {
+		return true
+	}
+	claimedMu.Lock()
+	defer claimedMu.Unlock()
+	_, ok := claimedSessions[id]
+	return ok
+}
+
+var (
+	ownershipOnce  sync.Once
+	ownershipProcs []agentProcess
+	ownershipKnown bool
+	ownershipDirs  = sessionMarkerDirs // replaceable in tests
+)
+
+// checkSessionOwnership is what authz asks before a session's permissions are spent.
+func checkSessionOwnership(sessionID string) error {
+	if !isClaimedSession(sessionID) {
+		return nil
+	}
+	ownershipOnce.Do(func() {
+		procs, err := listAgentProcesses()
+		ownershipProcs, ownershipKnown = procs, err == nil
+	})
+	conflict, why := sessionBindingConflict(ownershipDirs(), sessionID, collectAncestorPIDs(os.Getppid(), ownershipProcs), ownershipKnown)
+	if conflict {
+		return fmt.Errorf("%s", why)
+	}
+	return nil
+}
+
+func init() { authz.SessionOwnership = checkSessionOwnership }
 
 // callerOwnsClaimedSession applies sessionBindingConflict to this process.
 func callerOwnsClaimedSession(claimed string, ppid int, processes []agentProcess, tableKnown bool) (bool, string) {

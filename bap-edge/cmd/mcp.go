@@ -92,6 +92,7 @@ func RunMCP(args []string) error {
 	if epCfg.Locked {
 		*modeFlag = epCfg.EnforcementMode // an administrator's lock is not a default
 	}
+	noteClaimedSession(*sessionFlag)
 
 	cfg := mcp.ServerConfig{
 		PolicyPath:       *policyPath,

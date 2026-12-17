@@ -143,6 +143,11 @@ func NativeShadowFloor(action, target, workspaceRoot string, protectedAllowed bo
 // run, and which. This is the explicit agent gate (BAP-934); the commands themselves only check
 // BAP_IN_BROKER so a developer is never locked out.
 func HumanOnlyBAPCommand(command string) (string, bool) {
+	// Naming a session or pointing BAP at other state, policy or enrollment files is not something an
+	// agent does for itself, whichever command follows (BAP-1738).
+	if name, ok := SetsIdentityEnv(command); ok {
+		return "set " + name, true
+	}
 	toks := strings.Fields(strings.ToLower(strings.NewReplacer("\"", " ", "'", " ").Replace(command)))
 	// The control plane's own administrator command changes the same toggles.
 	for i := 0; i+2 < len(toks); i++ {
