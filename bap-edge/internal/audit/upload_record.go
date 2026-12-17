@@ -45,5 +45,22 @@ func uploadRecord(entry AuditEntry) map[string]any {
 		"policy_decision":      entry.PolicyDecision,
 		"approval":             entry.Approval,
 		"approval_detail":      entry.ApprovalDetail,
+
+		// Workstation evidence (NEW-31): who ran the action and how it was reached. The control plane stores
+		// these unhashed and bounded. Free text goes through the same encoding as commands and prompts.
+		"error":                 defangWAF(entry.Error),
+		"lineage":               entry.Lineage,
+		"lineage_tree":          entry.LineageTree,
+		"root_agent_id":         entry.RootAgentID,
+		"requesting_session_id": entry.RequestingSessionID,
+		"linked_session_ids":    entry.LinkedSessionIDs,
+		"policy_eval_ms":        entry.PolicyEvalMs,
+		"pre_exec_ms":           entry.PreExecMs,
+		"destination_tenant_id": entry.DestinationTenantID,
+		"process_tree":          entry.ProcessTree,
+		"parent_pid":            entry.ParentPID,
+		"process_pid":           entry.ProcessPID,
+		"caller_binary":         entry.CallerBinary,
+		"caller_hash":           entry.CallerHash,
 	}
 }

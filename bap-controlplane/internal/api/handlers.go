@@ -3031,6 +3031,7 @@ func (s *Server) handleAuditIngest(w http.ResponseWriter, r *http.Request) {
 	// A workstation may report its local checks, never a control-plane verdict.
 	for i := range events {
 		events[i].DefenseObservations = filterLocalDefense(events[i])
+		boundWorkstationEvidence(&events[i])
 		// Only the component that terminated TLS may name the key exchange. The gateway reports
 		// what it saw from its own client; any other reporter's value is replaced.
 		if serviceCaller {

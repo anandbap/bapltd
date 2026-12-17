@@ -41,6 +41,22 @@ type Event struct {
 	// ApprovalDetail names the session pattern, remembered rule or auto-approve window behind a
 	// rule-based approval, and who made it. Reported by the workstation and not hashed.
 	ApprovalDetail string `json:"approval_detail,omitempty"`
+	// Workstation evidence (NEW-31). Reported by the workstation, not hashed, and bounded on ingest. It says
+	// who ran the action, from which process and how it was reached; it is what a review needs to learn
+	// what BAP missed. Self-reported, so it is evidence and not proof.
+	ErrorMessage        string   `json:"error,omitempty"`
+	Lineage             []string `json:"lineage,omitempty"`
+	LineageTree         string   `json:"lineage_tree,omitempty"`
+	RootAgentID         string   `json:"root_agent_id,omitempty"`
+	RequestingSessionID string   `json:"requesting_session_id,omitempty"`
+	LinkedSessionIDs    []string `json:"linked_session_ids,omitempty"`
+	PolicyEvalMs        float64  `json:"policy_eval_ms,omitempty"`
+	PreExecMs           float64  `json:"pre_exec_ms,omitempty"`
+	ProcessTree         []string `json:"process_tree,omitempty"`
+	ParentPID           int      `json:"parent_pid,omitempty"`
+	ProcessPID          int      `json:"process_pid,omitempty"`
+	CallerBinary        string   `json:"caller_binary,omitempty"`
+	CallerHash          string   `json:"caller_hash,omitempty"`
 	Reason              string                     `json:"reason,omitempty"`
 	UserPrompt          string                     `json:"user_prompt,omitempty"`
 	AgentResponse       string                     `json:"agent_response,omitempty"`
