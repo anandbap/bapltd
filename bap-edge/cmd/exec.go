@@ -1041,7 +1041,7 @@ func RunExec(args []string) {
 	callerHashFlag := fs.String("caller-hash", os.Getenv("BAP_CALLER_HASH"), "Cryptographic SHA256 hash of calling agent binary")
 	toolNameFlag := fs.String("tool", "", "Native agent tool name for non-shell check (e.g. Read, Write, Edit, Glob, Grep, LS)")
 	targetFlag := fs.String("target", "", "Target file or directory path for --tool check")
-	consumeFlag := fs.Bool("consume", false, "Consume one TaskGrant use during decision-only check (for native tools)")
+	consumeFlag := fs.Bool("consume", false, "Consume one TaskGrant use during a decision-only check, for a caller that runs the command or tool itself")
 	toolUseID := fs.String("tool-use-id", "", "Stable native tool invocation ID")
 	toolInputDigest := fs.String("tool-input-sha256", "", "SHA-256 of complete canonical native input")
 	toolOutcome := fs.String("tool-outcome", "", "Close a native invocation after success or failure")
@@ -1606,7 +1606,8 @@ func RunExec(args []string) {
 			fullCommand,
 			workspaceRoot,
 			zspChecks,
-			!ec.decisionOnly,
+			// A check that the caller will act on by running the command itself spends the use.
+			!ec.decisionOnly || *consumeFlag,
 			[]string{fmt.Sprintf("parent:%d", ec.parentPID), fmt.Sprintf("broker:%d", os.Getpid())},
 			ec.shell,
 		)
@@ -1656,6 +1657,8 @@ func RunExec(args []string) {
 			ec.zspGrantID = grant.GrantID
 			if !ec.decisionOnly {
 				executionAuthorization = authz.NewExecutionAuthorization(grant, zspChecks, workspaceRoot, ec.sessionID)
+			}
+			if !ec.decisionOnly || *consumeFlag {
 				recordRememberedUse(ec.sessionID, ec.source, grant)
 			}
 		}

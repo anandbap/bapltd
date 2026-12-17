@@ -103,7 +103,8 @@ func main() {
 	if strings.Contains(strings.ToLower(os.Args[0]), "bap-hook-adapter") {
 		if err := cmd.RunPlugin(append([]string{"adapter"}, os.Args[1:]...)); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running plugin adapter: %v\n", err)
-			os.Exit(1)
+			// Hook clients treat exit 2 as "block the call" and exit 1 as "carry on".
+			os.Exit(2)
 		}
 		return
 	}
@@ -278,6 +279,11 @@ func main() {
 		}
 	case "check", "authorize":
 		cmd.RunCheck(args)
+	case "managed":
+		if err := cmd.RunManaged(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 	case "mcp":
 		if err := cmd.RunMCP(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running MCP server: %v\n", err)
