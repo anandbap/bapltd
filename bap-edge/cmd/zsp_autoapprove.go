@@ -50,6 +50,7 @@ func runZSPAutoApprove(args []string) error {
 		if _, err := authz.SetAutoApprove(dir, false, 0, ""); err != nil {
 			return err
 		}
+		emitAutoApproveWindow(false, approvalActor(), 0, time.Time{})
 		fmt.Println("ZSP step-up auto-approve: OFF")
 		return nil
 
@@ -81,6 +82,7 @@ func runZSPAutoApprove(args []string) error {
 		if err != nil {
 			return err
 		}
+		emitAutoApproveWindow(true, approvalActor(), *dur, until)
 		fmt.Printf("ZSP step-up auto-approve: ON until %s. Turn off with: bapedge zsp autoapprove off\n", until.Format(time.RFC3339))
 		return nil
 	}

@@ -1,0 +1,205 @@
+# Jira drafts: honest status, aligned layers, reviewable transactions
+
+Drafted 2026-12-17. No Jira connector was available in the authoring session, so these are written to be pasted or
+imported. Ticket keys are placeholders (`NEW-n`). "Fixed" means fixed in the working tree and unit-tested; nothing here
+has been run through the installed binary until the install step in the epic is done.
+
+## Epic NEW-0: BAP must show evidence, not configuration - and every transaction must be reviewable
+
+Why: without a record of what flowed through BAP, trust is blind. Success = a reader can answer "which layer saw this,
+who approved it, and what did BAP miss" from `bapedge status` and `bapedge history --review` alone.
+
+Design: `docs/superpowers/specs/2026-12-17-status-layers-audit-design.md`.
+
+Acceptance (epic): installed binary rebuilt and reinstalled; `status` and `history --review` output pasted in the doc
+match a fresh run; no secret appears in either.
+
+---
+
+### NEW-1 (Security, Highest) `bapedge status` printed the administrator token - FIXED
+`status` printed `.../dashboard/v3/?token=<admin token>`. Terminal scrollback and transcripts keep it.
+Fix: dashboard URL printed without a credential. Test: `TestDashboardURLNeverCarriesToken`.
+Follow-up: rotate the token that was exposed (operations, not code).
+
+### NEW-2 (Bug, Low) Version rendered `vv1.15.13` - FIXED
+Test: `TestDisplayVersionHasOneV`.
+
+### NEW-3 (Bug, High) Expired signed policy is invisible until commands are refused - FIXED
+`status` showed policy v1 with no freshness. The broker refused every command with "offline budget expired".
+Fix: POLICY FRESHNESS section reports exactly what `Store.Current()` returns (usable / expired / missing / tampered /
+kill_switch) with the remedy. Test: `TestClassifyPolicyReportsWhatBrokerWillDo`.
+
+### NEW-4 (Feature, High) Status omits identity, grants, pending approvals - FIXED
+New IDENTITY & AUTHORITY section: identity service state (running / stale_address / not_started), active vs spent
+grants, pending approval IDs with the exact `bapedge zsp approve` command, and the auto-approve window state.
+
+### NEW-5 (Bug, Medium) `identity whoami` says "connection refused" when the service is not running - FIXED
+Message now says start `bapedge identity serve`. Note: the loopback address is by design; the service talks to the
+remote control plane.
+
+### NEW-6 (Feature, High) Layers and controls were three different lists - FIXED (status, docs); OPEN (control plane)
+Decision: two named axes. Layers L1-L5 = where an action can be intercepted. Controls C1-C5 = which check ran
+(the wire `defense_observations[].layer` value, unchanged). Status shows both with event counts and last-seen times;
+a layer or control with no evidence says NOT_OBSERVED.
+Open: `bap-controlplane/internal/endpoint/layers.go` hardcodes every layer `Active: true, Enforcing: true`
+(see NEW-9). Receipts say `layer-3` for content pinning and `layer-2` for the broker, which collides with status
+numbering; docs now label them C3 and C2.
+
+### NEW-7 (Feature, High) No way to review what flowed through BAP - FIXED
+`bapedge history --review [--since 24h] [--json]`: no prompts, works without a terminal, reads every ledger file,
+excludes test fixtures, groups refusals by cause, and lists suspected misses (hook silent, refusal loop, expired
+policy, fixtures in ledger, fragmented ledger) with a "what this review cannot see" section.
+
+### NEW-8 (Feature, High) Approval provenance: who approved, when, and by what path
+Requirement (from the user): every approval must show how it was granted - manual human, auto-approve window, policy
+(no approval needed), remembered rule, or session - with who and when.
+Found: executed rows carry `approval` (human | auto_approve | remembered_rule | session) but `""` conflated "policy
+allowed it" with "unknown"; the `approval_approved` lifecycle event had no approver; **turning auto-approve on/off was
+never written to the audit ledger**, so a window that silently approves everything left no trace of who opened it.
+Fix: audit events for auto-approve on/off (who, duration, until); approver identity on manual approve/deny events;
+review reports an approval-source table (human / auto_approve / policy / remembered_rule / session) and lists each
+window and manual approval with time and actor. Status shows an open auto-approve window.
+
+### NEW-9 (Bug, Medium) Control plane layers reference reports constants as active and enforcing - OPEN
+`layers.go` `GetLayersReference` sets `Active: true, Enforcing: true` for all five layers regardless of evidence.
+Either derive from reported evidence or rename it a capability reference and stop surfacing it as posture.
+Check `layers_test.go` and any dashboard consumer first.
+
+### NEW-10 (Bug, Medium) Wrong remediation on expired-policy denial - OPEN
+The denial "signed policy offline budget expired" carried the suggestion "command executable is not in the approved
+developer whitelist". The review now classifies by cause, but the broker's suggestion text still needs to be chosen by
+reason class.
+
+### NEW-11 (Bug, Medium) Three SPIFFE ID shapes in use - OPEN
+`spiffe://bap.internal/agent/claude-code` (receipt on denial), `.../workstation/<id>/principal/agent-...` (receipt on
+execution), `.../host/<host>/agent/<def>/i-<id>` (identity service). Pick one scheme or document each as a distinct
+subject type; receipts for one session should not change identity shape.
+
+### NEW-12 (Bug, Medium) Approval denial text repeats the same action - OPEN
+A pending-approval reason repeated `cli:gofmt:exec on workspace://current` six times. De-duplicate actions in the
+reason.
+
+### NEW-13 (Bug, Low) Compound command classified by its first word - OPEN
+`cd x; go vet; go test` was recorded with `canonical_action: cli:cd:exec`. The refusal text lists the real actions
+but the audit row's canonical action does not.
+
+### NEW-14 (Tech debt, Medium) Ledger split across files and state directories - OPEN
+10 ledger files across `bin\.bapstate`, `<workspace>\.bapstate` and `~\.bapstate`; test sessions (`sess-cchook-*`)
+share the ledger with real ones. Review now reads all files and excludes fixtures; the root cause (one state directory
+per machine, separate test state) is open.
+
+### NEW-15 (Tech debt, Low) Two implementations of session review - OPEN
+`review_session.sh` / `review_session_impl.ps1` ("Session Reviewer") shadow the Go `history` command and require a
+terminal. Retire them in favour of `bapedge history` / `--review`.
+
+### NEW-16 (Bug, Low) Python `bap` wrapper prints a traceback on Ctrl+C - OPEN
+`bap/cli.py` `subprocess.call` is not guarded for KeyboardInterrupt.
+
+### NEW-17 (Performance, Medium) First command in a session took ~9 s to reach execution - OPEN
+`pre_execution` 8.97 s with the control plane cold (`sessions/start` deadline exceeded). Session start should not
+block the first command, or should degrade quickly to local governance.
+
+### NEW-18 (Bug, Low) "Logged Events" implied lifetime total - FIXED
+Relabelled "Local Ledger ... retained on this machine".
+
+### NEW-20 (Bug, Medium) `go -C <dir> test` is classified as action `dev:go:-C` - OPEN
+`decomposer.go` takes `tokens[1]` as the go subcommand, so `go -C bap-edge test ./cmd` becomes `dev:go:-C` and never
+meets the `dev:go:test` tier, although `approval_session.go` (`SessionScope`) already understands `-C`. Fix: skip
+`-C <dir>` only when `<dir>` stays inside the workspace (`insideDir`); an outside directory must keep asking a human.
+Do this before installing a build, because a session rule records action names and would stop matching.
+
+### NEW-21 (Gap, Medium) Approval prompt never mentions "approve for this session" - OPEN
+The pending-approval text offers `bapedge zsp approve <id>` and the auto-approve window, but not
+`bapedge zsp approve <id> --session`, which is the narrower and safer option (one session, one workspace, one shell,
+signed, 4 h default, 12 h maximum). Show it when `CheckSessionApprovable` succeeds, with the scope it would cover.
+
+### NEW-22 (Gap, Low) Session scope covers only `go test` and `go vet` - OPEN
+Candidates: `gofmt -l/-d` and in-workspace `gofmt -w` (now classified narrowly), `go build` only if it can be made not
+to leave an executable. Chains and pipes (`cd x; go vet | Select-Object ...`) are never session-approvable, so agents
+should issue plain commands; the review could flag agents that keep issuing non-rememberable commands.
+
+### NEW-23 (Bug, Medium) Auto-approve window open, but plain `go vet`/`go test` still waited for a human - OPEN
+Observed 2026-12-17 with a window open until 19:16Z. Not yet explained; check the ledger once window events are recorded.
+
+### NEW-24 (Bug, High) New audit fields are dropped by both upload paths unless added by hand - FIXED for approval_detail
+`audit.Transmit` and `audit.FlushOfflineAudit` build their payload field by field, so `approval_detail` never reached
+the control plane. Regression test `TestFlushUploadsTheApprovalDetail`. Follow-up: build the payload from the struct
+(one list, no second copy) so the next field cannot be forgotten.
+
+### NEW-27 (Bug, High) Claude Code native hooks report nothing: Layer 1 is silent - OPEN
+Found by the first real review (docs/BAP_TRANSACTION_SHOWCASE_2026-12-17.md). `hook_silent` for every real session,
+C1 NOT_OBSERVED, plugin State Degraded / Enforcement Unverified. Native Read/Write/Edit are unrecorded. Find why the
+hook callbacks never arrive (plugin install, approval in the client, or the callback path), and make `status` say which.
+
+Findings so far (read-only, 2026-12-17):
+- The workspace `.claude/settings.json` registers every hook (SessionStart, UserPromptSubmit, PreToolUse `*`, Stop,
+  SessionEnd) as `C:\Users\User\bin\interceptor.exe`. That file does not exist: `C:\Users\User\bin` holds
+  `bapedge.exe` and `plugins\claude\scripts\bap-hook-adapter.exe`, no `interceptor.exe`. A hook whose command is
+  missing fails without blocking, so native tools run and nothing is recorded. This is a fail-open gap.
+- `<state>\hook-evidence\` is empty: no adapter has ever written a callback for this machine.
+- The plugin's own `plugins\claude\hooks\hooks.json` points at `bap-hook-adapter` and covers PostToolUse as well,
+  but it only applies when Claude loads that plugin. The settings file above does not.
+- `status` marks a plugin Degraded exactly when plugin files exist, the agent is running and no hook callback was
+  seen (`cmd/plugin.go`). So Degraded is the correct reading, not a status bug.
+- Unproven: whether the desktop app launch path ever loads the plugin. Confirm by running a harmless native Read and
+  checking for a `hook` row in `bapedge history --review`.
+Fix direction: (1) make the installer write the adapter path that exists, or fail loudly when the target is missing;
+(2) make `status` check that every hook command in the active settings resolves to a file and say "hook command
+missing: <path>"; (3) treat an unresolvable PreToolUse hook as a finding in `history --review`, not just silence.
+
+### NEW-28 (Bug, Medium) Discovery receipts stay PENDING while the spool says 0 - OPEN
+Eight scan receipts never uploaded; `status` shows "Scan Receipt: PENDING" next to "Spool Backlog: 0 (all ingested)".
+The spool figure covers audit events only. Either upload the receipts or label the line "audit events".
+
+### NEW-29 (Bug, Low) Expired approval requests stay on disk - FIXED by `bapedge heal` (HEAL-004)
+Correction: the first write-up said `req-0ced6a87` sat pending all day. That was wrong: requests live 30 minutes and
+`status` already hides expired ones. The real gap is that requests which expire undecided are never cleaned up.
+`bapedge heal` now sets them aside (quarantine, nothing deleted).
+
+### NEW-31 (Gap, High) 14 ledger fields never reach the control plane - OPEN
+Found by `TestUploadRecordCoversEveryLedgerField` (internal/audit). The upload carries 33 fields; these stay on the
+workstation: `process_tree`, `parent_pid`, `process_pid`, `caller_binary`, `caller_hash`, `lineage`, `lineage_tree`,
+`root_agent_id`, `requesting_session_id`, `linked_session_ids`, `policy_eval_ms`, `pre_exec_ms`,
+`destination_tenant_id`, `error`. Several are the evidence needed to answer "what did BAP miss": who the caller
+binary was and its hash, the process tree, and which sessions are linked. The control plane's ingest contract and
+storage must accept them first (additive, optional fields). The test keeps this list explicit: a new field fails the
+build until it is either uploaded or added to the list with a reason.
+
+### NEW-30 (Bug, Low) Status and review counted differently - FIXED
+`status` read only the pending ledger (reported zero), then counted one event once per archive (356 vs 207), and
+`history --review --since` was refused. Fixed with tests; also `*.cursor` files no longer count as ledgers.
+
+### NEW-26 (Epic, High) Identity: keep the authority layer, make the identity layer standard and hardened - PLANNED
+Assessment 2026-12-17, from reading the code (not a security audit). Strong: per-instance credentials bound to
+definition, executable hash and profile digest; proof of possession; delegation with attenuating ceilings; single-use
+grants with budgets, replay cache and status list; Ed25519 and ML-DSA-65. Weak: (1) SPIFFE-shaped IDs with custom
+`bap.credential.v1` tokens, so no X.509/JWT-SVID, no Workload API, no federation, and three ID shapes in use;
+(2) grant and workstation keys derived from one control-plane secret, no KMS/HSM, no key-rotation found for them,
+legacy one-year workstation tokens still accepted; (3) `GenerateTPMQuote` is an HMAC simulation, production
+attestation is a hash allowlist and dev mode trusts the first hash seen; (4) local binding is by process (job object
+or subreaper), documented as not isolation; (5) single control plane, SQLite, no HA. Order of work: one ID shape via
+`trustdomain`; emit and accept JWT-SVID and X.509-SVID plus a SPIFFE Workload API facade on identityd (so SPIRE can be
+the attestor and BAP the authority); KMS/HSM keys with kid rotation and a published key set; real TPM quotes; retire
+legacy tokens; then HA and the WIMSE/OAuth agent-identity drafts.
+
+### NEW-25 (Feature, High) Two-way audit sync: edge announces and catches up, control plane can demand a sweep - BUILT, not yet installed
+Built 2026-12-17. Control plane: `internal/syncstate` (rules), `POST /api/v1/audit/sync/hello` and `/result`
+(workstation), `POST /api/v1/admin/sync/request` and `GET /api/v1/admin/sync/status` (administrator), console panel
+"Is every workstation's record here?". Edge: `audit.CheckIn/Sweep/ReportSweep`, daemon worker every 30 s (first after
+2 s), each demand performed once. A sweep is demanded when an administrator asks, or a workstation holds unsent events
+and nothing has arrived for 5 min (2 min cooldown). Held in memory on the control plane. Not done: a full historical
+re-upload from the recovery archive; sync state surviving a control-plane restart; `bapedge status` showing the
+workstation's own last check-in; a console control to demand a sweep from one workstation only when it is offline.
+Original proposal follows.
+Today: the daemon flushes its spool every 5 s while it runs, and `sync`, `status` and `watch` flush on demand. Nothing
+tells the control plane "I have events you have not seen", it cannot ask for them, and a session batch refused with
+HTTP 403 is retained with no one told. Proposal: (1) edge `hello` manifest on daemon start, enrollment and reconnect
+(unsent count, oldest unsent, ledger tail hash) followed by an immediate flush; (2) control plane tracks last event per
+workstation and answers hello and heartbeat with a `sync` directive when a live workstation has sent nothing for N
+minutes, the manifest shows a backlog, or an administrator pressed Request sync in the console; (3) edge runs the
+flush plus recovery-archive replay and reports `{sent, remaining, refused, errors}`; the console shows last sync,
+demanded or not, per workstation. Pull of already-retained records only: the directive cannot execute anything.
+
+### NEW-19 (Gap, Medium) Layer 1 hook plugins Degraded/Unverified for 4 of 5 clients - OPEN
+claude-code, copilot, antigravity, codex plugins show Degraded; no hook evidence in 24h while the broker reports.
+Investigate per client whether the hook is unapproved, not installed, or not firing.
