@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -39,9 +40,33 @@ func TestSessionScope(t *testing.T) {
 	}
 }
 
+// requireApprovalForGoTests installs a signed policy under which go test and go vet need a human, as an
+// organisation can choose. The default policy allows them inside the workspace; they used to need approval
+// only because `go -C <dir> test` was misclassified as an unknown action (NEW-20), and a session rule is only
+// worth testing where approval is actually required.
+func requireApprovalForGoTests(t *testing.T, zsp string) {
+	t.Helper()
+	raw, err := os.ReadFile("default_permission_policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`("id":\s*"allow-build-and-test",\s*"tier":\s*)"allow"`)
+	if !re.Match(raw) {
+		t.Fatal("the default policy no longer has the allow-build-and-test rule this fixture tightens")
+	}
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, re.ReplaceAll(raw, []byte(`${1}"approve"`)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallSignedPermissionPolicy(zsp, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newSessionFixture(t *testing.T) coachFixture {
 	t.Helper()
 	f := coachFixture{zsp: t.TempDir(), ws: t.TempDir()}
+	requireApprovalForGoTests(t, f.zsp)
 	// Real folders: what a command is checked against depends on which of its paths exist.
 	if err := os.MkdirAll(filepath.Join(f.ws, "sub", "pkg"), 0o700); err != nil {
 		t.Fatal(err)

@@ -610,6 +610,28 @@
         </form>
       </section>
 
+      <section class="panel" aria-labelledby="syncH" id="syncPanel">
+        <h2 id="syncH">Is every workstation's record here?</h2>
+        <p class="cov-note">Each workstation announces what it has not yet uploaded. The control plane asks for a sweep when a connected workstation has sent nothing for a while but holds events, and you can ask for one yourself. A stopped daemon answers when it next connects.</p>
+        <div class="sess-form">
+          <button class="btn ghost" type="button" id="syncLoad" data-admin-control>Refresh</button>
+          <button class="btn" type="button" id="syncAll" data-admin-control>Request sync from all</button>
+          <span id="syncMsg" role="status" style="font-size:12.5px;color:var(--ink-2)"></span>
+        </div>
+        <div id="syncBody" aria-live="polite"><div class="pending">Administrator sign-in is required. Refresh to load.</div></div>
+      </section>
+
+      <section class="panel" aria-labelledby="revH" id="reviewPanel">
+        <h2 id="revH">What flowed through BAP, and what it may have missed</h2>
+        <p class="cov-note">Every session in the window: how each allowed action was authorised and by whom, refusals by cause, and suspected misses. Findings are suspicions with evidence, not verdicts.</p>
+        <div class="sess-form">
+          <label for="revSince">Window</label>
+          <select id="revSince"><option value="1h">last hour</option><option value="24h" selected>last 24 hours</option><option value="7d">last 7 days</option><option value="30d">last 30 days</option></select>
+          <button class="btn ghost" type="button" id="revLoad" data-admin-control>Load review</button>
+        </div>
+        <div id="revBody" aria-live="polite"><div class="pending">Administrator sign-in is required. Choose a window and load the review.</div></div>
+      </section>
+
       <section class="panel coverage" aria-labelledby="covH">
         <h2 id="covH">Where agent sessions are protected</h2>
         <p class="cov-note" id="covNote"></p>
@@ -1380,8 +1402,8 @@
     $('histBody').innerHTML = rows.length ? '<table class="hist"><thead><tr><th>#</th><th>Time (UTC)</th><th>Layer</th><th>Attempted</th><th>Policy wanted</th><th>Result</th><th>Approval / reason</th></tr></thead><tbody>' +
       rows.map(function (e) {
         var what = e.text ? '<i>' + esc(e.text) + '</i>' : '<code>' + esc(e.attempted) + '</code>' + ((e.kind === 'prompt' || e.kind === 'response') && !e.captured ? ' <small>(text not captured)</small>' : '');
-        var who = e.approval ? 'by ' + esc(String(e.approval).replace(/_/g, ' ')) : '';
-        var why = (who ? who + (e.grant_id ? ' · grant ' + esc(e.grant_id) : '') + '<br>' : (e.grant_id ? 'grant ' + esc(e.grant_id) + '<br>' : '')) + esc(e.reason || '') + (e.failed ? ' failed (exit ' + esc(e.exit_code) + ')' : '');
+        var who = e.approval ? 'by ' + esc(e.approval === 'session' ? 'session pattern' : String(e.approval).replace(/_/g, ' ')) : '';
+        var why = (who ? who + (e.grant_id ? ' · grant ' + esc(e.grant_id) : '') + '<br>' : (e.grant_id ? 'grant ' + esc(e.grant_id) + '<br>' : '')) + (e.approval_detail ? '<small class="mono">' + esc(e.approval_detail) + '</small><br>' : '') + esc(e.reason || '') + (e.failed ? ' failed (exit ' + esc(e.exit_code) + ')' : '');
         return '<tr class="h-' + esc(e.outcome) + (e.danger ? ' h-danger' : '') + '"><td>' + e.seq + '</td><td>' + esc(String(e.time).replace('T', ' ').slice(11, 19)) + '</td><td>' + esc(e.layer || '') + '</td><td>' + what + (e.danger ? ' <span class="hist-chip bad">danger zone</span>' : '') + '</td><td>' + esc(String(e.policy_decision || '').replace(/_/g, ' ')) + (e.policy_derived ? ' <small>(inferred)</small>' : '') + '</td><td>' + histLabel(e) + '</td><td>' + why + '</td></tr>';
       }).join('') + '</tbody></table>' : '<div class="pending">Nothing in this view.</div>';
     var gaps = (t.gaps || []).slice();
@@ -1402,6 +1424,81 @@
       $('histBody').innerHTML = '<div class="pending">' + (String(err.message) === '401' || String(err.message) === '403' ? 'Administrator sign-in is required to read a session history.' : 'The history could not be loaded (' + esc(err.message) + ').') + '</div>';
     });
   }
+  /* ---------- fleet review: everything that flowed through BAP, who authorised it, what may be missed ---------- */
+  var REV_SOURCES = [['policy', 'Policy allowed it, no one needed'], ['manual_human', 'A person approved that request'], ['session_pattern', 'Session pattern (a person approved a pattern for the session)'], ['remembered_rule', 'Remembered rule'], ['auto_approve_window', 'Auto-approve window']];
+  function revTable(head, rows) {
+    return '<table class="hist"><thead><tr>' + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+  }
+  function revRender(r) {
+    var t = r.totals || {}, out = [];
+    out.push('<div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0">' +
+      '<span class="hist-chip"><b>' + (t.events || 0) + '</b> actions</span><span class="hist-chip ok"><b>' + (t.allowed || 0) + '</b> allowed</span><span class="hist-chip bad"><b>' + (t.blocked || 0) + '</b> blocked</span>' +
+      '<span class="hist-chip"><b>' + (t.real_sessions || 0) + '</b> real sessions</span><span class="hist-chip"><b>' + (t.fixture_sessions || 0) + '</b> test sessions (excluded)</span>' +
+      '<span class="hist-chip' + (r.truncated ? ' warn' : '') + '">' + (r.events_read || 0) + ' events read' + (r.truncated ? ' (cut short by the limit)' : '') + '</span></div>');
+    var by = r.allowed_by_authorisation || {};
+    var auth = REV_SOURCES.filter(function (s) { return by[s[0]]; }).map(function (s) { return '<tr><td>' + esc(s[1]) + '</td><td>' + by[s[0]] + '</td></tr>'; });
+    out.push('<h3>How allowed actions were authorised</h3>' + (auth.length ? revTable(['Authorised by', 'Actions'], auth) : '<div class="pending">No allowed actions in this window.</div>'));
+    var rules = (r.rules_that_approved || []).map(function (u) { return '<tr><td>' + esc(String(u.source).replace(/_/g, ' ')) + '</td><td class="mono">' + esc(u.detail) + '</td><td>' + u.uses + '</td><td>' + esc(String(u.last).replace('T', ' ').slice(0, 19)) + '</td></tr>'; });
+    if (rules.length) out.push('<h3>Rules and windows that approved actions, and who made them</h3>' + revTable(['Kind', 'Rule and who approved it', 'Uses', 'Last used (UTC)'], rules));
+    var ev = (r.approval_events || []).map(function (e) { return '<tr><td>' + esc(String(e.time).replace('T', ' ').slice(0, 19)) + '</td><td>' + esc(String(e.kind).replace(/_/g, ' ')) + '</td><td class="mono">' + esc(e.detail) + '</td></tr>'; });
+    out.push('<h3>Approval decisions and auto-approve windows (who, when)</h3>' + (ev.length ? revTable(['Time (UTC)', 'What', 'Detail'], ev) : '<div class="pending">None recorded in this window. Approvals and windows made before workstations ran this version were not written to the ledger.</div>'));
+    var why = r.refusals_by_reason || {}, wk = Object.keys(why).sort();
+    if (wk.length) out.push('<h3>Refusals by cause</h3>' + revTable(['Cause', 'Refusals'], wk.map(function (k) { return '<tr><td>' + esc(k.replace(/_/g, ' ')) + '</td><td>' + why[k] + '</td></tr>'; })));
+    var lay = r.events_by_reporting_layer || {}, lk = Object.keys(lay).sort();
+    if (lk.length) out.push('<h3>Where actions were seen</h3>' + revTable(['Reporting layer', 'Actions'], lk.map(function (k) { return '<tr><td>' + esc(k || '(unlabeled)') + '</td><td>' + lay[k] + '</td></tr>'; })));
+    var fs = (r.findings || []).map(function (f) { return '<tr><td><span class="hist-chip ' + (f.severity === 'warn' ? 'warn' : '') + '">' + esc(f.severity) + '</span></td><td>' + esc(String(f.kind).replace(/_/g, ' ')) + (f.session_id ? '<br><small class="mono">' + esc(String(f.session_id).slice(0, 12)) + '</small>' : '') + '</td><td>' + esc(f.detail) + (f.suggest ? '<br><small>→ ' + esc(f.suggest) + '</small>' : '') + '</td></tr>'; });
+    out.push('<h3>Suspected misses and mistakes (' + fs.length + ')</h3>' + (fs.length ? revTable(['Severity', 'Kind', 'Evidence and next step'], fs) : '<div class="pending">None found in this window. See the limits below.</div>'));
+    var ss = (r.sessions || []).filter(function (s) { return !s.fixture; }).slice(0, 50).map(function (s) { return '<tr data-hist-session="' + esc(s.session_id) + '" tabindex="0"><td class="mono">' + esc(String(s.session_id).slice(0, 12)) + '</td><td>' + esc(s.source || '') + '</td><td>' + s.events + '</td><td>' + s.allowed + '</td><td>' + s.blocked + '</td><td>' + esc((s.reporting_layers || []).join(', ')) + '</td><td>' + esc(String(s.last).replace('T', ' ').slice(0, 19)) + '</td></tr>'; });
+    if (ss.length) out.push('<h3>Sessions (double-click a row for its full history)</h3>' + revTable(['Session', 'Agent', 'Actions', 'Allowed', 'Blocked', 'Seen by', 'Last (UTC)'], ss));
+    out.push('<div style="margin-top:12px;font-size:12.5px;color:var(--ink-2)"><b>What this review cannot see</b><ul>' + (r.limits || []).map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul></div>');
+    $('revBody').innerHTML = out.join('');
+  }
+  function loadReview() {
+    if (S.mode === 'demo') return;
+    $('revBody').innerHTML = '<div class="pending">Reading the ledger…</div>';
+    getJSON('/api/v1/admin/history/review?since=' + encodeURIComponent($('revSince').value)).then(revRender).catch(function (err) {
+      $('revBody').innerHTML = '<div class="pending">' + (String(err.message) === '401' || String(err.message) === '403' ? 'Administrator sign-in is required to read the review.' : 'The review could not be loaded (' + esc(err.message) + ').') + '</div>';
+    });
+  }
+  /* ---------- audit sync: is every workstation's record here, and ask for a sweep ---------- */
+  var SYNC_LABEL = { in_sync: ['ok', 'In sync'], backlog: ['warn', 'Holds unsent events'], sweep_requested: ['warn', 'Sweep requested'], not_checking_in: ['bad', 'Not checking in'] };
+  function syncWhen(t) { return t ? esc(String(t).replace('T', ' ').slice(0, 19)) : '-'; }
+  function syncRender(d) {
+    var rows = (d && d.workstations) || [];
+    if (!rows.length) { $('syncBody').innerHTML = '<div class="pending">No workstation has checked in since the control plane started. Workstations running a current bapedge check in within a minute.</div>'; return; }
+    $('syncBody').innerHTML = '<table class="hist"><thead><tr><th>Workstation</th><th>State</th><th>Last event received (UTC)</th><th>Last check-in (UTC)</th><th>Unsent</th><th>Last sweep</th><th></th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        var l = SYNC_LABEL[r.status] || ['', r.status];
+        var sweep = r.last_sweep_at ? syncWhen(r.last_sweep_at) + '<br><small>' + esc(r.last_sweep_sent) + ' sent, ' + esc(r.last_sweep_remaining) + ' left' + (r.last_sweep_why ? ' · ' + (r.last_sweep_why === 'requested' ? 'you asked' : 'noticed backlog') : '') + (r.last_sweep_error ? '<br>' + esc(r.last_sweep_error) : '') + '</small>' : '-';
+        var unsent = esc(r.unsent) + (r.refused ? '<br><small>' + esc(r.refused) + ' refused by the control plane</small>' : '') + (r.oldest_unsent ? '<br><small>oldest ' + syncWhen(r.oldest_unsent) + '</small>' : '');
+        return '<tr><td class="mono">' + esc(r.instance_id) + (r.version ? '<br><small>bapedge ' + esc(r.version) + '</small>' : '') + '</td><td><span class="hist-chip ' + l[0] + '">' + esc(l[1]) + '</span>' + (r.requested_at ? '<br><small>asked ' + syncWhen(r.requested_at) + '</small>' : '') + '</td><td>' + syncWhen(r.last_event_at) + '</td><td>' + syncWhen(r.last_hello_at) + '</td><td>' + unsent + '</td><td>' + sweep + '</td>' +
+          '<td><button class="btn ghost" type="button" data-sync-instance="' + esc(r.instance_id) + '" data-admin-control' + (r.status === 'sweep_requested' ? ' disabled' : '') + '>Request sync</button></td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  function loadSync() {
+    if (S.mode === 'demo') return;
+    getJSON('/api/v1/admin/sync/status').then(syncRender).catch(function (err) {
+      $('syncBody').innerHTML = '<div class="pending">' + (String(err.message) === '401' || String(err.message) === '403' ? 'Administrator sign-in is required to read sync state.' : 'Sync state could not be loaded (' + esc(err.message) + ').') + '</div>';
+    });
+  }
+  function requestSync(payload) {
+    $('syncMsg').textContent = 'Asking…';
+    apiFetch('/api/v1/admin/sync/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (d) { $('syncMsg').textContent = 'Asked ' + d.workstations + ' workstation(s). Each answers at its next check-in; refresh to see the result.'; loadSync(); })
+      .catch(function (err) { $('syncMsg').textContent = String(err.message) === '401' || String(err.message) === '403' ? 'Administrator sign-in is required to request a sync.' : 'The request failed (' + err.message + ').'; });
+  }
+  (function wireSync() {
+    var l = $('syncLoad'), a = $('syncAll'), b = $('syncBody');
+    if (l) l.addEventListener('click', loadSync);
+    if (a) a.addEventListener('click', function () { requestSync({ all: true }); });
+    if (b) b.addEventListener('click', function (ev) { var btn = ev.target.closest('[data-sync-instance]'); if (btn) requestSync({ instance_id: btn.getAttribute('data-sync-instance') }); });
+  })();
+  (function wireReview() {
+    var b = $('revLoad'); if (b) b.addEventListener('click', loadReview);
+    var body = $('revBody');
+    if (body) body.addEventListener('dblclick', function (ev) { var tr = ev.target.closest('tr[data-hist-session]'); if (tr) openHistory(tr.getAttribute('data-hist-session')); });
+  })();
   (function wireHistory() {
     var body = $('covBody');
     if (body) {

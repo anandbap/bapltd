@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -129,6 +130,23 @@ func TestParseSessionFlags(t *testing.T) {
 // permitted without a new request and recorded as such. Decision-only so nothing is compiled.
 func TestSessionApprovalThroughTheBroker(t *testing.T) {
 	f := newRetryFixture(t)
+	// The default policy now allows go test in the workspace (`go -C <dir>` is no longer misclassified as an
+	// unknown action), so install a signed policy where it needs a human, as an organisation can choose.
+	raw, err := os.ReadFile(filepath.Join("..", "internal", "authz", "default_permission_policy.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`("id":\s*"allow-build-and-test",\s*"tier":\s*)"allow"`)
+	if !re.Match(raw) {
+		t.Fatal("the default policy no longer has the allow-build-and-test rule this test tightens")
+	}
+	tight := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(tight, re.ReplaceAll(raw, []byte(`${1}"approve"`)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := authz.InstallSignedPermissionPolicy(f.zsp, tight); err != nil {
+		t.Fatal(err)
+	}
 	const session = "sess-approve-for-session"
 	if err := os.MkdirAll(filepath.Join(f.root, "sub", "pkg"), 0700); err != nil {
 		t.Fatal(err)

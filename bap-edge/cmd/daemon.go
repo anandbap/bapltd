@@ -210,6 +210,7 @@ func (s *DaemonServer) Start() error {
 	go s.runHeartbeatWorker(ctx)
 	go s.runSessionHeartbeatWorker(ctx)
 	go s.runSpoolWorker(ctx)
+	go s.runAuditSyncWorker(ctx)
 	go s.runSessionReconcileWorker(ctx)
 	go s.runProcessObservationWorker(ctx)
 	go s.runDiscoveryWorker(ctx)

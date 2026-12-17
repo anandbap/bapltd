@@ -89,7 +89,7 @@ func buildSessionHistory(id string, events []audit.Event, sess *session.Session,
 		rows = append(rows, sessionhistory.Row{
 			EventID: ev.EventID, SessionID: ev.SessionID, Source: ev.Source, Layer: ev.ReportingLayer,
 			Executable: ev.Executable, FullCommand: ev.FullCommand, Decision: ev.Decision,
-			PolicyDecision: ev.PolicyDecision, Approval: ev.Approval, GrantID: ev.GrantID, Reason: ev.Reason,
+			PolicyDecision: ev.PolicyDecision, Approval: ev.Approval, ApprovalDetail: ev.ApprovalDetail, GrantID: ev.GrantID, Reason: ev.Reason,
 			Concept: ev.ZSPConcept, Action: ev.CanonicalAction, Resource: ev.CanonicalResource,
 			UserPrompt: ev.UserPrompt, AgentResponse: ev.AgentResponse, PromptHash: ev.PromptHash,
 			UserEmail: ev.UserEmail, PromptCaptured: ev.PromptCaptured || ev.UserPrompt != "",

@@ -1132,8 +1132,12 @@ func RunStatus(args []string) error {
 					"instance_summary": otherStatus.Description,
 				},
 			},
-			"workspace": authz.GetWorkspaceRoot(),
-			"state_dir": state.Dir(),
+			"policy_freshness": currentPolicyFreshness(),
+			"identity_service": currentIdentityService(),
+			"authority":        currentAuthority(time.Now()),
+			"evidence":         collectEvidence(auditLogPath, time.Now()),
+			"workspace":        authz.GetWorkspaceRoot(),
+			"state_dir":        state.Dir(),
 			"defense_layers": map[string]any{
 				"architecture": "5-Layer Defense-in-Depth",
 				"layers": []map[string]any{
@@ -1183,12 +1187,13 @@ func RunStatus(args []string) error {
 	fmt.Printf("  User:             %s\n", username)
 	fmt.Printf("  Daemon Version:   %s\n", version.Version)
 	if cpConnected && cpServerVersion != "" {
-		fmt.Printf("  Control Plane:    %s [v%s | %s]\n", serverURL, cpServerVersion, compatibilityStatus)
+		fmt.Printf("  Control Plane:    %s [%s | %s]\n", serverURL, displayVersion(cpServerVersion), compatibilityStatus)
 	} else {
 		fmt.Printf("  Control Plane:    %s [%s]\n", serverURL, cpStatusText)
 	}
-	if adminTok := resolveAdminToken(); adminTok != "" && cpConnected {
-		fmt.Printf("  Web Dashboard:    %s/dashboard/v3/?token=%s\n", serverURL, adminTok)
+	if cpConnected {
+		// The administrator token is never printed: terminal scrollback and transcripts keep it.
+		fmt.Printf("  Web Dashboard:    %s (sign in; no token is shown here)\n", dashboardURL(serverURL))
 	}
 	fmt.Printf("  Operating Mode:   %s\n", operatingModeDesc)
 	fmt.Printf("  Enforcement:      %s\n", enforcement.describe())
@@ -1308,9 +1313,20 @@ func RunStatus(args []string) error {
 		fmt.Printf("    • Scan Receipt:       ACKNOWLEDGED by Central Control Plane (RunID: %s, Received: %s)\n",
 			discReceipt.RunID, discReceipt.ReceivedAt.Format(time.RFC3339))
 	} else if cpConnected {
-		fmt.Printf("    • Scan Receipt:       PENDING upload to Control Plane (%d observation(s) spooled locally)\n", len(discoveredItems))
+		fmt.Printf("    • Scan Receipt:       PENDING: the Control Plane has not acknowledged it (%d observation(s) spooled locally; the audit spool below is separate)\n", len(discoveredItems))
 	} else {
 		fmt.Printf("    • Scan Receipt:       QUEUED LOCALLY (%d observation(s) spooled locally; control plane offline)\n", len(discoveredItems))
+	}
+	if !receiptAcked {
+		if raw, err := os.ReadFile(filepath.Join(discoveryDir, "last-upload.json")); err == nil {
+			var last struct {
+				FailedAt time.Time `json:"failed_at"`
+				Error    string    `json:"error"`
+			}
+			if json.Unmarshal(raw, &last) == nil && last.Error != "" {
+				fmt.Printf("                          last upload failed %s: %s\n", last.FailedAt.UTC().Format("15:04:05Z"), last.Error)
+			}
+		}
 	}
 	if len(receiptHistory) > 0 {
 		fmt.Printf("    • Receipt History (Top %d):\n", len(receiptHistory))
@@ -1339,10 +1355,69 @@ func RunStatus(args []string) error {
 		fmt.Println("    • Status:         No cached policy found (Default baseline active)")
 	}
 
-	// 4. Inspect 5-Layer Defense-in-Depth Compliance
-	fmt.Println("\n  5-LAYER DEFENSE-IN-DEPTH COMPLIANCE STATUS:")
-	for _, layerLine := range layerStatusLines(observedLayers(auditLogPath)) {
+	// 3B. Can the broker use the policy right now? Reported exactly as the broker will hit it.
+	pf := currentPolicyFreshness()
+	fmt.Println("\n  POLICY FRESHNESS (what the broker will do with the cached policy):")
+	fmt.Printf("    • State:          %s\n", strings.ToUpper(pf.State))
+	fmt.Printf("    • Detail:         %s\n", pf.Detail)
+	if pf.LastSync != "" {
+		fmt.Printf("    • Last Sync:      %s\n", pf.LastSync)
+	}
+	if pf.ValidUntil != "" {
+		fmt.Printf("    • Valid Until:    %s", pf.ValidUntil)
+		if pf.Remaining != "" {
+			fmt.Printf(" (%s left)", pf.Remaining)
+		}
+		fmt.Println()
+	}
+
+	// 3C. Identity and authority: who is acting, what authority exists, what waits for a human.
+	idSvc := currentIdentityService()
+	auth := currentAuthority(time.Now())
+	fmt.Println("\n  IDENTITY & AUTHORITY:")
+	fmt.Printf("    • Identity Svc:   %s", strings.ToUpper(idSvc.State))
+	if idSvc.Addr != "" {
+		fmt.Printf(" at %s", idSvc.Addr)
+	}
+	fmt.Println()
+	if idSvc.Hint != "" {
+		fmt.Printf("                      %s\n", idSvc.Hint)
+	}
+	fmt.Printf("    • Active Grants:  %d (spent or expired on disk: %d)\n", auth.ActiveGrants, auth.ExhaustedOrOld)
+	if on, until, by := authz.AutoApproveStatus(authz.ResolveZSPDir()); on {
+		fmt.Printf("    • AUTO-APPROVE WINDOW OPEN until %s, opened by %s: approve-tier requests are granted without asking anyone\n", until.Format(time.RFC3339), by)
+	} else {
+		fmt.Println("    • Auto-Approve:   OFF (approve-tier requests wait for a human)")
+	}
+	if len(auth.PendingApprovals) > 0 {
+		fmt.Printf("    • Pending Human Approvals: %d - run `bapedge zsp approve <id>` in your own terminal:\n", len(auth.PendingApprovals))
+		for _, id := range auth.PendingApprovals {
+			fmt.Printf("        - %s\n", id)
+		}
+	} else {
+		fmt.Println("    • Pending Human Approvals: 0")
+	}
+
+	// 4. Inspect 5-Layer Defense-in-Depth Compliance. Layers (L1-L5) are where an action can be
+	// intercepted; Controls (C1-C5) are which check actually ran. "Observed" means events were
+	// received in the last 24h, never that every action is intercepted.
+	evidence := collectEvidence(auditLogPath, time.Now())
+	fmt.Println("\n  5-LAYER DEFENSE-IN-DEPTH - WHERE ACTIONS ARE INTERCEPTED (L1-L5):")
+	for _, layerLine := range layerEvidenceLines(layerStatusLines(observedLayers(auditLogPath)), evidence) {
 		fmt.Println(layerLine)
+	}
+	fmt.Println("\n  PROTECTION CONTROLS - WHICH CHECKS RAN (C1-C5, last 24h):")
+	for _, l := range controlLines(evidence) {
+		fmt.Println(l)
+	}
+	fmt.Println("\n  HOOK COMMANDS (do the registered hooks point at files that exist?):")
+	hookProblems, hookFiles := currentHookCommandCheck(authz.GetWorkspaceRoot())
+	for _, l := range hookCommandLines(hookProblems, hookFiles) {
+		fmt.Println(l)
+	}
+	fmt.Println("\n  SELF-HEAL (problems BAP can fix itself):")
+	for _, l := range healHintLines(findHealIssues(currentHealEnv())) {
+		fmt.Println(l)
 	}
 
 	// 5. Telemetry & Offline Spool
@@ -1355,10 +1430,10 @@ func RunStatus(args []string) error {
 	} else if otherStatus.OtherRunning && !otherStatus.Unresponsive && (totalLogged > 0 || staleCount > 0) {
 		fmt.Printf("    • Auto-Sync:      ⏸️  Deferred (%s; sync delegated to active instance)\n", otherStatus.Description)
 	}
-	fmt.Printf("    • Logged Events:  %d total (Allowed: %d, Denied: %d)\n", totalLogged, allowedCount, deniedCount)
+	fmt.Printf("    • Local Ledger:   %d event(s) retained on this machine (Allowed: %d, Denied: %d)\n", totalLogged, allowedCount, deniedCount)
 	fmt.Printf("    • Prompts Count:  %d observed across active sessions\n", totalPrompts)
 	if totalLogged == 0 {
-		fmt.Println("    • Spool Backlog:  0 pending entries (All audit logs ingested by Control Plane)")
+		fmt.Println("    • Spool Backlog:  0 audit event(s) waiting (every recorded audit event has been uploaded; scan receipts above are counted separately)")
 	} else {
 		if cpConnected {
 			fmt.Printf("    • Spool Backlog:  %d un-flushed entries in %s\n", totalLogged, auditLogPath)

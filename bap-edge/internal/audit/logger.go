@@ -44,6 +44,11 @@ type AuditEntry struct {
 	// Approval is how a required approval was met: "human", "session", "remembered_rule" or "auto_approve".
 	// GrantID names the permit. Empty when nothing needed approving or nobody approved.
 	Approval            string                     `json:"approval,omitempty"`
+	// ApprovalDetail says through which rule or window the approval was met and who made it, for
+	// example `session-pattern rule=session-ab12 scope="go test in bap-edge" approved_by=anand ...`.
+	// Not part of the entry hash (older entries and the control plane's chain check must keep
+	// verifying); the hashed GrantID still ties the row to its grant.
+	ApprovalDetail      string                     `json:"approval_detail,omitempty"`
 	Reason              string                     `json:"reason,omitempty"`
 	DurationMs          int64                      `json:"duration_ms"`
 	ExitCode            int                        `json:"exit_code"`

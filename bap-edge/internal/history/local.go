@@ -22,7 +22,7 @@ func rowFromAudit(a audit.AuditEntry) Row {
 		Concept: a.ZSPConcept, Action: a.CanonicalAction, Resource: a.CanonicalResource,
 		UserPrompt: a.UserPrompt, PromptHash: a.PromptHash, UserEmail: a.UserEmail,
 		PromptCaptured: a.UserPrompt != "", Time: a.Timestamp, ExitCode: a.ExitCode,
-		Narrowed: a.NarrowingApplied,
+		Narrowed: a.NarrowingApplied, ApprovalDetail: a.ApprovalDetail,
 	}
 }
 
@@ -41,9 +41,18 @@ func scanAudit(path string, fn func(audit.AuditEntry)) error {
 		if line == "" {
 			continue
 		}
-		var a audit.AuditEntry
-		if json.Unmarshal([]byte(line), &a) != nil {
+		// A recovery-archive line wraps the entry as {"epoch","entry"}: every event the daemon has already
+		// uploaded lives there, so a reader that skipped it would see almost nothing of what ran.
+		var wrapped struct {
+			audit.AuditEntry
+			Entry *audit.AuditEntry `json:"entry"`
+		}
+		if json.Unmarshal([]byte(line), &wrapped) != nil {
 			continue
+		}
+		a := wrapped.AuditEntry
+		if wrapped.Entry != nil {
+			a = *wrapped.Entry
 		}
 		fn(a)
 	}
