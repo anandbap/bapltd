@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-controlplane/internal/spiffeid"
 	"bap-controlplane/pkg/types"
 )
 
@@ -83,7 +84,7 @@ func (s *Store) EnrollWorkstation(req types.RegisteredAgent) (*types.RegisteredA
 		}
 	}
 	s.removeIdentityLocked(primary)
-	primary.SPIFFEID = fmt.Sprintf("spiffe://%s/app/%s/instance/%s", s.trustDomain, strings.ToLower(primary.AppID), primary.InstanceID)
+	primary.SPIFFEID = spiffeid.AppInstance(s.trustDomain, strings.ToLower(primary.AppID), primary.InstanceID)
 	primary.TrustDomain = s.trustDomain
 	primary.AgentName = req.AgentName
 	primary.Hostname = req.Hostname

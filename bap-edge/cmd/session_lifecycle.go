@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bap-edge/internal/spiffeid"
 	"bap-edge/internal/trustdomain"
 	"bytes"
 	"crypto/sha256"
@@ -247,10 +248,10 @@ func EnsureSessionStarted(sessionID, appID string, clientPID int, initialPrompt 
 	// fills it in; the 401 handling needs to tell "unenrolled" from "credentials rejected".
 	hadEnrolledIdentity := credSPIFFE != ""
 	if credSPIFFE == "" {
-		credSPIFFE = fmt.Sprintf("spiffe://%s/workstation/%s", trustdomain.Domain(), instanceID)
+		credSPIFFE = spiffeid.Workstation(trustdomain.Domain(), instanceID)
 	}
 
-	sessionSVID := fmt.Sprintf("spiffe://%s/workstation/%s/session/%s", trustdomain.Domain(), instanceID, sessionID)
+	sessionSVID := spiffeid.WorkstationSession(trustdomain.Domain(), instanceID, sessionID)
 	hostname, _ := os.Hostname()
 
 	hooksDisabled := false
@@ -272,7 +273,7 @@ func EnsureSessionStarted(sessionID, appID string, clientPID int, initialPrompt 
 	// 5. Pre-flight registration with Central Control Plane
 	hPID := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%d", sessionID, normAppID, clientPID, time.Now().UnixNano())))
 	principalID := fmt.Sprintf("urn:bap:principal:agent:%s-%s", normAppID, hex.EncodeToString(hPID[:4]))
-	principalSVID := fmt.Sprintf("spiffe://%s/principal/%s", trustdomain.Domain(), principalID)
+	principalSVID := spiffeid.Principal(trustdomain.Domain(), principalID)
 
 	startPayload := map[string]any{
 		"session_id":            sessionID,

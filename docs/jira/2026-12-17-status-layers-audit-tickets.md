@@ -158,6 +158,15 @@ Correction: the first write-up said `req-0ced6a87` sat pending all day. That was
 `status` already hides expired ones. The real gap is that requests which expire undecided are never cleaned up.
 `bapedge heal` now sets them aside (quarantine, nothing deleted).
 
+### NEW-33 (Debt, Medium) SPIFFE IDs were built by hand in 17 places - FIXED in source (step 1 of NEW-26)
+Built: `internal/spiffeid` (identical copy in bap-edge and bap-controlplane) builds every ID BAP issues, one named
+function per kind, and parses them. Output matches what was issued before; values are escaped so they cannot add a
+path segment. Two tests guard it: the two copies must match, and no non-test source may build an ID without the package.
+Still open, needs a decision because it changes real identities: an agent principal has two shapes,
+`/workstation/W/principal/P` (named by the workstation) and `/principal/P` (named by the control plane). Both are kept
+under separate names. Not done: standard credentials (JWT-SVID / X.509-SVID) and hardware-backed keys, which are steps
+2 and 3 of NEW-26. The full edge `./cmd` suite was not re-run after this change; `vet` compiled it.
+
 ### NEW-32 (Gap, Medium) C5 control-plane attestation never observed - BUILT, not yet seen live
 Cause: the control plane judged a workstation's binary only at enrollment and when something asked for a grant
 through the identity service. Everyday ZSP grants are minted on the workstation, so they never reached it, and the
