@@ -48,17 +48,22 @@ func (s *Server) handleSyncHello(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	var m syncstate.Manifest
-	if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+	var hello helloRequest
+	if err := json.NewDecoder(r.Body).Decode(&hello); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
 		return
 	}
+	m := hello.Manifest
 	if m.Unsent < 0 || m.Unsent > 100_000_000 || m.Refused < 0 || m.Refused > 100_000_000 {
 		writeError(w, http.StatusBadRequest, "unsent and refused must be counts")
 		return
 	}
 	m.OldestUnsent, m.TailHash, m.Version = clipText(m.OldestUnsent, 40), clipText(m.TailHash, 128), clipText(m.Version, 40)
-	writeJSON(w, http.StatusOK, s.auditSync.Hello(claims.InstanceID, m, time.Now().UTC()))
+	now := time.Now().UTC()
+	writeJSON(w, http.StatusOK, helloResponse{
+		Directive:   s.auditSync.Hello(claims.InstanceID, m, now),
+		Attestation: s.attestCheckIn(claims, hello.BinaryHash, now),
+	})
 }
 
 func (s *Server) handleSyncResult(w http.ResponseWriter, r *http.Request) {
