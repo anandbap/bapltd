@@ -235,7 +235,7 @@ Kept here on purpose; each has a ticket in [the Jira drafts](jira/2026-12-17-sta
 3. An expired-policy refusal carried the wrong remedy text. (Open.)
 4. Turning auto-approve on or off left no ledger event. (Fixed in the working tree; needs the new build installed.)
 5. `gofmt`, a Go toolchain command, was treated as an unknown binary needing a human. (Fixed, narrowly.)
-6. With an auto-approve window open, plain `go vet`/`go test` still waited for a human. (Open; not yet explained.)
+6. With an auto-approve window open, plain `go vet`/`go test` still waited for a human. (Likely fixed: `go -C <dir> test` was classified as an unknown action, which a window does not cover; it now takes the class of its subcommand. Needs a check on a real window.)
 7. Three different SPIFFE ID shapes appear across receipts and the identity service. (Open.)
 8. The ledger was spread over ten files and mixed test with real sessions. (Review reads all; root cause open.)
 9. The first command in a cold session spent about nine seconds before running. (Open.)
@@ -255,8 +255,17 @@ Not seeing something is not the same as it not happening, so the console checks 
 
 A sweep only asks a workstation to upload records it already holds. It cannot run anything or read anything outside the
 audit ledger. A stopped daemon cannot hear a demand; it answers when it next connects. The console shows a workstation
-that has stopped checking in as **Not checking in**. The sync state is held in memory, so after a control-plane restart
-it fills in again within a minute as workstations check in.
+that has stopped checking in as **Not checking in**. The sync state is stored in the control plane's database, so a
+pending request and the last report survive a restart or redeploy; the last-event time refills at the next check-in.
+
+### What each event tells the console about who ran it
+
+Besides the decision, each event now carries the evidence a reviewer needs to ask "what did BAP miss": the calling
+program and its hash, the process chain, the parent and process IDs, the agent lineage and root agent, the linked
+sessions, the time policy and pre-execution took, the destination tenant, and any error. The workstation reports these
+about itself, so they are evidence, not proof: the control plane stores them outside the tamper-evident hash chain and
+bounds their sizes. A test on the workstation fails if a new ledger field is neither uploaded nor listed as
+deliberately kept local, so a field cannot be recorded locally and never reach the console without someone deciding that.
 
 ### Design rule: assume any layer can be absent
 

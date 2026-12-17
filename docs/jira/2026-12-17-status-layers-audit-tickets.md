@@ -158,7 +158,15 @@ Correction: the first write-up said `req-0ced6a87` sat pending all day. That was
 `status` already hides expired ones. The real gap is that requests which expire undecided are never cleaned up.
 `bapedge heal` now sets them aside (quarantine, nothing deleted).
 
-### NEW-31 (Gap, High) 14 ledger fields never reach the control plane - OPEN
+### NEW-31 (Gap, High) 14 ledger fields never reach the control plane - FIXED in source
+Built: the edge upload carries all 14 fields; the control plane's event record accepts them, keeps them out of the
+hash chain, and bounds each one on ingest (text 500 bytes, ids 128, a path 520, lists 32 entries of 200, process ids
+and timings reset to 0 when negative or absurd). Session history entries show the caller binary, its hash, the
+process tree and the error. The test that listed "kept local" fields now has an empty list, so a new ledger field
+must be uploaded or justified. Still open: the fields are self-reported by the workstation, so the console should
+label them evidence, not proof; and they appear in session history but not yet in the console's Review panel.
+Original finding follows.
+
 Found by `TestUploadRecordCoversEveryLedgerField` (internal/audit). The upload carries 33 fields; these stay on the
 workstation: `process_tree`, `parent_pid`, `process_pid`, `caller_binary`, `caller_hash`, `lineage`, `lineage_tree`,
 `root_agent_id`, `requesting_session_id`, `linked_session_ids`, `policy_eval_ms`, `pre_exec_ms`,
