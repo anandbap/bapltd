@@ -1,11 +1,15 @@
 package sandbox
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestMain(m *testing.M) {
@@ -47,6 +51,17 @@ func TestGitIdentityLookupDoesNotReenterBrokerShim(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("BAP_TEST_GIT_IDENTITY_SHIM", "1")
 	t.Setenv("BAP_IN_BROKER", "")
+
+	// The lookup under test allows git only a few seconds. A freshly written executable can take longer than
+	// that on its first run (antivirus scans it on Windows CI runners), which made the lookup time out and
+	// return nothing. Run the shim once here with a generous limit so it is already scanned and fast.
+	warmCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	warm := exec.CommandContext(warmCtx, filepath.Join(dir, name), "config", "--get", "user.name")
+	warm.Env = append(os.Environ(), "BAP_IN_BROKER=1")
+	if out, err := warm.Output(); err != nil || !strings.Contains(string(out), "Shim Developer") {
+		t.Fatalf("the shim did not run as a git stand-in: %v %q", err, out)
+	}
 
 	got := withGitIdentity(nil, "git commit -m fixture")
 	for key, want := range map[string]string{
