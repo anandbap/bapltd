@@ -251,7 +251,7 @@ func decidePendingApproval(zspDir, id string, approve bool, reviewed *PendingApp
 func ApprovalNotice(id, detail, agentTail string) string {
 	return fmt.Sprintf("HUMAN APPROVAL REQUIRED [%s]: run 'bapedge zsp approve %s' in your terminal.\n"+
 		"Pending Request ID: %s\n%s\n"+
-		"DEVELOPER TIP: for a run of similar requests, 'bapedge zsp autoapprove on --duration 1h' opens a bounded, human-only window (policy, permit and admin escalations stay excluded).\n"+
+		"DEVELOPER TIP: for go test or go vet, 'bapedge zsp approve %s --session' allows that command in that folder for the rest of this session (4h). Anything else is approved one at a time.\n"+
 		"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; %s",
-		id, id, id, detail, id, agentTail)
+		id, id, id, detail, id, id, agentTail)
 }

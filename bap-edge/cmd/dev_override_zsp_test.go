@@ -21,6 +21,7 @@ func TestDevOverrideExecHelper(t *testing.T) {
 		return
 	}
 	version.AllowDevOverrides = os.Getenv("BAP_TEST_OVERRIDE_BUILD_FLAG")
+	installTestDangerGrants() // this child is a test binary; a release binary has no such variable
 	// A stub set by the parent test does not reach this process, whose output is a pipe. A test that
 	// needs "a person at a console" says so through the environment.
 	if os.Getenv("BAP_TEST_AT_CONSOLE") == "1" {

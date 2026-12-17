@@ -32,6 +32,10 @@ type EndpointsConfig struct {
 	EnforcementMode string     `json:"enforcement_mode,omitempty"`
 	// IgnoredModeSources are repository files that asked for a mode other than enforce and were ignored.
 	IgnoredModeSources []string `json:"-"`
+	// RefusedMode is a non-enforce mode that was asked for locally and refused because the control
+	// plane has not switched audit mode on for this machine; RefusedModeWhy says why.
+	RefusedMode    string `json:"-"`
+	RefusedModeWhy string `json:"-"`
 	ConfigSource    string     `json:"-"`
 	// ModeSource is where EnforcementMode came from; ConfigSource follows the endpoints instead.
 	ModeSource string `json:"-"`
@@ -158,6 +162,7 @@ func ResolveEndpoints() EndpointsConfig {
 	if cfg.EnforcementMode == "" {
 		cfg.EnforcementMode = "enforce"
 	}
+	refuseUnauthorisedLooseMode(&cfg)
 	// Login enrollment is the workstation-wide reporting authority. A stale
 	// repository file or shell environment must not redirect an enrolled device.
 	if enrolled := EnrolledControlPlaneURL(); enrolled != "" {
@@ -166,6 +171,38 @@ func ResolveEndpoints() EndpointsConfig {
 	}
 
 	return cfg
+}
+
+// DangerGate says whether a danger-zone option (see policystore) is switched on for this machine
+// by its control plane, and why not when it is not. cmd registers it; with nothing registered
+// nothing is switched on, so a program that forgets to register it fails closed.
+var DangerGate func(id string) (bool, string)
+
+// DangerAuditMode is the danger-zone option that lets the enforcement mode be anything but "enforce".
+const DangerAuditMode = "audit-mode"
+
+// refuseUnauthorisedLooseMode keeps a machine in enforce mode when something local (an environment
+// variable, a file in the profile) asks for audit and the control plane has not switched audit
+// mode on for it. The locked managed configuration never reaches here: an administrator's own
+// choice is not a local override.
+func refuseUnauthorisedLooseMode(cfg *EndpointsConfig) {
+	if cfg.EnforcementMode == "enforce" {
+		return
+	}
+	ok, why := false, "no danger-zone gate is registered"
+	if DangerGate != nil {
+		ok, why = DangerGate(DangerAuditMode)
+	}
+	if ok {
+		return
+	}
+	if cfg.ModeSource != "" {
+		cfg.IgnoredModeSources = append(cfg.IgnoredModeSources, cfg.ModeSource)
+	}
+	cfg.RefusedMode = cfg.EnforcementMode
+	cfg.RefusedModeWhy = why
+	cfg.EnforcementMode = "enforce"
+	cfg.ModeSource = "default (audit mode was asked for but is a danger-zone option: " + why + ")"
 }
 
 // EnrolledControlPlaneURL returns only enrollment metadata, never the proof.

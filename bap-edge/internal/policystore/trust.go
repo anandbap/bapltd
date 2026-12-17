@@ -133,14 +133,21 @@ func (s *Store) PinEnrollment(keyID, publicKeyB64, assetID, serverURL string) er
 	if err != nil || len(raw) != ed25519.PublicKeySize {
 		return fmt.Errorf("invalid policy public key")
 	}
-	// A machine already enrolled with one control plane must not be silently re-pointed at a
-	// different one (a test instance, a look-alike, a mistyped URL): that would swap the rules
-	// it trusts. Re-enrolling with the SAME control plane (key rotation, key loss) is always fine;
-	// moving to another control plane is a deliberate act.
+	// An administrator who locked this machine to one control plane (managed configuration, a folder
+	// the user cannot write) decides the domain. Nothing a user or an agent types can change it.
+	if locked, mismatch := lockedServerMismatch(serverURL); mismatch {
+		return fmt.Errorf("%w: this machine is locked to the control plane %s by its administrator; refusing to enroll with %s",
+			ErrPolicyTampered, locked, normalizeServerURL(serverURL))
+	}
+	// A machine already enrolled with one control plane must not be re-pointed at a different one
+	// (a test instance, a look-alike, a mistyped URL): that would swap the rules it trusts and
+	// everything those rules authorised. Re-enrolling with the SAME control plane (key rotation,
+	// key loss) is always fine. There is deliberately no environment variable or flag for moving
+	// to another control plane: an agent can set both. An administrator removes the enrollment.
 	if existing, ok := s.LoadPin(); ok && existing.ServerURL != "" && serverURL != "" &&
-		normalizeServerURL(serverURL) != existing.ServerURL && os.Getenv("BAP_ALLOW_REPIN") != "1" {
-		return fmt.Errorf("%w: this machine is enrolled with %s; refusing to re-pin to %s (set BAP_ALLOW_REPIN=1 for a deliberate move to a different control plane)",
-			ErrPolicyTampered, existing.ServerURL, normalizeServerURL(serverURL))
+		normalizeServerURL(serverURL) != existing.ServerURL {
+		return fmt.Errorf("%w: this machine is enrolled with %s; refusing to re-pin to %s. Moving a machine to a different control plane needs an administrator to remove its enrollment (%s) first",
+			ErrPolicyTampered, existing.ServerURL, normalizeServerURL(serverURL), s.pinPath())
 	}
 	return s.writePin(TrustAnchor{KeyID: keyID, PublicKey: publicKeyB64, AssetID: assetID, ServerURL: normalizeServerURL(serverURL), PinnedAt: time.Now().UTC().Format(time.RFC3339)})
 }

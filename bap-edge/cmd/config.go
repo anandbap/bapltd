@@ -13,6 +13,23 @@ import (
 )
 
 // RunConfig handles `bapedge config` commands.
+// requireAuditGrant refuses to save a mode that loosens enforcement unless the control plane has
+// switched audit mode on for this machine. Saving it anyway would only mislead: it would be ignored
+// the next time the mode is read, and the person would believe enforcement was off.
+func requireAuditGrant(mode string) error {
+	if mode == "enforce" {
+		return nil
+	}
+	ok, why := false, "no danger-zone gate is registered"
+	if config.DangerGate != nil {
+		ok, why = config.DangerGate(config.DangerAuditMode)
+	}
+	if ok {
+		return nil
+	}
+	return fmt.Errorf("audit mode is a danger-zone option: %s. Ask your control plane administrator to switch it on for this machine (it is off by default and expires on its own)", why)
+}
+
 func RunConfig(args []string) error {
 	if len(args) == 0 || args[0] == "show" {
 		cfg := config.ResolveEndpoints()
@@ -59,6 +76,9 @@ func RunConfig(args []string) error {
 			if m != "enforce" && !authz.IsShadowMode(m) {
 				return fmt.Errorf("invalid --mode %q: use 'audit' (or 'shadow') or 'enforce'", *mode)
 			}
+			if err := requireAuditGrant(m); err != nil {
+				return err
+			}
 			cfg.EnforcementMode = m
 			modeSet = true
 		}
@@ -93,6 +113,9 @@ func RunConfig(args []string) error {
 					m := strings.ToLower(strings.TrimSpace(val))
 					if m != "enforce" && !authz.IsShadowMode(m) {
 						return fmt.Errorf("invalid mode %q: use 'audit' (or 'shadow') or 'enforce'", val)
+					}
+					if err := requireAuditGrant(m); err != nil {
+						return err
 					}
 					cfg.EnforcementMode = m
 					modeSet = true

@@ -546,6 +546,14 @@
             <p>Deployment requires a validated draft and a simulation of that same draft. The fleet freeze state is preserved.</p>
             <button class="btn" id="policyDeploy" disabled>Deploy reviewed policy</button>
           </section>
+          <section class="panel" id="dangerZone" aria-labelledby="dangerHeading" style="border:2px solid #cf222e;border-radius:8px">
+            <h2 id="dangerHeading" style="color:#cf222e">Danger zone</h2>
+            <p>These options <b>loosen enforcement</b> on one machine. Each is <b>off by default</b> and cannot be turned on from the machine itself: an environment variable, a file or a command line is ignored. You switch one on for a single machine, for a limited time (at most 24 hours), and say why. It switches itself off when the time is up, and switching it off here reaches the machine at its next sync. Every change is recorded in the audit trail.</p>
+            <p>A machine only accepts these from the control plane it enrolled with (same address, same key), so a grant cannot be reused on another control plane.</p>
+            <label style="display:block;margin:6px 0">Machine <select id="dzAsset"></select></label>
+            <div id="dzList"></div>
+            <p id="dzStatus" role="status" aria-live="polite">Not loaded.</p>
+          </section>
         </div>
       </section>
     </div>
@@ -1335,14 +1343,6 @@
     render();
   }
 
-  /* ---------- this-session proof card ---------- */
-  function hhmm(t) { return t ? new Date(t).toISOString().slice(11, 16) + ' UTC' : '-'; }
-  function sessHtml(m) {
-    var gap = '<div class="gap"><b>Known gap:</b> BAP records this as <b>claude-code</b> whether it runs in the desktop app or the terminal, so it cannot tell you which one this is. ' +
-      'Closing it means capturing the client type at the hook. Until then, treat the surface as unverified.</div>';
-    return '<div class="sess-head"><span class="pill g">Protected and reporting</span><span class="big">' + esc(m.headline) + '</span></div>' +
-      '<div class="sess-grid">' +
-      '<div><small>Application</small>' + esc(m.app) + '</div>' +
   /* ---------- complete session history (double-click a session) ---------- */
   var HIST = { tl: null, filter: 'all' };
   var HIST_FILTERS = [['all', 'Everything'], ['prevented', 'Prevented'], ['pending', 'Held for approval'], ['approved', 'Approved'], ['allowed', 'Allowed'], ['danger', 'Danger zone'], ['text', 'Prompts & replies']];
@@ -1412,6 +1412,14 @@
     $('histFilters').addEventListener('click', function (ev) { var b = ev.target.closest('[data-hist-filter]'); if (b) { HIST.filter = b.getAttribute('data-hist-filter'); histRender(); } });
   })();
 
+  /* ---------- this-session proof card ---------- */
+  function hhmm(t) { return t ? new Date(t).toISOString().slice(11, 16) + ' UTC' : '-'; }
+  function sessHtml(m) {
+    var gap = '<div class="gap"><b>Known gap:</b> BAP records this as <b>claude-code</b> whether it runs in the desktop app or the terminal, so it cannot tell you which one this is. ' +
+      'Closing it means capturing the client type at the hook. Until then, treat the surface as unverified.</div>';
+    return '<div class="sess-head"><span class="pill g">Protected and reporting</span><span class="big">' + esc(m.headline) + '</span></div>' +
+      '<div class="sess-grid">' +
+      '<div><small>Application</small>' + esc(m.app) + '</div>' +
       '<div><small>Events recorded</small>' + esc(m.n) + '</div>' +
       '<div><small>Latest decision</small>' + esc(m.decision) + '</div>' +
       '<div><small>Blocked</small>' + esc(m.deny) + '</div>' +
@@ -2395,6 +2403,7 @@
               surfaceHtml: surfaceHtml,
               actionHtml: actionHtml,
               surface: appPretty,
+              sessionId: s.session_id,
               detail: s.session_id + ' on ' + host,
               protect: protectText,
               pc: protectClass,
@@ -2403,7 +2412,6 @@
               means: means,
               fix: ''
             };
-              sessionId: s.session_id,
           });
         } else {
           S.coverage = [];
