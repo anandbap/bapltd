@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"bap-controlplane/internal/spiffeid"
 	"bap-controlplane/pkg/types"
 )
 
@@ -120,7 +121,7 @@ func (s *Store) EnrollWithVersion(agentID string, binaryHash, pubKey, hostname, 
 		}
 	}
 
-	spiffeID := fmt.Sprintf("spiffe://%s/app/%s/instance/%s", s.trustDomain, strings.ToLower(parentAgent.AppID), instanceID)
+	spiffeID := spiffeid.AppInstance(s.trustDomain, strings.ToLower(parentAgent.AppID), instanceID)
 
 	if parentAgent.AuthMode == "" {
 		parentAgent.AuthMode = "otc"
