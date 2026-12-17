@@ -7,26 +7,9 @@ import (
 )
 
 // Ledger fields that are deliberately not sent to the control plane. Each is a decision, with its reason.
-// They are the evidence the control plane cannot show today (ticket NEW-31): sending them needs the
-// control plane's ingest contract and storage to take them first.
-const notInContract = "not part of the control-plane ingest contract yet (NEW-31)"
-
-var keptLocal = map[string]string{
-	"error":                 notInContract,
-	"lineage":               notInContract,
-	"lineage_tree":          notInContract,
-	"root_agent_id":         notInContract,
-	"requesting_session_id": notInContract,
-	"linked_session_ids":    notInContract,
-	"policy_eval_ms":        notInContract,
-	"pre_exec_ms":           notInContract,
-	"destination_tenant_id": notInContract,
-	"process_tree":          notInContract,
-	"parent_pid":            notInContract,
-	"process_pid":           notInContract,
-	"caller_binary":         notInContract,
-	"caller_hash":           notInContract,
-}
+// It is empty since NEW-31: the control plane now accepts and stores the workstation evidence fields. A new
+// ledger field must be uploaded, or listed here with the reason it stays on the machine.
+var keptLocal = map[string]string{}
 
 func TestUploadRecordCoversEveryLedgerField(t *testing.T) {
 	rec := uploadRecord(AuditEntry{})
