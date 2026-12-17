@@ -51,6 +51,7 @@ func RunBapsh(args []string) error {
 	}
 
 	sess := *sessionFlag
+	noteClaimedSession(sess) // a name the caller gave: authz checks who owns it before spending its permissions
 	if sess == "" {
 		sess = "sess-bapsh-interactive"
 	}
