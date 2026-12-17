@@ -93,6 +93,9 @@ func RunRegister(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := requireInsecureTLSGrant(*insecureTLS, *serverURL); err != nil {
+		return err
+	}
 
 	// In dev mode, if no OTC was explicitly supplied, auto-request one from control plane
 	if *code == "" && *devMode {

@@ -257,7 +257,9 @@ exit /b %ERRORLEVEL%
                 "--server", self.server_url,
                 "--session-id", session_id,
                 "--app-id", "antigravity",
-                "--pid", str(self.cp_proc.pid),
+                # The agent that owns the session is the process that runs the governed command below.
+                # Registering the control plane's pid as owner makes this session someone else's.
+                "--pid", str(os.getpid()),
                 "--prompt", test_prompt
             ],
             capture_output=True,

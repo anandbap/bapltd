@@ -401,6 +401,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/sessions/prompt", s.requireSessionIdentity(s.handleSessionPrompt))
 	s.mux.HandleFunc("/api/v1/sessions/response", s.requireSessionIdentity(s.handleSessionResponse))
 	s.mux.HandleFunc("/api/v1/sessions/transcript", s.handleSessionTranscript)
+	// Complete per-session timeline: admin reads any session, a workstation only its own by id.
+	s.mux.HandleFunc("/api/v1/sessions/history", s.handleSessionHistory)
 	s.mux.HandleFunc("/api/v1/sessions", s.requireAdminViewer(s.handleListSessions))
 	s.mux.HandleFunc("/api/v1/sessions/", s.handleGetSession)
 	s.mux.HandleFunc("/api/v1/principals", s.requireAdminViewer(s.handlePrincipals))
@@ -2722,9 +2724,54 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
 				Enforce             *bool   `json:"enforce"`
 			} `json:"write_approval"`
+			Danger *struct {
+				Asset   string `json:"asset_id"`
+				Option  string `json:"option"`
+				Enabled bool   `json:"enabled"`
+				Hours   float64 `json:"hours"`
+				Reason  string `json:"reason"`
+				Confirm string `json:"confirm"`
+			} `json:"danger"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+			return
+		}
+		if req.Danger != nil {
+			// The danger zone. Sent on its own, so that a refused request changes nothing. Switching an
+			// option ON needs the machine's id typed back and a reason; switching it OFF needs neither.
+			if req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
+				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil || strings.TrimSpace(req.AssetID) != "" {
+				writeError(w, http.StatusBadRequest, "danger must be sent on its own")
+				return
+			}
+			d := req.Danger
+			asset := strings.TrimSpace(d.Asset)
+			if d.Enabled && strings.TrimSpace(d.Confirm) != asset {
+				writeError(w, http.StatusBadRequest, "To switch a danger-zone option on, type the machine's id in confirm")
+				return
+			}
+			if d.Enabled && d.Hours <= 0 {
+				writeError(w, http.StatusBadRequest, "hours is required to switch a danger-zone option on")
+				return
+			}
+			entry, err := s.policyStore.SetDanger(asset, d.Option, d.Enabled, time.Duration(d.Hours*float64(time.Hour)), "admin", d.Reason)
+			if errors.Is(err, policy.ErrDangerSetting) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
+				return
+			}
+			if d.Enabled {
+				record(fmt.Sprintf("policy-settings --danger %s on machine %s", d.Option, asset),
+					fmt.Sprintf("DANGER ZONE: %s switched ON for machine %s until %s. Reason: %s", d.Option, asset, entry.Until, entry.Reason))
+			} else {
+				record(fmt.Sprintf("policy-settings --danger %s off machine %s", d.Option, asset),
+					fmt.Sprintf("Danger zone: %s switched OFF for machine %s", d.Option, asset))
+			}
+			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if req.GrantRules != nil {

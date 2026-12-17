@@ -84,6 +84,9 @@ type SyncResponse struct {
 	ServerVersion  string        `json:"server_version,omitempty"`
 	MinEdgeVersion string        `json:"min_edge_version,omitempty"`
 	Message        string        `json:"message,omitempty"`
+	// DangerGrants are the loosening options an administrator switched on for this machine, each
+	// signed on its own (see danger.go). Absent when none is on, which also clears any the machine held.
+	DangerGrants []DangerGrant `json:"danger_grants,omitempty"`
 }
 
 type Store struct {
@@ -104,6 +107,9 @@ type Store struct {
 	writeApproval *WriteApprovalSettings // nil means the defaults
 	grantRules    *GrantRules            // nil means not enforced
 	grantDecider  *compiledGrantRules    // grantRules compiled to Cedar; rebuilt when they change
+
+	issuer   string                            // the address machines enrolled with (BAP_PUBLIC_URL); danger grants are bound to it
+	dangerOn map[string]map[string]DangerEntry // asset -> option -> who switched it on, until when
 }
 
 // SetSigner enables asset-scoped Ed25519 signing of every sync response.
@@ -360,14 +366,16 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 	if s.maxPolicyAge == 0 && req.InstalledVersion == target.Version && req.InstalledDigest == target.Digest &&
 		(s.signer == nil || (req.InstalledKeyID == s.signer.KeyID() && req.InstalledAssetID == req.AssetID)) {
 		return SyncResponse{
-			Directive: DirectiveCurrent,
+			Directive:    DirectiveCurrent,
+			DangerGrants: s.dangerGrantsLocked(req.AssetID),
 		}
 	}
 
 	signed := s.signedFor(target, req.AssetID)
 	return SyncResponse{
-		Directive: DirectiveUpdateRequired,
-		Bundle:    &signed,
+		Directive:    DirectiveUpdateRequired,
+		Bundle:       &signed,
+		DangerGrants: s.dangerGrantsLocked(req.AssetID),
 	}
 }
 

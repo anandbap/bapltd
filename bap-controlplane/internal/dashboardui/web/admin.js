@@ -18,6 +18,7 @@
     promptControls();
     permControls();
     grantControls();
+    dangerControls();
   }
   function post(url, data) {
     if (!authorized()) return Promise.reject(new Error('Verify your admin token and switch to Live mode.'));
@@ -108,6 +109,61 @@
     return saveGrantRules({enforce: grantRules.enforce, rules: grantRules.rules.filter(function (_, n) { return n !== +i; })},
       grantRules.enforce ? 'Remove this rule? ' + rule.agent_type + ' loses ' + rule.action + ' and its grants are revoked now.' : '');
   }
+  var dangerData = null, dangerBusy = false;
+  function dangerControls() {
+    var off = !authorized() || dangerBusy;
+    if ($('dzAsset')) $('dzAsset').disabled = off;
+    if ($('dzList') && $('dzList').querySelectorAll) Array.prototype.forEach.call($('dzList').querySelectorAll('button'), function (b) { b.disabled = off; });
+  }
+  function dangerMachines(data) {
+    var seen = {}, out = [];
+    Object.keys(data.enrolled_assets || {}).forEach(function (k) { var a = data.enrolled_assets[k]; if (a && !seen[a]) { seen[a] = 1; out.push(a); } });
+    return out.sort();
+  }
+  function renderDanger(data) {
+    if (!data || !data.danger || !$('dzList')) return;
+    dangerData = data;
+    var d = data.danger, machines = dangerMachines(data), sel = $('dzAsset'), keep = sel.value;
+    sel.innerHTML = machines.map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + '</option>'; }).join('');
+    if (machines.indexOf(keep) >= 0) sel.value = keep;
+    var asset = sel.value, on = (d.on && d.on[asset]) || {};
+    $('dzList').innerHTML = machines.length ? '<table style="width:100%"><tbody>' + (d.options || []).map(function (o) {
+      var e = on[o.id];
+      return '<tr style="border-top:1px solid #d0d7de"><td style="padding:8px 4px"><b>' + esc(o.title) + '</b><br><span>' + esc(o.consequence) + '</span>' +
+        (e ? '<br><b style="color:#cf222e">ON until ' + esc(e.until) + '</b> · ' + esc(e.reason) : '<br>Off (default)') + '</td>' +
+        '<td align="right" style="padding:8px 4px;white-space:nowrap">' + (e
+          ? '<button class="btn" data-dz-off="' + esc(o.id) + '">Switch off</button>'
+          : '<button class="btn" style="border-color:#cf222e;color:#cf222e" data-dz-on="' + esc(o.id) + '">Switch on…</button>') + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<p>No enrolled machines yet.</p>';
+    showMessage('dzStatus', d.problem ? 'Nothing can be switched on: ' + d.problem + '.' : 'Grants are issued for ' + (d.issuer || '?') + ' and last at most 2 hours each, renewed while the switch is on.');
+    dangerControls();
+  }
+  function saveDanger(body) {
+    if (!authorized() || dangerBusy) return Promise.resolve();
+    var run = epoch;
+    dangerBusy = true; dangerControls(); showMessage('dzStatus', 'Saving...');
+    return post('/api/v1/admin/policy/settings', {danger: body}).then(function (data) {
+      if (run !== epoch) return;
+      if (!data || !data.danger) throw new Error((data && (data.error || data.message)) || 'the control plane did not confirm the change');
+      renderDanger(data);
+      showMessage('dzStatus', $('dzStatus').textContent + ' Saved.');
+    }).catch(function (err) { if (run === epoch) { renderDanger(dangerData); showMessage('dzStatus', 'Not saved: ' + err.message); } })
+      .finally(function () { if (run === epoch) { dangerBusy = false; dangerControls(); } });
+  }
+  function onDangerClick(event) {
+    var b = event.target.closest && event.target.closest('button');
+    if (!b || b.disabled) return Promise.resolve();
+    var asset = $('dzAsset').value, off = b.getAttribute('data-dz-off'), on = b.getAttribute('data-dz-on');
+    if (off) return saveDanger({asset_id: asset, option: off, enabled: false});
+    if (!on) return Promise.resolve();
+    var hours = root.prompt('Switch this on for how many hours? (up to 24)', '1');
+    if (hours === null) return Promise.resolve();
+    var reason = root.prompt('Why? This is recorded in the audit trail.');
+    if (reason === null || !reason.trim()) { showMessage('dzStatus', 'Not saved: say why.'); return Promise.resolve(); }
+    var confirmId = root.prompt('This loosens enforcement on ' + asset + '.\nType the machine id to confirm:');
+    if (confirmId === null) return Promise.resolve();
+    return saveDanger({asset_id: asset, option: on, enabled: true, hours: parseFloat(hours), reason: reason.trim(), confirm: confirmId.trim()});
+  }
   function loadPromptMode() {
     if (!authorized()) return Promise.resolve();
     var run = epoch;
@@ -117,6 +173,7 @@
         renderWriteApproval(data.write_approval);
         renderGrantRules(data);
         renderPermissions(data);
+        renderDanger(data);
         loadSuggestions();
       }
     }).catch(function (err) { if (run === epoch) showMessage('promptStatus', 'Could not load prompt reporting setting: ' + err.message); });
@@ -386,6 +443,7 @@
     promptMode = null; promptBusy = false; showMessage('promptStatus', 'Not loaded.');
     permData = null; permBusy = false; if ($('permList')) { $('permList').innerHTML = ''; $('permPresets').innerHTML = ''; showMessage('permStatus', 'Not loaded.'); }
     grantRules = null; grantBusy = false; if ($('grList')) { $('grList').innerHTML = ''; $('grEnforce').checked = false; showMessage('grStatus', 'Not loaded.'); }
+    dangerData = null; dangerBusy = false; if ($('dzList')) { $('dzList').innerHTML = ''; $('dzAsset').innerHTML = ''; showMessage('dzStatus', 'Not loaded.'); }
     if ($('permSuggestions')) { $('permSuggestions').innerHTML = ''; showMessage('permSuggestStatus', 'Not loaded.'); }
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
@@ -406,6 +464,7 @@
       if ($('permSuggestions')) $('permSuggestions').addEventListener('click', onSuggestClick);
       if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
       if ($('grList')) { $('grEnforce').addEventListener('change', onGrantEnforce); $('grAdd').addEventListener('click', addGrantRule); $('grList').addEventListener('click', onGrantRemove); }
+      if ($('dzList')) { $('dzList').addEventListener('click', onDangerClick); $('dzAsset').addEventListener('change', function () { renderDanger(dangerData); }); }
       promptRadios().forEach(function (r) { r.addEventListener('change', promptControls); });
       $('approvalsRefresh').addEventListener('click', loadRequests);
       $('recommendationsRefresh').addEventListener('click', loadRecommendations);

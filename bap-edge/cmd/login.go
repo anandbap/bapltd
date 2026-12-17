@@ -84,6 +84,9 @@ func RunLogin(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := requireInsecureTLSGrant(*insecureTLS, *serverURL); err != nil {
+		return err
+	}
 
 	// Checked first, so that a missing token costs nothing: neither stored credentials nor a
 	// pending sign-in.

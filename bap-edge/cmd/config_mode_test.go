@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bap-edge/internal/config"
 	"bap-edge/internal/state"
 	"encoding/json"
 	"os"
@@ -33,7 +34,26 @@ func isolate(t *testing.T) (work, managed string) {
 	return work, managed
 }
 
+// `config set --mode audit` must not pretend to work: without a grant it would be ignored at the
+// next read while the person believed enforcement was off.
+func TestConfigSetAuditModeIsRefusedWithoutAGrant(t *testing.T) {
+	isolate(t)
+	for _, args := range [][]string{{"set", "--mode", "audit"}, {"set", "mode", "audit"}, {"set", "--global", "--mode", "shadow"}} {
+		err := RunConfig(args)
+		if err == nil || !strings.Contains(err.Error(), "danger-zone") {
+			t.Fatalf("%v: want a danger-zone refusal, got %v", args, err)
+		}
+	}
+	if data, err := os.ReadFile(state.ConfigPath()); err == nil && strings.Contains(string(data), "audit") {
+		t.Fatalf("a refused mode was written anyway: %s", data)
+	}
+	if err := RunConfig([]string{"set", "--mode", "enforce"}); err != nil {
+		t.Fatalf("setting enforce is never a danger: %v", err)
+	}
+}
+
 func TestConfigSetModeWritesEnforcementMode(t *testing.T) {
+	grantDanger(t, config.DangerAuditMode)
 	work, _ := isolate(t)
 	if err := RunConfig([]string{"set", "--mode", "audit"}); err != nil {
 		t.Fatalf("set --mode audit failed: %v", err)

@@ -150,36 +150,41 @@ func main() {
 	os.Exit(0)
 }
 
+// AllowDevOverrides is set to "false" at build time for distribution builds
+// (-ldflags "-X 'main.AllowDevOverrides=false'"), which then never run a binary found in the workspace.
+var AllowDevOverrides = "true"
+
+// findBinary runs as the user, outside any sandbox, so an installed program is always preferred to one
+// the agent could have written into the workspace.
 func findBinary(name string) string {
-	// 1. Current working directory
-	if _, err := os.Stat(name); err == nil {
-		abs, err := filepath.Abs(name)
-		if err == nil {
-			return abs
-		}
-		return name
-	}
-	// 2. Look in parent directories (e.g. ../ltd-agent.exe, ../ltd-agent/ltd-agent.exe)
-	candidates := []string{
-		filepath.Join("..", name),
-		filepath.Join("..", "bap-edge", name),
-		filepath.Join("bap-edge", name),
-		filepath.Join("..", "ltd-agent", name),
-		filepath.Join("ltd-agent", name),
-		filepath.Join("cchook", name),
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			abs, err := filepath.Abs(c)
-			if err == nil {
-				return abs
-			}
-			return c
+	// 1. Next to this program, then the system PATH (Go refuses a PATH entry inside the current folder).
+	if exe, err := os.Executable(); err == nil {
+		cand := filepath.Join(filepath.Dir(exe), name)
+		if _, err := os.Stat(cand); err == nil {
+			return cand
 		}
 	}
-	// 3. System PATH
 	if p, err := exec.LookPath(name); err == nil {
 		return p
+	}
+	// 2. Developer builds only: the repository's own build output.
+	if strings.EqualFold(strings.TrimSpace(AllowDevOverrides), "true") {
+		for _, c := range []string{
+			name,
+			filepath.Join("..", name),
+			filepath.Join("..", "bap-edge", name),
+			filepath.Join("bap-edge", name),
+			filepath.Join("..", "ltd-agent", name),
+			filepath.Join("ltd-agent", name),
+			filepath.Join("cchook", name),
+		} {
+			if _, err := os.Stat(c); err == nil {
+				if abs, err := filepath.Abs(c); err == nil {
+					return abs
+				}
+				return c
+			}
+		}
 	}
 	return name
 }
