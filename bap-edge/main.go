@@ -70,6 +70,7 @@ Identity & Central Control Plane:
   sync         Synchronize or inspect local policy cache from control plane (with offline fallback)
   config       View or update central control plane and gateway host URLs
   policy-setting Print an effective control-plane-managed setting (prompt-capture)
+  history      Show what happened in agent sessions: what BAP allowed, held and blocked, with suggestions
   verify-log   Verify cryptographic integrity and anti-tamper hash-chain of local audit log
   version      Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
   help         Display help information
@@ -438,6 +439,11 @@ func main() {
 	case "session-end":
 		if err := cmd.RunSessionEnd(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error ending session: %v\n", err)
+			os.Exit(1)
+		}
+	case "history":
+		if err := cmd.RunHistory(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 	case "verify-log":
