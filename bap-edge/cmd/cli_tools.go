@@ -1407,7 +1407,11 @@ func RunStatus(args []string) error {
 		fmt.Println(layerLine)
 	}
 	fmt.Println("\n  PROTECTION CONTROLS - WHICH CHECKS RAN (C1-C5, last 24h):")
-	for _, l := range controlLines(evidence) {
+	var lastAttestation *audit.Attestation
+	if a, ok := audit.LastAttestation(auditLogPath); ok {
+		lastAttestation = &a
+	}
+	for _, l := range controlLinesWith(evidence, lastAttestation, time.Now()) {
 		fmt.Println(l)
 	}
 	fmt.Println("\n  HOOK COMMANDS (do the registered hooks point at files that exist?):")

@@ -258,6 +258,16 @@ audit ledger. A stopped daemon cannot hear a demand; it answers when it next con
 that has stopped checking in as **Not checking in**. The sync state is stored in the control plane's database, so a
 pending request and the last report survive a restart or redeploy; the last-event time refills at the next check-in.
 
+### C5: does the control plane accept this binary?
+
+C5 is the control plane's own check of the workstation's binary. It used to run only at enrollment and when an agent
+asked for a grant through the identity service, so everyday work never triggered it and `status` showed NOT_OBSERVED.
+Now the daemon states the hash of its own executable at every check-in. The control plane judges it against what the
+agent was enrolled with (production profiles allow only listed hashes), answers **passed**, **rejected** with a reason,
+or **unknown**, and records its own evidence (an unchanged verdict at most once an hour). `status` shows the answer and
+how old it is. The workstation only displays the verdict: it cannot upload layer-5 evidence, so it cannot vouch for
+itself. A build that differs from the enrolled binary, such as a development build, is reported as rejected.
+
 ### What each event tells the console about who ran it
 
 Besides the decision, each event now carries the evidence a reviewer needs to ask "what did BAP miss": the calling

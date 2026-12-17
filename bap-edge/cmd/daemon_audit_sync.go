@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"context"
+	"os"
 	"sync/atomic"
 	"time"
 
+	"bap-edge/internal/attest"
 	"bap-edge/internal/audit"
 	"bap-edge/pkg/version"
 )
@@ -39,6 +41,19 @@ func (s *DaemonServer) runAuditSyncWorker(ctx context.Context) {
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
 	handled := ""
+	// The control plane judges this daemon's own binary at each check-in (C5). The hash is the one
+	// enrollment recorded: SHA-256 of the running executable.
+	audit.SetBinaryHashProvider(func() string {
+		exe, err := os.Executable()
+		if err != nil {
+			return ""
+		}
+		h, err := attest.ComputeFileSHA256(exe)
+		if err != nil {
+			return ""
+		}
+		return h
+	})
 	for {
 		select {
 		case <-ctx.Done():
