@@ -167,7 +167,7 @@ Still open, needs a decision because it changes real identities: an agent princi
 under separate names. Not done: standard credentials (JWT-SVID / X.509-SVID) and hardware-backed keys, which are steps
 2 and 3 of NEW-26. The full edge `./cmd` suite was not re-run after this change; `vet` compiled it.
 
-### NEW-32 (Gap, Medium) C5 control-plane attestation never observed - BUILT, not yet seen live
+### NEW-32 (Gap, Medium) C5 control-plane attestation never observed - FIXED and seen live 2026-12-17 (C5 OBSERVED: the control plane verified the dev daemon's binary at check-in; two-way sync now authenticates)
 Cause: the control plane judged a workstation's binary only at enrollment and when something asked for a grant
 through the identity service. Everyday ZSP grants are minted on the workstation, so they never reached it, and the
 verdict was stored on the control plane where `status` does not look.
