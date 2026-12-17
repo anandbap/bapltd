@@ -80,6 +80,8 @@ These are not closed by managed mode. If one of them is in your threat model, a 
    does not read managed settings from it. `bapedge managed install` is the enforcement path.
 9. **Auto-approve windows (`zsp autoapprove on`) do not apply to agent requests.** Use
    `zsp approve <id> --session` for go test and go vet instead.
+   by `bap install` honour environment switches and are meant for developers who want BAP. Do not
+   treat them as enforcement.
 
 ## Try it on a test machine
 
