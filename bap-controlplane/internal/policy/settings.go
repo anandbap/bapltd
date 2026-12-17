@@ -36,6 +36,7 @@ type SettingsSnapshot struct {
 	PermissionPresets []PermissionPreset       `json:"permission_presets"`
 	WriteApproval     WriteApprovalSettings    `json:"write_approval"` // who may approve a degraded write
 	GrantRules        GrantRules               `json:"grant_rules"`    // which agents may be given which grants
+	Danger            DangerSnapshot           `json:"danger"`         // loosening options switched on per machine
 }
 
 type persistedSettings struct {
@@ -49,6 +50,7 @@ type persistedSettings struct {
 	Recommendations []Recommendation         `json:"recommendations,omitempty"`
 	WriteApproval   *WriteApprovalSettings   `json:"write_approval,omitempty"`
 	GrantRules      *GrantRules              `json:"grant_rules,omitempty"`
+	Danger          map[string]map[string]DangerEntry `json:"danger,omitempty"`
 }
 
 // EnrolledAssetFor derives the asset id for an enrolled workstation: the hardware id it
@@ -164,6 +166,7 @@ func (s *Store) EnablePersistence(path string) error {
 	}
 	s.writeApproval = ps.WriteApproval
 	s.grantRules = ps.GrantRules
+	s.dangerOn = ps.Danger
 	if ps.Version >= s.bundle.Version {
 		s.bundle.Version = ps.Version + 1
 	}
@@ -206,7 +209,7 @@ func (s *Store) saveSettingsLocked() error {
 		return nil
 	}
 	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, PermissionTiers: s.bundle.PermissionTiers, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
-		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules}
+		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return err
@@ -338,6 +341,7 @@ func (s *Store) Settings() SettingsSnapshot {
 		pc = PromptCaptureRequired
 	}
 	out := SettingsSnapshot{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: pc, AssetOverrides: map[string]AssetOverride{}, EnrolledAssets: map[string]string{}, ApprovedEffects: map[string][]string{}, WriteApproval: effectiveWriteApproval(s.writeApproval), GrantRules: s.grantRulesLocked()}
+	out.Danger = s.dangerSnapshotLocked()
 	for asset, effects := range s.approvedEffects {
 		out.ApprovedEffects[asset] = append([]string(nil), effects...)
 	}

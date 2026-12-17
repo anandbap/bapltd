@@ -85,6 +85,27 @@ func captureStdout(t *testing.T, fn func()) string {
 	return string(b)
 }
 
+// Enrolling, re-enrolling, signing out and the administrator's managed settings decide which control
+// plane governs the machine, so an agent must never be the one running them.
+func TestEnrollmentCommandsAreHumanOnly(t *testing.T) {
+	for _, c := range []string{
+		"bapedge login --server https://cp.example.com",
+		"bapedge register --code abc",
+		"bapedge logout",
+		`C:\bin\bapedge.exe managed install`,
+		"bap login",
+	} {
+		if _, human := authz.HumanOnlyBAPCommand(c); !human {
+			t.Errorf("%q must be human-only", c)
+		}
+	}
+	for _, c := range []string{"bapedge status", "bapedge history", "git log --oneline"} {
+		if _, human := authz.HumanOnlyBAPCommand(c); human {
+			t.Errorf("%q must stay available to agents", c)
+		}
+	}
+}
+
 func TestControlPlaneCLIIsHumanOnlyToo(t *testing.T) {
 	for _, c := range []string{"bapcontrolplane policy set git-push allow", `C:\bin\bapcontrolplane.exe policy preset developer`, "bap-controlplane policy reset"} {
 		if _, human := authz.HumanOnlyBAPCommand(c); !human {

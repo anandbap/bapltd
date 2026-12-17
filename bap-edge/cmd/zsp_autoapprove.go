@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/config"
+	"bap-edge/internal/policystore"
 )
 
 func init() {
@@ -54,6 +56,14 @@ func runZSPAutoApprove(args []string) error {
 	case "on", "enable":
 		if err := refuseAgentContext("turning on auto-approve is a human-operator action and cannot run inside an agent session"); err != nil {
 			return err
+		}
+		// A window in which nobody is asked is a danger-zone option: the control plane decides.
+		okGrant, why := false, "no danger-zone gate is registered"
+		if config.DangerGate != nil {
+			okGrant, why = config.DangerGate(policystore.DangerAutoApprove)
+		}
+		if !okGrant {
+			return fmt.Errorf("auto-approve is a danger-zone option: %s. For go test and go vet, approve a request once with 'bapedge zsp approve <id> --session' instead", why)
 		}
 		fs := flag.NewFlagSet("zsp autoapprove on", flag.ContinueOnError)
 		dur := fs.Duration("duration", authz.DefaultAutoApproveWindow, "Window length (maximum 8h)")

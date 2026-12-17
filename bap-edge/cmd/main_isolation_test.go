@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"bap-edge/internal/config"
@@ -43,6 +44,30 @@ func isolateFromWorkstation() (cleanup func()) {
 	os.Setenv("HOME", dir)
 	os.Setenv("USERPROFILE", dir)
 	return func() { _ = os.RemoveAll(dir) }
+}
+
+// grantDanger stands in for a control plane that switched the given danger-zone options on for this
+// machine, for the test and for any broker child process it starts. Only test binaries read the
+// variable; the gate itself is proven separately in internal/policystore.
+func grantDanger(t *testing.T, ids ...string) {
+	t.Helper()
+	t.Setenv("BAP_TEST_DANGER_GRANTS", strings.Join(ids, ","))
+	old := config.DangerGate
+	installTestDangerGrants()
+	t.Cleanup(func() { config.DangerGate = old })
+}
+
+// installTestDangerGrants applies BAP_TEST_DANGER_GRANTS to this process.
+func installTestDangerGrants() {
+	list := strings.Split(os.Getenv("BAP_TEST_DANGER_GRANTS"), ",")
+	config.DangerGate = func(id string) (bool, string) {
+		for _, g := range list {
+			if g == id {
+				return true, "granted by this test"
+			}
+		}
+		return false, "your control plane has not switched this on for this machine"
+	}
 }
 
 // If this fails, the suite is reading the developer's own configuration again. It re-runs itself
