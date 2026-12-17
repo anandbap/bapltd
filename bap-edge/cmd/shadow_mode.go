@@ -30,13 +30,59 @@ func (ec *execContext) recordShadow(reason string) {
 	ec.shadowDenied = true
 }
 
+// policyDecisionFor says what policy wanted for a request, independently of the enforcement mode:
+// "allow", "approval_required" or "deny". decision is what actually happened.
+func policyDecisionFor(decision, reason, approvedBy string, shadowDenied bool, shadowReason string) string {
+	// One command can collect several reasons. An outright refusal outranks a request for approval:
+	// approving would not have made it run.
+	onlyNeedsApproval := func(why string) bool {
+		return strings.Contains(why, "HumanApprovalRequired") &&
+			!strings.Contains(why, "BAP POLICY DENIAL") && !strings.Contains(why, "Security Invariant Violation")
+	}
+	if shadowDenied {
+		if onlyNeedsApproval(shadowReason) {
+			return "approval_required"
+		}
+		return "deny"
+	}
+	switch decision {
+	case "pending_approval", "stepup_allow":
+		return "approval_required"
+	case "deny":
+		if onlyNeedsApproval(reason) {
+			return "approval_required"
+		}
+		return "deny"
+	}
+	if approvedBy != "" {
+		// It ran, but only because someone approved it.
+		return "approval_required"
+	}
+	return "allow"
+}
+
+// approvalSourceFor says who approved the permit a command ran under, or "" for a permit the broker
+// issued by itself because policy already allowed the action.
+func approvalSourceFor(grant *types.TaskGrant) string {
+	switch d := grant.DelegationType; {
+	case d == authz.DelegationRememberedRule && authz.IsSessionRuleID(grant.RuleID):
+		return "session"
+	case d == authz.DelegationRememberedRule, d == authz.DelegationAutoApprove:
+		return d
+	case strings.HasPrefix(d, "human_interactive"):
+		return "human"
+	}
+	return ""
+}
+
 // recordPluginShadow writes the record for the plugin adapter, which has no execContext.
 func recordPluginShadow(sessionID, client, operation, reason string) {
 	userID, email, spiffeID := resolveLocalIdentity()
 	entry := audit.AuditEntry{
 		ReportingLayer: "hook", SessionID: sessionID, UserID: userID, UserEmail: email, SPIFFEID: spiffeID,
 		Timestamp: time.Now().UTC(), Source: client, FullCommand: operation,
-		Decision: "shadow_deny", Reason: "[AUDIT MODE VIOLATION] " + reason,
+		Decision: "shadow_deny", PolicyDecision: policyDecisionFor("shadow_deny", "", "", true, reason),
+		Reason: "[AUDIT MODE VIOLATION] " + reason,
 	}
 	if err := audit.Log(&entry, ""); err != nil {
 		fmt.Fprintf(os.Stderr, "[bapedge] The audit record could not be written: %v\n", err)

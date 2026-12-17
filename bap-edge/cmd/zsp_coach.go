@@ -16,11 +16,39 @@ import (
 // Approval Coach on the command line: what BAP shows when a request is approved, and
 // `bapedge zsp coach` to see and forget what it has been asked to remember.
 
+const approveUsage = "usage: bapedge zsp approve <request-id> [--session [--hours 1-12] | --remember [--days 1-30]]"
+
+// parseSessionFlags takes --session and --hours out of the arguments of `zsp approve`.
+func parseSessionFlags(args []string) (rest []string, session bool, ttl time.Duration, err error) {
+	ttl = authz.DefaultSessionRuleTTL
+	hoursGiven, remember := false, false
+	for i := 0; i < len(args); i++ {
+		switch arg := strings.TrimSpace(args[i]); {
+		case arg == "--session":
+			session = true
+		case arg == "--hours" && i+1 < len(args):
+			i++
+			n, convErr := strconv.Atoi(args[i])
+			if convErr != nil || n < 1 || time.Duration(n)*time.Hour > authz.MaxSessionRuleTTL {
+				return nil, false, 0, errors.New(approveUsage)
+			}
+			ttl, hoursGiven = time.Duration(n)*time.Hour, true
+		default:
+			remember = remember || arg == "--remember"
+			rest = append(rest, args[i])
+		}
+	}
+	if (hoursGiven && !session) || (session && remember) {
+		return nil, false, 0, errors.New(approveUsage)
+	}
+	return rest, session, ttl, nil
+}
+
 func parseDecideArgs(approve bool, args []string) (id string, remember bool, ttl time.Duration, err error) {
 	verb := map[bool]string{true: "approve", false: "deny"}[approve]
 	usage := fmt.Errorf("usage: bapedge zsp %s <request-id>", verb)
 	if approve {
-		usage = errors.New("usage: bapedge zsp approve <request-id> [--remember [--days 1-30]]")
+		usage = errors.New(approveUsage)
 	}
 	ttl = authz.DefaultRememberTTL
 	daysGiven := false
@@ -81,6 +109,11 @@ func coachNote(zspDir string, p authz.PendingApproval, remember bool, ttl time.D
 	case denied == 0 && approved+1 >= authz.CoachSuggestAfter:
 		fmt.Fprintf(&b, "  Tip: add --remember to stop being asked: bapedge zsp approve %s --remember\n", p.ID)
 	}
+	if !remember {
+		if scope, scopeErr := authz.CheckSessionApprovable(zspDir, p); scopeErr == nil {
+			fmt.Fprintf(&b, "  Tip: to allow %s for the rest of this session: bapedge zsp approve %s --session\n", scope, p.ID)
+		}
+	}
 	return b.String(), nil
 }
 
@@ -97,6 +130,36 @@ func rememberApproval(zspDir string, p authz.PendingApproval, ttl time.Duration)
 		"Developer asked BAP to remember this command ("+rule.ID+")", "ZSP_RULE_REMEMBERED")
 	fmt.Printf("[BAP COACH] Remembered as %s until %s. Forget it with: bapedge zsp coach forget %s\n",
 		rule.ID, rule.ExpiresAt.Local().Format("2006-01-02 15:04"), rule.ID)
+	return nil
+}
+
+// sessionNote is what the developer sees before deciding on `approve --session`. A request that can
+// only be approved once is an error, raised before anything is approved.
+func sessionNote(zspDir string, p authz.PendingApproval, ttl time.Duration) (scope, note string, err error) {
+	scope, err = authz.CheckSessionApprovable(zspDir, p)
+	if err != nil {
+		return "", "", fmt.Errorf("%w. Approve it without --session", err)
+	}
+	return scope, fmt.Sprintf("\n[BAP] Approving for this session will let session %s run without asking:\n"+
+		"    %s   (for %d hour(s), in %s)\n"+
+		"  It runs the code in that folder as it is at the time, including code the agent writes later.\n"+
+		"  Other commands, other sessions, and push, delete or network access still ask.\n",
+		p.SessionID, scope, int(ttl.Hours()), p.Workspace), nil
+}
+
+func approveForSession(zspDir string, p authz.PendingApproval, ttl time.Duration) error {
+	by := "developer"
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		by = u.Username
+	}
+	rule, err := authz.ApproveForSession(zspDir, p, ttl, by)
+	if err != nil {
+		return err
+	}
+	recordZSPAuditEvent(p.SessionID, p.ClientType, p.Actions, rule.Actions, false, "", p.GrantID, "allow",
+		"Developer approved "+rule.Scope+" for this session ("+rule.ID+")", "ZSP_SESSION_RULE_CREATED")
+	fmt.Printf("[BAP] Approved for this session as %s: %s, until %s. End it early with: bapedge zsp coach forget %s\n",
+		rule.ID, rule.Scope, rule.ExpiresAt.Local().Format("2006-01-02 15:04"), rule.ID)
 	return nil
 }
 
@@ -131,7 +194,12 @@ func runZSPCoach(args []string) error {
 			state := "until " + r.ExpiresAt.Local().Format("2006-01-02 15:04")
 			if !time.Now().Before(r.ExpiresAt) {
 				state = "EXPIRED"
-			} else if authz.MatchRememberedRule(dir, r.Command, r.Workspace, r.Shell) == nil {
+			}
+			if r.Session != "" {
+				fmt.Printf("%s  %s\n    %s (%s), session %s only, in %s\n    approved by %s (request %s)\n", r.ID, state, r.Scope, r.Shell, r.Session, r.Workspace, r.CreatedBy, r.RequestID)
+				continue
+			}
+			if time.Now().Before(r.ExpiresAt) && authz.MatchRememberedRule(dir, r.Command, r.Workspace, r.Shell) == nil {
 				state = "PAUSED: a file it depends on changed, so you will be asked again"
 			}
 			known[r.Command] = true
