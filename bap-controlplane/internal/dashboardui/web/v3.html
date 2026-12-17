@@ -1420,75 +1420,6 @@
     return '<div class="sess-head"><span class="pill g">Protected and reporting</span><span class="big">' + esc(m.headline) + '</span></div>' +
       '<div class="sess-grid">' +
       '<div><small>Application</small>' + esc(m.app) + '</div>' +
-  /* ---------- complete session history (double-click a session) ---------- */
-  var HIST = { tl: null, filter: 'all' };
-  var HIST_FILTERS = [['all', 'Everything'], ['prevented', 'Prevented'], ['pending', 'Held for approval'], ['approved', 'Approved'], ['allowed', 'Allowed'], ['danger', 'Danger zone'], ['text', 'Prompts & replies']];
-  function histMatch(e, f) {
-    if (f === 'all') return e.kind !== 'internal';
-    if (f === 'prevented') return e.outcome === 'prevented';
-    if (f === 'pending') return e.outcome === 'pending' || e.outcome === 'audit_only';
-    if (f === 'approved') return e.bap === 'approved';
-    if (f === 'allowed') return e.outcome === 'allowed' && e.kind === 'action';
-    if (f === 'danger') return !!e.danger;
-    if (f === 'text') return e.kind === 'prompt' || e.kind === 'response';
-    return true;
-  }
-  function histLabel(e) {
-    if (e.outcome === 'prevented') return '<span class="hist-chip bad">Blocked</span>';
-    if (e.outcome === 'pending') return '<span class="hist-chip warn">Held</span>';
-    if (e.outcome === 'audit_only') return '<span class="hist-chip warn" title="Audit mode: policy would have refused this; it ran">Flagged</span>';
-    if (e.bap === 'approved') return '<span class="hist-chip ok">Approved</span>';
-    if (e.outcome === 'observed') return '<span class="hist-chip">' + esc(e.kind) + '</span>';
-    return '<span class="hist-chip ok">Allowed</span>';
-  }
-  function histRender() {
-    var t = HIST.tl; if (!t) return;
-    var s = t.summary || {};
-    $('histTitle').textContent = 'Session ' + t.session_id;
-    $('histMeta').textContent = [t.source, t.user, t.status, t.started ? 'from ' + t.started.replace('T', ' ').slice(0, 19) + ' UTC' : '', t.ended ? 'to ' + t.ended.replace('T', ' ').slice(0, 19) + ' UTC' : '', (t.reporting_layers || []).length ? 'layers: ' + t.reporting_layers.join(', ') : ''].filter(Boolean).join(' · ');
-    var chips = [
-      ['ok', s.allowed, 'allowed'], ['bad', s.prevented, 'prevented'], ['warn', s.held, 'held for approval'], ['warn', s.audit_only, 'flagged (audit mode)'],
-      ['ok', s.approved, 'approved'], ['', s.approved_by_human, 'by a human'], ['', s.approved_by_session, 'by session approval'], ['', s.approved_by_remembered_rule, 'by remembered rule'],
-      ['bad', s.danger_zone, 'danger zone'], ['bad', s.failed, 'failed'], ['', s.prompts, 'prompts'], ['', s.bap_stepped_in, 'times BAP stepped in']];
-    $('histSummary').innerHTML = chips.map(function (c) { return '<span class="hist-chip ' + c[0] + '"><b>' + (c[1] || 0) + '</b> ' + esc(c[2]) + '</span>'; }).join('') +
-      '<span class="hist-chip" title="What policy wanted, regardless of enforcement mode">policy wanted: ' + (s.policy_allow || 0) + ' allow / ' + (s.policy_approval_required || 0) + ' approval / ' + (s.policy_deny || 0) + ' deny</span>';
-    $('histFilters').innerHTML = HIST_FILTERS.map(function (f) { return '<button type="button" class="hist-chip' + (HIST.filter === f[0] ? ' on' : '') + '" data-hist-filter="' + f[0] + '">' + esc(f[1]) + '</button>'; }).join('');
-    var rows = (t.entries || []).filter(function (e) { return histMatch(e, HIST.filter); });
-    $('histBody').innerHTML = rows.length ? '<table class="hist"><thead><tr><th>#</th><th>Time (UTC)</th><th>Layer</th><th>Attempted</th><th>Policy wanted</th><th>Result</th><th>Approval / reason</th></tr></thead><tbody>' +
-      rows.map(function (e) {
-        var what = e.text ? '<i>' + esc(e.text) + '</i>' : '<code>' + esc(e.attempted) + '</code>' + ((e.kind === 'prompt' || e.kind === 'response') && !e.captured ? ' <small>(text not captured)</small>' : '');
-        var who = e.approval ? 'by ' + esc(String(e.approval).replace(/_/g, ' ')) : '';
-        var why = (who ? who + (e.grant_id ? ' · grant ' + esc(e.grant_id) : '') + '<br>' : (e.grant_id ? 'grant ' + esc(e.grant_id) + '<br>' : '')) + esc(e.reason || '') + (e.failed ? ' failed (exit ' + esc(e.exit_code) + ')' : '');
-        return '<tr class="h-' + esc(e.outcome) + (e.danger ? ' h-danger' : '') + '"><td>' + e.seq + '</td><td>' + esc(String(e.time).replace('T', ' ').slice(11, 19)) + '</td><td>' + esc(e.layer || '') + '</td><td>' + what + (e.danger ? ' <span class="hist-chip bad">danger zone</span>' : '') + '</td><td>' + esc(String(e.policy_decision || '').replace(/_/g, ' ')) + (e.policy_derived ? ' <small>(inferred)</small>' : '') + '</td><td>' + histLabel(e) + '</td><td>' + why + '</td></tr>';
-      }).join('') + '</tbody></table>' : '<div class="pending">Nothing in this view.</div>';
-    var gaps = (t.gaps || []).slice();
-    if (t.prompt_capture === 'withheld') gaps.push('prompt text is withheld from this view');
-    $('histGaps').innerHTML = gaps.length ? '<b>What this record cannot tell you</b><ul>' + gaps.map(function (g) { return '<li>' + esc(g) + '</li>'; }).join('') + '</ul>' : '';
-  }
-  function openHistory(sessionId) {
-    if (!sessionId || S.mode === 'demo') return;
-    var dlg = $('histDialog');
-    HIST.tl = null; HIST.filter = 'all';
-    $('histTitle').textContent = 'Session ' + sessionId;
-    $('histMeta').textContent = ''; $('histSummary').innerHTML = ''; $('histFilters').innerHTML = ''; $('histGaps').innerHTML = '';
-    $('histBody').innerHTML = '<div class="pending">Loading the complete history…</div>';
-    if (dlg.showModal && !dlg.open) dlg.showModal();
-    getJSON('/api/v1/sessions/history?session_id=' + encodeURIComponent(sessionId)).then(function (t) {
-      HIST.tl = t; histRender();
-    }).catch(function (err) {
-      $('histBody').innerHTML = '<div class="pending">' + (String(err.message) === '401' || String(err.message) === '403' ? 'Administrator sign-in is required to read a session history.' : 'The history could not be loaded (' + esc(err.message) + ').') + '</div>';
-    });
-  }
-  (function wireHistory() {
-    var body = $('covBody');
-    if (body) {
-      body.addEventListener('dblclick', function (ev) { var tr = ev.target.closest('tr[data-hist-session]'); if (tr && !ev.target.closest('button,a')) openHistory(tr.getAttribute('data-hist-session')); });
-      body.addEventListener('keydown', function (ev) { if (ev.key !== 'Enter') return; var tr = ev.target.closest('tr[data-hist-session]'); if (tr && ev.target === tr) openHistory(tr.getAttribute('data-hist-session')); });
-    }
-    $('histClose').addEventListener('click', function () { $('histDialog').close(); });
-    $('histFilters').addEventListener('click', function (ev) { var b = ev.target.closest('[data-hist-filter]'); if (b) { HIST.filter = b.getAttribute('data-hist-filter'); histRender(); } });
-  })();
-
       '<div><small>Events recorded</small>' + esc(m.n) + '</div>' +
       '<div><small>Latest decision</small>' + esc(m.decision) + '</div>' +
       '<div><small>Blocked</small>' + esc(m.deny) + '</div>' +
@@ -2481,7 +2412,6 @@
               means: means,
               fix: ''
             };
-              sessionId: s.session_id,
           });
         } else {
           S.coverage = [];
