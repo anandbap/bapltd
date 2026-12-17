@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-edge/internal/audit"
 	"bap-edge/internal/authz"
 	"bap-edge/internal/policystore"
 )
@@ -313,10 +314,39 @@ func evidenceSuffix(s evidenceSeen) string {
 }
 
 // controlLines renders the C1-C5 table. A control with no evidence says so; it is never assumed.
-func controlLines(rep evidenceReport) []string {
+func controlLines(rep evidenceReport) []string { return controlLinesWith(rep, nil, time.Now()) }
+
+// attestationLine says what the control plane last told this workstation about its binary (C5). The
+// verdict is the control plane's, received at a check-in; nothing here is produced locally.
+func attestationLine(a audit.Attestation, now time.Time) string {
+	age := ""
+	if d := a.Age(now); d > 0 {
+		age = ", " + d.Round(time.Second).String() + " ago"
+	}
+	switch a.Decision {
+	case "passed":
+		return fmt.Sprintf("    %-30s OBSERVED     - control plane verified this binary (received at check-in%s)", controlNames[5], age)
+	case "rejected":
+		return fmt.Sprintf("    %-30s REJECTED     - control plane does not accept this binary%s: %s", controlNames[5], age, a.Reason)
+	default:
+		return fmt.Sprintf("    %-30s UNKNOWN      - control plane could not judge this binary%s: %s", controlNames[5], age, a.Reason)
+	}
+}
+
+// controlLinesWith is controlLines plus the control plane's last verdict on this binary, which fills C5
+// when the local ledger has no layer-5 evidence (the ledger never holds it: workstations cannot upload it).
+func controlLinesWith(rep evidenceReport, att *audit.Attestation, now time.Time) []string {
 	lines := make([]string, 0, 5)
 	for i := 1; i <= 5; i++ {
 		s, ok := rep.Controls[i]
+		if !ok && i == 5 && att != nil {
+			lines = append(lines, attestationLine(*att, now))
+			continue
+		}
+		if !ok && i == 5 {
+			lines = append(lines, fmt.Sprintf("    %-30s NOT_OBSERVED - the control plane has not judged this binary yet (needs this daemon build and a control plane that supports check-in attestation)", controlNames[i]))
+			continue
+		}
 		if !ok {
 			lines = append(lines, fmt.Sprintf("    %-30s NOT_OBSERVED - no check of this kind reported in the last 24h", controlNames[i]))
 			continue

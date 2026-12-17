@@ -158,6 +158,19 @@ Correction: the first write-up said `req-0ced6a87` sat pending all day. That was
 `status` already hides expired ones. The real gap is that requests which expire undecided are never cleaned up.
 `bapedge heal` now sets them aside (quarantine, nothing deleted).
 
+### NEW-32 (Gap, Medium) C5 control-plane attestation never observed - BUILT, not yet seen live
+Cause: the control plane judged a workstation's binary only at enrollment and when something asked for a grant
+through the identity service. Everyday ZSP grants are minted on the workstation, so they never reached it, and the
+verdict was stored on the control plane where `status` does not look.
+Built: the daemon states the hash of its own executable at each 30-second check-in; the control plane runs the same
+verifier and answers passed / rejected (with a reason) / unknown; it records control-plane evidence (an unchanged
+verdict at most once an hour); the daemon keeps the answer beside the ledger and `status` shows it on the C5 line
+with its age. A workstation still cannot upload layer-5 evidence. Older workstations send no hash and are not judged.
+To verify live: deploy the control plane, run the dev daemon, run `status`. A dev build that differs from the
+enrolled binary may honestly read REJECTED; that is the check working, not a defect.
+Still open: nothing yet re-attests when a hash changes mid-session beyond the next check-in (up to 30 s); the
+console does not yet show the verdict per workstation.
+
 ### NEW-31 (Gap, High) 14 ledger fields never reach the control plane - FIXED in source
 Built: the edge upload carries all 14 fields; the control plane's event record accepts them, keeps them out of the
 hash chain, and bounds each one on ingest (text 500 bytes, ids 128, a path 520, lists 32 entries of 200, process ids

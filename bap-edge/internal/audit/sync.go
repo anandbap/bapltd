@@ -30,13 +30,17 @@ type Manifest struct {
 	TailHash     string `json:"tail_hash,omitempty"`
 	Refused      int    `json:"refused,omitempty"` // held back by the control plane (HTTP 403) at the last flush
 	Version      string `json:"version,omitempty"`
+	// BinaryHash is the SHA-256 of this daemon's own executable. The control plane judges it (C5) and
+	// answers in Directive.Attestation.
+	BinaryHash string `json:"binary_hash,omitempty"`
 }
 
 // Directive is the control plane's answer to a check-in.
 type Directive struct {
-	Action   string `json:"action"`
-	Reason   string `json:"reason,omitempty"`
-	DemandID string `json:"demand_id,omitempty"`
+	Action      string       `json:"action"`
+	Reason      string       `json:"reason,omitempty"`
+	DemandID    string       `json:"demand_id,omitempty"`
+	Attestation *Attestation `json:"attestation,omitempty"`
 }
 
 // SweepReport is what a sweep achieved.
@@ -67,7 +71,7 @@ func BuildManifest(logPath, version string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	m := Manifest{Unsent: len(entries), Refused: LastRefused(), Version: version}
+	m := Manifest{Unsent: len(entries), Refused: LastRefused(), Version: version, BinaryHash: ownBinaryHash()}
 	var oldest time.Time
 	for _, e := range entries {
 		if !e.Timestamp.IsZero() && (oldest.IsZero() || e.Timestamp.Before(oldest)) {
@@ -133,6 +137,10 @@ func CheckIn(serverURL, logPath, version string) (Directive, error) {
 	var d Directive
 	if err := postSync(url, m, &d); err != nil {
 		return none, err
+	}
+	if d.Attestation != nil {
+		// The verdict is kept so `status` can show C5. A failure to save it must not hold up the sync.
+		_ = SaveAttestation(logPath, *d.Attestation)
 	}
 	if d.Action != ActionSweep {
 		return none, nil
