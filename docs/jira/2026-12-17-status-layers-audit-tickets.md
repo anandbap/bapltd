@@ -175,6 +175,12 @@ Built: the daemon states the hash of its own executable at each 30-second check-
 verifier and answers passed / rejected (with a reason) / unknown; it records control-plane evidence (an unchanged
 verdict at most once an hour); the daemon keeps the answer beside the ledger and `status` shows it on the C5 line
 with its age. A workstation still cannot upload layer-5 evidence. Older workstations send no hash and are not judged.
+Found live (2026-12-17): the first real check-in failed with HTTP 401. The workstation transport attaches the
+credential only to paths on a fixed list, and the audit-sync paths (`/api/v1/audit/sync/hello` and `/result`) were
+not on it, so the two-way audit sync as a whole had never worked from a real daemon; the control-plane tests passed
+because they set the header by hand. Fixed by listing both paths, with a test. `status` now also says what the last
+check-in achieved (answered / no verdict / failed with the error / not attempted), so a missing verdict is explained.
+Lesson: a test that builds the request by hand cannot catch a missing credential; only a real daemon can.
 To verify live: deploy the control plane, run the dev daemon, run `status`. A dev build that differs from the
 enrolled binary may honestly read REJECTED; that is the check working, not a defect.
 Still open: nothing yet re-attests when a hash changes mid-session beyond the next check-in (up to 30 s); the
