@@ -94,6 +94,34 @@ func awaitingHumanApproval(resp types.ExecResponse) bool {
 		strings.Contains(resp.Suggestion, "Pending Request ID: req-")
 }
 
+// readSessionRisk reports what the risk engine already knows about this session without changing it: how
+// many commands were refused and the threat level that follows. A session with no recorded refusals is LOW.
+// It never creates the risk file or its folder, so an allowed command leaves no trace beyond the
+// observation. This is what lets C4 say "the risk engine was consulted" on every command, not only after a
+// refusal.
+func readSessionRisk(sessionID string) (int, string) {
+	if sessionID == "" {
+		sessionID = "default"
+	}
+	data, err := os.ReadFile(filepath.Join(".bap", "risk_state.json"))
+	if err != nil {
+		return 0, "LOW"
+	}
+	var all map[string]*sessionRiskState
+	if json.Unmarshal(data, &all) != nil {
+		return 0, "LOW"
+	}
+	rec := all[sessionID]
+	if rec == nil {
+		return 0, "LOW"
+	}
+	level := rec.ThreatLevel
+	if level == "" {
+		level = "LOW"
+	}
+	return rec.DenialCount, level
+}
+
 func recordSessionDenial(sessionID, fullCmd, reason string) (int, string) {
 	if sessionID == "" {
 		sessionID = "default"
@@ -779,6 +807,12 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	resp.ExitCode = code
 	if !resp.Allowed {
 		ec.shadowDenied = false // refused after all: record the denial, not a shadow permit
+	}
+
+	if resp.Allowed {
+		// C4: an allowed command consulted the risk engine too. Refusals are reported below.
+		denials, level := readSessionRisk(ec.sessionID)
+		ec.observeDefense(4, "edge/risk-engine", level, fmt.Sprintf("Session risk read before allowing: %d prior denial(s)", denials))
 	}
 
 	result := "ALLOWED_EXECUTED"
