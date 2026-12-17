@@ -102,46 +102,7 @@ func Transmit(entry AuditEntry, serverURL string, logPath string) (bool, string,
 	}
 
 	// Payload expected by /api/v1/audit/ingest:
-	payload := []map[string]any{
-		{
-			"event_id":             entry.EventID,
-			"defense_observations": entry.DefenseObservations,
-			"canonical_action":     entry.CanonicalAction,
-			"canonical_resource":   entry.CanonicalResource,
-			"prompt_hash":          entry.PromptHash,
-			"reporting_layer":      entry.ReportingLayer,
-			"evidence_grade":       entry.EvidenceGrade,
-			"turn_id":              entry.TurnID,
-			"session_id":           entry.SessionID,
-			"user_id":              entry.UserID,
-			"user_email":           entry.UserEmail,
-			"spiffe_id":            entry.SPIFFEID,
-			"timestamp":            entry.Timestamp.UTC().Format(time.RFC3339Nano),
-			"source":               entry.Source,
-			"user_prompt":          defangWAF(entry.UserPrompt),
-			"client_pid":           entry.ClientPID,
-			"executable":           entry.Executable,
-			"arguments":            defangWAF(entry.Arguments),
-			"full_command":         defangWAF(entry.FullCommand),
-			"tool_input":           entry.ToolInput,
-			"decision":             entry.Decision,
-			"reason":               entry.Reason,
-			"duration_ms":          entry.DurationMs,
-			"exit_code":            entry.ExitCode,
-			"content_hash":         entry.ContentHash,
-			"previous_hash":        entry.PreviousHash,
-			"entry_hash":           entry.EntryHash,
-			"grant_id":             entry.GrantID,
-			"parent_grant_id":      entry.ParentGrantID,
-			"narrowing_applied":    entry.NarrowingApplied,
-			"narrowing_reason":     entry.NarrowingReason,
-			"requested_actions":    entry.RequestedActions,
-			"allowed_actions":      entry.AllowedActions,
-			"zsp_concept":          entry.ZSPConcept,
-			"policy_decision":     entry.PolicyDecision,
-			"approval":            entry.Approval,
-		},
-	}
+	payload := []map[string]any{uploadRecord(entry)}
 
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -234,6 +195,8 @@ func FlushOfflineAudit(serverURL string, logPath string) (int, error) {
 
 	totalFlushed := 0
 	var refused error
+	refusedEntries := 0
+	defer func() { setRefused(refusedEntries) }()
 	for _, batch := range sessionUploadBatches(toSend, 50) {
 
 		var payload []map[string]any
@@ -243,44 +206,7 @@ func FlushOfflineAudit(serverURL string, logPath string) (int, error) {
 				entry.EventID = GenerateEventID()
 			}
 			batchIDs[entry.EventID] = struct{}{}
-			payload = append(payload, map[string]any{
-				"event_id":             entry.EventID,
-				"defense_observations": entry.DefenseObservations,
-				"canonical_action":     entry.CanonicalAction,
-				"canonical_resource":   entry.CanonicalResource,
-				"prompt_hash":          entry.PromptHash,
-				"reporting_layer":      entry.ReportingLayer,
-				"evidence_grade":       entry.EvidenceGrade,
-				"turn_id":              entry.TurnID,
-				"session_id":           entry.SessionID,
-				"user_id":              entry.UserID,
-				"user_email":           entry.UserEmail,
-				"spiffe_id":            entry.SPIFFEID,
-				"timestamp":            entry.Timestamp.UTC().Format(time.RFC3339Nano),
-				"source":               entry.Source,
-				"user_prompt":          defangWAF(entry.UserPrompt),
-				"client_pid":           entry.ClientPID,
-				"executable":           entry.Executable,
-				"arguments":            defangWAF(entry.Arguments),
-				"full_command":         defangWAF(entry.FullCommand),
-				"tool_input":           entry.ToolInput,
-				"decision":             entry.Decision,
-				"reason":               entry.Reason,
-				"duration_ms":          entry.DurationMs,
-				"exit_code":            entry.ExitCode,
-				"content_hash":         entry.ContentHash,
-				"previous_hash":        entry.PreviousHash,
-				"entry_hash":           entry.EntryHash,
-				"grant_id":             entry.GrantID,
-				"parent_grant_id":      entry.ParentGrantID,
-				"narrowing_applied":    entry.NarrowingApplied,
-				"narrowing_reason":     entry.NarrowingReason,
-				"requested_actions":    entry.RequestedActions,
-				"allowed_actions":      entry.AllowedActions,
-				"zsp_concept":          entry.ZSPConcept,
-				"policy_decision":     entry.PolicyDecision,
-				"approval":            entry.Approval,
-			})
+			payload = append(payload, uploadRecord(entry))
 		}
 
 		data, err := json.Marshal(payload)
@@ -330,6 +256,7 @@ func FlushOfflineAudit(serverURL string, logPath string) (int, error) {
 				// A session owned by an earlier enrollment must remain attributed
 				// to that identity. Retain it, but do not block unrelated live sessions.
 				refused = fmt.Errorf("audit session batch refused (HTTP 403); retained for identity reconciliation")
+				refusedEntries += len(batch)
 				continue
 			}
 			return totalFlushed, fmt.Errorf("ingest endpoint returned HTTP %d", resp.StatusCode)

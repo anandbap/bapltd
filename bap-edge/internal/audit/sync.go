@@ -1,0 +1,167 @@
+package audit
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"bap-edge/internal/config"
+)
+
+// Two-way audit sync, the workstation's half. The workstation announces what it has not uploaded
+// (CheckIn) and is told whether to sweep; a sweep is the ordinary flush plus an account of the result
+// (ReportSweep). A directive only asks for records this workstation already holds: nothing is run and
+// nothing outside the audit ledger is read.
+
+const (
+	ActionNone  = "none"
+	ActionSweep = "sweep"
+)
+
+// Manifest says what this workstation holds that the control plane may not have.
+type Manifest struct {
+	Unsent       int    `json:"unsent"`
+	OldestUnsent string `json:"oldest_unsent,omitempty"`
+	TailHash     string `json:"tail_hash,omitempty"`
+	Refused      int    `json:"refused,omitempty"` // held back by the control plane (HTTP 403) at the last flush
+	Version      string `json:"version,omitempty"`
+}
+
+// Directive is the control plane's answer to a check-in.
+type Directive struct {
+	Action   string `json:"action"`
+	Reason   string `json:"reason,omitempty"`
+	DemandID string `json:"demand_id,omitempty"`
+}
+
+// SweepReport is what a sweep achieved.
+type SweepReport struct {
+	DemandID  string   `json:"demand_id,omitempty"`
+	Sent      int      `json:"sent"`
+	Remaining int      `json:"remaining"`
+	Refused   int      `json:"refused,omitempty"`
+	Errors    []string `json:"errors,omitempty"`
+}
+
+var (
+	refusedMu    sync.Mutex
+	refusedCount int
+)
+
+func setRefused(n int) { refusedMu.Lock(); refusedCount = n; refusedMu.Unlock() }
+
+// LastRefused is how many entries the control plane refused at the most recent flush.
+func LastRefused() int { refusedMu.Lock(); defer refusedMu.Unlock(); return refusedCount }
+
+// BuildManifest describes the unsent entries in the local ledger.
+func BuildManifest(logPath, version string) (Manifest, error) {
+	if logPath == "" {
+		logPath = DefaultLogPath()
+	}
+	entries, err := ReadEntries(logPath)
+	if err != nil {
+		return Manifest{}, err
+	}
+	m := Manifest{Unsent: len(entries), Refused: LastRefused(), Version: version}
+	var oldest time.Time
+	for _, e := range entries {
+		if !e.Timestamp.IsZero() && (oldest.IsZero() || e.Timestamp.Before(oldest)) {
+			oldest = e.Timestamp
+		}
+		if e.EntryHash != "" {
+			m.TailHash = e.EntryHash
+		}
+	}
+	if !oldest.IsZero() {
+		m.OldestUnsent = oldest.UTC().Format(time.RFC3339)
+	}
+	return m, nil
+}
+
+func syncEndpoint(serverURL, path string) (string, error) {
+	serverURL = config.ReportingEndpoint(serverURL)
+	if err := config.CheckReportingEnrollment(serverURL); err != nil {
+		return "", err
+	}
+	if serverURL == "" || serverURL == "off" || serverURL == "none" || isolatedTestCollection() {
+		return "", nil
+	}
+	return strings.TrimRight(serverURL, "/") + path, nil
+}
+
+func postSync(url string, body any, out any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)); resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("sync endpoint returned HTTP %d", resp.StatusCode)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(out)
+}
+
+// CheckIn announces the manifest and returns what the control plane wants done. An unreachable control
+// plane or an older one without this endpoint returns an error and ActionNone: the ordinary flush goes on.
+func CheckIn(serverURL, logPath, version string) (Directive, error) {
+	none := Directive{Action: ActionNone}
+	url, err := syncEndpoint(serverURL, "/api/v1/audit/sync/hello")
+	if err != nil || url == "" {
+		return none, err
+	}
+	m, err := BuildManifest(logPath, version)
+	if err != nil {
+		return none, err
+	}
+	var d Directive
+	if err := postSync(url, m, &d); err != nil {
+		return none, err
+	}
+	if d.Action != ActionSweep {
+		return none, nil
+	}
+	return d, nil
+}
+
+// Sweep uploads everything this workstation holds, as the ordinary flush does, and says what happened.
+func Sweep(serverURL, logPath string, d Directive) SweepReport {
+	rep := SweepReport{DemandID: d.DemandID}
+	n, err := FlushOfflineAudit(serverURL, logPath)
+	rep.Sent = n
+	if err != nil {
+		rep.Errors = append(rep.Errors, err.Error())
+	}
+	if entries, rerr := ReadEntries(logPath); rerr == nil {
+		rep.Remaining = len(entries)
+	} else {
+		rep.Errors = append(rep.Errors, rerr.Error())
+	}
+	rep.Refused = LastRefused()
+	return rep
+}
+
+// ReportSweep tells the control plane what the sweep achieved, so a demand can be cleared.
+func ReportSweep(serverURL string, rep SweepReport) error {
+	url, err := syncEndpoint(serverURL, "/api/v1/audit/sync/result")
+	if err != nil || url == "" {
+		return err
+	}
+	return postSync(url, rep, nil)
+}

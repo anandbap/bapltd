@@ -72,6 +72,13 @@ func RunDoctor(args []string) error {
 	fmt.Printf("[*] Timestamp: %s | Host: %s | User: %s\n\n", time.Now().Format("2006-01-02 15:04:05"), hostname, username)
 
 	rep := &doctorReport{}
+	if heal := findHealIssues(currentHealEnv()); len(heal) > 0 {
+		fmt.Printf("[!] %d problem(s) BAP can fix itself; run `bapedge heal` in your own terminal:\n", len(heal))
+		for _, i := range heal {
+			fmt.Printf("    %s %s\n", i.ID, i.Title)
+		}
+		fmt.Println()
+	}
 
 	// [1/5] Core BAP Binaries & Client Tools
 	fmt.Println("[1/5] Core BAP Binaries & Client Tools...")

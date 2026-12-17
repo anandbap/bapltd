@@ -38,6 +38,9 @@ type Event struct {
 	// reported by the workstation, are not hashed, and exist so a session history can show them.
 	PolicyDecision string `json:"policy_decision,omitempty"`
 	Approval       string `json:"approval,omitempty"`
+	// ApprovalDetail names the session pattern, remembered rule or auto-approve window behind a
+	// rule-based approval, and who made it. Reported by the workstation and not hashed.
+	ApprovalDetail string `json:"approval_detail,omitempty"`
 	Reason              string                     `json:"reason,omitempty"`
 	UserPrompt          string                     `json:"user_prompt,omitempty"`
 	AgentResponse       string                     `json:"agent_response,omitempty"`

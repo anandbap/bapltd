@@ -68,6 +68,18 @@ func Decompose(executable, fullCommand, args string) DecomposedAction {
 		return decomposeGCP(tokens)
 	case "docker", "podman":
 		return decomposeContainer(exec, tokens)
+	case "gofmt":
+		if d, ok := decomposeGofmt(tokens); ok {
+			return d
+		}
+		// Anything gofmt-shaped that is not provably a plain format or check gets the generic exec
+		// action, which needs a human.
+		return DecomposedAction{
+			CanonicalAction:   "cli:" + exec + ":exec",
+			CanonicalResource: "system://local",
+			ActionType:        "exec",
+			TargetEntity:      exec,
+		}
 	case "pytest":
 		target := "tests"
 		if len(tokens) > 1 {
@@ -106,6 +118,13 @@ func Decompose(executable, fullCommand, args string) DecomposedAction {
 		sub := "build"
 		if len(tokens) > 1 {
 			sub = tokens[1]
+		}
+		// `go -C <dir> test` is `go test` run in <dir>. Reading "-C" as the subcommand made every
+		// such command look like an unknown action that always needs a human. Skip the folder only
+		// when it stays inside the workspace; anything else keeps the unknown action.
+		// A folder the shell would expand ($HOME, %VAR%, `cmd`, quotes) is not a literal workspace path.
+		if exec == "go" && sub == "-C" && len(tokens) > 3 && insideDir(tokens[2]) && !strings.ContainsAny(tokens[2], "$%`\"'()<>|&;{}") {
+			sub = tokens[3]
 		}
 		return DecomposedAction{
 			CanonicalAction:   "dev:" + exec + ":" + sub,

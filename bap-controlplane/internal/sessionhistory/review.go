@@ -1,0 +1,342 @@
+// NOTE: this is a copy of bap-edge/internal/history/review.go without the terminal renderer (separate
+// Go modules). Keep the two in step; their tests pin the same outcomes.
+package sessionhistory
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Review answers "what flowed through BAP, and what did BAP miss or get wrong" across many sessions.
+// It reads only. Every finding is a suspicion with the evidence behind it, never a verdict, and the
+// report states what it cannot see so silence is not mistaken for safety.
+
+const (
+	SeverityInfo = "info"
+	SeverityWarn = "warn"
+)
+
+// Reason classes group refusals by cause, because the right remedy differs by cause.
+const (
+	ClassPolicyExpired  = "policy_expired"
+	ClassNeedsApproval  = "needs_human_approval"
+	ClassTamper         = "tamper_or_drift"
+	ClassNotAllowlisted = "not_allowlisted"
+	ClassDanger         = "danger_zone"
+	ClassOther          = "other"
+)
+
+// ClassifyReason maps a refusal reason to its class.
+func ClassifyReason(reason string) string {
+	r := strings.ToLower(reason)
+	switch {
+	case strings.Contains(r, "offline budget") || strings.Contains(r, "policy expired"):
+		return ClassPolicyExpired
+	case strings.Contains(r, "humanapproval") || strings.Contains(r, "approval required") || strings.Contains(r, "pending_approval"):
+		return ClassNeedsApproval
+	case strings.Contains(r, "hashmismatch") || strings.Contains(r, "drift") || strings.Contains(r, "tamper"):
+		return ClassTamper
+	case strings.Contains(r, "whitelist") || strings.Contains(r, "allowlist") || strings.Contains(r, "not in the approved"):
+		return ClassNotAllowlisted
+	case IsDanger(reason, "", ""):
+		return ClassDanger
+	}
+	return ClassOther
+}
+
+// IsFixtureSession reports ids that belong to tests or diagnostics, not to real agent work.
+func IsFixtureSession(id string) bool {
+	for _, p := range []string{"sess-cchook-", "diagnostic-", "test-", "fixture-"} {
+		if strings.HasPrefix(id, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ReviewOptions narrows a review.
+type ReviewOptions struct {
+	Since time.Time // zero means everything
+}
+
+// ReviewSession is one session's line in the review.
+type ReviewSession struct {
+	ID      string   `json:"session_id"`
+	Source  string   `json:"source,omitempty"`
+	Fixture bool     `json:"fixture,omitempty"`
+	Events  int      `json:"events"`
+	Allowed int      `json:"allowed"`
+	Blocked int      `json:"blocked"`
+	Prompts int      `json:"prompts"`
+	Layers  []string `json:"reporting_layers"`
+	First   string   `json:"first"`
+	Last    string   `json:"last"`
+}
+
+// Finding is a suspected miss or mistake.
+type Finding struct {
+	Severity string `json:"severity"`
+	Kind     string `json:"kind"`
+	Session  string `json:"session_id,omitempty"`
+	Detail   string `json:"detail"`
+	Suggest  string `json:"suggest,omitempty"`
+}
+
+// ReviewTotals counts the whole window.
+type ReviewTotals struct {
+	Events          int `json:"events"`
+	Allowed         int `json:"allowed"`
+	Blocked         int `json:"blocked"`
+	RealSessions    int `json:"real_sessions"`
+	FixtureSessions int `json:"fixture_sessions"`
+}
+
+// How an allowed action was authorised. Empty approval on an allowed row means policy needed no one.
+const (
+	SourceHuman          = "manual_human"
+	SourceAutoApprove    = "auto_approve_window"
+	SourcePolicy         = "policy"
+	SourceRememberedRule = "remembered_rule"
+	SourceSession        = "session_pattern" // a human approved a pattern (`approve --session`) for this session
+)
+
+// ApprovalSource says how an executed action was authorised, or "" when it was not allowed to run.
+func ApprovalSource(r Row) string {
+	if !isAllowed(r.Decision) {
+		return ""
+	}
+	switch r.Approval {
+	case "human":
+		return SourceHuman
+	case "auto_approve":
+		return SourceAutoApprove
+	case "remembered_rule":
+		return SourceRememberedRule
+	case "session":
+		return SourceSession
+	}
+	return SourcePolicy
+}
+
+// ApprovalEvent is one manual decision or one auto-approve window change, with who and when.
+type ApprovalEvent struct {
+	Time    string `json:"time"`
+	Kind    string `json:"kind"` // approval_approved | approval_denied | auto_approve_on | auto_approve_off
+	Session string `json:"session_id,omitempty"`
+	Detail  string `json:"detail"` // carries by=<actor>, method, request id or window end
+}
+
+// RuleUse is one session pattern, remembered rule or auto-approve window and how many allowed actions
+// it covered, so a reader can see who made the decision that later approvals relied on.
+type RuleUse struct {
+	Source string `json:"source"` // session_pattern | remembered_rule | auto_approve_window
+	Detail string `json:"detail"` // as recorded: rule id, scope, approved_by / opened_by, expiry
+	Uses   int    `json:"uses"`
+	First  string `json:"first"`
+	Last   string `json:"last"`
+}
+
+func ruleUse(uses map[string]*RuleUse, source, detail, ts string) {
+	key := source + "|" + detail
+	u := uses[key]
+	if u == nil {
+		u = &RuleUse{Source: source, Detail: detail, First: ts}
+		uses[key] = u
+	}
+	u.Uses++
+	if ts < u.First {
+		u.First = ts
+	}
+	if ts > u.Last {
+		u.Last = ts
+	}
+}
+
+func isApprovalBookkeeping(r Row) bool {
+	return r.Executable == "zsp_approval" || r.Executable == "zsp_autoapprove"
+}
+
+// Report is the full review.
+type Report struct {
+	Since          string          `json:"since,omitempty"`
+	Sessions       []ReviewSession `json:"sessions"`
+	Totals         ReviewTotals    `json:"totals"`
+	ByReason       map[string]int  `json:"refusals_by_reason"`
+	ByLayer        map[string]int  `json:"events_by_reporting_layer"`
+	ApprovedBy     map[string]int  `json:"allowed_by_authorisation"`
+	ApprovalEvents []ApprovalEvent `json:"approval_events"`
+	RuleUses       []RuleUse       `json:"rules_that_approved"`
+	Findings       []Finding       `json:"findings"`
+	Limits         []string        `json:"limits"`
+}
+
+func isBlocked(d string) bool {
+	switch strings.ToLower(d) {
+	case "deny", "denied", "blocked", "rejected", "denied_policy", "denied_tamper":
+		return true
+	}
+	return false
+}
+
+func isAllowed(d string) bool {
+	switch strings.ToLower(d) {
+	case "allow", "allowed", "allowed_executed":
+		return true
+	}
+	return false
+}
+
+// Review builds the report from audit rows.
+func Review(rows []Row, opts ReviewOptions) *Report {
+	rep := &Report{ByReason: map[string]int{}, ByLayer: map[string]int{}, ApprovedBy: map[string]int{}}
+	if !opts.Since.IsZero() {
+		rep.Since = opts.Since.UTC().Format(time.RFC3339)
+	}
+	by := map[string]*ReviewSession{}
+	layers := map[string]map[string]bool{}
+	blockedReasons := map[string]int{}
+	uses := map[string]*RuleUse{}
+	for _, r := range rows {
+		if !opts.Since.IsZero() && r.Time.Before(opts.Since) {
+			continue
+		}
+		if isApprovalBookkeeping(r) {
+			// Who approved and when. These are not agent actions, and a window change has no session.
+			if kind := strings.Fields(r.Reason + " x")[0]; strings.HasPrefix(kind, "approval_approved") || strings.HasPrefix(kind, "approval_denied") || strings.HasPrefix(kind, "auto_approve_") {
+				rep.ApprovalEvents = append(rep.ApprovalEvents, ApprovalEvent{Time: r.Time.UTC().Format(time.RFC3339), Kind: kind, Session: r.SessionID, Detail: strings.TrimSpace(strings.TrimPrefix(r.Reason, kind))})
+			}
+			continue
+		}
+		if r.SessionID == "" {
+			continue
+		}
+		s := by[r.SessionID]
+		if s == nil {
+			s = &ReviewSession{ID: r.SessionID, Fixture: IsFixtureSession(r.SessionID)}
+			by[r.SessionID] = s
+			layers[r.SessionID] = map[string]bool{}
+		}
+		if s.Source == "" {
+			s.Source = r.Source
+		}
+		ts := r.Time.UTC().Format(time.RFC3339)
+		if s.First == "" || ts < s.First {
+			s.First = ts
+		}
+		if ts > s.Last {
+			s.Last = ts
+		}
+		if r.Executable == cmdPrompt || r.UserPrompt != "" || r.Executable == "user_prompt" {
+			s.Prompts++
+			continue
+		}
+		s.Events++
+		if r.Layer != "" {
+			layers[r.SessionID][r.Layer] = true
+		}
+		if s.Fixture {
+			continue
+		}
+		rep.Totals.Events++
+		rep.ByLayer[r.Layer]++
+		switch {
+		case isBlocked(r.Decision):
+			s.Blocked++
+			rep.Totals.Blocked++
+			c := ClassifyReason(r.Reason)
+			rep.ByReason[c]++
+			blockedReasons[r.SessionID+"|"+c]++
+		case isAllowed(r.Decision):
+			s.Allowed++
+			rep.Totals.Allowed++
+			if src := ApprovalSource(r); src != "" {
+				rep.ApprovedBy[src]++
+				if r.ApprovalDetail != "" {
+					ruleUse(uses, src, r.ApprovalDetail, ts)
+				}
+			}
+		}
+	}
+	for id, s := range by {
+		for l := range layers[id] {
+			s.Layers = append(s.Layers, l)
+		}
+		sort.Strings(s.Layers)
+		rep.Sessions = append(rep.Sessions, *s)
+		if s.Fixture {
+			rep.Totals.FixtureSessions++
+		} else {
+			rep.Totals.RealSessions++
+		}
+	}
+	sort.Slice(rep.Sessions, func(i, j int) bool { return rep.Sessions[i].Last > rep.Sessions[j].Last })
+	for _, u := range uses {
+		rep.RuleUses = append(rep.RuleUses, *u)
+	}
+	sort.Slice(rep.RuleUses, func(i, j int) bool { return rep.RuleUses[i].Last > rep.RuleUses[j].Last })
+	sort.Slice(rep.ApprovalEvents, func(i, j int) bool { return rep.ApprovalEvents[i].Time < rep.ApprovalEvents[j].Time })
+	findings(rep, layers)
+	rep.Limits = []string{
+		"This review reads only what reached the audit ledger; a quiet ledger is not proof nothing happened.",
+		"Absence of hook, MCP, shim or gateway evidence is a suspicion, not proof the layer is off: an unsupported client, a pending approval or a stopped integration look the same.",
+		"'Allowed' means BAP let it run; it does not mean the action was safe or correct.",
+	}
+	return rep
+}
+
+func findings(rep *Report, layers map[string]map[string]bool) {
+	if rep.Totals.FixtureSessions > 0 {
+		rep.Findings = append(rep.Findings, Finding{Severity: SeverityInfo, Kind: "fixture_in_ledger",
+			Detail:  fmt.Sprintf("%d test or diagnostic session(s) share the ledger with %d real session(s); they are excluded from the totals", rep.Totals.FixtureSessions, rep.Totals.RealSessions),
+			Suggest: "keep test runs on their own state directory so a review of real work is not mixed with fixtures"})
+	}
+	if n := rep.ApprovedBy[SourceAutoApprove]; n > 0 {
+		windows := 0
+		for _, e := range rep.ApprovalEvents {
+			if e.Kind == "auto_approve_on" {
+				windows++
+			}
+		}
+		if windows == 0 {
+			rep.Findings = append(rep.Findings, Finding{Severity: SeverityWarn, Kind: "auto_approve_unrecorded",
+				Detail:  fmt.Sprintf("%d action(s) were auto-approved but no auto-approve window was recorded, so nobody can be named as having opened it", n),
+				Suggest: "windows opened before this version were not written to the ledger; open future windows with a current bapedge so who and when are recorded"})
+		}
+	}
+	if n := rep.ByReason[ClassPolicyExpired]; n > 0 {
+		rep.Findings = append(rep.Findings, Finding{Severity: SeverityWarn, Kind: "policy_expired",
+			Detail:  fmt.Sprintf("%d refusal(s) were caused by an expired signed policy, not by a violation", n),
+			Suggest: "run `bapedge login` then `bapedge sync`; do not read these as security events, and check the denial did not suggest an allowlist fix"})
+	}
+	for _, s := range rep.Sessions {
+		if s.Fixture {
+			continue
+		}
+		if s.Events > 0 && !hasLayer(s.Layers, "hook") && s.Source != "" {
+			rep.Findings = append(rep.Findings, Finding{Severity: SeverityWarn, Kind: "hook_silent", Session: s.ID,
+				Detail:  fmt.Sprintf("%s was seen by %s but no hook evidence arrived; native tool calls (edits, reads) may be unrecorded", s.Source, strings.Join(s.Layers, ", ")),
+				Suggest: "check the plugin shows Verified in `bapedge status`, and that the hook was approved in the client"})
+		}
+		if s.Blocked >= 10 && s.Allowed == 0 {
+			rep.Findings = append(rep.Findings, Finding{Severity: SeverityWarn, Kind: "refusal_loop", Session: s.ID,
+				Detail:  fmt.Sprintf("%d refusals and no allowed action: the agent is stuck, or the refusal reason is mislabeled", s.Blocked),
+				Suggest: "read the refusal reasons for this session in its history"})
+		}
+		if s.Events > 0 && s.Prompts == 0 {
+			rep.Findings = append(rep.Findings, Finding{Severity: SeverityInfo, Kind: "no_prompts", Session: s.ID,
+				Detail: fmt.Sprintf("%d action(s) recorded with no prompt: the cause of these actions cannot be reviewed", s.Events)})
+		}
+	}
+	sort.SliceStable(rep.Findings, func(i, j int) bool { return rep.Findings[i].Severity > rep.Findings[j].Severity })
+}
+
+func hasLayer(ls []string, l string) bool {
+	for _, x := range ls {
+		if x == l {
+			return true
+		}
+	}
+	return false
+}

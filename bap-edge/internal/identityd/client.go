@@ -52,7 +52,7 @@ func Call(addr, path string, in any) (int, []byte, error) {
 	client := &http.Client{Timeout: 30 * time.Second, Transport: httptransport.Hybrid(transport)}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("identity service not reachable at %s: %w", addr, err)
+		return 0, nil, fmt.Errorf("identity service not reachable at %s (it is not running, or %s names one that has stopped): start it with `bapedge identity serve` and leave it running: %w", addr, "identity.addr", err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

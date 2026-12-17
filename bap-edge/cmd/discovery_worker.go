@@ -186,6 +186,31 @@ func replayDiscovery(root string) error {
 // Upload at most 16 files per pass. A slow or unavailable control plane never
 // holds the execution broker, native hook, heartbeat, or process watcher.
 func flushDiscovery(ctx context.Context, root, server string) error {
+	err := flushDiscoveryPass(ctx, root, server)
+	recordDiscoveryUpload(root, err)
+	return err
+}
+
+// discoveryUploadTimeout is how long one report may take. The pass runs in the daemon's background worker,
+// so a slow control plane (a cold start on a hosted one takes several seconds) cannot hold anything else; two
+// seconds made such an upload fail every time and leave the receipt PENDING with no reason shown.
+const discoveryUploadTimeout = 15 * time.Second
+
+// recordDiscoveryUpload keeps the last result next to the receipts so `status` can say why a receipt is pending.
+func recordDiscoveryUpload(root string, err error) {
+	path := filepath.Join(root, "last-upload.json")
+	if err == nil {
+		_ = os.Remove(path)
+		return
+	}
+	body, mErr := json.Marshal(map[string]any{"failed_at": time.Now().UTC(), "error": err.Error()})
+	if mErr == nil {
+		_ = os.MkdirAll(root, 0o700)
+		_ = os.WriteFile(path, body, 0o600)
+	}
+}
+
+func flushDiscoveryPass(ctx context.Context, root, server string) error {
 	files, err := os.ReadDir(filepath.Join(root, "pending"))
 	if os.IsNotExist(err) {
 		return nil
@@ -193,7 +218,7 @@ func flushDiscovery(ctx context.Context, root, server string) error {
 	if err != nil {
 		return err
 	}
-	client := httptransport.New(2 * time.Second)
+	client := httptransport.New(discoveryUploadTimeout)
 	count := 0
 	for _, file := range files {
 		if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
@@ -234,7 +259,7 @@ func flushDiscovery(ctx context.Context, root, server string) error {
 		resp.Body.Close()
 		ack.Status, ack.RunID, ack.Durable = wire.Status, wire.RunID, wire.Durable
 		if err != nil || resp.StatusCode != 200 || ack.Status != "acknowledged" || ack.RunID != report.RunID {
-			return fmt.Errorf("discovery report not acknowledged")
+			return fmt.Errorf("discovery report not acknowledged (HTTP %d, reply status %q, decode error: %v)", resp.StatusCode, ack.Status, err)
 		}
 		if ack.Durable {
 			err = os.Remove(path)

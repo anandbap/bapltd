@@ -439,7 +439,16 @@ runtime acceptance on those operating systems.
 
 ### 2.12 Actual Layer Evidence and Diagnostics
 
-`bap status` and `bap plugin layers` report five interception layers, derived from
+`bap status` prints two separate tables. **Layers L1-L5** say where an action can be
+intercepted (hooks, MCP, shims, broker, gateway). **Controls C1-C5** say which check
+actually ran in the last 24 hours (C1 hook block, C2 broker policy, C3 content pinning,
+C4 anomaly risk, C5 control-plane attestation). Both are read from the audit ledger and its
+recovery archives, counting an event once; `NOT_OBSERVED` means no evidence reached the
+ledger, never that a layer is off. `status` also prints `IDENTITY & AUTHORITY` (identity
+service, active grants, auto-approve window, pending approvals), `POLICY FRESHNESS`,
+`HOOK COMMANDS` and `SELF-HEAL`.
+
+`bap plugin layers` reports the same five interception layers, derived from
 live producer observations:
 1. native hooks and plugins, 2. BAP MCP, 3. terminal shims, 4. execution broker and
 OS boundary, 5. resource gateway PEP. A layer reads `OBSERVED` only when it has
@@ -507,6 +516,74 @@ The workstation key no longer mints or presents grants. The control plane issues
 
 Gateway option: `bapgateway --min-assurance label|process|isolated|attested` rejects grants below that level.
 Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes the instance, its subtree and their grants). Instances are stored in the control plane's database, so they survive a restart.
+
+### 2.15 History, Review, Self-Heal and Managed Mode
+
+#### `bapedge history`
+
+| Command | Arguments / Flags | Description |
+|---|---|---|
+| `bapedge history` | `[<session-id>] [--limit N] [--json] [--remote] [--suggest] [--no-suggest] [--audit-log <file>]` | Per-session timeline from the local audit ledger, including the recovery archives of events already uploaded. A session this machine has no record of is fetched from the control plane (`--remote` forces that). Shows how each action was authorised and, for rule or window approvals, the `approval_detail` (rule id, scope, who created it, expiry, request id). |
+| `bapedge history --review` | `[--since 24h\|7d] [--json] [--audit-log <file>]` | Read-only review of everything that flowed through BAP: totals, refusals by cause, events by reporting layer, allowed actions by how they were authorised (`policy`, `manual_human`, `session_pattern`, `remembered_rule`, `auto_approve_window`), who approved and when, the rules and windows that approved actions, and **suspected misses** (`hook_silent`, `no_prompts`, `policy_expired`, `ledger_fragmented`, `fixture_in_ledger`, `hook_command_missing`, `heal_available`). It reads every ledger it finds, including `*.recovery-*.jsonl` archives, counts an event once, and says what it cannot see. |
+
+`--since` takes a Go duration or days (`24h`, `7d`). The control plane serves the same review for the whole fleet at `GET /api/v1/admin/history/review?since=24h` (administrator view).
+
+#### `bapedge heal`
+
+Repairs what BAP itself left broken. Other components print `HEAL-nnn: <problem>` and tell you to run it.
+
+| Command | Description |
+|---|---|
+| `bapedge heal` | Lists each problem and its fix. **Changes nothing.** Safe for an agent to run, so it can tell you what to do. `--json` prints the same list as JSON. |
+| `bapedge heal --apply` | Makes the fixes. **Human only**: refused inside an agent session. Nothing is deleted: debris is moved to `<state>/quarantine/<time>/` with a `manifest.json`. Fixes to config (hook settings) also need the one-time terminal code that approvals use, keep the original file, and are skipped if the code is not confirmed. Each applied fix is written to the audit ledger with who ran it. |
+
+| ID | Class | Problem | Fix |
+|---|---|---|---|
+| `HEAL-001` | config | A hook registered in a Claude settings file points at a file that does not exist, so that hook fails silently and its events are never recorded | Point it at `plugins\claude\scripts\bap-hook-adapter` with `--client claude --event <event>` when that adapter exists, otherwise remove the dead entry |
+| `HEAL-002` | debris | Malformed files in `hook-evidence` (not JSON, over 64 KB, or missing session, event id or hook layer) that can never be recorded | Quarantine |
+| `HEAL-003` | debris | A replay `*.cursor` file whose archive is gone | Quarantine |
+| `HEAL-004` | debris | An approval request that expired undecided and is still on disk | Quarantine |
+| `HEAL-005` | debris | `identity.addr` names an identity service that is no longer listening | Quarantine (`bapedge identity serve` writes a fresh one) |
+
+`bapedge status` prints a `HOOK COMMANDS` section (does every registered hook point at a file that exists) and a `SELF-HEAL` section; `bapedge doctor` and `history --review` report the same IDs.
+
+#### `bapedge managed`
+
+| Command | Arguments / Flags | Description |
+|---|---|---|
+| `bapedge managed install` | `--server <control-plane-url> --interceptor <path> --policy <policy.cedar> [--clients claude,codex,copilot] [--allow-dev-build]` | Install the managed-mode integration. Needs Administrator (Windows) or root (Linux). |
+| `bapedge managed verify` | `[--clients claude,codex,copilot]` | Verify the managed installation. Run as the ordinary governed user. |
+| `bapedge managed uninstall` | *(none)* | Remove it. Needs Administrator or root. |
+
+See `docs/managed-mode.md` for what managed mode does and does not protect against.
+
+#### Audit sync (edge and control plane)
+
+The daemon checks in with the control plane within seconds of starting and then every 30 seconds, announcing how many audit events it holds unsent, the oldest, the ledger tail hash and how many the control plane refused (HTTP 403). The control plane answers "none" or "sweep". It demands a sweep when an administrator asks, or when a connected workstation holds unsent events and has sent nothing for 5 minutes (at most once per 2 minutes). A sweep only uploads records the workstation already holds. Against a control plane without these endpoints the check-in is a no-op and the ordinary flush continues.
+
+| Control plane route | Caller | Purpose |
+|---|---|---|
+| `POST /api/v1/audit/sync/hello` | workstation | Announce what is held unsent; receive `none` or `sweep` |
+| `POST /api/v1/audit/sync/result` | workstation | Report a sweep: sent, remaining, error |
+| `POST /api/v1/admin/sync/request` | administrator | `{"instance_id": "..."}` or `{"all": true}`; ask for a sweep |
+| `GET /api/v1/admin/sync/status` | administrator (viewer) | Per workstation: `in_sync`, `backlog`, `sweep_requested`, `not_checking_in` |
+
+#### Approvals: who approved, and how
+
+`bapedge zsp approve <id>` needs a real terminal and a one-time code. Add `--session` to also allow that exact command shape (`go test` or `go vet`, in the folder named) for the rest of this session (default 4 h, at most 12 h; the rule is bound to one agent session, workspace and shell and cannot be reused elsewhere), or `--remember` for the exact command for several days. `bapedge zsp autoapprove on|off|status [--duration 1h]` opens a bounded, human-only window; policy denials and governance escalations are never covered by it. The approver is recorded as the operating-system username (`SUDO_USER`, `USER`, `USERNAME`, `LOGNAME`, then the account, then the home folder name, else `user-unknown`). Every allowed action in the ledger carries how it was authorised (`approval`) and, for rule and window approvals, `approval_detail`.
+
+#### Running a development build next to an installed one
+
+The installed `bapedge` is the one that governs the shell and approvals; a development build is run by hand from `bap-edge\dist\bapedge-dev.exe` and does not replace it.
+
+```powershell
+go -C bap-edge build -o dist/bapedge-dev.exe .   # needs a human approval each time
+.\bap-edge\dist\bapedge-dev.exe status
+.\bap-edge\dist\bapedge-dev.exe history --review --since 24h
+.\bap-edge\dist\bapedge-dev.exe heal
+```
+
+Reports from a newer build read what the older build wrote (an approval with no recorded approver shows no name). Features that run in the daemon, such as the approver name on new approvals and the sync worker, only take effect in the build that is running.
 
 Other aliases: `clean-sweep` → `sweep`, `subagent` → `delegate`, `dev` →
 `dev-override`, `explain` → `why`, `deregister` → `logout`, `-v`/`--version` →

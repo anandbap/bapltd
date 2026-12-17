@@ -50,7 +50,9 @@ type Entry struct {
 	BAP            string `json:"bap,omitempty"`
 	// Approval is who or what met a required approval: human | session | remembered_rule | auto_approve.
 	Approval string `json:"approval,omitempty"`
-	GrantID  string `json:"grant_id,omitempty"`
+	// ApprovalDetail is which rule or window did it and who made that decision, when a rule did.
+	ApprovalDetail string `json:"approval_detail,omitempty"`
+	GrantID        string `json:"grant_id,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	Danger   bool   `json:"danger,omitempty"`
 	Failed   bool   `json:"failed,omitempty"`
@@ -111,6 +113,8 @@ type Row struct {
 	EventID, SessionID, Source, Layer, Executable, FullCommand, Decision, PolicyDecision string
 	Approval, GrantID, Reason, Concept, Action, Resource, UserPrompt, AgentResponse    string
 	PromptHash, UserEmail                                                              string
+	// ApprovalDetail names the rule or window behind a rule-based approval and who made it.
+	ApprovalDetail string
 	PromptCaptured                                                                     bool
 	Time                                                                               time.Time
 	ExitCode                                                                           int
@@ -148,7 +152,7 @@ func clip(s string, n int) string {
 func Classify(r Row, opts Options) Entry {
 	e := Entry{
 		Time: r.Time.UTC().Format(time.RFC3339Nano), Layer: r.Layer, Tool: r.Executable,
-		Decision: r.Decision, Approval: r.Approval, GrantID: r.GrantID, Reason: clip(r.Reason, 300),
+		Decision: r.Decision, Approval: r.Approval, ApprovalDetail: clip(r.ApprovalDetail, 400), GrantID: r.GrantID, Reason: clip(r.Reason, 300),
 		EventID: r.EventID, ExitCode: r.ExitCode, Command: r.FullCommand,
 	}
 	if e.Layer == "" {

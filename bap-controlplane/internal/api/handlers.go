@@ -40,6 +40,7 @@ import (
 	"bap-controlplane/internal/registry"
 	"bap-controlplane/internal/sandbox"
 	"bap-controlplane/internal/session"
+	"bap-controlplane/internal/syncstate"
 	"bap-controlplane/internal/workload"
 	"bap-controlplane/internal/writeapproval"
 	"bap-controlplane/pkg/jose"
@@ -73,6 +74,7 @@ type Server struct {
 	policyStore         *policy.Store
 	policyKeyDir        string
 	auditStore          *audit.Store
+	auditSync           *syncstate.Store
 	sessionStore        *session.Store
 	govStore            *governance.Store
 	notaryStore         *notary.Store
@@ -171,6 +173,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		minter:          minter,
 		policyStore:     policyStore,
 		auditStore:      auditStore,
+		auditSync:       syncstate.New(),
 		sessionStore:    sessStore,
 		govStore:        govStore,
 		notaryStore:     notaryStore,
@@ -403,6 +406,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/sessions/transcript", s.handleSessionTranscript)
 	// Complete per-session timeline: admin reads any session, a workstation only its own by id.
 	s.mux.HandleFunc("/api/v1/sessions/history", s.handleSessionHistory)
+	s.registerAuditSyncRoutes()
+	// Fleet-wide review across every session: how actions were authorised, by whom, and what may be missed.
+	s.mux.HandleFunc("/api/v1/admin/history/review", s.requireAdminViewer(s.handleHistoryReview))
 	s.mux.HandleFunc("/api/v1/sessions", s.requireAdminViewer(s.handleListSessions))
 	s.mux.HandleFunc("/api/v1/sessions/", s.handleGetSession)
 	s.mux.HandleFunc("/api/v1/principals", s.requireAdminViewer(s.handlePrincipals))
@@ -3034,6 +3040,10 @@ func (s *Server) handleAuditIngest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to ingest audit events: "+err.Error())
 		return
+	}
+	if enrolled != nil && len(accepted) > 0 {
+		// Events are arriving from this workstation: the sync check must not call it silent.
+		s.auditSync.NoteEvent(enrolled.InstanceID, receivedAt)
 	}
 
 	// Link events to sessions

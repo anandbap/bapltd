@@ -39,7 +39,7 @@ func runHistory(args []string, out io.Writer) error {
 		a := args[i]
 		if strings.HasPrefix(a, "-") {
 			flagArgs = append(flagArgs, a)
-			if (a == "--limit" || a == "-limit" || a == "--audit-log" || a == "-audit-log") && i+1 < len(args) {
+			if (a == "--limit" || a == "-limit" || a == "--audit-log" || a == "-audit-log" || a == "--since" || a == "-since") && i+1 < len(args) {
 				i++
 				flagArgs = append(flagArgs, args[i])
 			}
@@ -55,8 +55,13 @@ func runHistory(args []string, out io.Writer) error {
 	remote := fs.Bool("remote", false, "read the session from the control plane instead of this machine")
 	limit := fs.Int("limit", 20, "how many sessions to list")
 	logPath := fs.String("audit-log", "", "audit log to read (defaults to this machine's BAP audit log)")
+	review := fs.Bool("review", false, "review every session on this machine and flag suspected BAP misses (no prompts; works without a terminal)")
+	since := fs.String("since", "", "with --review: only events newer than this age, for example 24h or 7d")
 	if err := fs.Parse(flagArgs); err != nil {
-		return fmt.Errorf("usage: bapedge history [<session-id>] [--suggest] [--no-suggest] [--json] [--remote] [--limit N]: %w", err)
+		return fmt.Errorf("usage: bapedge history [<session-id>] [--suggest] [--no-suggest] [--json] [--remote] [--limit N] [--review [--since 24h]]: %w", err)
+	}
+	if *review {
+		return runHistoryReview(out, *logPath, *since, *asJSON)
 	}
 	if len(positional) > 1 {
 		return fmt.Errorf("usage: bapedge history [<session-id>]")

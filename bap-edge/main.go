@@ -62,6 +62,7 @@ Identity & Central Control Plane:
   setup        1-click workstation onboarding for Claude Code & AI agents (BAP-471)
   onboarding   Begin/check a correlated native reporting probe (no automated hook approval)
   doctor       Pre-flight environment and diagnostic health check
+  heal         Show, and with --apply fix, what BAP itself left broken (human only; nothing is deleted)
   dev-override Manage temporary developer override for BAP self-development (on, off, status)
   login        Authenticate developer identity via enterprise OIDC/OAuth2 device flow (Google/GitHub/Okta/Entra)
   logout       Deregister workstation and clear authenticated corporate session (alias: deregister)
@@ -404,6 +405,11 @@ func main() {
 	case "doctor":
 		if err := cmd.RunDoctor(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Doctor: %v\n", err)
+			os.Exit(1)
+		}
+	case "heal":
+		if err := cmd.RunHeal(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Heal: %v\n", err)
 			os.Exit(1)
 		}
 	case "dev-override", "dev":
