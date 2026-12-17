@@ -176,7 +176,10 @@ class TestCrashRecoverySweep(unittest.TestCase):
         out = res.stdout
         self.assertIn("Edge Workstation Status & Compliance Inspection", out)
         self.assertIn("POLICY BUNDLE & ZERO-TRUST CACHE", out)
-        self.assertIn("5-LAYER DEFENSE-IN-DEPTH COMPLIANCE STATUS", out)
+        # Layers (L1-L5, where an action can be intercepted) and controls (C1-C5,
+        # which check ran) are separate sections.
+        self.assertIn("5-LAYER DEFENSE-IN-DEPTH - WHERE ACTIONS ARE INTERCEPTED (L1-L5)", out)
+        self.assertIn("PROTECTION CONTROLS - WHICH CHECKS RAN (C1-C5", out)
         # Configuration/status inspection does not prove that hooks, shims,
         # MCP or the gateway actually intercepted any operation.
         expected_layers = {
