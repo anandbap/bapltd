@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -85,7 +86,7 @@ func resolveApprover(env func(string) string, current func() (*user.User, error)
 	}
 	if home != nil {
 		if h, err := home(); err == nil {
-			if n := cleanApprover(filepath.Base(strings.TrimRight(h, `/\`))); n != "" {
+			if n := cleanApprover(path.Base(strings.ReplaceAll(strings.TrimRight(h, `/\`), `\`, "/"))); n != "" {
 				return n
 			}
 		}
