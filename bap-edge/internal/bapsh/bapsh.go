@@ -8,12 +8,12 @@
 // explicitly via Options.Mode:
 //
 //   - ShellModePOSIX    – mvdan.cc/sh/v3 POSIX interpreter; handles bash, sh,
-//                         and zsh scripts that use POSIX-compatible syntax.
+//     and zsh scripts that use POSIX-compatible syntax.
 //   - ShellModePowerShell – delegates the whole script to pwsh (PowerShell 7+)
-//                           or powershell.exe (Windows PS 5.1 fallback).
+//     or powershell.exe (Windows PS 5.1 fallback).
 //   - ShellModeAuto     – (default) detects the best engine from the runtime
-//                         environment ($SHELL, $PSVersionTable, OS) and from
-//                         the script content (Verb-Noun patterns, shebang).
+//     environment ($SHELL, $PSVersionTable, OS) and from
+//     the script content (Verb-Noun patterns, shebang).
 //
 // # BAP Policy Enforcement (all modes)
 //

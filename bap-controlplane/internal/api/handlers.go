@@ -113,6 +113,8 @@ type Server struct {
 	recoveryMu       sync.Mutex
 	recoveryRestores map[string]bool
 	serverEpoch      string
+	federatedMu      sync.RWMutex
+	federatedBundles map[string]jose.JWKS
 	telemetryToken   string
 	// writeApprovals holds approvals of degraded writes (ADR-011).
 	writeApprovals *writeapproval.Store
