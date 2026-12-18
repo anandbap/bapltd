@@ -2,9 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -182,5 +184,45 @@ func TestDurableAuthorityFollowsAuthenticatedRotation(t *testing.T) {
 	restarted := NewServer(registry.NewStore("bap.internal"), otc.NewStore(), authz.NewTokenMinter("stable-test-secret-long-enough-for-pilot", time.Minute), pol, nil, sessions)
 	if err := restarted.EnableDurability(false); err != nil {
 		t.Fatalf("authenticated rotation refused: %v", err)
+	}
+}
+
+func TestDurableGroupCommitConcurrentRequests(t *testing.T) {
+	dir := t.TempDir()
+	s := durableFixture(t, dir)
+	startGen := s.durable.generation
+
+	const n = 48
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			w := settingsCall(s, "POST", "/api/v1/agents/pre-register", map[string]any{
+				"app_id":      "app-group",
+				"agent_name":  "agent-group",
+				"owner_email": "owner@example.test",
+			}, true)
+			if w.Code != http.StatusCreated || w.Header().Get("X-BAP-Durability") != "committed" {
+				errs <- fmt.Errorf("req %d: status=%d dur=%q body=%s", idx, w.Code, w.Header().Get("X-BAP-Durability"), w.Body.String())
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	endGen := s.durable.generation
+	if endGen <= startGen {
+		t.Fatalf("expected generation to advance, start=%d end=%d", startGen, endGen)
+	}
+	t.Logf("48 concurrent durable pre-register requests committed in %d SQLite transactions", endGen-startGen)
+	// Verify all state committed durably and survives restart.
+	s.sessionStore.Close()
+	restarted := durableFixture(t, dir)
+	if restarted.durable.generation < endGen {
+		t.Fatalf("restarted generation=%d < committed=%d", restarted.durable.generation, endGen)
 	}
 }
