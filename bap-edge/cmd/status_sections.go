@@ -333,6 +333,19 @@ func attestationLine(a audit.Attestation, now time.Time) string {
 	}
 }
 
+// checkInNote explains a missing C5 verdict from what the daemon last tried. No file at all means the
+// running daemon has never attempted a check-in: it is an older build, or it is not running.
+func checkInNote(r audit.CheckInResult, attempted bool) string {
+	if !attempted {
+		return "      (no check-in has been attempted: the running daemon is an older build, or no daemon is running)"
+	}
+	when := r.At
+	if t, err := time.Parse(time.RFC3339, r.At); err == nil {
+		when = t.UTC().Format("15:04:05Z")
+	}
+	return fmt.Sprintf("      (last check-in %s: %s - %s)", when, r.Outcome, r.Detail)
+}
+
 // controlLinesWith is controlLines plus the control plane's last verdict on this binary, which fills C5
 // when the local ledger has no layer-5 evidence (the ledger never holds it: workstations cannot upload it).
 func controlLinesWith(rep evidenceReport, att *audit.Attestation, now time.Time) []string {

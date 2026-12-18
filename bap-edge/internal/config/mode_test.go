@@ -44,7 +44,7 @@ func denyAudit(t *testing.T, why string) {
 // have switched it on for this machine. Without that every local source is ignored and said so.
 func TestModeAuditNeedsTheControlPlane(t *testing.T) {
 	for name, set := range map[string]func(t *testing.T, workstation string){
-		"workstation file": func(t *testing.T, ws string) { writeJSON(t, ws, map[string]any{"enforcement_mode": "audit"}) },
+		"workstation file":     func(t *testing.T, ws string) { writeJSON(t, ws, map[string]any{"enforcement_mode": "audit"}) },
 		"BAP_ENFORCEMENT_MODE": func(t *testing.T, _ string) { t.Setenv("BAP_ENFORCEMENT_MODE", "audit") },
 		"BAP_MODE":             func(t *testing.T, _ string) { t.Setenv("BAP_MODE", "audit") },
 	} {

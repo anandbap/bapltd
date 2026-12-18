@@ -107,7 +107,7 @@ func TestBAP933_TrustNeverOpensCredentialsOrSiblings(t *testing.T) {
 		filepath.Join(outside, ".ssh", "id_rsa"),
 		filepath.Join(outside, ".aws", "credentials"),
 		filepath.Join(outside, "server.pem"),
-		filepath.Join(sibling, "other.txt"),                 // a different, untrusted folder
+		filepath.Join(sibling, "other.txt"),                  // a different, untrusted folder
 		filepath.Join(outside, "..", filepath.Base(sibling)), // traversal back out
 	} {
 		if err := check(t, zspDir, "s4", ws, "fs:read", p); !errors.Is(err, ErrResourceNotGranted) {

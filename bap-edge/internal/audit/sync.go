@@ -128,19 +128,32 @@ func CheckIn(serverURL, logPath, version string) (Directive, error) {
 	none := Directive{Action: ActionNone}
 	url, err := syncEndpoint(serverURL, "/api/v1/audit/sync/hello")
 	if err != nil || url == "" {
+		reason := "reporting is off, or this is an isolated test run"
+		if err != nil {
+			reason = err.Error()
+		}
+		saveCheckIn(logPath, "not_attempted", reason)
 		return none, err
 	}
 	m, err := BuildManifest(logPath, version)
 	if err != nil {
+		saveCheckIn(logPath, "failed", "could not read the local ledger: "+err.Error())
 		return none, err
 	}
 	var d Directive
 	if err := postSync(url, m, &d); err != nil {
+		saveCheckIn(logPath, "failed", err.Error())
 		return none, err
 	}
-	if d.Attestation != nil {
+	switch {
+	case d.Attestation != nil:
 		// The verdict is kept so `status` can show C5. A failure to save it must not hold up the sync.
 		_ = SaveAttestation(logPath, *d.Attestation)
+		saveCheckIn(logPath, "answered", "verdict: "+d.Attestation.Decision)
+	case m.BinaryHash == "":
+		saveCheckIn(logPath, "no_verdict", "this process stated no binary hash, so the control plane had nothing to judge")
+	default:
+		saveCheckIn(logPath, "no_verdict", "the control plane answered without a verdict: it is older than the attestation change, or it could not judge this workstation")
 	}
 	if d.Action != ActionSweep {
 		return none, nil

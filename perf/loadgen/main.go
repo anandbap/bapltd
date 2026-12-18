@@ -506,6 +506,9 @@ type report struct {
 	RegisterSecs float64 `json:"registration_seconds"`
 	Stages       []stage `json:"stages"`
 	Checks       []check `json:"checks"`
+
+	SVID      []svidStat     `json:"jwt_svid,omitempty"`
+	Endpoints []endpointStat `json:"endpoints,omitempty"`
 }
 
 func (r report) markdown() string {
@@ -539,6 +542,8 @@ func (r report) markdown() string {
 			fmt.Fprintf(&b, "- %d x `%s`\n", n, strings.ReplaceAll(msg, "`", "'"))
 		}
 	}
+	b.WriteString(svidMarkdown(r.SVID))
+	b.WriteString(endpointMarkdown(r.Endpoints))
 	return b.String()
 }
 
@@ -568,6 +573,9 @@ func main() {
 	paces := flag.String("paces", "10s,1s", "paced stages to run with all agents: one workflow per agent per interval")
 	flag.StringVar(&cp, "cp", "http://127.0.0.1:8080", "control plane URL")
 	flag.StringVar(&gw, "gateway", "http://127.0.0.1:8081", "gateway URL")
+	skipNew := flag.Bool("skip-new-endpoints", false, "do not test the SVID, check-in and public key endpoints (for a version that predates them)")
+	svidCap := flag.Int("svid-workers", 50, "most workers per algorithm or endpoint in the identity and check-in load")
+	endpointSecs := flag.Duration("endpoint-seconds", 20*time.Second, "how long each identity and check-in load runs, per algorithm or endpoint")
 	flag.Parse()
 	if *n < 1 {
 		die("-agents must be at least 1")
@@ -657,6 +665,12 @@ func main() {
 	r := report{Version: *version, Started: time.Now().UTC().Format(time.RFC3339), Setup: *setup, CPUs: runtime.NumCPU(),
 		Agents: *n, Registered: summarize(times), RegisterSecs: regSecs}
 	r.Checks = checks(ws, agents)
+	if *skipNew {
+		r.Checks = append(r.Checks, check{"SVID, check-in and public key endpoints", true, "skipped on request: the version under test predates them"})
+	} else {
+		r.Checks = append(r.Checks, svidChecks(ws)...)
+		r.Checks = append(r.Checks, syncChecks(ws)...)
+	}
 	if *bapedge != "" && *realN > 0 {
 		fmt.Printf("running %d agents with %s...\n", *realN, *bapedge)
 		r.Checks = append(r.Checks, realAgents(ws, *bapedge, *realN))
@@ -676,6 +690,33 @@ func main() {
 		fmt.Printf("running %d agent(s) nonstop for %s...\n", level, *d)
 		r.Stages = append(r.Stages, runStage(ws, agents[:level], *d, 0))
 	}
+	svidDur := *endpointSecs
+	if svidDur > 5*time.Minute {
+		svidDur = 5 * time.Minute
+	}
+	svidWorkers := *n
+	if svidWorkers > *svidCap {
+		svidWorkers = *svidCap
+	}
+	fmt.Printf("running JWT-SVID issuing with %d workers, %s per algorithm...\n", svidWorkers, svidDur)
+	if !*skipNew {
+		r.SVID = svidLoad(ws, svidWorkers, svidDur)
+		r.Endpoints = endpointLoad(ws, svidWorkers, svidDur)
+	}
+	svidFailed, svidIssued := 0, 0
+	for _, s := range r.SVID {
+		svidFailed += s.Failed
+		svidIssued += s.OK
+	}
+	r.Checks = append(r.Checks, check{"JWT-SVIDs are issued and verified under load without failures", *skipNew || (len(r.SVID) >= 2 && svidFailed == 0 && svidIssued > 0),
+		fmt.Sprintf("%d issued across %d algorithms, %d failed", svidIssued, len(r.SVID), svidFailed)})
+	epFailed, epOK := 0, 0
+	for _, s := range r.Endpoints {
+		epFailed += s.Failed
+		epOK += s.OK
+	}
+	r.Checks = append(r.Checks, check{"Check-in and public key endpoints answer under load without failures", *skipNew || (len(r.Endpoints) == 3 && epFailed == 0 && epOK > 0),
+		fmt.Sprintf("%d calls across %d endpoints, %d failed", epOK, len(r.Endpoints), epFailed)})
 	failed, total := 0, 0
 	for _, s := range r.Stages {
 		failed += s.Failed

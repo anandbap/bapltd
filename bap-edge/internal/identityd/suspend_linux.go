@@ -57,11 +57,11 @@ func runHeld() {
 // the agent cannot kill it to get loose. Needs Landlock ABI 6 (Linux 6.12) and no privilege.
 func denySignalsToOutside() error {
 	const (
-		sysCreateRuleset   = 444
-		sysRestrictSelf    = 446
-		createVersion      = 1
-		scopeSignal        = 1 << 1
-		prSetNoNewPrivs    = 38
+		sysCreateRuleset = 444
+		sysRestrictSelf  = 446
+		createVersion    = 1
+		scopeSignal      = 1 << 1
+		prSetNoNewPrivs  = 38
 	)
 	abi, _, errno := syscall.RawSyscall(sysCreateRuleset, 0, 0, createVersion)
 	if errno != 0 {

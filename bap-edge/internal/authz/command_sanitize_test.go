@@ -40,16 +40,16 @@ func TestBAP932_GitMessageFlagsAreData(t *testing.T) {
 func TestBAP932_RealEscapesAreStillCaught(t *testing.T) {
 	ws := t.TempDir()
 	for _, c := range []string{
-		"bash <<'EOF'\nrm -rf ../victim\nEOF",                        // heredoc to a shell is CODE
-		"python <<EOF\n../../x.py\nEOF",                               // ... and to an interpreter
-		"cat <<'EOF' > ../out.txt\nhello\nEOF",                        // redirect target on the header line
-		"git commit -m ok ../../evil",                                 // other git args are still checked
-		"git -C .. commit -m ok",                                      // -C .. escapes
-		"git add ../../etc/passwd && git commit -m x",                 // path arg escapes
-		"git commit -F ../../msg.txt",                                 // -F is a path, not message text
-		"ls /",                                                        // genuine root reference
-		"cd .. && git commit -m x",                                    // cd out of the workspace
-		"tee ../x <<'EOF'\ndata\nEOF",                                 // tee target
+		"bash <<'EOF'\nrm -rf ../victim\nEOF",         // heredoc to a shell is CODE
+		"python <<EOF\n../../x.py\nEOF",               // ... and to an interpreter
+		"cat <<'EOF' > ../out.txt\nhello\nEOF",        // redirect target on the header line
+		"git commit -m ok ../../evil",                 // other git args are still checked
+		"git -C .. commit -m ok",                      // -C .. escapes
+		"git add ../../etc/passwd && git commit -m x", // path arg escapes
+		"git commit -F ../../msg.txt",                 // -F is a path, not message text
+		"ls /",                                        // genuine root reference
+		"cd .. && git commit -m x",                    // cd out of the workspace
+		"tee ../x <<'EOF'\ndata\nEOF",                 // tee target
 	} {
 		if !CheckCommandWorkspaceEscape(ws, c) {
 			t.Errorf("expected workspace escape to be detected for: %q", c)

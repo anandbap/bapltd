@@ -69,7 +69,7 @@ func TestFewPromptsOldEventsAndDeniedAreNotSuggestions(t *testing.T) {
 	}
 	for i := 0; i < 10; i++ {
 		events = append(events, sugEvent("git:clean:force", "pending_approval", "s", "d@x", 24*10+i, "")) // outside the 7-day window
-		events = append(events, sugEvent("git:rm:write", "deny", "s", "d@x", i, "policy"))                  // refused, not a prompt
+		events = append(events, sugEvent("git:rm:write", "deny", "s", "d@x", i, "policy"))                // refused, not a prompt
 	}
 	if out := buildPermissionSuggestions(events, sugTiers(), sugNow, 7); len(out.Suggestions) != 0 {
 		t.Fatalf("below the threshold, outside the window, or refused must not suggest anything: %+v", out.Suggestions)

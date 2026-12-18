@@ -12,8 +12,8 @@ import (
 // Suggestion is advice about cutting friction. It never changes anything: Command, when set, is
 // something the person may choose to run themselves.
 type Suggestion struct {
-	Kind    string `json:"kind"`     // session_approval | remembered_rule | relative_path | repeated_denial | danger_zone | audit_mode | pending | coverage
-	Level   string `json:"level"`    // tip | attention
+	Kind    string `json:"kind"`  // session_approval | remembered_rule | relative_path | repeated_denial | danger_zone | audit_mode | pending | coverage
+	Level   string `json:"level"` // tip | attention
 	Title   string `json:"title"`
 	Why     string `json:"why"`
 	Command string `json:"command,omitempty"`
@@ -82,16 +82,16 @@ func Suggest(t *Timeline) []Suggestion {
 		if scope, err := authz.SessionScope(b.ex); err == nil {
 			out = append(out, Suggestion{
 				Kind: "session_approval", Level: "tip", Count: b.n,
-				Title: fmt.Sprintf("%d separate approvals for %q", b.n, scope),
-				Why:   "A session approval covers the same kind of command for this session only (default 4h, revocable) and still needs your terminal and one-time code. Approve it once instead of every time.",
+				Title:   fmt.Sprintf("%d separate approvals for %q", b.n, scope),
+				Why:     "A session approval covers the same kind of command for this session only (default 4h, revocable) and still needs your terminal and one-time code. Approve it once instead of every time.",
 				Command: "bapedge zsp approve <request-id> --session",
 			})
 			continue
 		}
 		out = append(out, Suggestion{
 			Kind: "remembered_rule", Level: "tip", Count: b.n,
-			Title: fmt.Sprintf("%d separate approvals for %q", b.n, k),
-			Why:   "This command has no session scope (it is not a plain go test or go vet). If it is routine and safe, a remembered rule lets you approve this exact command once for a limited time.",
+			Title:   fmt.Sprintf("%d separate approvals for %q", b.n, k),
+			Why:     "This command has no session scope (it is not a plain go test or go vet). If it is routine and safe, a remembered rule lets you approve this exact command once for a limited time.",
 			Command: "bapedge zsp approve <request-id> --remember",
 		})
 	}
@@ -142,8 +142,8 @@ func Suggest(t *Timeline) []Suggestion {
 	for _, k := range dk {
 		e := deniedEx[k]
 		out = append(out, Suggestion{Kind: "repeated_denial", Level: "attention", Count: denied[k],
-			Title: fmt.Sprintf("%q was refused %d times", clip(e.Attempted, 70), denied[k]),
-			Why:   "The agent keeps retrying something policy refuses (" + clip(e.Reason, 120) + "). Tell it to stop or to use another approach. If it is genuinely needed and safe, ask your administrator with `bap recommend`; policy is not changed from here.",
+			Title:   fmt.Sprintf("%q was refused %d times", clip(e.Attempted, 70), denied[k]),
+			Why:     "The agent keeps retrying something policy refuses (" + clip(e.Reason, 120) + "). Tell it to stop or to use another approach. If it is genuinely needed and safe, ask your administrator with `bap recommend`; policy is not changed from here.",
 			Command: "bap recommend"})
 	}
 

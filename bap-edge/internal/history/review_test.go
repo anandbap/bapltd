@@ -30,7 +30,7 @@ func TestClassifyReason(t *testing.T) {
 		"ZeroStandingPrivilegeViolation: HumanApprovalRequired":  ClassNeedsApproval,
 		"HashMismatchError: instruction file drifted":            ClassTamper,
 		"Command executable is not in the approved whitelist":    ClassNotAllowlisted,
-		"something else":                                         ClassOther,
+		"something else": ClassOther,
 	} {
 		if got := ClassifyReason(reason); got != want {
 			t.Errorf("ClassifyReason(%q)=%s want %s", reason, got, want)

@@ -12,11 +12,11 @@ import (
 // TPMQuoteRequest represents a hardware TPM 2.0 quote payload (BAP-1102).
 type TPMQuoteRequest struct {
 	AgentID        string `json:"agent_id"`
-	PCRIndex       int    `json:"pcr_index"`         // e.g. 7 or 8
-	PCRValue       string `json:"pcr_value"`         // SHA-256 binary hash measured in PCR
-	Nonce          string `json:"nonce"`             // Server-issued anti-replay nonce
-	AKPublicDigest string `json:"ak_public_digest"`   // Attestation Key public digest
-	QuoteSignature string `json:"quote_signature"`    // Hardware HMAC/ECDSA signature over PCR + Nonce
+	PCRIndex       int    `json:"pcr_index"`        // e.g. 7 or 8
+	PCRValue       string `json:"pcr_value"`        // SHA-256 binary hash measured in PCR
+	Nonce          string `json:"nonce"`            // Server-issued anti-replay nonce
+	AKPublicDigest string `json:"ak_public_digest"` // Attestation Key public digest
+	QuoteSignature string `json:"quote_signature"`  // Hardware HMAC/ECDSA signature over PCR + Nonce
 }
 
 // TPMQuoteVerification represents the verification outcome of a TPM 2.0 quote.

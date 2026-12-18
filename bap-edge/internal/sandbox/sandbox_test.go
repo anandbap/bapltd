@@ -210,8 +210,3 @@ func TestCleanCommandStringPreservesTrailingRootSlash(t *testing.T) {
 		t.Fatalf("expected leading escaped space to trim cleanly, got %q", got)
 	}
 }
-
-
-
-
-

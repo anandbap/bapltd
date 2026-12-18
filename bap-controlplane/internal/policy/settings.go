@@ -40,16 +40,16 @@ type SettingsSnapshot struct {
 }
 
 type persistedSettings struct {
-	Version         uint64                   `json:"version"`
-	FleetReadExempt bool                     `json:"fleet_zsp_read_exempt"`
-	PromptCapture   string                   `json:"prompt_capture,omitempty"`
-	PermissionTiers map[string]string        `json:"permission_tiers,omitempty"`
-	AssetOverrides  map[string]AssetOverride `json:"asset_overrides"`
-	EnrolledAssets  map[string]string        `json:"enrolled_assets,omitempty"`
-	ApprovedEffects map[string][]string      `json:"approved_effects,omitempty"`
-	Recommendations []Recommendation         `json:"recommendations,omitempty"`
-	WriteApproval   *WriteApprovalSettings   `json:"write_approval,omitempty"`
-	GrantRules      *GrantRules              `json:"grant_rules,omitempty"`
+	Version         uint64                            `json:"version"`
+	FleetReadExempt bool                              `json:"fleet_zsp_read_exempt"`
+	PromptCapture   string                            `json:"prompt_capture,omitempty"`
+	PermissionTiers map[string]string                 `json:"permission_tiers,omitempty"`
+	AssetOverrides  map[string]AssetOverride          `json:"asset_overrides"`
+	EnrolledAssets  map[string]string                 `json:"enrolled_assets,omitempty"`
+	ApprovedEffects map[string][]string               `json:"approved_effects,omitempty"`
+	Recommendations []Recommendation                  `json:"recommendations,omitempty"`
+	WriteApproval   *WriteApprovalSettings            `json:"write_approval,omitempty"`
+	GrantRules      *GrantRules                       `json:"grant_rules,omitempty"`
 	Danger          map[string]map[string]DangerEntry `json:"danger,omitempty"`
 }
 

@@ -94,6 +94,10 @@ checked.
 `Out-File`, `python -c "open(...,'w')"`) are correlated as one attempt, written as `DENIED_TAMPER`, and the session
 threat level goes to `CRITICAL`.
 
+Every **allowed** command also consults the engine: it reads the session's risk state (read-only, nothing is created
+or changed) and records the level it found, so `status` shows C4 as OBSERVED on a clean day instead of NOT_OBSERVED.
+A refusal is still recorded as before. If C4 shows nothing, no command has run through a build that does this yet.
+
 ### C5 Control-plane attestation (enrollment and sync)
 Policy is signed and cached with an **offline budget**. When the budget runs out the broker refuses everything:
 
@@ -276,6 +280,54 @@ sessions, the time policy and pre-execution took, the destination tenant, and an
 about itself, so they are evidence, not proof: the control plane stores them outside the tamper-evident hash chain and
 bounds their sizes. A test on the workstation fails if a new ledger field is neither uploaded nor listed as
 deliberately kept local, so a field cannot be recorded locally and never reach the console without someone deciding that.
+
+### Identity: one ID shape, standard tokens, and where the keys live
+
+**One shape for an agent.** An agent principal is `spiffe://TD/workstation/W/principal/P`: beneath the workstation it
+runs on. The control plane's session and principal records and the session start on the workstation all build it the
+same way (`spiffeid.ForPrincipal`), so a grant, a session and a control plane record agree on who the agent is. Records
+written before the merge hold the short form `spiffe://TD/principal/P`; `spiffeid.SamePrincipal` still matches them.
+
+**Standard identity tokens (JWT-SVIDs).** An enrolled workstation can ask the control plane for a 5 minute token that
+says "I am this workstation", for one named audience: `POST /api/v1/svid/jwt` with `{"audience":["https://..."]}` and
+optionally `"alg"`. The subject is always the caller's own workstation; it cannot be chosen. A service verifies the
+token against the keys at `/.well-known/spiffe-bundle.json`, which are separate from the grant keys, so a grant key can
+never verify an SVID or the other way round.
+
+| `alg` | Use it for |
+|---|---|
+| `ES256` (default) | Anything that uses a standard SPIFFE library. The SPIFFE JWT-SVID standard allows only RSA and ECDSA. |
+| `EdDSA` (Ed25519) | Verifiers of ours, which already use Ed25519. |
+| `ML-DSA-65` | Verifiers of ours that need post-quantum signatures. |
+
+The caller picks the algorithm and gets exactly that one; there is no fallback to another. The performance test checks
+all three against the published build.
+
+**Where a key lives.**
+
+| Key | Where | Why |
+|---|---|---|
+| Workstation proof key (binds every grant to the machine) | First that works: Windows Credential Manager, macOS Keychain, Linux Secret Service; then an environment variable (`BAP_SECRET_BAP_EDGE_PROOF_KEY`); then `proof_key.json` | A file can be copied by anything running as the user; a credential store ties the key to the login. |
+| Control plane signing keys (grants, workstation credentials, SVIDs) | Derived from the control plane's stable secret today | Simple, no key files, but whoever reads the secret holds every key. |
+
+`status` reports where the proof key is. The file copy stays by default because an older `bapedge` on the same machine
+reads only the file. Once none does, set `BAP_PROOFKEY_FILE=off`: new keys are then kept only in the store, and an
+existing file is removed, but only after the store holds the same key.
+
+The credential store is used only by the workstation's real installation, the one that has no `BAP_STATE_DIR`. Any run
+with an explicit `BAP_STATE_DIR` (every test and CI run sets one), any state directory inside the temp folder, and every
+`go test` keeps its key in its own state directory and never touches the credential store, so a test can neither read
+nor overwrite the key of the real workstation. A real installation that sets its own `BAP_STATE_DIR` opts in with
+`BAP_PROOFKEY_STORE=os`. Each state directory has its own entry in the store, named from a hash of its path.
+
+**Recommendation for the deployed control plane: AWS KMS.** Keep the grant, workstation and SVID signing keys in KMS
+instead of deriving them from one secret. The private key never leaves KMS, every signing call is logged in CloudTrail,
+who may sign is an IAM policy, and rotation is a new key with a new `kid` published beside the old one until its tokens
+expire. ES256 maps directly to a KMS `ECC_NIST_P256` key. Before relying on KMS for Ed25519 and ML-DSA-65, check which
+key specs your region offers at deploy time; until both are available there, those two stay derived from the secret.
+The code change is small because signing already goes through a `crypto.Signer`: a KMS-backed signer, plus converting
+KMS's DER ECDSA signature to the raw form a JWS needs. This is not built yet. Workstation keys stay in the credential
+store above: KMS is for the service, not for laptops.
 
 ### Design rule: assume any layer can be absent
 

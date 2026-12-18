@@ -337,7 +337,7 @@ func TestFirstContactPinIsUndoneWhenTheFirstBundleIsRejected(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"alg": "ed25519", "key_id": cp.keyID, "public_key": pubB64(cp)})
 			return
 		}
-		b := cp.bundleFor("") // properly signed...
+		b := cp.bundleFor("")              // properly signed...
 		b.Digest = strings.Repeat("0", 64) // ...but its digest does not match its content
 		_ = json.NewEncoder(w).Encode(map[string]any{"directive": "UPDATE_REQUIRED", "bundle": b})
 	}))

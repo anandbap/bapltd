@@ -18,8 +18,8 @@ import (
 
 var (
 	ErrInvalidAgentSignature = errors.New("invalid agent cryptographic signature")
-	ErrExpiredAgentSVID     = errors.New("agent cryptographic SVID has expired")
-	ErrTamperedAgentSVID    = errors.New("agent cryptographic SVID signature mismatch or tampered")
+	ErrExpiredAgentSVID      = errors.New("agent cryptographic SVID has expired")
+	ErrTamperedAgentSVID     = errors.New("agent cryptographic SVID signature mismatch or tampered")
 )
 
 // AgentKeypair holds the ephemeral in-memory Ed25519 cryptographic key for an agent session (BAP-915).

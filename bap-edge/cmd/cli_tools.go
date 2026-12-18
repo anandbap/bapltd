@@ -22,6 +22,7 @@ import (
 	discoverymeta "bap-edge/internal/discovery"
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/policystore"
+	"bap-edge/internal/proofkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 	"bap-edge/pkg/version"
@@ -169,11 +170,11 @@ func RunSetup(args []string) error {
 // statusEnforcement is the enforcement mode the broker would apply to a command run from the
 // current directory, and where that mode came from.
 type statusEnforcement struct {
-	Mode           string `json:"mode"`            // "enforce" or "audit": what actually applies
-	Configured     string `json:"configured"`      // the value as set
-	Source         string `json:"source"`          // where the configured value came from
-	Locked         bool   `json:"locked"`          // fixed by a locked managed config
-	AuditAvailable bool   `json:"audit_available"` // false in an -tags unlinkaudit build
+	Mode           string   `json:"mode"`                      // "enforce" or "audit": what actually applies
+	Configured     string   `json:"configured"`                // the value as set
+	Source         string   `json:"source"`                    // where the configured value came from
+	Locked         bool     `json:"locked"`                    // fixed by a locked managed config
+	AuditAvailable bool     `json:"audit_available"`           // false in an -tags unlinkaudit build
 	Ignored        []string `json:"ignored_sources,omitempty"` // repository files that asked for audit and were ignored
 	Refused        string   `json:"refused_mode,omitempty"`    // a mode asked for locally and refused (a danger-zone option)
 	RefusedWhy     string   `json:"refused_why,omitempty"`
@@ -1414,6 +1415,10 @@ func RunStatus(args []string) error {
 	for _, l := range controlLinesWith(evidence, lastAttestation, time.Now()) {
 		fmt.Println(l)
 	}
+	if lastAttestation == nil {
+		fmt.Println(checkInNote(audit.LastCheckIn(auditLogPath)))
+	}
+	fmt.Printf("\n  PROOF KEY (binds every grant to this machine): %s\n", proofkey.Location())
 	fmt.Println("\n  HOOK COMMANDS (do the registered hooks point at files that exist?):")
 	hookProblems, hookFiles := currentHookCommandCheck(authz.GetWorkspaceRoot())
 	for _, l := range hookCommandLines(hookProblems, hookFiles) {

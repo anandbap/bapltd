@@ -76,6 +76,49 @@ func LastAttestation(logPath string) (Attestation, bool) {
 	return a, true
 }
 
+// CheckInResult says what the last check-in achieved, so a missing verdict can be explained instead of
+// guessed at. Outcome is one of: answered (a verdict arrived), no_verdict (the control plane answered
+// without one), failed (the call did not succeed), not_attempted (nothing to call).
+type CheckInResult struct {
+	At      string `json:"at"`
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+const checkInFile = "last-checkin.json"
+
+func saveCheckIn(logPath, outcome, detail string) {
+	if logPath == "" {
+		logPath = DefaultLogPath()
+	}
+	if len(detail) > 300 {
+		detail = detail[:300]
+	}
+	raw, err := json.Marshal(CheckInResult{At: time.Now().UTC().Format(time.RFC3339), Outcome: outcome, Detail: detail})
+	if err == nil {
+		_ = os.WriteFile(filepath.Join(filepath.Dir(logPath), checkInFile), raw, 0o600)
+	}
+}
+
+// NoteCheckInSkipped records that the daemon did not try, and why.
+func NoteCheckInSkipped(reason string) { saveCheckIn("", "not_attempted", reason) }
+
+// LastCheckIn returns what the last check-in achieved, and whether any has been attempted.
+func LastCheckIn(logPath string) (CheckInResult, bool) {
+	if logPath == "" {
+		logPath = DefaultLogPath()
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(logPath), checkInFile))
+	if err != nil {
+		return CheckInResult{}, false
+	}
+	var r CheckInResult
+	if json.Unmarshal(raw, &r) != nil || r.Outcome == "" {
+		return CheckInResult{}, false
+	}
+	return r, true
+}
+
 // Age is how long ago the control plane gave this verdict, or 0 when the time cannot be read.
 func (a Attestation) Age(now time.Time) time.Duration {
 	t, err := time.Parse(time.RFC3339, a.CheckedAt)

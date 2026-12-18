@@ -60,6 +60,9 @@ func (s *DaemonServer) runAuditSyncWorker(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
+		if s.state.ServerURL == "" {
+			audit.NoteCheckInSkipped("the daemon has no control plane URL (server_url is empty in its state)")
+		}
 		if s.state.ServerURL != "" {
 			if rep := auditSyncStep(s.state.ServerURL, "", version.Version, &handled); rep != nil {
 				s.mu.Lock()

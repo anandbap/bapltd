@@ -8,11 +8,11 @@ import (
 )
 
 // ResolveCanonicalPath resolves a target file path to its canonical, real filesystem destination:
-// 1. Expands tilde ~ to the user's home directory.
-// 2. Joins relative paths against workspaceRoot (or current working directory if empty).
-// 3. Normalizes directory traversal (e.g., /app/subdir/../.env -> /app/.env).
-// 4. Follows all filesystem symlinks (EvalSymlinks). If target does not yet exist,
-//    resolves symlinks on the nearest existing ancestor directory and appends remaining segments.
+//  1. Expands tilde ~ to the user's home directory.
+//  2. Joins relative paths against workspaceRoot (or current working directory if empty).
+//  3. Normalizes directory traversal (e.g., /app/subdir/../.env -> /app/.env).
+//  4. Follows all filesystem symlinks (EvalSymlinks). If target does not yet exist,
+//     resolves symlinks on the nearest existing ancestor directory and appends remaining segments.
 func ResolveCanonicalPath(targetPath, workspaceRoot string) string {
 	if targetPath == "" {
 		return ""
@@ -180,4 +180,3 @@ func IsForbiddenSecretPath(canonicalPath string) (bool, string) {
 
 	return false, ""
 }
-

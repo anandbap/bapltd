@@ -96,12 +96,12 @@ const (
 
 // CapabilityEvaluation defines whether an operation is allowed offline.
 type CapabilityEvaluation struct {
-	Operation       string         `json:"operation"`
-	Tier            CapabilityTier `json:"tier"`
-	AllowedOffline  bool           `json:"allowed_offline"`
-	RequiresGrant   bool           `json:"requires_grant"`
-	OfflinePolicy   string         `json:"offline_policy"`
-	Explanation     string         `json:"explanation"`
+	Operation      string         `json:"operation"`
+	Tier           CapabilityTier `json:"tier"`
+	AllowedOffline bool           `json:"allowed_offline"`
+	RequiresGrant  bool           `json:"requires_grant"`
+	OfflinePolicy  string         `json:"offline_policy"`
+	Explanation    string         `json:"explanation"`
 }
 
 // Manager orchestrates layered endpoint compliance, MDM profiles, step-up challenges, and offline policies.
@@ -272,10 +272,10 @@ func (m *Manager) GenerateMDMProfile(platform string) map[string]any {
 			"payload_id":      "com.bap.security.endpoint.profile",
 			"settings": map[string]any{
 				"claude_code": map[string]any{
-					"managed_settings_path":   "/Library/Application Support/ClaudeCode/managed-settings.json",
+					"managed_settings_path":        "/Library/Application Support/ClaudeCode/managed-settings.json",
 					"dangerously_skip_permissions": false,
-					"pre_tool_use_hook_enforced":  true,
-					"immutable":                   true,
+					"pre_tool_use_hook_enforced":   true,
+					"immutable":                    true,
 				},
 				"system_extension": map[string]any{
 					"bundle_identifier": "com.bap.endpoint.security.sysext",
@@ -283,7 +283,7 @@ func (m *Manager) GenerateMDMProfile(platform string) map[string]any {
 					"full_disk_access":  true,
 				},
 				"trust_anchor": map[string]any{
-					"pinned_ca": "BAP Enterprise Root Authority v1",
+					"pinned_ca":      "BAP Enterprise Root Authority v1",
 					"update_channel": "https://controlplane.bap.internal/api/v1/policy/bundle",
 				},
 			},
@@ -298,10 +298,10 @@ func (m *Manager) GenerateMDMProfile(platform string) map[string]any {
 		"payload_id":      "BAP-Windows-ZeroTrust-Endpoint-Policy",
 		"settings": map[string]any{
 			"claude_code": map[string]any{
-				"managed_settings_path":   `C:\Program Files\ClaudeCode\managed-settings.json`,
+				"managed_settings_path":        `C:\Program Files\ClaudeCode\managed-settings.json`,
 				"dangerously_skip_permissions": false,
-				"pre_tool_use_hook_enforced":  true,
-				"immutable":                   true,
+				"pre_tool_use_hook_enforced":   true,
+				"immutable":                    true,
 			},
 			"os_containment": map[string]any{
 				"restricted_tokens":  "Enabled",
@@ -313,7 +313,7 @@ func (m *Manager) GenerateMDMProfile(platform string) map[string]any {
 				"pin_loopback_proxy":  "http://127.0.0.1:8090",
 			},
 			"trust_anchor": map[string]any{
-				"pinned_ca": "BAP Enterprise Root Authority v1",
+				"pinned_ca":      "BAP Enterprise Root Authority v1",
 				"update_channel": "https://controlplane.bap.internal/api/v1/policy/bundle",
 			},
 		},

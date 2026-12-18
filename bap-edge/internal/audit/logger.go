@@ -40,22 +40,22 @@ type AuditEntry struct {
 	Decision            string                     `json:"decision"` // what happened: "allow", "deny", "pending_approval", "shadow_deny", ...
 	// PolicyDecision is what policy wanted, whatever the enforcement mode then did about it:
 	// "allow", "approval_required" or "deny". The same request gets the same value in enforce and audit.
-	PolicyDecision      string                     `json:"policy_decision,omitempty"`
+	PolicyDecision string `json:"policy_decision,omitempty"`
 	// Approval is how a required approval was met: "human", "session", "remembered_rule" or "auto_approve".
 	// GrantID names the permit. Empty when nothing needed approving or nobody approved.
-	Approval            string                     `json:"approval,omitempty"`
+	Approval string `json:"approval,omitempty"`
 	// ApprovalDetail says through which rule or window the approval was met and who made it, for
 	// example `session-pattern rule=session-ab12 scope="go test in bap-edge" approved_by=anand ...`.
 	// Not part of the entry hash (older entries and the control plane's chain check must keep
 	// verifying); the hashed GrantID still ties the row to its grant.
-	ApprovalDetail      string                     `json:"approval_detail,omitempty"`
-	Reason              string                     `json:"reason,omitempty"`
-	DurationMs          int64                      `json:"duration_ms"`
-	ExitCode            int                        `json:"exit_code"`
-	Error               string                     `json:"error,omitempty"`
-	CanonicalAction     string                     `json:"canonical_action,omitempty"`
-	CanonicalResource   string                     `json:"canonical_resource,omitempty"`
-	ContentHash         string                     `json:"content_hash,omitempty"`
+	ApprovalDetail    string `json:"approval_detail,omitempty"`
+	Reason            string `json:"reason,omitempty"`
+	DurationMs        int64  `json:"duration_ms"`
+	ExitCode          int    `json:"exit_code"`
+	Error             string `json:"error,omitempty"`
+	CanonicalAction   string `json:"canonical_action,omitempty"`
+	CanonicalResource string `json:"canonical_resource,omitempty"`
+	ContentHash       string `json:"content_hash,omitempty"`
 	// Delegation Lineage & Attenuation (BAP-532)
 	Lineage             []string `json:"lineage,omitempty"`
 	LineageTree         string   `json:"lineage_tree,omitempty"`

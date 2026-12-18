@@ -1,8 +1,8 @@
 package api
 
 import (
-	"strconv"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,7 +79,6 @@ func (s *Server) sessionGrantEntries(id string) []sessionhistory.Entry {
 	}
 	return out
 }
-
 
 // buildSessionHistory is the pure assembly, separated so it is tested without a server.
 func buildSessionHistory(id string, events []audit.Event, sess *session.Session, extra []sessionhistory.Entry, admin bool) *sessionhistory.Timeline {

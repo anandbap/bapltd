@@ -22,6 +22,22 @@ on:
         description: 'Seconds per load stage'
         type: number
         default: 60
+      # From 1.15.17 the test also covers the JWT-SVID endpoint (ES256, EdDSA, ML-DSA-65), the SVID and grant
+      # key endpoints, and the workstation check-in with a demanded sweep; they run automatically. The three
+      # settings below only tune them. Turn new_endpoints off when testing an older version: its load test
+      # does not have these options and would stop on them. Every other stage runs as before.
+      new_endpoints:
+        description: 'Version has the SVID, check-in and public key endpoints (1.15.17 or later); off for older versions'
+        type: boolean
+        default: true
+      svid_workers:
+        description: 'Concurrent callers per identity and check-in endpoint'
+        type: number
+        default: 50
+      endpoint_seconds:
+        description: 'Seconds of load per SVID algorithm and per check-in or key endpoint'
+        type: number
+        default: 20
       durable:
         description: 'Control plane commits to disk before it answers (as in production)'
         type: boolean
@@ -118,6 +134,9 @@ jobs:
           AGENTS: ${{ inputs.agents }}
           REAL_AGENTS: ${{ inputs.real_agents }}
           SECONDS_PER_STAGE: ${{ inputs.seconds }}
+          NEW_ENDPOINTS: ${{ inputs.new_endpoints }}
+          SVID_WORKERS: ${{ inputs.svid_workers }}
+          ENDPOINT_SECONDS: ${{ inputs.endpoint_seconds }}
           DURABLE: ${{ inputs.durable }}
         run: |
           ( while true; do
@@ -126,10 +145,18 @@ jobs:
               sleep 5
             done ) > results/container-stats.txt 2>&1 &
           sampler=$!
+          # An older published load test does not know these flags and exits on them, so they are passed
+          # only for a version that has the endpoints. The load test and the control plane in one
+          # published version always match.
+          new_flags=""
+          if [ "$NEW_ENDPOINTS" = "true" ]; then
+            new_flags="-svid-workers $SVID_WORKERS -endpoint-seconds ${ENDPOINT_SECONDS}s"
+          fi
           code=0
           docker compose --profile run run --rm agents bap-loadtest \
             -cp http://controlplane:8080 -gateway http://gateway:8081 \
             -agents "$AGENTS" -duration "${SECONDS_PER_STAGE}s" -out /results \
+            $new_flags \
             -bapedge bapedge-bin -real-agents "$REAL_AGENTS" \
             -version "$PERF_VERSION" \
             -setup "GitHub-hosted runner; agents, control plane, gateway and Postgres each in their own container; durable=$DURABLE" \

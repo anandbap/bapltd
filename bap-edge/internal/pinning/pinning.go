@@ -24,11 +24,11 @@ var (
 // PinnedAsset represents a cryptographic attestation of a skill, tool, prompt, or script.
 type PinnedAsset struct {
 	ID           string            `json:"id"`            // e.g. "skill:sql-analyzer", "mcp:bap_execute", "prompt:CLAUDE.md"
-	AssetType    string            `json:"asset_type"`   // "skill", "mcp_tool", "prompt", "script"
-	Path         string            `json:"path"`         // Filesystem path
-	ExpectedHash string            `json:"expected_hash"`// Canonical sha256:hex
+	AssetType    string            `json:"asset_type"`    // "skill", "mcp_tool", "prompt", "script"
+	Path         string            `json:"path"`          // Filesystem path
+	ExpectedHash string            `json:"expected_hash"` // Canonical sha256:hex
 	AttestedAt   time.Time         `json:"attested_at"`
-	AttestedBy   string            `json:"attested_by"`  // "developer", "policy_sync", "admin"
+	AttestedBy   string            `json:"attested_by"`           // "developer", "policy_sync", "admin"
 	AgentScope   string            `json:"agent_scope,omitempty"` // "all", "claude-code", "antigravity", "copilot", or specific app/identity
 	Metadata     map[string]string `json:"metadata,omitempty"`
 }

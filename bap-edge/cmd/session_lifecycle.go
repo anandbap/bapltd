@@ -273,7 +273,7 @@ func EnsureSessionStarted(sessionID, appID string, clientPID int, initialPrompt 
 	// 5. Pre-flight registration with Central Control Plane
 	hPID := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%d", sessionID, normAppID, clientPID, time.Now().UnixNano())))
 	principalID := fmt.Sprintf("urn:bap:principal:agent:%s-%s", normAppID, hex.EncodeToString(hPID[:4]))
-	principalSVID := spiffeid.Principal(trustdomain.Domain(), principalID)
+	principalSVID := spiffeid.ForPrincipal(trustdomain.Domain(), instanceID, principalID)
 
 	startPayload := map[string]any{
 		"session_id":            sessionID,

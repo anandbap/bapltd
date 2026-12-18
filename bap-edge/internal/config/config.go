@@ -24,22 +24,22 @@ type OIDCConfig struct {
 
 // EndpointsConfig holds central host and endpoint URLs for BAP services.
 type EndpointsConfig struct {
-	ControlPlaneURL string     `json:"controlplane_url"`
-	GatewayURL      string     `json:"gateway_url"`
-	EnvoyURL        string     `json:"envoy_url"`
-	TrustDomain     string     `json:"trust_domain"`
-	Environment     string     `json:"environment,omitempty"`
-	EnforcementMode string     `json:"enforcement_mode,omitempty"`
+	ControlPlaneURL string `json:"controlplane_url"`
+	GatewayURL      string `json:"gateway_url"`
+	EnvoyURL        string `json:"envoy_url"`
+	TrustDomain     string `json:"trust_domain"`
+	Environment     string `json:"environment,omitempty"`
+	EnforcementMode string `json:"enforcement_mode,omitempty"`
 	// IgnoredModeSources are repository files that asked for a mode other than enforce and were ignored.
 	IgnoredModeSources []string `json:"-"`
 	// RefusedMode is a non-enforce mode that was asked for locally and refused because the control
 	// plane has not switched audit mode on for this machine; RefusedModeWhy says why.
 	RefusedMode    string `json:"-"`
 	RefusedModeWhy string `json:"-"`
-	ConfigSource    string     `json:"-"`
+	ConfigSource   string `json:"-"`
 	// ModeSource is where EnforcementMode came from; ConfigSource follows the endpoints instead.
-	ModeSource string `json:"-"`
-	OIDC            OIDCConfig `json:"oidc,omitempty"`
+	ModeSource string     `json:"-"`
+	OIDC       OIDCConfig `json:"oidc,omitempty"`
 
 	// LockEndpoints, set in the managed (system-wide) config, makes that file
 	// authoritative: env vars, project and user files cannot override it, and

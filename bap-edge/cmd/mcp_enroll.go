@@ -542,5 +542,3 @@ func postTailedPrompt(client *http.Client, sessionID, serverURL, conv string, of
 		_ = resp.Body.Close()
 	}
 }
-
-

@@ -139,7 +139,7 @@ func CommandModifiesFiles(name string) bool {
 	return modifiesEveryOperand[name] || modifiesDestination[name] || name == "dd"
 }
 
-var cmdSwitchRe =regexp.MustCompile(`^/[A-Za-z?](:[\w-]*)?$`)
+var cmdSwitchRe = regexp.MustCompile(`^/[A-Za-z?](:[\w-]*)?$`)
 
 // writtenByCopy lists what copying sources to destination writes: the destination itself and,
 // when it is a folder, each source name inside it.
