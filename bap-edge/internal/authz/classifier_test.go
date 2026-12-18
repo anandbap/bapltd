@@ -8,12 +8,12 @@ import (
 
 func TestPrimeTimeClassifier_ComprehensiveMatrix(t *testing.T) {
 	testCases := []struct {
-		name          string
-		cmd           string
-		expectedExec  string
-		expectedAct   string
-		isControl     bool
-		isExpression  bool
+		name         string
+		cmd          string
+		expectedExec string
+		expectedAct  string
+		isControl    bool
+		isExpression bool
 	}{
 		// 1. PowerShell Variable Assignments & Scopes
 		{

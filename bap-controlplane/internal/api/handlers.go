@@ -359,6 +359,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("/.well-known/jwks.json", s.handleGrantJWKS)
+	s.mux.HandleFunc("/api/v1/svid/jwt", s.handleSVIDIssue)
+	s.mux.HandleFunc("/.well-known/spiffe-bundle.json", s.handleSVIDBundle)
 	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
 	s.registerOAuthRoutes()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
@@ -2735,12 +2737,12 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				Enforce             *bool   `json:"enforce"`
 			} `json:"write_approval"`
 			Danger *struct {
-				Asset   string `json:"asset_id"`
-				Option  string `json:"option"`
-				Enabled bool   `json:"enabled"`
+				Asset   string  `json:"asset_id"`
+				Option  string  `json:"option"`
+				Enabled bool    `json:"enabled"`
 				Hours   float64 `json:"hours"`
-				Reason  string `json:"reason"`
-				Confirm string `json:"confirm"`
+				Reason  string  `json:"reason"`
+				Confirm string  `json:"confirm"`
 			} `json:"danger"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {

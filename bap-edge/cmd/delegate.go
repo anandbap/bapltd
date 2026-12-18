@@ -53,24 +53,24 @@ func printDelegateUsage() {
 
 // DelegateResponse represents the JSON returned by /api/v1/grants/delegate.
 type DelegateResponse struct {
-	Token         string   `json:"token"`
-	TokenType     string   `json:"token_type"`
-	GrantID       string   `json:"grant_id"`
-	ParentGrantID string   `json:"parent_grant_id"`
-	RootGrantID   string   `json:"root_grant_id"`
-	RootAgentID   string   `json:"root_agent_id"`
-	ParentAgentID string   `json:"parent_agent_id"`
-	Lineage       []string `json:"lineage"`
-	LineageTree   string   `json:"lineage_tree"`
+	Token         string    `json:"token"`
+	TokenType     string    `json:"token_type"`
+	GrantID       string    `json:"grant_id"`
+	ParentGrantID string    `json:"parent_grant_id"`
+	RootGrantID   string    `json:"root_grant_id"`
+	RootAgentID   string    `json:"root_agent_id"`
+	ParentAgentID string    `json:"parent_agent_id"`
+	Lineage       []string  `json:"lineage"`
+	LineageTree   string    `json:"lineage_tree"`
 	ExpiresAt     time.Time `json:"expires_at"`
-	TTLSecs       int      `json:"ttl_secs"`
-	Scopes        []string `json:"scopes"`
-	SessionID     string   `json:"session_id"`
-	Action        string   `json:"action"`
-	Resource      string   `json:"resource"`
-	Depth         int      `json:"depth"`
-	Error         string   `json:"error,omitempty"`
-	Message       string   `json:"message,omitempty"`
+	TTLSecs       int       `json:"ttl_secs"`
+	Scopes        []string  `json:"scopes"`
+	SessionID     string    `json:"session_id"`
+	Action        string    `json:"action"`
+	Resource      string    `json:"resource"`
+	Depth         int       `json:"depth"`
+	Error         string    `json:"error,omitempty"`
+	Message       string    `json:"message,omitempty"`
 }
 
 // VerifyLocalAttenuation validates monotonic narrowing of authority locally.

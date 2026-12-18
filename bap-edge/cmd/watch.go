@@ -1,9 +1,9 @@
 package cmd
 
 import (
+	"bap-edge/internal/httptransport"
 	"bap-edge/internal/spiffeid"
 	"bap-edge/internal/trustdomain"
-	"bap-edge/internal/httptransport"
 	"bytes"
 	"context"
 	"crypto/sha256"

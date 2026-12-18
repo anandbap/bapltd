@@ -44,7 +44,11 @@ func TestCatalogActionsMatchTheEdgePolicyRules(t *testing.T) {
 			t.Errorf("%s: edge rule %q not found", tg.ID, ruleFor[tg.ID])
 			continue
 		}
-		norm := func(in []string) string { c := append([]string(nil), in...); sort.Strings(c); return strings.Join(c, ",") }
+		norm := func(in []string) string {
+			c := append([]string(nil), in...)
+			sort.Strings(c)
+			return strings.Join(c, ",")
+		}
 		want := norm(rule)
 		if tg.ID == "workspace-edit" { // the control plane omits the repo-level aliases the edge also lists
 			continue

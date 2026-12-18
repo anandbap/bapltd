@@ -146,16 +146,16 @@ var powershellCmdlets = map[string]bool{
 	"format-wide": true, "fw": true,
 	"out-string": true, "out-null": true, "out-host": true,
 	"out-default": true,
-	"tee-object": true, "tee": true,
+	"tee-object":  true, "tee": true,
 	// ── Object pipeline ───────────────────────────────────────────────────
 	"where-object": true, "where": true,
 	"foreach-object": true,
-	"select-object": true, "select": true,
+	"select-object":  true, "select": true,
 	"sort-object": true, "sort": true,
 	"group-object": true, "group": true,
 	"measure-object": true, "measure": true,
 	"compare-object": true,
-	"select-string": true, "sls": true,
+	"select-string":  true, "sls": true,
 	// ── Conversion / serialisation ────────────────────────────────────────
 	"convertto-json": true, "convertfrom-json": true,
 	"convertto-csv": true, "convertfrom-csv": true,
@@ -168,7 +168,7 @@ var powershellCmdlets = map[string]bool{
 	"get-process": true, "stop-process": true, "start-process": true,
 	"get-service": true, "start-service": true, "stop-service": true,
 	"get-date": true, "start-sleep": true, "sleep": true,
-	"measure-command": true,
+	"measure-command":   true,
 	"invoke-expression": true, "iex": true,
 	"invoke-command": true, "icm": true,
 	"invoke-webrequest": true, "iwr": true,
@@ -690,7 +690,7 @@ func bapGuard(
 				Resources:           reqResources,
 				MaxUses:             1,
 				TTLSeconds:          300,
-				Reason: authz.ApprovalRefusalReason(decision, authz.SummarizeZSPActions(zspChecks), zspErr),
+				Reason:              authz.ApprovalRefusalReason(decision, authz.SummarizeZSPActions(zspChecks), zspErr),
 			})
 			if rErr == nil && p != nil {
 				return fmt.Errorf("%s\nCurrent permits refused this call: %w", authz.ApprovalNotice(p.ID, "Action(s) require verified human approval.", "retry once approved."), zspErr)
@@ -926,8 +926,8 @@ func runPowerShell(
 	psExe := resolvePowerShellExe()
 	if psExe == "" {
 		return fmt.Errorf(
-			"BAP BAPSH: ShellModePowerShell requested but pwsh/powershell is not installed.\n"+
-				"  Linux/macOS: https://learn.microsoft.com/powershell/scripting/install/installing-powershell\n"+
+			"BAP BAPSH: ShellModePowerShell requested but pwsh/powershell is not installed.\n" +
+				"  Linux/macOS: https://learn.microsoft.com/powershell/scripting/install/installing-powershell\n" +
 				"  Windows:     winget install Microsoft.PowerShell",
 		)
 	}

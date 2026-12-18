@@ -35,13 +35,13 @@ type ASTPipeline struct {
 type TokenType int
 
 const (
-	TokenWord TokenType = iota
-	TokenPipe            // |
-	TokenAnd             // &&
-	TokenOr              // ||
-	TokenSemi            // ;
-	TokenBackground      // &
-	TokenRedirect        // >, >>, <, 1>, 2>, etc.
+	TokenWord       TokenType = iota
+	TokenPipe                 // |
+	TokenAnd                  // &&
+	TokenOr                   // ||
+	TokenSemi                 // ;
+	TokenBackground           // &
+	TokenRedirect             // >, >>, <, 1>, 2>, etc.
 )
 
 type token struct {

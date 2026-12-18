@@ -109,13 +109,13 @@ func TestSessionApprovalCoversItsScopeInItsSession(t *testing.T) {
 		t.Fatal("other arguments within the scope must be covered")
 	}
 	for name, got := range map[string]*RememberedRule{
-		"another session":    matchRule(f.zsp, "s2", f.command, f.ws, "bash"),
-		"no session":         matchRule(f.zsp, "", f.command, f.ws, "bash"),
-		"another workspace":  matchRule(f.zsp, "s1", f.command, t.TempDir(), "bash"),
-		"another shell":      matchRule(f.zsp, "s1", f.command, f.ws, "cmd"),
-		"another folder":     matchRule(f.zsp, "s1", "go -C other test ./...", f.ws, "bash"),
-		"another subcommand": matchRule(f.zsp, "s1", "go -C sub run .", f.ws, "bash"),
-		"a dangerous flag":   matchRule(f.zsp, "s1", "go -C sub test -exec ./evil ./...", f.ws, "bash"),
+		"another session":                   matchRule(f.zsp, "s2", f.command, f.ws, "bash"),
+		"no session":                        matchRule(f.zsp, "", f.command, f.ws, "bash"),
+		"another workspace":                 matchRule(f.zsp, "s1", f.command, t.TempDir(), "bash"),
+		"another shell":                     matchRule(f.zsp, "s1", f.command, f.ws, "cmd"),
+		"another folder":                    matchRule(f.zsp, "s1", "go -C other test ./...", f.ws, "bash"),
+		"another subcommand":                matchRule(f.zsp, "s1", "go -C sub run .", f.ws, "bash"),
+		"a dangerous flag":                  matchRule(f.zsp, "s1", "go -C sub test -exec ./evil ./...", f.ws, "bash"),
 		"an exact-text match from anywhere": MatchRememberedRule(f.zsp, f.command, f.ws, "bash"),
 	} {
 		if got != nil {

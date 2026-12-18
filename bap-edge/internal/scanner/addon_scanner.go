@@ -27,13 +27,13 @@ const (
 type VulnerabilityCategory string
 
 const (
-	CatPromptInjection     VulnerabilityCategory = "PROMPT_INJECTION"
-	CatMaliciousPayload    VulnerabilityCategory = "MALICIOUS_PAYLOAD"
-	CatSupplyChainBypass   VulnerabilityCategory = "SUPPLY_CHAIN_BYPASS"
-	CatUnpinnedAsset       VulnerabilityCategory = "UNPINNED_ASSET"
-	CatContentDrift        VulnerabilityCategory = "CONTENT_DRIFT"
-	CatUnprotectedSecret   VulnerabilityCategory = "UNPROTECTED_SECRET"
-	CatShadowMCP           VulnerabilityCategory = "SHADOW_MCP"
+	CatPromptInjection   VulnerabilityCategory = "PROMPT_INJECTION"
+	CatMaliciousPayload  VulnerabilityCategory = "MALICIOUS_PAYLOAD"
+	CatSupplyChainBypass VulnerabilityCategory = "SUPPLY_CHAIN_BYPASS"
+	CatUnpinnedAsset     VulnerabilityCategory = "UNPINNED_ASSET"
+	CatContentDrift      VulnerabilityCategory = "CONTENT_DRIFT"
+	CatUnprotectedSecret VulnerabilityCategory = "UNPROTECTED_SECRET"
+	CatShadowMCP         VulnerabilityCategory = "SHADOW_MCP"
 )
 
 // ScanVulnerability represents a single detected issue
@@ -306,14 +306,14 @@ func severityWeight(s Severity) int {
 func (s *Scanner) discoverAddonFiles() []string {
 	var files []string
 	ignoreDirs := map[string]bool{
-		".git":         true,
-		"node_modules": true,
-		"vendor":       true,
-		".bapstate":    true,
-		"dist":         true,
-		"__pycache__":  true,
+		".git":          true,
+		"node_modules":  true,
+		"vendor":        true,
+		".bapstate":     true,
+		"dist":          true,
+		"__pycache__":   true,
 		".pytest_cache": true,
-		"archive":      true,
+		"archive":       true,
 	}
 
 	_ = filepath.Walk(s.WorkspaceRoot, func(path string, info os.FileInfo, err error) error {

@@ -68,9 +68,11 @@ func TestWhichEvaluationsRecordTheirCaller(t *testing.T) {
 		atConsole bool
 		record    bool
 	}{
-		"manual check":                {func(string) []string { return []string{"--decision-only", "git status"} }, false, false},
-		"hook check":                  {func(string) []string { return []string{"--decision-only", "--reporting-layer", "hook", "git status"} }, false, true},
-		"native tool check":           {func(root string) []string { return []string{"--decision-only", "--tool", "Read", "--target", filepath.Join(root, "schema.json")} }, false, true},
+		"manual check": {func(string) []string { return []string{"--decision-only", "git status"} }, false, false},
+		"hook check":   {func(string) []string { return []string{"--decision-only", "--reporting-layer", "hook", "git status"} }, false, true},
+		"native tool check": {func(root string) []string {
+			return []string{"--decision-only", "--tool", "Read", "--target", filepath.Join(root, "schema.json")}
+		}, false, true},
 		"captured execution":          {func(string) []string { return []string{"git --version"} }, false, true},
 		"execution typed by a person": {func(string) []string { return []string{"git --version"} }, true, false},
 	} {

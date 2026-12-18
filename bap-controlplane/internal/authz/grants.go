@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"bap-controlplane/internal/svid"
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
@@ -47,7 +48,11 @@ type TokenMinter struct {
 	grantRoot         map[string]string   // childGrantID -> rootGrantID
 	workstationGrants map[string]string   // app/instance -> current login grant
 	proofs            *replayCache
+	svid              *svid.Issuer // JWT-SVIDs; nil only if its keys could not be derived
 }
+
+// SVID returns the issuer of JWT-SVIDs, or nil when its keys could not be derived.
+func (tm *TokenMinter) SVID() *svid.Issuer { return tm.svid }
 
 func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 	if defaultTTL <= 0 {
@@ -80,6 +85,9 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 		log.Printf("[bapcontrolplane] ML-DSA-65 is unavailable: %v", err)
 	} else if tm.grantKeyPQ, tm.grantJWKPQ, err = grantIssuerPQ(secretKey); err != nil {
 		log.Printf("[bapcontrolplane] ML-DSA-65 grant key is unavailable: %v", err)
+	}
+	if tm.svid, err = svid.NewIssuer(secretKey); err != nil {
+		log.Printf("[bapcontrolplane] JWT-SVIDs are unavailable: %v", err)
 	}
 	epoch := make([]byte, 16)
 	if _, err := rand.Read(epoch); err != nil {

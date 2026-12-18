@@ -45,7 +45,7 @@ func lifecyclePath(path string) bool {
 	if path == "/api/v1/onboarding/probe" || path == "/api/v1/control/sweep" {
 		return true
 	}
-	return strings.HasPrefix(path, "/api/v1/sessions/") || path == "/api/v1/instances/heartbeat" || path == "/api/v1/control/heartbeat" || path == "/api/v1/audit/ingest" || path == "/api/activity/ingest" || path == "/api/v1/activity/ingest"
+	return strings.HasPrefix(path, "/api/v1/sessions/") || path == "/api/v1/instances/heartbeat" || path == "/api/v1/control/heartbeat" || path == "/api/v1/audit/ingest" || path == "/api/v1/audit/sync/hello" || path == "/api/v1/audit/sync/result" || path == "/api/activity/ingest" || path == "/api/v1/activity/ingest"
 }
 
 func localHost(host string) bool { return host == "localhost" || host == "127.0.0.1" || host == "::1" }

@@ -57,32 +57,32 @@ type Event struct {
 	ProcessPID          int      `json:"process_pid,omitempty"`
 	CallerBinary        string   `json:"caller_binary,omitempty"`
 	CallerHash          string   `json:"caller_hash,omitempty"`
-	Reason              string                     `json:"reason,omitempty"`
-	UserPrompt          string                     `json:"user_prompt,omitempty"`
-	AgentResponse       string                     `json:"agent_response,omitempty"`
-	PrimaryIntent       string                     `json:"primary_intent,omitempty"`
-	SecondaryIntents    []string                   `json:"secondary_intents,omitempty"`
-	IntentTags          []string                   `json:"intent_tags,omitempty"`
-	IntentConfidence    float64                    `json:"intent_confidence,omitempty"`
-	IntentClassifier    string                     `json:"intent_classifier,omitempty"`
-	PromptHash          string                     `json:"prompt_hash,omitempty"`
-	PromptCaptured      bool                       `json:"prompt_captured"`
-	DurationMs          int64                      `json:"duration_ms,omitempty"`
-	ExitCode            int                        `json:"exit_code"`
-	DestinationTenantID string                     `json:"destination_tenant_id,omitempty"`
-	CanonicalResource   string                     `json:"canonical_resource,omitempty"`
-	CanonicalAction     string                     `json:"canonical_action,omitempty"`
-	GrantID             string                     `json:"grant_id,omitempty"`
-	NarrowingApplied    bool                       `json:"narrowing_applied,omitempty"`
-	NarrowingReason     string                     `json:"narrowing_reason,omitempty"`
-	RequestedActions    []string                   `json:"requested_actions,omitempty"`
-	AllowedActions      []string                   `json:"allowed_actions,omitempty"`
-	ZSPConcept          string                     `json:"zsp_concept,omitempty"`
+	Reason              string   `json:"reason,omitempty"`
+	UserPrompt          string   `json:"user_prompt,omitempty"`
+	AgentResponse       string   `json:"agent_response,omitempty"`
+	PrimaryIntent       string   `json:"primary_intent,omitempty"`
+	SecondaryIntents    []string `json:"secondary_intents,omitempty"`
+	IntentTags          []string `json:"intent_tags,omitempty"`
+	IntentConfidence    float64  `json:"intent_confidence,omitempty"`
+	IntentClassifier    string   `json:"intent_classifier,omitempty"`
+	PromptHash          string   `json:"prompt_hash,omitempty"`
+	PromptCaptured      bool     `json:"prompt_captured"`
+	DurationMs          int64    `json:"duration_ms,omitempty"`
+	ExitCode            int      `json:"exit_code"`
+	DestinationTenantID string   `json:"destination_tenant_id,omitempty"`
+	CanonicalResource   string   `json:"canonical_resource,omitempty"`
+	CanonicalAction     string   `json:"canonical_action,omitempty"`
+	GrantID             string   `json:"grant_id,omitempty"`
+	NarrowingApplied    bool     `json:"narrowing_applied,omitempty"`
+	NarrowingReason     string   `json:"narrowing_reason,omitempty"`
+	RequestedActions    []string `json:"requested_actions,omitempty"`
+	AllowedActions      []string `json:"allowed_actions,omitempty"`
+	ZSPConcept          string   `json:"zsp_concept,omitempty"`
 	// KeyExchange is the TLS key exchange of the connection the action arrived on, set by the
 	// component that terminated it: the gateway for its events, otherwise the control plane (hash v6).
-	KeyExchange         string                     `json:"tls_key_exchange,omitempty"`
-	PreviousHash      string                     `json:"previous_hash"`
-	EventHash           string                     `json:"event_hash"`
+	KeyExchange  string `json:"tls_key_exchange,omitempty"`
+	PreviousHash string `json:"previous_hash"`
+	EventHash    string `json:"event_hash"`
 }
 
 type Store struct {

@@ -70,7 +70,12 @@ The denial "signed policy offline budget expired" carried the suggestion "comman
 developer whitelist". The review now classifies by cause, but the broker's suggestion text still needs to be chosen by
 reason class.
 
-### NEW-11 (Bug, Medium) Three SPIFFE ID shapes in use - OPEN
+### NEW-11 (Bug, Medium) Three SPIFFE ID shapes in use - FIXED for agent principals (2026-12-18); the other kinds are distinct subject types
+Update: an agent principal now has one shape, `spiffe://TD/workstation/W/principal/P`, built by `spiffeid.ForPrincipal`
+on the control plane (principal and session registration) and at session start. The short form `/principal/P` is still
+read: `spiffeid.SamePrincipal` compares either shape, so records written before the merge keep matching, and a different
+principal, workstation or trust domain never matches. The short form is built only when no workstation is known. The
+other kinds (`/agent/...` client, `/host/.../agent/.../i-...` instance) are different subjects, listed in `spiffeid`.
 `spiffe://bap.internal/agent/claude-code` (receipt on denial), `.../workstation/<id>/principal/agent-...` (receipt on
 execution), `.../host/<host>/agent/<def>/i-<id>` (identity service). Pick one scheme or document each as a distinct
 subject type; receipts for one session should not change identity shape.
@@ -167,7 +172,7 @@ Still open, needs a decision because it changes real identities: an agent princi
 under separate names. Not done: standard credentials (JWT-SVID / X.509-SVID) and hardware-backed keys, which are steps
 2 and 3 of NEW-26. The full edge `./cmd` suite was not re-run after this change; `vet` compiled it.
 
-### NEW-32 (Gap, Medium) C5 control-plane attestation never observed - BUILT, not yet seen live
+### NEW-32 (Gap, Medium) C5 control-plane attestation never observed - FIXED and seen live 2026-12-17 (C5 OBSERVED: the control plane verified the dev daemon's binary at check-in; two-way sync now authenticates)
 Cause: the control plane judged a workstation's binary only at enrollment and when something asked for a grant
 through the identity service. Everyday ZSP grants are minted on the workstation, so they never reached it, and the
 verdict was stored on the control plane where `status` does not look.
@@ -175,6 +180,12 @@ Built: the daemon states the hash of its own executable at each 30-second check-
 verifier and answers passed / rejected (with a reason) / unknown; it records control-plane evidence (an unchanged
 verdict at most once an hour); the daemon keeps the answer beside the ledger and `status` shows it on the C5 line
 with its age. A workstation still cannot upload layer-5 evidence. Older workstations send no hash and are not judged.
+Found live (2026-12-17): the first real check-in failed with HTTP 401. The workstation transport attaches the
+credential only to paths on a fixed list, and the audit-sync paths (`/api/v1/audit/sync/hello` and `/result`) were
+not on it, so the two-way audit sync as a whole had never worked from a real daemon; the control-plane tests passed
+because they set the header by hand. Fixed by listing both paths, with a test. `status` now also says what the last
+check-in achieved (answered / no verdict / failed with the error / not attempted), so a missing verdict is explained.
+Lesson: a test that builds the request by hand cannot catch a missing credential; only a real daemon can.
 To verify live: deploy the control plane, run the dev daemon, run `status`. A dev build that differs from the
 enrolled binary may honestly read REJECTED; that is the check working, not a defect.
 Still open: nothing yet re-attests when a hash changes mid-session beyond the next check-in (up to 30 s); the
@@ -197,11 +208,44 @@ binary was and its hash, the process tree, and which sessions are linked. The co
 storage must accept them first (additive, optional fields). The test keeps this list explicit: a new field fails the
 build until it is either uploaded or added to the list with a reason.
 
+### NEW-34 (Gap, Medium) C4 (anomaly risk) read NOT_OBSERVED on every clean session - FIXED in source
+The risk engine recorded its check only when a command was refused, so a session with no refusals looked as if the
+engine was not running. Every allowed command now reads the session's risk state (read-only: it creates no file and
+changes no count) and records the level it found. Refusals are recorded as before. Needs the rebuilt dev binary and
+a few commands to show in `status`. Tests: no trace left by a read, 1 denial LOW and 2 ELEVATED, no leak between
+sessions, a corrupt file reads as LOW.
+
+### NEW-35 (Feature, High) JWT-SVIDs: standard workstation identity tokens - FIXED in source, performance test added
+`POST /api/v1/svid/jwt` gives an enrolled workstation a 5 minute token for its own SPIFFE ID and one audience; the
+subject is always the caller's own, and a request that names another subject is refused. Signed with ES256 (what
+standard SPIFFE libraries accept), Ed25519 or ML-DSA-65 (for verifiers of ours), chosen by the caller, never swapped
+for another. Keys are derived under their own labels and published at `/.well-known/spiffe-bundle.json`, marked
+`jwt-svid`, separate from the grant keys: neither kind can verify the other. A token must be unexpired, issued for the
+verifier's audience, live at most an hour, and have a SPIFFE subject in the trust domain. The same host-proof check as
+the grant endpoint applies to a workstation credential bound to a key. Not done: X.509-SVID, Workload API socket.
+
+### NEW-36 (Feature, High) Workstation proof key kept in a file - FIXED in source (opt-in to drop the file)
+The key that binds every grant to a machine lived in `proof_key.json`. It is now kept first in Windows Credential
+Manager, the macOS Keychain or the Linux Secret Service (the last two through `security` and `secret-tool`, with the
+secret on standard input), then an environment variable, then the file. An existing file key is copied, never
+replaced; a stored value that cannot be read is never overwritten. The file is still written, because an older bapedge
+reads only the file; `BAP_PROOFKEY_FILE=off` stops writing it and removes an existing copy once the store holds the
+same key. The `go-keyring` library was not added (a new dependency must come through the approved mirror); a backend for
+it fits the same interface. Tests never touch a real store except one throwaway Windows round trip, skippable with
+`BAP_SKIP_OS_STORE_TESTS=1`. Not seen live: the macOS and Linux paths, and the migration on a real enrolled machine.
+
+### NEW-37 (Gap, Medium) The performance test did not cover identity - FIXED in source
+`perf/loadgen` (the workflow's `bap-loadtest`) now checks, against the published build: each SVID algorithm is
+accepted by a verifier that holds only the bundle; the subject is the caller; a wrong audience and a missing credential
+are refused; SVID and grant keys are separate. It then issues SVIDs under load per algorithm and reports issue and
+verify times in a new table. Runs only when the Performance test workflow is started by hand. Not covered there: C4 and
+the credential store (they run on the workstation); a control plane test pins the merged principal shape.
+
 ### NEW-30 (Bug, Low) Status and review counted differently - FIXED
 `status` read only the pending ledger (reported zero), then counted one event once per archive (356 vs 207), and
 `history --review --since` was refused. Fixed with tests; also `*.cursor` files no longer count as ledgers.
 
-### NEW-26 (Epic, High) Identity: keep the authority layer, make the identity layer standard and hardened - PLANNED
+### NEW-26 (Epic, High) Identity: keep the authority layer, make the identity layer standard and hardened - IN PROGRESS
 Assessment 2026-12-17, from reading the code (not a security audit). Strong: per-instance credentials bound to
 definition, executable hash and profile digest; proof of possession; delegation with attenuating ceilings; single-use
 grants with budgets, replay cache and status list; Ed25519 and ML-DSA-65. Weak: (1) SPIFFE-shaped IDs with custom
@@ -213,6 +257,20 @@ or subreaper), documented as not isolation; (5) single control plane, SQLite, no
 `trustdomain`; emit and accept JWT-SVID and X.509-SVID plus a SPIFFE Workload API facade on identityd (so SPIRE can be
 the attestor and BAP the authority); KMS/HSM keys with kid rotation and a published key set; real TPM quotes; retire
 legacy tokens; then HA and the WIMSE/OAuth agent-identity drafts.
+
+Progress 2026-12-18. Done: one ID builder (NEW-33); one agent principal shape (NEW-11); JWT-SVIDs in ES256, Ed25519 and
+ML-DSA-65 (NEW-35); the workstation proof key in the OS credential store (NEW-36). Decided: do not run SPIRE now, revisit
+it only for interop or scale; no TPM for now. Open: X.509-SVID and a Workload API socket; retiring the legacy one-year
+workstation tokens; removing the key file once no older bapedge needs it.
+
+Recommendation for production: keep the control plane's signing keys (grants, workstation credentials, SVIDs) in AWS KMS.
+Today all of them are derived from one stable secret, which is simple but means anyone who reads that secret holds every
+key. In KMS the private key never leaves the service, every signing call is logged in CloudTrail, access is an IAM
+policy, and rotation is a new key with a new `kid` published next to the old one. ES256 maps directly to a KMS
+`ECC_NIST_P256` key. Before relying on KMS for Ed25519 and ML-DSA-65, check the key specs your region offers at deploy
+time; until both are available there, those two stay derived from the secret. `jose.Sign` takes a `crypto.Signer`, so the
+change is a KMS-backed signer (plus converting KMS's DER ECDSA signature to the raw form JWS needs). A developer's
+workstation keeps using its own credential store (NEW-36); KMS is for the service, not for laptops.
 
 ### NEW-25 (Feature, High) Two-way audit sync: edge announces and catches up, control plane can demand a sweep - BUILT, control plane deployed
 Sync state is now stored in the control plane's database, so a pending sweep request and the last report survive a restart or redeploy. Still to confirm on a live pair: the edge daemon must be the dev build (the installed one predates it).

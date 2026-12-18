@@ -444,22 +444,22 @@ const (
 
 // PermissionPlan represents a least-privilege proposal generated from agent intent (BAP-901).
 type PermissionPlan struct {
-	PlanID            string           `json:"plan_id"`
-	SessionID         string           `json:"session_id"`
-	PrincipalID       string           `json:"principal_id"`
-	DeclaredIntent    string           `json:"declared_intent"`
-	RequestedActions  []string         `json:"requested_actions"`
-	RequestedResources []string        `json:"requested_resources"`
-	ApprovedActions   []string         `json:"approved_actions,omitempty"`
-	ApprovedResources []string         `json:"approved_resources,omitempty"`
-	Decision          DecisionType     `json:"decision"`
-	NarrowingApplied  bool             `json:"narrowing_applied"`
-	NarrowingReason   string           `json:"narrowing_reason,omitempty"`
-	SensitivityLevel  SensitivityLevel `json:"sensitivity_level"`
-	RequiresApproval  bool             `json:"requires_approval"`
-	ApprovalTicketID  string           `json:"approval_ticket_id,omitempty"`
-	DeterministicRule string           `json:"deterministic_rule"`
-	CreatedAt         time.Time        `json:"created_at"`
+	PlanID             string           `json:"plan_id"`
+	SessionID          string           `json:"session_id"`
+	PrincipalID        string           `json:"principal_id"`
+	DeclaredIntent     string           `json:"declared_intent"`
+	RequestedActions   []string         `json:"requested_actions"`
+	RequestedResources []string         `json:"requested_resources"`
+	ApprovedActions    []string         `json:"approved_actions,omitempty"`
+	ApprovedResources  []string         `json:"approved_resources,omitempty"`
+	Decision           DecisionType     `json:"decision"`
+	NarrowingApplied   bool             `json:"narrowing_applied"`
+	NarrowingReason    string           `json:"narrowing_reason,omitempty"`
+	SensitivityLevel   SensitivityLevel `json:"sensitivity_level"`
+	RequiresApproval   bool             `json:"requires_approval"`
+	ApprovalTicketID   string           `json:"approval_ticket_id,omitempty"`
+	DeterministicRule  string           `json:"deterministic_rule"`
+	CreatedAt          time.Time        `json:"created_at"`
 }
 
 // NetworkControlChannel documents a communication path across BAP infrastructure (BAP-912).
@@ -585,6 +585,3 @@ type AuditLineageProof struct {
 	Timestamp          time.Time `json:"timestamp"`
 	LedgerSignature    string    `json:"ledger_signature"`
 }
-
-
-

@@ -202,7 +202,9 @@ func buildPermissionSuggestions(events []audit.Event, tiers map[string]string, n
 			}
 		}
 	}
-	sort.SliceStable(out.Suggestions, func(i, j int) bool { return out.Suggestions[i].Prompts+out.Suggestions[i].Sessions > out.Suggestions[j].Prompts+out.Suggestions[j].Sessions })
+	sort.SliceStable(out.Suggestions, func(i, j int) bool {
+		return out.Suggestions[i].Prompts+out.Suggestions[i].Sessions > out.Suggestions[j].Prompts+out.Suggestions[j].Sessions
+	})
 	return out
 }
 

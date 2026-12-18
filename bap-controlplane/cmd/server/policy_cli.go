@@ -247,7 +247,7 @@ func (c *policyCLIConn) suggest(out io.Writer, asJSON bool, days int) error {
 		EventsRead  int `json:"events_read"`
 		Suggestions []struct {
 			Toggle, Kind, Current, Suggest, Risk, Reason, Caution string
-			WouldStopPrompting                                   int `json:"would_stop_prompting"`
+			WouldStopPrompting                                    int `json:"would_stop_prompting"`
 		} `json:"suggestions"`
 		Usage []struct {
 			Toggle, Tier string

@@ -15,12 +15,12 @@ import (
 )
 
 var (
-	ErrInvalidJWSToken     = errors.New("InvalidJWSToken: malformed or corrupted JWS compact serialization")
+	ErrInvalidJWSToken      = errors.New("InvalidJWSToken: malformed or corrupted JWS compact serialization")
 	ErrJWSSignatureMismatch = errors.New("JWSSignatureMismatch: signature verification failed")
-	ErrJWSTokenExpired     = errors.New("JWSTokenExpired: assertion token timestamp has expired")
-	ErrJWSTokenPremature   = errors.New("JWSTokenPremature: assertion token used prior to nbf")
-	ErrJWSUntrustedIssuer  = errors.New("JWSUntrustedIssuer: token issuer not recognized in trust store")
-	ErrJWSInvalidAudience  = errors.New("JWSInvalidAudience: token audience mismatch")
+	ErrJWSTokenExpired      = errors.New("JWSTokenExpired: assertion token timestamp has expired")
+	ErrJWSTokenPremature    = errors.New("JWSTokenPremature: assertion token used prior to nbf")
+	ErrJWSUntrustedIssuer   = errors.New("JWSUntrustedIssuer: token issuer not recognized in trust store")
+	ErrJWSInvalidAudience   = errors.New("JWSInvalidAudience: token audience mismatch")
 )
 
 // JWSHeader conforms to RFC 7515 Section 4.

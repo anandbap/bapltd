@@ -574,7 +574,7 @@ func (s *Store) Start(req SessionStartRequest) (*Session, error) {
 			return GeneratePrincipalID(appID)
 		}(),
 	}
-	sess.PrincipalSVID = spiffeid.Principal(trustdomain.Domain(), sess.PrincipalID)
+	sess.PrincipalSVID = spiffeid.ForPrincipal(trustdomain.Domain(), sess.InstanceID, sess.PrincipalID)
 
 	if s.principals == nil {
 		s.principals = make(map[string]*types.AgentPrincipal)
