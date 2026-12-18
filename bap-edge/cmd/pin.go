@@ -154,12 +154,12 @@ func runPinVerify(args []string, manifestPath string) error {
 
 	if *jsonFlag {
 		output := map[string]interface{}{
-			"verified":    cleanCount,
-			"drifted":     driftCount,
-			"clean":       driftCount == 0,
-			"results":     results,
-			"scope":       *scopeFlag,
-			"manifest":    manifestPath,
+			"verified": cleanCount,
+			"drifted":  driftCount,
+			"clean":    driftCount == 0,
+			"results":  results,
+			"scope":    *scopeFlag,
+			"manifest": manifestPath,
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")

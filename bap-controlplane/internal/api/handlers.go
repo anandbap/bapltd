@@ -2737,12 +2737,12 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				Enforce             *bool   `json:"enforce"`
 			} `json:"write_approval"`
 			Danger *struct {
-				Asset   string `json:"asset_id"`
-				Option  string `json:"option"`
-				Enabled bool   `json:"enabled"`
+				Asset   string  `json:"asset_id"`
+				Option  string  `json:"option"`
+				Enabled bool    `json:"enabled"`
 				Hours   float64 `json:"hours"`
-				Reason  string `json:"reason"`
-				Confirm string `json:"confirm"`
+				Reason  string  `json:"reason"`
+				Confirm string  `json:"confirm"`
 			} `json:"danger"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {

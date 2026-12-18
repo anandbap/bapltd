@@ -170,11 +170,11 @@ func RunSetup(args []string) error {
 // statusEnforcement is the enforcement mode the broker would apply to a command run from the
 // current directory, and where that mode came from.
 type statusEnforcement struct {
-	Mode           string `json:"mode"`            // "enforce" or "audit": what actually applies
-	Configured     string `json:"configured"`      // the value as set
-	Source         string `json:"source"`          // where the configured value came from
-	Locked         bool   `json:"locked"`          // fixed by a locked managed config
-	AuditAvailable bool   `json:"audit_available"` // false in an -tags unlinkaudit build
+	Mode           string   `json:"mode"`                      // "enforce" or "audit": what actually applies
+	Configured     string   `json:"configured"`                // the value as set
+	Source         string   `json:"source"`                    // where the configured value came from
+	Locked         bool     `json:"locked"`                    // fixed by a locked managed config
+	AuditAvailable bool     `json:"audit_available"`           // false in an -tags unlinkaudit build
 	Ignored        []string `json:"ignored_sources,omitempty"` // repository files that asked for audit and were ignored
 	Refused        string   `json:"refused_mode,omitempty"`    // a mode asked for locally and refused (a danger-zone option)
 	RefusedWhy     string   `json:"refused_why,omitempty"`

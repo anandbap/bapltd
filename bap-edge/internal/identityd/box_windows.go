@@ -55,7 +55,7 @@ func (b *jobBox) Contains(pid int) bool {
 func (b *jobBox) Active() bool {
 	// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
 	var info struct {
-		Times                                     [4]int64
+		Times                                    [4]int64
 		PageFaults, Total, ActiveNow, Terminated uint32
 	}
 	ok, _, _ := procQueryInformationJobObject.Call(uintptr(b.h), 1, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 0)

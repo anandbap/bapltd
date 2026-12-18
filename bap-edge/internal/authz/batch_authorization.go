@@ -167,7 +167,7 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 		}
 		check := atomic[0]
 		if check.EscapesWorkspace || IsHighRiskEscalationAction(check.Action) || isCredentialStorePath(check.CanonicalResource) ||
-				((executable == "git" || executable == "git.exe") && !autoGrantCeiling(check.Action)) {
+			((executable == "git" || executable == "git.exe") && !autoGrantCeiling(check.Action)) {
 			return nil, false
 		}
 		checks = append(checks, check)

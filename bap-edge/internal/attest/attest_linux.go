@@ -57,4 +57,3 @@ func InspectPeer(conn net.Conn) (*PeerInfo, error) {
 		BinaryHash: hash,
 	}, nil
 }
-

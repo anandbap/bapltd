@@ -1,9 +1,9 @@
 package cmd
 
 import (
+	"bap-edge/internal/httptransport"
 	"bap-edge/internal/spiffeid"
 	"bap-edge/internal/trustdomain"
-	"bap-edge/internal/httptransport"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -910,7 +910,7 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		Reason:              resp.Reason,
 		DurationMs:          durationMs,
 		ExitCode:            code,
-		Lineage:           resp.Receipt.Lineage,
+		Lineage:             resp.Receipt.Lineage,
 		LineageTree:         resp.Receipt.LineageTree,
 		RootAgentID:         resp.Receipt.RootAgentID,
 		ParentGrantID:       resp.Receipt.ParentGrantID,

@@ -75,9 +75,9 @@ func TestDevOverrideExecWithoutGrants(t *testing.T) {
 				}
 			}
 			if tc.active && tc.environment == "development" && tc.buildFlag == "true" {
-					requireDevOverrideBuild(t) // only the cases that need a live override; the lockdown cases still run in CI
-				}
-				marker, _ := json.Marshal(devOverrideFile{Active: tc.active, ExpiresAt: time.Now().Add(time.Hour)})
+				requireDevOverrideBuild(t) // only the cases that need a live override; the lockdown cases still run in CI
+			}
+			marker, _ := json.Marshal(devOverrideFile{Active: tc.active, ExpiresAt: time.Now().Add(time.Hour)})
 			markerDir := root
 			if tc.name == "active-bin-state" {
 				markerDir = filepath.Join(root, "bin", ".bapstate")

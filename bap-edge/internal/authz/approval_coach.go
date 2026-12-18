@@ -52,7 +52,7 @@ type RememberedRule struct {
 	Command   string            `json:"command"`
 	Workspace string            `json:"workspace"`
 	Shell     string            `json:"shell"`
-	Actions   []string         `json:"actions"`
+	Actions   []string          `json:"actions"`
 	Resources []string          `json:"resources"`
 	Files     map[string]string `json:"files,omitempty"` // path -> SHA-256 at the time of approval
 	CreatedAt time.Time         `json:"created_at"`

@@ -17,5 +17,5 @@ func (s *Server) SetTelemetrySecurity(token string) error {
 	return nil
 }
 func (s *Server) isTelemetryCaller(r *http.Request) bool {
-	return s.telemetryToken != "" && strings.HasPrefix(r.Header.Get("Authorization"),"Bearer ") && subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), []byte(s.telemetryToken)) == 1
+	return s.telemetryToken != "" && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") && subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), []byte(s.telemetryToken)) == 1
 }

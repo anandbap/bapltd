@@ -1,12 +1,12 @@
 package cmd
 
 import (
+	"bap-edge/internal/config"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"bap-edge/internal/config"
 )
 
 // isolateFromWorkstation gives the tests their own home directory and pins enforce, so that

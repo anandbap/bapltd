@@ -16,11 +16,11 @@ const (
 
 // RiskParams defines the multi-variable inputs for agent risk classification.
 type RiskParams struct {
-	Environment     string   // e.g. "development", "staging", "production"
-	DataSensitivity string   // e.g. "public", "internal", "confidential", "restricted"
+	Environment      string   // e.g. "development", "staging", "production"
+	DataSensitivity  string   // e.g. "public", "internal", "confidential", "restricted"
 	PermittedActions []string // e.g. ["read"], ["read", "write"], ["admin", "delete"]
-	NetworkReach    string   // e.g. "isolated", "internal", "egress_restricted", "internet", "production_vpc"
-	AutonomyLevel   string   // e.g. "supervised", "semi_autonomous", "autonomous"
+	NetworkReach     string   // e.g. "isolated", "internal", "egress_restricted", "internet", "production_vpc"
+	AutonomyLevel    string   // e.g. "supervised", "semi_autonomous", "autonomous"
 	ToolCapabilities []string // e.g. ["search", "read_file"], ["bash", "execute"], ["deploy", "cloud_admin"]
 }
 

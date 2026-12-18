@@ -29,20 +29,20 @@ type fakeCP struct {
 	kill    bool
 	srv     *httptest.Server
 
-	approved []string // administrator-approved effects delivered to enrolled machines
+	approved  []string          // administrator-approved effects delivered to enrolled machines
 	permTiers map[string]string // administrator permission toggles delivered to enrolled machines
 
 	// Authenticated-enrollment behaviour: when enrolledAsset is set, a request carrying
 	// "Bearer <token>" is issued a bundle for enrolledAsset (the body is ignored); anyone else
 	// gets the fleet bundle signed for no asset.
-	token         string
-	enrolledAsset string
-	chain         []rotationLink
-	lastAuth      string
-	liveProof     bool
-	replayProof   string
-	proofKey      ed25519.PrivateKey // when set, sign the live proof with this key instead of the pinned one
-	proofDirective string            // when set, bind the live proof to this directive instead of the one sent
+	token          string
+	enrolledAsset  string
+	chain          []rotationLink
+	lastAuth       string
+	liveProof      bool
+	replayProof    string
+	proofKey       ed25519.PrivateKey // when set, sign the live proof with this key instead of the pinned one
+	proofDirective string             // when set, bind the live proof to this directive instead of the one sent
 }
 
 func keyIDOf(pub ed25519.PublicKey) string {

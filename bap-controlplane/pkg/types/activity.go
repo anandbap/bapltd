@@ -4,37 +4,37 @@ import "time"
 
 // AgentActivityEvent is the canonical representation of agent activity across the enterprise (BAP-521).
 type AgentActivityEvent struct {
-	Timestamp          string  `json:"timestamp"`
-	SessionID          string  `json:"session_id"`
-	AgentID            string  `json:"agent_id"`
-	AgentType          string  `json:"agent_type"`
-	RuntimeID          string  `json:"runtime_id"`
-	UserID             string  `json:"user_id"`
-	BusinessUnit       string  `json:"business_unit"`
-	Application        string  `json:"application"`
-	PromptID           string  `json:"prompt_id"`
-	PromptSummary      string  `json:"prompt_summary"`
-	Intent             string  `json:"intent"`
-	IntentCategory     string  `json:"intent_category"`
-	Action             string  `json:"action"`
-	Tool               string  `json:"tool"`
-	TargetResource     string  `json:"target_resource"`
-	DataClassification string  `json:"data_classification"`
-	PolicyDecision     string  `json:"policy_decision"`
-	RiskScore          float64 `json:"risk_score"`
-	GrantID            string  `json:"grant_id"`
-	GrantScope         string  `json:"grant_scope"`
-	GrantTTL           int     `json:"grant_ttl"`
-	ActionStatus       string  `json:"action_status"`    // "working", "waiting", "completed", "denied", "failed"
-	OutcomeCategory    string  `json:"outcome_category"` // "Success", "Blocked", "Exception", "Timeout"
-	TraceID            string  `json:"trace_id"`
-	DeviationLevel     string   `json:"deviation_level,omitempty"` // "NONE", "LOW", "MEDIUM", "CRITICAL"
-	DeviationReason    string   `json:"deviation_reason,omitempty"`
-	NarrowingApplied   bool     `json:"narrowing_applied,omitempty"`
-	NarrowingReason    string   `json:"narrowing_reason,omitempty"`
-	RequestedActions   []string `json:"requested_actions,omitempty"`
-	AllowedActions     []string `json:"allowed_actions,omitempty"`
-	ZSPConcept         string   `json:"zsp_concept,omitempty"`
+	Timestamp           string   `json:"timestamp"`
+	SessionID           string   `json:"session_id"`
+	AgentID             string   `json:"agent_id"`
+	AgentType           string   `json:"agent_type"`
+	RuntimeID           string   `json:"runtime_id"`
+	UserID              string   `json:"user_id"`
+	BusinessUnit        string   `json:"business_unit"`
+	Application         string   `json:"application"`
+	PromptID            string   `json:"prompt_id"`
+	PromptSummary       string   `json:"prompt_summary"`
+	Intent              string   `json:"intent"`
+	IntentCategory      string   `json:"intent_category"`
+	Action              string   `json:"action"`
+	Tool                string   `json:"tool"`
+	TargetResource      string   `json:"target_resource"`
+	DataClassification  string   `json:"data_classification"`
+	PolicyDecision      string   `json:"policy_decision"`
+	RiskScore           float64  `json:"risk_score"`
+	GrantID             string   `json:"grant_id"`
+	GrantScope          string   `json:"grant_scope"`
+	GrantTTL            int      `json:"grant_ttl"`
+	ActionStatus        string   `json:"action_status"`    // "working", "waiting", "completed", "denied", "failed"
+	OutcomeCategory     string   `json:"outcome_category"` // "Success", "Blocked", "Exception", "Timeout"
+	TraceID             string   `json:"trace_id"`
+	DeviationLevel      string   `json:"deviation_level,omitempty"` // "NONE", "LOW", "MEDIUM", "CRITICAL"
+	DeviationReason     string   `json:"deviation_reason,omitempty"`
+	NarrowingApplied    bool     `json:"narrowing_applied,omitempty"`
+	NarrowingReason     string   `json:"narrowing_reason,omitempty"`
+	RequestedActions    []string `json:"requested_actions,omitempty"`
+	AllowedActions      []string `json:"allowed_actions,omitempty"`
+	ZSPConcept          string   `json:"zsp_concept,omitempty"`
 	ReportingLayer      string   `json:"reporting_layer,omitempty"`
 	CorroboratingLayers []string `json:"corroborating_layers,omitempty"`
 	Layers              []string `json:"layers,omitempty"`
