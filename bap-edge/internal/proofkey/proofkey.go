@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"testing"
 	"time"
 
 	"bap-edge/internal/jose"
+	"bap-edge/internal/secretstore"
 	"bap-edge/internal/state"
 )
 
@@ -38,7 +40,12 @@ type stored struct {
 func Path() string { return filepath.Join(state.Dir(), fileName) }
 
 // Load returns the key, or an error when there is none.
-func Load() (ed25519.PrivateKey, error) { return loadFrom(Path()) }
+func Load() (ed25519.PrivateKey, error) {
+	if key, _, err := loadSecure(); err == nil {
+		return key, nil
+	}
+	return loadFrom(Path())
+}
 
 func loadFrom(path string) (ed25519.PrivateKey, error) {
 	raw, err := os.ReadFile(path)
@@ -61,7 +68,98 @@ func loadFrom(path string) (ed25519.PrivateKey, error) {
 
 // LoadOrCreate returns the key, creating it on first use. Enrollment calls
 // it, so a re-login keeps the key grants are already bound to.
-func LoadOrCreate() (ed25519.PrivateKey, error) { return loadOrCreateAt(Path()) }
+func LoadOrCreate() (ed25519.PrivateKey, error) {
+	if key, _, err := loadSecure(); err == nil {
+		dropFileCopy(key)
+		return key, nil
+	}
+	if fileCopyOff() {
+		if _, err := os.Stat(Path()); errors.Is(err, os.ErrNotExist) {
+			if _, _, gerr := secrets.Get(secretService, secretAccount); errors.Is(gerr, secretstore.ErrNotFound) {
+				if _, key, err := ed25519.GenerateKey(rand.Reader); err == nil && saveSecure(key) == nil {
+					return key, nil
+				}
+			}
+		}
+	}
+	key, err := loadOrCreateAt(Path())
+	if err != nil {
+		return nil, err
+	}
+	// The key came from the file, or was just made there. Keep a copy in the credential store, unless
+	// the store already holds something: a value that is there but unreadable is never overwritten.
+	if _, _, gerr := secrets.Get(secretService, secretAccount); errors.Is(gerr, secretstore.ErrNotFound) {
+		if saveSecure(key) == nil {
+			dropFileCopy(key)
+		}
+	}
+	return key, nil
+}
+
+const (
+	secretService = "bap-edge"
+	secretAccount = "proof-key"
+)
+
+// secrets is where the proof key is kept first. Tests replace it.
+var secrets = defaultSecrets()
+
+// defaultSecrets is the workstation's chain, except under `go test`, where it is empty: a test must
+// never read or write the developer's real credential store, and must not find their real key.
+func defaultSecrets() *secretstore.Store {
+	if testing.Testing() {
+		return secretstore.New()
+	}
+	return secretstore.Default()
+}
+
+func loadSecure() (ed25519.PrivateKey, string, error) {
+	v, from, err := secrets.Get(secretService, secretAccount)
+	if err != nil {
+		return nil, "", err
+	}
+	seed, err := base64.RawURLEncoding.DecodeString(v)
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, from, fmt.Errorf("the proof key in %s is malformed", from)
+	}
+	return ed25519.NewKeyFromSeed(seed), from, nil
+}
+
+func saveSecure(key ed25519.PrivateKey) error {
+	_, err := secrets.Set(secretService, secretAccount, base64.RawURLEncoding.EncodeToString(key.Seed()))
+	return err
+}
+
+// fileCopyOff is the opt-in to keep the key out of the state directory once it is in a credential store.
+// It is off by default because an older bapedge on the same machine reads only the file.
+func fileCopyOff() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("BAP_PROOFKEY_FILE")))
+	return v == "off" || v == "0" || v == "false"
+}
+
+// dropFileCopy removes the key file when asked to, and only when the credential store holds the same key.
+func dropFileCopy(key ed25519.PrivateKey) {
+	if !fileCopyOff() {
+		return
+	}
+	if fileKey, err := loadFrom(Path()); err == nil && fileKey.Equal(key) {
+		_ = os.Remove(Path())
+	}
+}
+
+// Location says where the proof key is kept, for status and for the people reading it.
+func Location() string {
+	if _, from, err := loadSecure(); err == nil {
+		if _, ferr := os.Stat(Path()); ferr == nil {
+			return from + ", and a copy in " + Path() + " that an older bapedge reads"
+		}
+		return from
+	}
+	if _, err := os.Stat(Path()); err == nil {
+		return "file " + Path() + " (no credential store holds it)"
+	}
+	return "none"
+}
 
 func loadOrCreateAt(path string) (ed25519.PrivateKey, error) {
 	if key, err := loadFrom(path); err == nil {
