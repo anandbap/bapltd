@@ -359,6 +359,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/health", s.handleHealth)
 	s.mux.HandleFunc("/api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("/.well-known/jwks.json", s.handleGrantJWKS)
+	s.mux.HandleFunc("/api/v1/svid/jwt", s.handleSVIDIssue)
+	s.mux.HandleFunc("/.well-known/spiffe-bundle.json", s.handleSVIDBundle)
 	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
 	s.registerOAuthRoutes()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
