@@ -11,9 +11,10 @@
 //	spiffe://TD/app/A/instance/I                     a registered application instance
 //	spiffe://TD/host/H/agent/D/i-X                   an agent instance run by the identity service
 //
-// The two principal shapes are a known inconsistency (NEW-26): both are kept, under separate names, so
-// that nothing changes silently. Every path segment is escaped so a value cannot add a segment or change
-// what an ID means.
+// An agent principal has one canonical shape, beneath its workstation, built by ForPrincipal. The short
+// form (spiffe://TD/principal/P) was what the control plane issued before the two were merged; it is
+// still read, and still built when no workstation is known, and SamePrincipal compares either. Every path
+// segment is escaped so a value cannot add a segment or change what an ID means.
 //
 // This file is identical in bap-edge and bap-controlplane, which are separate Go modules. A test in
 // bap-edge fails when the two copies differ, and another fails when production code builds an ID without
@@ -68,6 +69,42 @@ func WorkstationPrincipal(td, instance, principal string) string {
 
 // Principal names an agent principal without its workstation.
 func Principal(td, principal string) string { return scheme + td + "/principal/" + seg(principal) }
+
+// ForPrincipal is how an agent principal is named: beneath its workstation, which every session knows.
+// The short form is used only when no workstation is known.
+func ForPrincipal(td, workstation, principal string) string {
+	if workstation == "" {
+		return Principal(td, principal)
+	}
+	return WorkstationPrincipal(td, workstation, principal)
+}
+
+// SamePrincipal says whether two IDs name the same agent principal, whichever shape each is in. Records
+// written before the shapes were merged hold the short form, so a comparison must not depend on the
+// shape. Principal names are random and unique, so the name decides; when both IDs state a workstation,
+// it must match too. Anything that is not a principal ID is never the same as another.
+func SamePrincipal(a, b string) bool {
+	pa, errA := Parse(a)
+	pb, errB := Parse(b)
+	if errA != nil || errB != nil || pa.TrustDomain != pb.TrustDomain {
+		return false
+	}
+	parts := func(p Parsed) (workstation, principal string, ok bool) {
+		switch p.Kind {
+		case KindPrincipal:
+			return "", p.Segments[0], true
+		case KindWorkstationPrincipal:
+			return p.Segments[0], p.Segments[1], true
+		}
+		return "", "", false
+	}
+	wa, ia, okA := parts(pa)
+	wb, ib, okB := parts(pb)
+	if !okA || !okB || ia != ib {
+		return false
+	}
+	return wa == "" || wb == "" || wa == wb
+}
 
 // AgentClient names a kind of agent client, such as claude-code.
 func AgentClient(td, client string) string { return scheme + td + "/agent/" + seg(client) }
