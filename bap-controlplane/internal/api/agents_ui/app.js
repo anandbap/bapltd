@@ -75,8 +75,9 @@ function render() {
   fill("agents", state.agents, "No agents have started yet.", a => {
     const row = el("div", "row");
     const info = el("div", "grow");
-    info.append(el("strong", "", a.agent_type), el("div", "sub", a.instance_id.split("/").pop() +
-      "  started " + new Date(a.created_at).toLocaleTimeString()));
+    const meta = "started " + new Date(a.created_at).toLocaleTimeString() + (a.assurance ? "  ·  " + a.assurance : "");
+    info.append(el("strong", "", a.agent_type), el("div", "sub", ""), el("div", "sub", meta));
+    info.children[1].appendChild(el("code", "", a.instance_id));
     row.append(info, el("span", "pill " + (a.status === "active" ? "ok" : "no"), a.status));
     if (a.status === "active") {
       const kill = el("button", "danger", "Kill");
