@@ -23,11 +23,11 @@ on:
         type: number
         default: 60
       # From 1.15.17 the test also covers the JWT-SVID endpoint (ES256, EdDSA, ML-DSA-65), the SVID and grant
-      # key endpoints, and the workstation check-in with a demanded sweep; they run automatically. The three
-      # settings below only tune them. Turn new_endpoints off when testing an older version: its load test
-      # does not have these options and would stop on them. Every other stage runs as before.
+      # key endpoints, and the workstation check-in with a demanded sweep. The run detects by itself whether
+      # the version under test has them (an older version is tested without them), so nothing needs setting.
+      # new_endpoints off skips them even when present; the other two settings tune them.
       new_endpoints:
-        description: 'Version has the SVID, check-in and public key endpoints (1.15.17 or later); off for older versions'
+        description: 'Test the SVID, check-in and public key endpoints when the version has them'
         type: boolean
         default: true
       svid_workers:
@@ -145,12 +145,19 @@ jobs:
               sleep 5
             done ) > results/container-stats.txt 2>&1 &
           sampler=$!
-          # An older published load test does not know these flags and exits on them, so they are passed
-          # only for a version that has the endpoints. The load test and the control plane in one
-          # published version always match.
+          # The version under test ships its own load test and control plane, and they always match. An older
+          # one does not know the new flags and exits on them, so ask the load test what it supports and
+          # pass them only when it lists them. A version without them runs every older stage as before.
           new_flags=""
-          if [ "$NEW_ENDPOINTS" = "true" ]; then
-            new_flags="-svid-workers $SVID_WORKERS -endpoint-seconds ${ENDPOINT_SECONDS}s"
+          if docker compose --profile run run --rm agents bap-loadtest -h 2>&1 | grep -q -- '-svid-workers'; then
+            if [ "$NEW_ENDPOINTS" = "true" ]; then
+              new_flags="-svid-workers $SVID_WORKERS -endpoint-seconds ${ENDPOINT_SECONDS}s"
+            else
+              new_flags="-skip-new-endpoints"
+            fi
+            echo "This version has the SVID, check-in and key endpoints: $new_flags"
+          else
+            echo "This version predates the SVID, check-in and key endpoints; they are not tested."
           fi
           code=0
           docker compose --profile run run --rm agents bap-loadtest \
