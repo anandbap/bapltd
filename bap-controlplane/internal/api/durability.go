@@ -14,16 +14,31 @@ import (
 	"bap-controlplane/internal/policy"
 )
 
+const maxDurableBatch = 128
+
+type durableRequest struct {
+	r        *http.Request
+	recorded *httptest.ResponseRecorder
+	done     chan error
+}
+
 // A single-node compatibility backend using the existing SQLite pool. The checkpoint and new
-// canonical ledger links commit in one transaction before an API response is released. This is
-// deliberately NOT a multi-replica PostgreSQL implementation. A generation comparison fences a
-// mistakenly started second writer rather than acknowledging divergent authority.
+// canonical ledger links commit in one transaction before an API response is released. Concurrent
+// requests are coalesced into a group commit so one synchronous SQLite transaction confirms the
+// whole batch without weakening crash durability. This is deliberately NOT a multi-replica
+// PostgreSQL implementation. A generation comparison fences a mistakenly started second writer
+// rather than acknowledging divergent authority.
 type durableState struct {
 	mu         sync.Mutex
 	db         *sql.DB
 	generation int64
 	auditCount int
+	lastDigest string
 	failure    error
+
+	queueMu    sync.Mutex
+	pending    []*durableRequest
+	committing bool
 }
 
 type checkpointCodec interface {
@@ -183,15 +198,31 @@ func (s *Server) commitAuthority() error {
 	if err != nil {
 		return err
 	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+	// Fast path: when nothing in any checkpointed store changed and no new audit events were
+	// recorded, verify writer fencing with a lightweight read instead of rewriting and fsyncing.
+	if d.generation > 0 && digest == d.lastDigest && len(events) == 0 {
+		var dbGen int64
+		if err := d.db.QueryRow(`SELECT generation FROM authority_checkpoint WHERE id=1`).Scan(&dbGen); err != nil {
+			return err
+		}
+		if dbGen != d.generation {
+			return fmt.Errorf("authority writer generation conflict")
+		}
+		return nil
+	}
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var result sql.Result
-	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
 	if d.generation == 0 {
 		result, err = tx.Exec(`INSERT INTO authority_checkpoint(id,generation,payload,digest) VALUES(1,1,?,?)`, raw, digest)
+	} else if digest == d.lastDigest {
+		// Checkpoint payload is unchanged; bump generation only to keep writer fencing intact
+		// while avoiding rewriting the full checkpoint blob on audit-only commits.
+		result, err = tx.Exec(`UPDATE authority_checkpoint SET generation=generation+1 WHERE id=1 AND generation=?`, d.generation)
 	} else {
 		result, err = tx.Exec(`UPDATE authority_checkpoint SET generation=generation+1,payload=?,digest=? WHERE id=1 AND generation=?`, raw, digest, d.generation)
 	}
@@ -202,12 +233,23 @@ func (s *Server) commitAuthority() error {
 	if err != nil || n != 1 {
 		return fmt.Errorf("authority writer generation conflict")
 	}
-	for i, event := range events {
-		payload, err := json.Marshal(event)
+	if len(events) > 0 {
+		stmt, err := tx.Prepare(`INSERT INTO authority_audit(sequence,event_id,payload,session_id) VALUES(?,?,?,?)`)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO authority_audit(sequence,event_id,payload,session_id) VALUES(?,?,?,?)`, d.auditCount+i+1, event.EventID, payload, event.SessionID); err != nil {
+		for i, event := range events {
+			payload, err := json.Marshal(event)
+			if err != nil {
+				stmt.Close()
+				return err
+			}
+			if _, err := stmt.Exec(d.auditCount+i+1, event.EventID, payload, event.SessionID); err != nil {
+				stmt.Close()
+				return err
+			}
+		}
+		if err := stmt.Close(); err != nil {
 			return err
 		}
 	}
@@ -216,6 +258,7 @@ func (s *Server) commitAuthority() error {
 	}
 	d.generation++
 	d.auditCount = count
+	d.lastDigest = digest
 	s.auditStore.TrimCommitted(d.auditCount)
 	return nil
 }
@@ -238,25 +281,78 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.failure != nil {
-		writeError(w, 503, "Durable authority unavailable; operator must restore storage and restart")
+	req := &durableRequest{
+		r:        r,
+		recorded: httptest.NewRecorder(),
+		done:     make(chan error, 1),
+	}
+	d.queueMu.Lock()
+	d.pending = append(d.pending, req)
+	leader := !d.committing
+	if leader {
+		d.committing = true
+	}
+	d.queueMu.Unlock()
+
+	if leader {
+		s.drainDurableBatches(d)
+	}
+
+	if err := <-req.done; err != nil {
+		writeError(w, 503, err.Error())
 		return
 	}
-	recorded := httptest.NewRecorder()
-	s.mux.ServeHTTP(recorded, r)
-	// Some GET routes consume login state, so commit all API responses rather than guessing
-	// mutation from the HTTP method. Even a rejected request can have security audit evidence.
-	if err := s.commitAuthority(); err != nil {
-		d.failure = err
-		writeError(w, 503, "Authority change was not durably confirmed; operator must restore storage and restart")
-		return
-	}
-	for key, values := range recorded.Header() {
+	for key, values := range req.recorded.Header() {
 		w.Header()[key] = values
 	}
 	w.Header().Set("X-BAP-Durability", "committed")
-	w.WriteHeader(recorded.Code)
-	_, _ = w.Write(recorded.Body.Bytes())
+	w.WriteHeader(req.recorded.Code)
+	_, _ = w.Write(req.recorded.Body.Bytes())
+}
+
+// drainDurableBatches executes queued API requests in bounded batches under d.mu and commits each
+// batch with a single synchronous SQLite transaction before releasing any response in that batch.
+func (s *Server) drainDurableBatches(d *durableState) {
+	defer func() {
+		d.queueMu.Lock()
+		d.committing = false
+		d.queueMu.Unlock()
+	}()
+	for {
+		d.queueMu.Lock()
+		if len(d.pending) == 0 {
+			d.committing = false
+			d.queueMu.Unlock()
+			return
+		}
+		n := len(d.pending)
+		if n > maxDurableBatch {
+			n = maxDurableBatch
+		}
+		batch := make([]*durableRequest, n)
+		copy(batch, d.pending[:n])
+		d.pending = d.pending[n:]
+		d.queueMu.Unlock()
+
+		var batchErr error
+		d.mu.Lock()
+		if d.failure != nil {
+			batchErr = fmt.Errorf("Durable authority unavailable; operator must restore storage and restart")
+		} else {
+			for _, req := range batch {
+				s.mux.ServeHTTP(req.recorded, req.r)
+			}
+			// Some GET routes consume login state, so commit all API responses rather than guessing
+			// mutation from the HTTP method. Even a rejected request can have security audit evidence.
+			if err := s.commitAuthority(); err != nil {
+				d.failure = err
+				batchErr = fmt.Errorf("Authority change was not durably confirmed; operator must restore storage and restart")
+			}
+		}
+		d.mu.Unlock()
+
+		for _, req := range batch {
+			req.done <- batchErr
+		}
+	}
 }
