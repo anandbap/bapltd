@@ -234,12 +234,48 @@ same key. The `go-keyring` library was not added (a new dependency must come thr
 it fits the same interface. Tests never touch a real store except one throwaway Windows round trip, skippable with
 `BAP_SKIP_OS_STORE_TESTS=1`. Not seen live: the macOS and Linux paths, and the migration on a real enrolled machine.
 
+Update after the first CI run (see NEW-38): the store entry was one per Windows user, but every state directory is its own
+enrollment with its own key. The entry is now named from a hash of the state directory. The store is used only by the
+workstation's real installation (no `BAP_STATE_DIR`); every `go test`, every run with an explicit `BAP_STATE_DIR` and any
+state directory in the temp folder keeps its key in its own file and never reads or writes the credential store. A real
+install that sets its own `BAP_STATE_DIR` opts in with `BAP_PROOFKEY_STORE=os`. A missing file copy is written back from
+the store unless `BAP_PROOFKEY_FILE=off`. Not tested: the sandbox rule itself has no Go unit test (under `go test` it is
+always on); the Python epic32 tests on CI are its check. A key stored before this change under the old shared name is not
+looked up; the key file takes over and the key moves to the new entry (not tried on a real enrolled machine).
+
 ### NEW-37 (Gap, Medium) The performance test did not cover identity - FIXED in source
 `perf/loadgen` (the workflow's `bap-loadtest`) now checks, against the published build: each SVID algorithm is
 accepted by a verifier that holds only the bundle; the subject is the caller; a wrong audience and a missing credential
 are refused; SVID and grant keys are separate. It then issues SVIDs under load per algorithm and reports issue and
 verify times in a new table. Runs only when the Performance test workflow is started by hand. Not covered there: C4 and
 the credential store (they run on the workstation); a control plane test pins the merged principal shape.
+
+Added later: the workstation check-in (`/api/v1/audit/sync/hello`) answers with a directive and a verdict on the reported
+binary hash; a check-in with no credential is refused; a sweep demanded from the console reaches the workstation at its
+next check-in (the control plane queues it and answers 202) and the result is reported back. The check-in, the SVID keys
+(`/.well-known/spiffe-bundle.json`) and the grant keys (`/.well-known/jwks.json`) run under load, with calls per second
+and p50/p95/p99 in a second new table (1000 workstations checking in every 30 s is about 33 a second). New workflow
+inputs `new_endpoints`, `svid_workers`, `endpoint_seconds`. The workflow reads the usage of the published `bap-loadtest`
+and passes the new flags only when it lists them, so a version that predates the endpoints runs the older stages as
+before (a first attempt passed them unconditionally and failed on the first older version tried).
+
+First run with the endpoints (local control plane, 25 agents real, 100 agents nonstop): SVID issue 1735/s EdDSA and
+633/s ML-DSA-65, check-in 1375/s, key endpoints 22,000 to 30,000/s, no failures in those stages. That run also failed three
+checks, of which two were mistakes in the test: the subject check assumed a workstation-shaped ID (the perf workstation is
+enrolled with an app-style ID) and the sweep check expected HTTP 200 where the control plane answers 202; and the SVID
+load silently skipped ES256 when its first probe was not 200 (now only a 400 skips an algorithm). Open: one request in
+106,055 in the 100-agent stage was refused by the gateway with "central grant consumption unavailable; access denied".
+Not diagnosed; needs the control plane log around `consumption`. The check still fails the run on it. The fixes have not
+been run in the workflow yet.
+
+### NEW-38 (Bug, High) Key store broke tests that enroll in several state directories - FIXED in source, not yet run on CI
+After NEW-36, `test_05` and `test_06` in `test_bap_epic32_agent_auth` failed on the Windows CI runner with
+`FileNotFoundError` for `proof_key.json`: the first enrollment stored its key under one name for the whole Windows user,
+and later enrollments in other state directories found that key, returned early and never wrote their own file. The same
+could happen for real whenever two state directories exist on one machine, and a test could have read or overwritten the
+key of the developer's real workstation. Fixed in NEW-36's update: one store entry per state directory, and sandboxes
+(explicit `BAP_STATE_DIR`, temp folder, `go test`) never touch the store. Go tests for `proofkey`, `secretstore` and
+`httptransport` pass; the two Python tests have not been rerun.
 
 ### NEW-30 (Bug, Low) Status and review counted differently - FIXED
 `status` read only the pending ledger (reported zero), then counted one event once per archive (356 vs 207), and
