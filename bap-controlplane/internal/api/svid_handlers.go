@@ -3,15 +3,17 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"bap-controlplane/pkg/jose"
 )
 
-// handleSVIDIssue gives an enrolled workstation a JWT-SVID: a short-lived token saying "I am this
-// workstation", good for one audience. The workstation credential proves who is asking, and the subject
-// is always that workstation's own SPIFFE ID. A request cannot name a different subject, and a field
-// that tries to is refused, not ignored.
+// handleSVIDIssue gives an enrolled workstation—or one of its registered agent instances—a
+// short-lived JWT-SVID good for one audience. By default the subject is the calling workstation's
+// SPIFFE ID; when instance_id is provided alongside a DPoP proof from that instance's key, the
+// subject is the instance's own SPIFFE ID (spiffe://<td >/host/<h>/agent/<d>/i-<x>). A request
+// cannot name an arbitrary subject.
 func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -42,29 +44,60 @@ func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Audience []string `json:"audience"`
-		Alg      string   `json:"alg"`
+		Audience   []string `json:"audience"`
+		Alg        string   `json:"alg"`
+		InstanceID string   `json:"instance_id,omitempty"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "Body must be JSON with audience (a list) and optionally alg")
+		writeError(w, http.StatusBadRequest, "Body must be JSON with audience (a list) and optionally alg or instance_id")
 		return
 	}
+	subject := claims.SPIFFEID
+	assurance := ""
+	if req.InstanceID != "" {
+		if s.instances == nil {
+			writeError(w, http.StatusServiceUnavailable, "Instance registry is unavailable")
+			return
+		}
+		inst, ok := s.instances.Get(req.InstanceID)
+		if !ok || inst.Host != claims.AgentID {
+			writeError(w, http.StatusForbidden, "Unknown instance for this host")
+			return
+		}
+		if !s.instances.Usable(inst.ID) {
+			writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
+			return
+		}
+		hostToken := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if err := s.proveKey(r.Header.Get("DPoP"), "/api/v1/svid/jwt", hostToken, inst.JKT); err != nil {
+			w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof"`)
+			writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
+			return
+		}
+		subject = inst.ID
+		assurance = inst.Assurance
+	}
 	now := time.Now()
-	token, c, err := issuer.Issue(claims.SPIFFEID, req.Audience, req.Alg, now)
+	token, c, err := issuer.Issue(subject, req.Audience, req.Alg, now)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"svid":       token,
 		"spiffe_id":  c.Sub,
 		"audience":   c.Aud,
 		"alg":        orDefault(req.Alg, "ES256"),
 		"expires_at": time.Unix(c.Exp, 0).UTC().Format(time.RFC3339),
-	})
+	}
+	if req.InstanceID != "" {
+		resp["instance_id"] = req.InstanceID
+		resp["assurance"] = assurance
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleSVIDBundle publishes the keys that verify JWT-SVIDs, in the SPIFFE bundle format. These keys are

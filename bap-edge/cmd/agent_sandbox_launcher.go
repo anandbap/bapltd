@@ -33,14 +33,14 @@ func buildSandboxedAgentArgs(client string, args []string) (useSandbox bool, age
 	optOut := false
 
 	var (
-		gateway   string
-		workspace string
-		addr      string
-		useBapsh  bool
-		confine   bool
-		allows    []string
-		reads     []string
-		envs      []string
+		gateway    string
+		workspace  string
+		addr       string
+		useBapsh   bool
+		confine    bool
+		allows     []string
+		reads      []string
+		envs       []string
 		downstream []string
 	)
 

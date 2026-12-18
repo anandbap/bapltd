@@ -199,6 +199,16 @@ func checkAudience(aud []string) error {
 // that is not an SVID key, names another audience, or whose subject is not a SPIFFE ID of the trust
 // domain. Use it with the bundle you fetched from the issuer, never with a grant key set.
 func Verify(token string, bundle jose.JWKS, audience, trustDomain string, now time.Time) (*Claims, error) {
+	return verifySVID(token, bundle, audience, trustDomain, now, false)
+}
+
+// VerifyFederated checks a JWT-SVID issued by an external federated SPIFFE authority (such as
+// SPIRE) whose workload paths (e.g. /ns/prod/sa/worker) do not use BAP's internal path shapes.
+func VerifyFederated(token string, bundle jose.JWKS, audience, trustDomain string, now time.Time) (*Claims, error) {
+	return verifySVID(token, bundle, audience, trustDomain, now, true)
+}
+
+func verifySVID(token string, bundle jose.JWKS, audience, trustDomain string, now time.Time, allowExternalPath bool) (*Claims, error) {
 	if audience == "" || trustDomain == "" {
 		return nil, errors.New("svid: audience and trust domain are required")
 	}
@@ -267,12 +277,21 @@ func Verify(token string, bundle jose.JWKS, audience, trustDomain string, now ti
 	if !found {
 		return nil, errors.New("svid: not issued for this audience")
 	}
-	id, err := spiffeid.Parse(raw.Sub)
-	if err != nil {
-		return nil, errors.New("svid: subject is not a SPIFFE ID")
-	}
-	if id.TrustDomain != trustDomain {
-		return nil, errors.New("svid: subject is in another trust domain")
+	if allowExternalPath {
+		if !strings.HasPrefix(raw.Sub, "spiffe://"+trustDomain+"/") || len(raw.Sub) <= len("spiffe://"+trustDomain+"/") {
+			return nil, errors.New("svid: subject is not a valid SPIFFE ID for this trust domain")
+		}
+		if strings.ContainsAny(raw.Sub, "?# \t\r\n") {
+			return nil, errors.New("svid: subject contains invalid SPIFFE ID characters")
+		}
+	} else {
+		id, err := spiffeid.Parse(raw.Sub)
+		if err != nil {
+			return nil, errors.New("svid: subject is not a SPIFFE ID")
+		}
+		if id.TrustDomain != trustDomain {
+			return nil, errors.New("svid: subject is in another trust domain")
+		}
 	}
 	return &Claims{Sub: raw.Sub, Aud: aud, Exp: raw.Exp, Iat: raw.Iat, Jti: raw.Jti}, nil
 }

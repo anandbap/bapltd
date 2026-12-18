@@ -1,0 +1,174 @@
+package api
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"bap-controlplane/internal/svid"
+	"bap-controlplane/pkg/jose"
+	"bap-controlplane/pkg/types"
+)
+
+func TestInstanceSVIDIssue(t *testing.T) {
+	s := setupTestServer()
+	s.SetAdminSecurity("admin-secret-test", false)
+	hostToken, _ := enroll(t, s, "workstation", "wkstn-1", "asset")
+
+	pub, instKey, _ := ed25519.GenerateKey(rand.Reader)
+	regProof, err := jose.NewDPoP(instKey, http.MethodPost, s.minter.Issuer()+"/api/v1/instances/register", hostToken, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	regBody, _ := json.Marshal(map[string]any{
+		"definition": "codex",
+		"public_key": base64.StdEncoding.EncodeToString(pub),
+		"proof":      regProof,
+	})
+	regReq := httptest.NewRequest(http.MethodPost, "/api/v1/instances/register", bytes.NewReader(regBody))
+	regReq.Header.Set("Authorization", "Bearer "+hostToken)
+	regW := httptest.NewRecorder()
+	s.Handler().ServeHTTP(regW, regReq)
+	if regW.Code != http.StatusOK {
+		t.Fatalf("register instance: %d %s", regW.Code, regW.Body.String())
+	}
+	var regOut struct {
+		InstanceID string `json:"instance_id"`
+	}
+	if err := json.Unmarshal(regW.Body.Bytes(), &regOut); err != nil {
+		t.Fatal(err)
+	}
+	instID := regOut.InstanceID
+
+	dpop, err := jose.NewDPoP(instKey, http.MethodPost, s.minter.Issuer()+"/api/v1/svid/jwt", hostToken, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svidBody, _ := json.Marshal(map[string]any{
+		"audience":    []string{"https://bedrock-proxy.internal"},
+		"alg":         "ES256",
+		"instance_id": instID,
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/svid/jwt", bytes.NewReader(svidBody))
+	req.Header.Set("Authorization", "Bearer "+hostToken)
+	req.Header.Set("DPoP", dpop)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		SVID       string `json:"svid"`
+		SPIFFEID   string `json:"spiffe_id"`
+		InstanceID string `json:"instance_id"`
+		Assurance  string `json:"assurance"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.SPIFFEID != instID || out.InstanceID != instID {
+		t.Fatalf("expected instance SPIFFE ID %q, got %q", instID, out.SPIFFEID)
+	}
+	claims, err := svid.Verify(out.SVID, s.minter.SVID().Bundle(), "https://bedrock-proxy.internal", "bap.internal", time.Now())
+	if err != nil {
+		t.Fatalf("instance SVID failed verification: %v", err)
+	}
+	if claims.Sub != instID {
+		t.Fatalf("verified sub = %q, want %q", claims.Sub, instID)
+	}
+
+	// Wrong instance key must be rejected.
+	_, otherKey, _ := ed25519.GenerateKey(rand.Reader)
+	badDPoP, _ := jose.NewDPoP(otherKey, http.MethodPost, s.minter.Issuer()+"/api/v1/svid/jwt", hostToken, time.Now())
+	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/svid/jwt", bytes.NewReader(svidBody))
+	badReq.Header.Set("Authorization", "Bearer "+hostToken)
+	badReq.Header.Set("DPoP", badDPoP)
+	badW := httptest.NewRecorder()
+	s.Handler().ServeHTTP(badW, badReq)
+	if badW.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong instance key, got %d: %s", badW.Code, badW.Body.String())
+	}
+}
+
+func TestFederatedSPIRETokenExchange(t *testing.T) {
+	s := setupTestServer()
+
+	// Simulate an external SPIRE server keypair for trust domain "spire.corp.internal".
+	spireIssuer, err := svid.NewIssuer("external-spire-server-signing-secret-32b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spireBundle := spireIssuer.Bundle()
+	s.SetFederatedBundles(map[string]jose.JWKS{
+		"spire.corp.internal": spireBundle,
+	})
+	// Sign a SPIRE-style workload JWT-SVID (e.g. /ns/prod/sa/payments-worker) with the ES256 key
+	// from the external SPIRE issuer.
+	esKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	esJWK, _ := jose.PublicJWK(&esKey.PublicKey)
+	esJWK.Use = svid.KeyUse
+	s.SetFederatedBundles(map[string]jose.JWKS{
+		"spire.corp.internal": {Keys: []jose.JWK{esJWK}},
+	})
+	now := time.Now()
+	workloadSVID, err := jose.SignJSON(esKey, map[string]any{"typ": "JWT", "kid": esJWK.Kid}, svid.Claims{
+		Sub: "spiffe://spire.corp.internal/ns/prod/sa/payments-worker",
+		Aud: []string{s.minter.Issuer()},
+		Iat: now.Unix(),
+		Exp: now.Add(5 * time.Minute).Unix(),
+		Jti: "spire-jti-001",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, clientKey, _ := ed25519.GenerateKey(rand.Reader)
+	dpop, err := jose.NewDPoP(clientKey, http.MethodPost, s.minter.Issuer()+"/oauth2/token", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	form := url.Values{
+		"grant_type":            {types.RFC8693GrantTypeTokenExchange},
+		"subject_token":         {workloadSVID},
+		"subject_token_type":    {tokenTypeJWT},
+		"resource":              {"urn:bap:gateway"},
+		"authorization_details": {`[{"type":"urn:bap:operation:v1","actions":["orders:read"],"identifier":"/orders/1"}]`},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("DPoP", dpop)
+
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 for federated SPIRE exchange, got %d: %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		AccessToken string `json:"access_token"`
+		SPIFFEID    string `json:"spiffe_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.SPIFFEID != "spiffe://spire.corp.internal/ns/prod/sa/payments-worker" {
+		t.Fatalf("unexpected spiffe_id: %q", out.SPIFFEID)
+	}
+	claims, err := s.minter.Verify(out.AccessToken)
+	if err != nil {
+		t.Fatalf("exchanged BAP grant failed verification: %v", err)
+	}
+	if claims.Instance != "spiffe://spire.corp.internal/ns/prod/sa/payments-worker" {
+		t.Fatalf("grant instance = %q, want SPIRE SPIFFE ID", claims.Instance)
+	}
+}

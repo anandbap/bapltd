@@ -39,6 +39,7 @@ type Config struct {
 	HostToken    func() (string, error)
 	BinaryHash   string
 	HTTP         *http.Client
+	Workloads    []WorkloadRule // optional selector rules for any OS executable
 }
 
 // Instance is one registered agent instance.
@@ -71,11 +72,13 @@ func (i *Instance) descendsFrom(a *Instance) bool {
 
 // Service holds instance keys and answers local requests.
 type Service struct {
-	cfg    Config
-	mu     sync.Mutex
-	byRoot map[int]*Instance
-	ended  []*Instance // root process gone, processes it left behind still running
-	socket string      // unix socket for boxed agents; "" until ListenBoxed succeeds
+	cfg       Config
+	mu        sync.Mutex
+	byRoot    map[int]*Instance
+	ended     []*Instance          // root process gone, processes it left behind still running
+	workloads []WorkloadRule       // selector rules for arbitrary OS executables
+	attested  map[string]*Instance // selector-attested cache: key -> *Instance
+	socket    string               // unix socket for boxed agents; "" until ListenBoxed succeeds
 }
 
 // New returns a Service.
@@ -84,7 +87,12 @@ func New(cfg Config) *Service {
 		cfg.HTTP = &http.Client{Timeout: 15 * time.Second, Transport: httptransport.Hybrid(nil)}
 	}
 	cfg.ControlPlane = strings.TrimRight(cfg.ControlPlane, "/")
-	return &Service{cfg: cfg, byRoot: map[int]*Instance{}}
+	return &Service{
+		cfg:       cfg,
+		byRoot:    map[int]*Instance{},
+		workloads: append([]WorkloadRule(nil), cfg.Workloads...),
+		attested:  map[string]*Instance{},
+	}
 }
 
 // Handler returns the HTTP handler. Serve it on a loopback listener only.
@@ -94,6 +102,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/v1/start", s.handleStart)
 	mux.HandleFunc("/v1/spawn", s.handleSpawn)
 	mux.HandleFunc("/v1/grant", s.handleGrant)
+	mux.HandleFunc("/v1/svid", s.handleSVID)
 	mux.HandleFunc("/v1/present", s.handlePresent)
 	mux.HandleFunc("/v1/socket", s.handleSocket)
 	mux.HandleFunc("/v1/status", s.handleStatus)
@@ -106,6 +115,7 @@ func (s *Service) boxedHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/whoami", s.handleWhoami)
 	mux.HandleFunc("/v1/grant", s.handleGrant)
+	mux.HandleFunc("/v1/svid", s.handleSVID)
 	mux.HandleFunc("/v1/present", s.handlePresent)
 	return mux
 }
@@ -227,9 +237,74 @@ func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 		return nil, 0, err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	inst, err := s.attribute(pid)
-	return inst, pid, err
+	hasRules := len(s.workloads) > 0
+	s.mu.Unlock()
+	if err == nil {
+		return inst, pid, nil
+	}
+	if !errors.Is(err, errNotAgent) || !hasRules {
+		return nil, pid, err
+	}
+	return s.attestCaller(pid)
+}
+
+func (s *Service) attestCaller(pid int) (*Instance, int, error) {
+	att, err := AttestProcess(pid)
+	if err != nil {
+		return nil, pid, errNotAgent
+	}
+	s.mu.Lock()
+	rule, matched := s.matchWorkloadLocked(att)
+	if !matched {
+		s.mu.Unlock()
+		return nil, pid, errNotAgent
+	}
+	cacheKey := rule.Definition + "\x00" + att.BinarySHA256 + "\x00" + att.ContainerID
+	if existing, ok := s.attested[cacheKey]; ok {
+		s.mu.Unlock()
+		return existing, pid, nil
+	}
+	s.mu.Unlock()
+
+	host, err := s.hostToken()
+	if err != nil {
+		return nil, pid, err
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, pid, err
+	}
+	uri := s.cfg.ControlPlane + "/api/v1/instances/register"
+	proof, err := jose.NewDPoP(key, http.MethodPost, uri, host, time.Now())
+	if err != nil {
+		return nil, pid, err
+	}
+	body := map[string]any{
+		"definition":      rule.Definition,
+		"public_key":      proofkey.PublicKeyB64(key),
+		"proof":           proof,
+		"assurance_claim": "process",
+	}
+	var out struct {
+		ID        string `json:"instance_id"`
+		Assurance string `json:"assurance"`
+	}
+	if err := s.post(uri, host, "", body, &out); err != nil {
+		return nil, pid, err
+	}
+	inst := &Instance{
+		ID: out.ID, Definition: rule.Definition, Assurance: out.Assurance,
+		JKT: proofkey.JKT(key), RootPID: pid, key: key,
+	}
+	s.mu.Lock()
+	if existing, ok := s.attested[cacheKey]; ok {
+		s.mu.Unlock()
+		return existing, pid, nil
+	}
+	s.attested[cacheKey] = inst
+	s.mu.Unlock()
+	return inst, pid, nil
 }
 
 // attribute decides which instance a process belongs to. The job object is the stronger answer,
@@ -507,6 +582,48 @@ func (s *Service) handleGrant(w http.ResponseWriter, r *http.Request) {
 		"action": req.Action, "resource": req.Resource, "scopes": req.Scopes, "audience": req.Audience}
 	if req.MaxUses > 0 {
 		body["constraints"] = map[string]int{"max_uses": req.MaxUses}
+	}
+	var out json.RawMessage
+	if err := s.post(uri, host, proof, body, &out); err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+type svidRequest struct {
+	Audience []string `json:"audience"`
+	Alg      string   `json:"alg,omitempty"`
+}
+
+// handleSVID fetches a per-instance JWT-SVID from the control plane for the calling workload.
+func (s *Service) handleSVID(w http.ResponseWriter, r *http.Request) {
+	inst, _, err := s.instanceFor(r)
+	if err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	var req svidRequest
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || len(req.Audience) == 0 {
+		fail(w, http.StatusBadRequest, "audience is required")
+		return
+	}
+	host, err := s.hostToken()
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	uri := s.cfg.ControlPlane + "/api/v1/svid/jwt"
+	proof, err := jose.NewDPoP(inst.key, http.MethodPost, uri, host, time.Now())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	body := map[string]any{
+		"audience":    req.Audience,
+		"alg":         req.Alg,
+		"instance_id": inst.ID,
 	}
 	var out json.RawMessage
 	if err := s.post(uri, host, proof, body, &out); err != nil {
