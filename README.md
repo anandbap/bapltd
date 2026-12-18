@@ -13,7 +13,7 @@ BAP provides policy checks, bounded local permits and gateway grants ([how they 
 - [Network contracts](docs/NETWORK_ARCHITECTURE.md): actual channels, credentials, policy polling and failure behavior.
 - [Independent reporting](docs/INDEPENDENT_LAYER_REPORTING.md) and [prompt arbitration](docs/LAYERED_FALLBACK_REPORTING_DESIGN.md).
 - [Security assurance FAQ](docs/FAQ_AND_SECURITY_ASSURANCE.md) and [telemetry privacy](docs/TELEMETRY_PRIVACY.md).
-- [Installed-product demo](DEMO_CLAUDE_CODEX_ZERO_TRUST.md), [pilot runbook](docs/PILOT_RUNBOOK.md), and [maintainer qualification](docs/MAINTAINER_PILOT_QUALIFICATION.md).
+- [Installed-product demo](DEMO_CLAUDE_CODEX_ZERO_TRUST.md), [pilot runbook](docs/PILOT_RUNBOOK.md), [maintainer qualification](docs/MAINTAINER_PILOT_QUALIFICATION.md), and [2K-laptop production deployment guide](docs/PRODUCTION_DEPLOYMENT_2K.md).
 - [Capability model](docs/CAPABILITY_MODEL.md) and [capability claim matrix](docs/capability-matrix.json).
 
 ## What exists and where it stops

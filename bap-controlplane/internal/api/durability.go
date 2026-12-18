@@ -58,9 +58,12 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 		return fmt.Errorf("durable authority requires a persistent database")
 	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS authority_checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), generation INTEGER NOT NULL, payload BLOB NOT NULL, digest TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS authority_audit (sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, payload BLOB NOT NULL);`); err != nil {
+ CREATE TABLE IF NOT EXISTS authority_audit (sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, session_id TEXT NOT NULL DEFAULT '');`); err != nil {
 		return err
 	}
+	// Migrate pre-existing authority_audit tables that predate the indexed session_id column.
+	_, _ = db.Exec(`ALTER TABLE authority_audit ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_authority_audit_session_id ON authority_audit(session_id, sequence)`)
 	d := &durableState{db: db}
 	var raw []byte
 	var digest string
@@ -140,11 +143,13 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	if d.generation == 0 && len(events) != 0 {
 		return fmt.Errorf("audit history exists without its authority checkpoint")
 	}
+	s.auditStore.AttachDB(db)
 	if err := s.auditStore.RestoreCheckpoint(events); err != nil {
 		return err
 	}
 	s.sessionStore.RestoreEventDetails(events)
 	d.auditCount = len(events)
+	s.auditStore.TrimCommitted(d.auditCount)
 	s.durable = d
 	s.policyStore.UseCheckpointPersistence()
 	return s.commitAuthority()
@@ -202,7 +207,7 @@ func (s *Server) commitAuthority() error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO authority_audit(sequence,event_id,payload) VALUES(?,?,?)`, d.auditCount+i+1, event.EventID, payload); err != nil {
+		if _, err := tx.Exec(`INSERT INTO authority_audit(sequence,event_id,payload,session_id) VALUES(?,?,?,?)`, d.auditCount+i+1, event.EventID, payload, event.SessionID); err != nil {
 			return err
 		}
 	}
@@ -211,6 +216,7 @@ func (s *Server) commitAuthority() error {
 	}
 	d.generation++
 	d.auditCount = count
+	s.auditStore.TrimCommitted(d.auditCount)
 	return nil
 }
 

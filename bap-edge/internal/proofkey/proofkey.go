@@ -303,7 +303,9 @@ func Headers(key ed25519.PrivateKey, method, uri, token string, body []byte, h m
 	}
 	sort.Strings(names)
 	components = append(components, names...)
-	if len(components) == 3 {
+	// Sign with RFC 9421 when the request carries a body, extra headers, or query parameters
+	// (RFC 9449 DPoP strips query parameters from htu).
+	if len(components) == 3 && !strings.Contains(uri, "?") {
 		return out, nil
 	}
 	hdr := http.Header{}

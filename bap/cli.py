@@ -387,7 +387,14 @@ def main():
             sys.exit(subprocess.call([bapedge, "agy"] + rest))
         else:
             run_antigravity_fallback(rest)
-    elif cmd in ["review", "sessions", "history"]:
+    elif cmd == "history":
+        bapedge = find_bapedge()
+        if os.path.isfile(bapedge):
+            sys.exit(subprocess.call([bapedge, "history"] + rest))
+        else:
+            print(f"[!] bapedge binary not found. Please run 'bap install' first.")
+            sys.exit(1)
+    elif cmd in ["review", "sessions"]:
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
             sys.exit(subprocess.call([bapedge, "review"] + rest))

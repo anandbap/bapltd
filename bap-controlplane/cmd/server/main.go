@@ -381,6 +381,10 @@ func runStart(args []string) {
 	if err := minter.SetGrantSignature(strings.TrimSpace(os.Getenv("BAP_GRANT_SIG"))); err != nil {
 		log.Fatalf("BAP_GRANT_SIG: %v", err)
 	}
+	if prevSecret := strings.TrimSpace(os.Getenv("BAP_PREVIOUS_SECRET_KEY")); prevSecret != "" {
+		minter.AddPreviousSecret(prevSecret)
+		log.Printf("[bapcontrolplane] Key rotation overlap enabled (BAP_PREVIOUS_SECRET_KEY)")
+	}
 	log.Printf("[bapcontrolplane] Grants are signed with %s (kid %s)", minter.GrantSignature(), minter.KeyID())
 
 	resolvedPolicy := *policyPath

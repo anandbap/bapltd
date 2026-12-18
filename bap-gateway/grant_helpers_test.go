@@ -219,7 +219,7 @@ func authorizeWith(r *http.Request, token string, key ed25519.PrivateKey) {
 	if r.Header.Get("X-BAP-Target-URL") != "" {
 		components = append(components, "x-bap-target-url")
 	}
-	if len(components) > 3 {
+	if len(components) > 3 || r.URL.RawQuery != "" {
 		input, sig, _ := jose.SignRequest(key, gatewayTestJKT(), r.Method, uri, r.Header, components, time.Now())
 		r.Header.Set("Signature-Input", input)
 		r.Header.Set("Signature", sig)

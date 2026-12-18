@@ -17,7 +17,8 @@ import (
 )
 
 var (
-	httpClient = httptransport.New(1500 * time.Millisecond)
+	httpClient      = httptransport.New(1500 * time.Millisecond)
+	batchHTTPClient = httptransport.New(15 * time.Second)
 
 	offlineMux             sync.Mutex
 	offlineServers         = map[string]time.Time{}
@@ -219,7 +220,7 @@ func FlushOfflineAudit(serverURL string, logPath string) (int, error) {
 			return totalFlushed, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := httpClient.Do(req)
+		resp, err := batchHTTPClient.Do(req)
 		if err != nil {
 			// Network error or timeout: fail-secure, stop batching and keep remaining entries
 			return totalFlushed, fmt.Errorf("audit upload failed: %w", err)
