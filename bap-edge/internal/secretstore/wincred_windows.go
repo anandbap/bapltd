@@ -44,8 +44,10 @@ type credential struct {
 	UserName           *uint16
 }
 
-func (credentialManager) Name() string    { return "Windows Credential Manager" }
-func (credentialManager) Available() bool { return advapi32.Load() == nil && procCredRead.Find() == nil }
+func (credentialManager) Name() string { return "Windows Credential Manager" }
+func (credentialManager) Available() bool {
+	return advapi32.Load() == nil && procCredRead.Find() == nil
+}
 
 func target(service, account string) string { return service + ":" + account }
 

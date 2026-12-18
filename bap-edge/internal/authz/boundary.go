@@ -16,16 +16,16 @@ var (
 // TrustBoundaryConfig defines explicit boundary rules between decision plane and local execution (BAP-913).
 type TrustBoundaryConfig struct {
 	EnforceCustomerNetworkIsolation bool
-	AllowCentralRemoteExecution      bool // Invariant: must be false in zero-trust configuration
-	AllowCentralSecretExtraction     bool // Invariant: must be false in zero-trust configuration
+	AllowCentralRemoteExecution     bool // Invariant: must be false in zero-trust configuration
+	AllowCentralSecretExtraction    bool // Invariant: must be false in zero-trust configuration
 }
 
 // DefaultTrustBoundaryConfig returns the production zero-trust boundary configuration.
 func DefaultTrustBoundaryConfig() TrustBoundaryConfig {
 	return TrustBoundaryConfig{
 		EnforceCustomerNetworkIsolation: true,
-		AllowCentralRemoteExecution:      false,
-		AllowCentralSecretExtraction:     false,
+		AllowCentralRemoteExecution:     false,
+		AllowCentralSecretExtraction:    false,
 	}
 }
 

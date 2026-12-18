@@ -1,9 +1,9 @@
 package mcp
 
 import (
+	"bap-edge/internal/coverage"
 	"bap-edge/internal/spiffeid"
 	"bap-edge/internal/trustdomain"
-	"bap-edge/internal/coverage"
 	"bufio"
 	"encoding/json"
 	"fmt"

@@ -54,19 +54,19 @@ func (s *Store) SubmitProposal(req types.SubmitProposalRequest) (*types.ActionPr
 
 	now := time.Now().UTC()
 	proposal := &types.ActionProposal{
-		ProposalID:   proposalID,
-		TraceID:      traceID,
-		AgentID:      req.AgentID,
-		SessionID:    req.SessionID,
-		TaskID:       req.TaskID,
-		HumanID:      req.HumanID,
-		Intent:       req.Intent,
-		Action:       req.Action,
-		Resource:     req.Resource,
-		Parameters:   req.Parameters,
-		State:        types.StateProposed,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ProposalID: proposalID,
+		TraceID:    traceID,
+		AgentID:    req.AgentID,
+		SessionID:  req.SessionID,
+		TaskID:     req.TaskID,
+		HumanID:    req.HumanID,
+		Intent:     req.Intent,
+		Action:     req.Action,
+		Resource:   req.Resource,
+		Parameters: req.Parameters,
+		State:      types.StateProposed,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 		StateHistory: []types.StateTransition{
 			{
 				From:      "",

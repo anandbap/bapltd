@@ -14,7 +14,7 @@ const (
 	BoxEgressSocket   = "/run/bap/egress.sock"
 	BoxShellSocket    = "/run/bap/shell.sock"
 	BoxHome           = "/tmp/home"
-	BoxProgramDir     = "/run/bap/bin"         // links to bapedge, one per installed program, for a confined agent
+	BoxProgramDir     = "/run/bap/bin"          // links to bapedge, one per installed program, for a confined agent
 	BoxHelperSocket   = "/tmp/.bap-helper.sock" // where a confined agent asks for a program to be run
 )
 
@@ -22,12 +22,12 @@ const (
 // network namespace. What it can reach is exactly the sockets listed here.
 type AgentBox struct {
 	Profile        Profile
-	Self           string // bapedge on the host, mounted read-only as the relay and as the agent's BAP client
-	IdentitySocket string // host path of the identity service's socket for boxed agents
-	GatewayAddr    string // 127.0.0.1:PORT the gateway has on the host, and keeps inside the box; "" for none
-	GatewaySocket  string // host path of the socket forwarded to GatewayAddr
-	EgressSocket   string // host path of the allowlisting proxy's socket; "" for no internet
-	ShellSocket    string // host path of the socket that decides about shell commands; "" for the normal shell
+	Self           string   // bapedge on the host, mounted read-only as the relay and as the agent's BAP client
+	IdentitySocket string   // host path of the identity service's socket for boxed agents
+	GatewayAddr    string   // 127.0.0.1:PORT the gateway has on the host, and keeps inside the box; "" for none
+	GatewaySocket  string   // host path of the socket forwarded to GatewayAddr
+	EgressSocket   string   // host path of the allowlisting proxy's socket; "" for no internet
+	ShellSocket    string   // host path of the socket that decides about shell commands; "" for the normal shell
 	ShellPaths     []string // paths of the system's shells, which bapedge is mounted over when ShellSocket is set
 	Confine        bool     // let the agent start only its own runtime and bapedge; other programs are asked for
 	ProgramDir     string   // host path of the directory of program links, mounted at BoxProgramDir when Confine is set

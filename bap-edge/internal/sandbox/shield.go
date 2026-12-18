@@ -40,16 +40,16 @@ var sensitiveEnvSuffixes = []string{
 
 // Explicit allowlist of variables that might match prefixes/suffixes but are necessary for BAP runtime
 var allowedEnvNames = map[string]bool{
-	"CORP_OBO_TOKEN": true,
-	"BAP_SESSION_ID": true,
-	"BAP_SERVER_URL": true,
-	"BAP_MODE":       true,
+	"CORP_OBO_TOKEN":    true,
+	"BAP_SESSION_ID":    true,
+	"BAP_SERVER_URL":    true,
+	"BAP_MODE":          true,
 	"BAP_AGENT_SANDBOX": true,
-	"BAP_IN_BROKER":  true,
-	"BAP_ZSP_DIR":    true,
-	"BAP_STATE_DIR":  true,
-	"LTD_SOURCE":     true,
-	"LTD_SESSION_ID": true,
+	"BAP_IN_BROKER":     true,
+	"BAP_ZSP_DIR":       true,
+	"BAP_STATE_DIR":     true,
+	"LTD_SOURCE":        true,
+	"LTD_SESSION_ID":    true,
 }
 
 // ScrubEnvironment removes ambient credentials and high-privilege secrets from the environment slice.

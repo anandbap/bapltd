@@ -16,8 +16,8 @@ func detachProcess(cmd *exec.Cmd) {
 }
 
 var (
-	advapi32                 = syscall.NewLazyDLL("advapi32.dll")
-	procOpenProcessToken     = advapi32.NewProc("OpenProcessToken")
+	advapi32                = syscall.NewLazyDLL("advapi32.dll")
+	procOpenProcessToken    = advapi32.NewProc("OpenProcessToken")
 	procGetTokenInformation = advapi32.NewProc("GetTokenInformation")
 )
 

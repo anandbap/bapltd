@@ -715,9 +715,13 @@ type ZSPActionCheck struct {
 // Otherwise an action/resource mismatch is reported as "already burned" and
 // agents repeatedly request the same unusable permission.
 func preferredGrantDenial(current, candidate error) error {
-	if current == nil { return candidate }
+	if current == nil {
+		return candidate
+	}
 	lifecycle := func(err error) bool { return errors.Is(err, ErrGrantExpired) || errors.Is(err, ErrGrantBurned) }
-	if lifecycle(current) && !lifecycle(candidate) { return candidate }
+	if lifecycle(current) && !lifecycle(candidate) {
+		return candidate
+	}
 	return current
 }
 

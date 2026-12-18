@@ -945,5 +945,3 @@ func tokenize(cmd string) []string {
 	}
 	return clean
 }
-
-

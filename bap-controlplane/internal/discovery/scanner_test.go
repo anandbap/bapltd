@@ -244,4 +244,3 @@ func TestScannerResilienceToCorruptedInputs(t *testing.T) {
 		t.Error("expected finding to be retrievable")
 	}
 }
-

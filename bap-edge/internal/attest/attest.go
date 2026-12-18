@@ -31,4 +31,3 @@ func ComputeFileSHA256(filePath string) (string, error) {
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
-

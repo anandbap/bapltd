@@ -33,10 +33,10 @@ const callGroupWindow = 20 * time.Second
 
 // CallRecord is one distinct logical action.
 type CallRecord struct {
-	Timestamp         string   `json:"timestamp"`
-	Action            string   `json:"action"`
-	Decision          string   `json:"decision"` // ALLOWED | ALLOWED-LIMITED | BLOCKED
-	Outcome           string   `json:"outcome"`  // allowed | allowed_limited | blocked | failed
+	Timestamp string `json:"timestamp"`
+	Action    string `json:"action"`
+	Decision  string `json:"decision"` // ALLOWED | ALLOWED-LIMITED | BLOCKED
+	Outcome   string `json:"outcome"`  // allowed | allowed_limited | blocked | failed
 	// PolicyDecision is what policy decided, "allow" or "deny". Outcome is what happened: in
 	// audit mode a denied operation is still allowed.
 	PolicyDecision    string   `json:"policy_decision,omitempty"`
@@ -67,7 +67,7 @@ type CallsSummary struct {
 	// counted by their outcome above.
 	DeniedButAllowed int
 	RawEvents        int
-	Concepts       map[string]int
+	Concepts         map[string]int
 }
 
 var authorizeActionsRe = regexp.MustCompile(`--actions[ =]+"?([^"\s]+)`)

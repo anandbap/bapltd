@@ -18,7 +18,7 @@ import (
 // NativeToolInvocation identifies one client-dispatched tool call, not a turn,
 // filename or command-text cache entry. The adapters hash the complete input.
 type NativeToolInvocation struct {
-	ID string
+	ID          string
 	InputDigest string
 }
 
@@ -27,6 +27,7 @@ var ErrNativeInvocation = errors.New("native tool invocation cannot be reused")
 // ErrNativeUngrantable marks a refusal made before or regardless of grants. Asking a human to
 // approve it would be pointless: the retry would be refused the same way.
 var ErrNativeUngrantable = errors.New("no approval can authorize this native tool call")
+
 const nativeDecisionWindow = 30 * time.Second
 
 // targetlessGrantableTools may be authorized by a grant although they name no file. ToolSearch is
@@ -34,25 +35,31 @@ const nativeDecisionWindow = 30 * time.Second
 var targetlessGrantableTools = map[string]bool{"websearch": true, "toolsearch": true}
 
 type nativeDecision struct {
-	Fingerprint string `json:"fingerprint"`
-	PolicyHash string `json:"policy_hash"`
-	State string `json:"state"`
-	Until time.Time `json:"until"`
-	GrantID string `json:"grant_id,omitempty"`
-	GrantSignature string `json:"grant_signature,omitempty"`
-	Proof *types.AuditLineageProof `json:"proof,omitempty"`
-	Signature string `json:"signature"`
+	Fingerprint    string                   `json:"fingerprint"`
+	PolicyHash     string                   `json:"policy_hash"`
+	State          string                   `json:"state"`
+	Until          time.Time                `json:"until"`
+	GrantID        string                   `json:"grant_id,omitempty"`
+	GrantSignature string                   `json:"grant_signature,omitempty"`
+	Proof          *types.AuditLineageProof `json:"proof,omitempty"`
+	Signature      string                   `json:"signature"`
 }
 
 // NativeToolInputDigest uses the same canonical JSON in every adapter. Content
 // and edit replacements must be included; only the digest is passed to the PEP.
 func NativeToolInputDigest(input any) (string, error) {
 	raw, err := json.Marshal(input)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	var canonical any
-	if err := json.Unmarshal(raw, &canonical); err != nil { return "", err }
+	if err := json.Unmarshal(raw, &canonical); err != nil {
+		return "", err
+	}
 	raw, err = json.Marshal(canonical)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	return batchCommandHash(string(raw)), nil
 }
 
@@ -71,13 +78,17 @@ func signNativeDecision(d nativeDecision, secret string) string {
 func saveNativeDecision(path string, d *nativeDecision, secret string) error {
 	d.Signature = signNativeDecision(*d, secret)
 	raw, err := json.Marshal(d)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	return writeFileAtomic(path, raw, 0600)
 }
 
 func loadNativeDecision(path, secret string) (*nativeDecision, error) {
 	raw, err := os.ReadFile(path)
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	var d nativeDecision
 	if json.Unmarshal(raw, &d) != nil || !hmac.Equal([]byte(d.Signature), []byte(signNativeDecision(d, secret))) {
 		return nil, fmt.Errorf("%w: invalid decision signature", ErrNativeInvocation)
@@ -95,9 +106,11 @@ func nativeGrantRevoked(dir, grant string) bool {
 }
 
 func nativeProtectedTarget(target string) bool {
-	norm := "/"+strings.ToLower(strings.Trim(filepath.ToSlash(target), "/"))+"/"
+	norm := "/" + strings.ToLower(strings.Trim(filepath.ToSlash(target), "/")) + "/"
 	for _, part := range []string{"/.bap/", "/.bapstate/", "/.claude/"} {
-		if strings.Contains(norm, part) { return true }
+		if strings.Contains(norm, part) {
+			return true
+		}
 	}
 	switch strings.ToLower(filepath.Base(target)) {
 	case "agents.md", "gemini.md", "claude.md", "codex.md", ".cursorrules", "copilot-instructions.md", "policy.cedar", "schema.json", "bapedge.exe", "interceptor.exe":
@@ -111,12 +124,16 @@ func nativeProtectedTarget(target string) bool {
 // post-tool callback closes it. It does not execute or certify a native write.
 // Callers must still run their current session/revocation and invariant checks.
 func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace string, invocation NativeToolInvocation) (*types.CryptographicAgentSVID, *types.TaskGrant, *types.AuditLineageProof, error) {
-	if dir == "" { dir = ResolveZSPDir() }
+	if dir == "" {
+		dir = ResolveZSPDir()
+	}
 	tool = strings.ToLower(strings.TrimSpace(tool))
-	if err := CheckSessionRevocation(filepath.Join(workspace, "policy.cedar"), session); err != nil { return nil, nil, nil, err }
+	if err := CheckSessionRevocation(filepath.Join(workspace, "policy.cedar"), session); err != nil {
+		return nil, nil, nil, err
+	}
 	canonical := ResolveCanonicalPath(target, workspace)
 	action, resource, escapes := ResolveZSPActionAndResource("", "", "", tool, target, workspace)
-	command := "tool:"+tool+" "+canonical
+	command := "tool:" + tool + " " + canonical
 	// BAP's own authority state (signing key, approvals, auto-approve window, grants) is never reachable
 	// through a native tool, for any action and for legacy clients that send no invocation ID either.
 	if IsBAPAuthorityPath(target) || IsBAPAuthorityPath(canonical) {
@@ -149,21 +166,31 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 		return nil, nil, nil, fmt.Errorf("%w: %w: native target is protected or outside workspace", ErrNativeUngrantable, ErrResourceNotGranted)
 	}
 	svid, _, minter, secret, err := EnsureSessionPrincipal(dir, session, client)
-	if err != nil { return nil, nil, nil, err }
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	policy, err := LoadPermissionPolicy(dir, secret)
-	if err != nil { return svid, nil, nil, err }
+	if err != nil {
+		return svid, nil, nil, err
+	}
 	evaluated := "workspace://current"
 	if fetch {
 		evaluated = resource
 	}
 	decision := policy.Evaluate([]string{action}, []string{evaluated})
-	if len(decision.Denied) > 0 { return svid, nil, nil, ErrActionDenied }
+	if len(decision.Denied) > 0 {
+		return svid, nil, nil, ErrActionDenied
+	}
 	// Evaluate explicit target rules too. The generic file:// default is not
 	// in-boundary, but a matching target restriction must never be discarded.
 	for _, rule := range policy.Rules {
 		if len(rule.ResourceMatch) > 0 && globAny(rule.Match, action) && globAny(rule.ResourceMatch, strings.ToLower(resource)) {
-			if rule.Tier == TierDeny { return svid, nil, nil, ErrActionDenied }
-			if rule.Tier == TierApprove { return svid, nil, nil, fmt.Errorf("%w: native target requires a target-scoped human authorization", ErrNativeUngrantable) }
+			if rule.Tier == TierDeny {
+				return svid, nil, nil, ErrActionDenied
+			}
+			if rule.Tier == TierApprove {
+				return svid, nil, nil, fmt.Errorf("%w: native target requires a target-scoped human authorization", ErrNativeUngrantable)
+			}
 		}
 	}
 	fingerprint, _ := NativeToolInputDigest([]string{session, svid.Subject, canonicalBatchWorkspace(workspace), tool, canonical, invocation.InputDigest})
@@ -177,21 +204,29 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 			}
 			engine := NewZSPEngine(minter, secret)
 			grants, err := loadSessionGrants(dir, session, engine)
-			if err != nil { return err }
+			if err != nil {
+				return err
+			}
 			for _, g := range grants {
 				if g.GrantID == d.GrantID && g.AuthoritySignature == d.GrantSignature && time.Now().Before(g.ExpiresAt) &&
 					(!g.IsBurned || g.BurnReason == "MaxUses Reached") && d.Proof != nil {
 					grant, proof = freshestGrantState(dir, session, g), d.Proof
-					if grant.IsBurned && grant.BurnReason != "MaxUses Reached" { return ErrNativeInvocation }
+					if grant.IsBurned && grant.BurnReason != "MaxUses Reached" {
+						return ErrNativeInvocation
+					}
 					return nil
 				}
 			}
 			return ErrNativeInvocation
-		} else if !os.IsNotExist(err) { return err }
+		} else if !os.IsNotExist(err) {
+			return err
+		}
 		// Publish a pending tombstone BEFORE spending. A crash/write failure can
 		// deny this invocation, but cannot cause a retry to spend/mint twice.
 		d := &nativeDecision{Fingerprint: fingerprint, PolicyHash: batchPolicyHash(policy), State: "pending"}
-		if err := saveNativeDecision(path, d, secret); err != nil { return err }
+		if err := saveNativeDecision(path, d, secret); err != nil {
+			return err
+		}
 		var verifyErr error
 		_, grant, proof, verifyErr = VerifyOrConsumeSessionZSP(dir, session, client, action, resource, command, workspace, false, true, nil)
 		if verifyErr != nil {
@@ -205,13 +240,19 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 			}
 			_, _, verifyErr = submitTaskEnvelopeBound(dir, session, client, "TASK_EXECUTION", "Policy-authorized native workspace edit", command,
 				[]string{action}, []string{"workspace://current"}, "", "policy_automatic_native", 25, 10*time.Minute, nil)
-			if verifyErr != nil { return verifyErr }
+			if verifyErr != nil {
+				return verifyErr
+			}
 			_, grant, proof, verifyErr = VerifyOrConsumeSessionZSP(dir, session, client, action, resource, command, workspace, false, true, nil)
-			if verifyErr != nil { return verifyErr }
+			if verifyErr != nil {
+				return verifyErr
+			}
 		}
 		d.GrantID, d.GrantSignature, d.Proof = grant.GrantID, grant.AuthoritySignature, proof
 		d.Until = time.Now().Add(nativeDecisionWindow)
-		if grant.ExpiresAt.Before(d.Until) { d.Until = grant.ExpiresAt }
+		if grant.ExpiresAt.Before(d.Until) {
+			d.Until = grant.ExpiresAt
+		}
 		d.State = "accepted"
 		return saveNativeDecision(path, d, secret)
 	})
@@ -221,15 +262,25 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 // CompleteNativeToolInvocation closes successful AND failed calls. Duplicate
 // post hooks are harmless; missing IDs never create a reusable authorization.
 func CompleteNativeToolInvocation(dir, session, client, id string) error {
-	if id == "" { return nil }
-	if dir == "" { dir = ResolveZSPDir() }
+	if id == "" {
+		return nil
+	}
+	if dir == "" {
+		dir = ResolveZSPDir()
+	}
 	_, _, _, secret, err := EnsureSessionPrincipal(dir, session, client)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	return withZSPStoreLock(dir, "native-"+batchCommandHash(session+"\x00"+id), func() error {
 		path := nativeInvocationPath(dir, session, id)
 		d, err := loadNativeDecision(path, secret)
-		if os.IsNotExist(err) { return nil }
-		if err != nil { return err }
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		d.State = "completed"
 		return saveNativeDecision(path, d, secret)
 	})

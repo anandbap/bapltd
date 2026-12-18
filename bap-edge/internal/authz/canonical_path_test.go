@@ -96,8 +96,6 @@ func TestIsPathOutsideWorkspaceCanonical(t *testing.T) {
 	}
 }
 
-
-
 func TestIsStandardDevicePath(t *testing.T) {
 	devices := []string{
 		"/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr",

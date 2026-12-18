@@ -61,11 +61,11 @@ type Entry struct {
 	CallerHash   string   `json:"caller_hash,omitempty"`
 	ProcessTree  []string `json:"process_tree,omitempty"`
 	Error        string   `json:"error,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Danger   bool   `json:"danger,omitempty"`
-	Failed   bool   `json:"failed,omitempty"`
-	ExitCode int    `json:"exit_code,omitempty"`
-	EventID  string `json:"event_id,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
+	Danger       bool     `json:"danger,omitempty"`
+	Failed       bool     `json:"failed,omitempty"`
+	ExitCode     int      `json:"exit_code,omitempty"`
+	EventID      string   `json:"event_id,omitempty"`
 	// Text is a prompt or reply, present only when it was captured and the reader may see it.
 	Text     string `json:"text,omitempty"`
 	Captured bool   `json:"captured,omitempty"`
@@ -119,17 +119,17 @@ type Timeline struct {
 // control plane's store.
 type Row struct {
 	EventID, SessionID, Source, Layer, Executable, FullCommand, Decision, PolicyDecision string
-	Approval, GrantID, Reason, Concept, Action, Resource, UserPrompt, AgentResponse    string
-	PromptHash, UserEmail                                                              string
+	Approval, GrantID, Reason, Concept, Action, Resource, UserPrompt, AgentResponse      string
+	PromptHash, UserEmail                                                                string
 	// ApprovalDetail names the rule or window behind a rule-based approval and who made it.
 	ApprovalDetail string
 	// Workstation evidence, passed through to the entry.
 	CallerBinary, CallerHash, ErrorMessage string
 	ProcessTree                            []string
-	PromptCaptured                                                                    bool
-	Time                                                                               time.Time
-	ExitCode                                                                           int
-	Narrowed                                                                           bool
+	PromptCaptured                         bool
+	Time                                   time.Time
+	ExitCode                               int
+	Narrowed                               bool
 }
 
 const (
