@@ -47,6 +47,31 @@ Check with `git log origin/develop..develop --oneline`. Your version bump (versi
   `Select-String -Path "$HOME\.claude\settings.json","$HOME\.claude\settings.local.json" -Pattern 'interceptor|bapedge|disableAllHooks' -ErrorAction SilentlyContinue | Select-Object Path,LineNumber,Line`
 - Jira has no tool here: paste NEW-38 and the NEW-36/NEW-37 updates from the ticket doc into Jira by hand.
 
+## Design to do: protecting an agent that has no hooks (MCP and more)
+
+Nothing here is built. Start by reading `bapmcp.exe` and `.claude/mcp.json` (not yet opened) to see what BAP's MCP server
+offers today, then write a short design. MCP alone cannot cover everything: the model chooses which tool to call, and the
+client's built-in tools (Read, Edit, Write, Bash, web fetch, subagents) never reach an MCP server. Without hooks only
+`bapedge exec`, the L5 gateway and (with the launcher) the L3 shims protect, and the first depends on the model
+following CLAUDE.md. Build in this order:
+
+1. **MCP proxy for every other MCP server.** The client config lists only BAP; BAP starts the real servers behind it and
+   passes `tools/list` and `tools/call` through policy, grants and receipts. Needs a config guard so the model cannot add
+   a server.
+2. **Locked mode in the launcher.** BAP offers `bap_read`, `bap_write`, `bap_edit`, `bap_exec`, `bap_fetch` (grant-gated,
+   with receipts) and the launcher starts the client with its built-in tools disabled. Claude Code has tool allow/deny
+   flags and a strict-MCP-config option; Codex has sandbox and approval settings. Check these against the installed
+   versions; the design is per client.
+3. **Keep the L5 gateway** as the resource-side check; it needs no hooks.
+4. **OS containment of the client** (restricted token, container or VM) so an agent with a shell cannot edit its own
+   client config for the next session.
+5. **Detect misses:** compare BAP's ledger with the client's own record (transcript, OS process events); anything in the
+   client record but not in the ledger is something BAP missed.
+
+Limits to state in the design: nothing sees the model's own output, content injected through tool results, or client
+features that cannot be switched off; native tools lose editor integration and may be slower; each client differs.
+Then add a "what protects an agent that has no hooks" table to the defense doc next to "assume any layer can be absent".
+
 ## Not built (decided or deferred)
 
 - **AWS KMS signer** for control-plane keys: documented only. Whether KMS offers Ed25519 and ML-DSA-65 key specs is
