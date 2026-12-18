@@ -70,7 +70,8 @@ func syncChecks(ws workstation) []check {
 
 	// A console demands a sweep; the workstation hears it at its next check-in, then reports the outcome.
 	demand := check{Name: "A sweep demanded from the console reaches the workstation at its next check-in"}
-	if err := admin(cp+"/api/v1/admin/sync/request", map[string]any{"instance_id": "perf-workstation"}, nil, 200); err != nil {
+	// The control plane queues the demand and answers 202.
+	if err := admin(cp+"/api/v1/admin/sync/request", map[string]any{"instance_id": "perf-workstation"}, nil, 202); err != nil {
 		demand.Detail = err.Error()
 	} else if st, a, err := ws.hello(strings.Repeat("0", 64)); err != nil || st != 200 {
 		demand.Detail = fmt.Sprintf("HTTP %d %v", st, err)
