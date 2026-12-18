@@ -47,13 +47,12 @@ func withStore(t *testing.T) (*memory, string) {
 		t.Skipf("the state directory cannot be redirected here: %s", state.Dir())
 	}
 	m := &memory{data: map[string]string{}}
-	old := secrets
 	secrets = secretstore.New(m)
-	t.Cleanup(func() { secrets = old })
+	t.Cleanup(func() { secrets = nil })
 	return m, filepath.Join(dir, fileName)
 }
 
-func heldValue(m *memory) string { return m.data[secretService+"/"+secretAccount] }
+func heldValue(m *memory) string { return m.data[secretService+"/"+account()] }
 
 func TestANewKeyIsKeptInTheCredentialStoreAndInTheFile(t *testing.T) {
 	m, file := withStore(t)
@@ -81,7 +80,7 @@ func TestTheCredentialStoreAnswersBeforeTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, storeKey, _ := ed25519.GenerateKey(nil)
-	m.data[secretService+"/"+secretAccount] = base64.RawURLEncoding.EncodeToString(storeKey.Seed())
+	m.data[secretService+"/"+account()] = base64.RawURLEncoding.EncodeToString(storeKey.Seed())
 	got, err := Load()
 	if err != nil || !got.Equal(storeKey) || got.Equal(fileKey) {
 		t.Fatalf("Load did not prefer the store: %v", err)
@@ -122,7 +121,7 @@ func TestAStoreThatCannotStoreLeavesTheFileInUse(t *testing.T) {
 // A value in the store that cannot be read is never overwritten: that would silently change the identity.
 func TestAMalformedStoredKeyIsNeverOverwritten(t *testing.T) {
 	m, _ := withStore(t)
-	m.data[secretService+"/"+secretAccount] = "not-a-key"
+	m.data[secretService+"/"+account()] = "not-a-key"
 	if _, err := LoadOrCreate(); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +183,7 @@ func TestLocationSaysWhereTheKeyIs(t *testing.T) {
 	if got := Location(); !strings.HasPrefix(got, "test store") || !strings.Contains(got, "older bapedge") {
 		t.Fatalf("both copies: %q", got)
 	}
-	delete(m.data, secretService+"/"+secretAccount)
+	delete(m.data, secretService+"/"+account())
 	if got := Location(); !strings.HasPrefix(got, "file ") {
 		t.Fatalf("file only: %q", got)
 	}

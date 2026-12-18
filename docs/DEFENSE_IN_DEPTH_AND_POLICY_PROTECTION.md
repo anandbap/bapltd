@@ -314,6 +314,12 @@ all three against the published build.
 reads only the file. Once none does, set `BAP_PROOFKEY_FILE=off`: new keys are then kept only in the store, and an
 existing file is removed, but only after the store holds the same key.
 
+The credential store is used only by the workstation's real installation, the one that has no `BAP_STATE_DIR`. Any run
+with an explicit `BAP_STATE_DIR` (every test and CI run sets one), any state directory inside the temp folder, and every
+`go test` keeps its key in its own state directory and never touches the credential store, so a test can neither read
+nor overwrite the key of the real workstation. A real installation that sets its own `BAP_STATE_DIR` opts in with
+`BAP_PROOFKEY_STORE=os`. Each state directory has its own entry in the store, named from a hash of its path.
+
 **Recommendation for the deployed control plane: AWS KMS.** Keep the grant, workstation and SVID signing keys in KMS
 instead of deriving them from one secret. The private key never leaves KMS, every signing call is logged in CloudTrail,
 who may sign is an IAM policy, and rotation is a new key with a new `kid` published beside the old one until its tokens
