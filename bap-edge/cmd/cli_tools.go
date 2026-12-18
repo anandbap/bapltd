@@ -22,6 +22,7 @@ import (
 	discoverymeta "bap-edge/internal/discovery"
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/policystore"
+	"bap-edge/internal/proofkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 	"bap-edge/pkg/version"
@@ -1417,6 +1418,7 @@ func RunStatus(args []string) error {
 	if lastAttestation == nil {
 		fmt.Println(checkInNote(audit.LastCheckIn(auditLogPath)))
 	}
+	fmt.Printf("\n  PROOF KEY (binds every grant to this machine): %s\n", proofkey.Location())
 	fmt.Println("\n  HOOK COMMANDS (do the registered hooks point at files that exist?):")
 	hookProblems, hookFiles := currentHookCommandCheck(authz.GetWorkspaceRoot())
 	for _, l := range hookCommandLines(hookProblems, hookFiles) {
