@@ -194,7 +194,7 @@ func svidChecks(ws workstation) []check {
 	for s := range subjects {
 		sub = s
 	}
-	own.Passed = one && strings.HasPrefix(sub, "spiffe://") && strings.Contains(sub, "/workstation/") && st == 400
+	own.Passed = one && strings.HasPrefix(sub, "spiffe://") && strings.HasSuffix(sub, "/perf-workstation") && st == 400
 	own.Detail = fmt.Sprintf("subject %s; a request naming another subject got HTTP %d", sub, st)
 	out = append(out, own)
 
@@ -257,8 +257,10 @@ func svidLoad(ws workstation, workers int, d time.Duration) []svidStat {
 	}
 	var stats []svidStat
 	for _, alg := range svidAlgs {
-		if st, _, _ := ws.issueSVID(alg, nil); st != 200 {
-			continue // this build does not offer the algorithm
+		// Only an algorithm the build says it does not offer (HTTP 400) is left out. Any other answer
+		// to the probe still runs the load, so a failure is counted and reported, never skipped.
+		if st, _, _ := ws.issueSVID(alg, nil); st == 400 {
+			continue
 		}
 		var (
 			mu            sync.Mutex
