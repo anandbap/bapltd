@@ -68,10 +68,51 @@ type SessionSummary struct {
 	Summary   Summary `json:"summary"`
 }
 
-// ListLocal summarises the sessions in the local audit log, newest first.
+// scanAuditWithArchives streams logPath and any sibling recovery archives
+// (<logPath>.recovery-*.jsonl), deduplicating by EventID when present.
+func scanAuditWithArchives(logPath string, fn func(audit.AuditEntry)) error {
+	paths := []string{}
+	if archives, err := filepath.Glob(logPath + ".recovery-*.jsonl"); err == nil {
+		sort.Strings(archives)
+		paths = append(paths, archives...)
+	}
+	paths = append(paths, logPath)
+
+	seen := map[string]bool{}
+	opened := 0
+	var firstErr error
+	for _, p := range paths {
+		err := scanAudit(p, func(a audit.AuditEntry) {
+			if a.EventID != "" {
+				if seen[a.EventID] {
+					return
+				}
+				seen[a.EventID] = true
+			}
+			fn(a)
+		})
+		if err == nil {
+			opened++
+			continue
+		}
+		if os.IsNotExist(err) {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		return err
+	}
+	if opened == 0 && firstErr != nil {
+		return firstErr
+	}
+	return nil
+}
+
+// ListLocal summarises the sessions in the local audit log and its recovery archives, newest first.
 func ListLocal(logPath string, limit int) ([]SessionSummary, error) {
 	rows := map[string][]Row{}
-	err := scanAudit(logPath, func(a audit.AuditEntry) {
+	err := scanAuditWithArchives(logPath, func(a audit.AuditEntry) {
 		if a.SessionID != "" {
 			rows[a.SessionID] = append(rows[a.SessionID], rowFromAudit(a))
 		}
@@ -168,7 +209,7 @@ func BuildLocal(src LocalSources, sessionID string, opts Options) (*Timeline, er
 	opts.Origin = "local"
 	var rows []Row
 	ids := map[string]bool{}
-	err := scanAudit(src.AuditLog, func(a audit.AuditEntry) {
+	err := scanAuditWithArchives(src.AuditLog, func(a audit.AuditEntry) {
 		if a.SessionID == "" {
 			return
 		}

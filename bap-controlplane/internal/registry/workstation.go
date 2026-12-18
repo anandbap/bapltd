@@ -16,9 +16,15 @@ func workstationApp(app string) bool {
 	return strings.Contains(strings.ToLower(app), "workstation") || strings.EqualFold(app, "bapedge")
 }
 
+func deterministicInstanceID(hostname, userEmail string) string {
+	host := strings.ToLower(strings.TrimSpace(hostname))
+	mail := strings.ToLower(strings.TrimSpace(userEmail))
+	h := sha256.Sum256([]byte(host + ":" + mail))
+	return fmt.Sprintf("%s-%s", host, hex.EncodeToString(h[:4]))
+}
+
 func sameWorkstation(a *types.RegisteredAgent, req types.RegisteredAgent) bool {
-	if req.Hostname == "" || req.UserEmail == "" ||
-		!strings.EqualFold(strings.TrimSpace(a.Hostname), strings.TrimSpace(req.Hostname)) {
+	if req.Hostname == "" || req.UserEmail == "" {
 		return false
 	}
 	email := a.UserEmail
@@ -26,6 +32,40 @@ func sameWorkstation(a *types.RegisteredAgent, req types.RegisteredAgent) bool {
 		email = a.OwnerEmail
 	}
 	if !strings.EqualFold(strings.TrimSpace(email), strings.TrimSpace(req.UserEmail)) {
+		return false
+	}
+	hostMatch := strings.EqualFold(strings.TrimSpace(a.Hostname), strings.TrimSpace(req.Hostname))
+	if !hostMatch {
+		// Recovered workstation records created by EnsureSessionAgent often have an empty Hostname
+		// because JWT claims carry InstanceID/AgentName without a separate hostname field.
+		if strings.TrimSpace(a.Hostname) == "" {
+			expectedID := deterministicInstanceID(req.Hostname, req.UserEmail)
+			if strings.EqualFold(strings.TrimSpace(a.InstanceID), expectedID) ||
+				(req.InstanceID != "" && strings.EqualFold(strings.TrimSpace(a.InstanceID), strings.TrimSpace(req.InstanceID))) {
+				hostMatch = true
+			}
+		}
+		// A matching persistent machine proof key for the same owner also identifies the same workstation.
+		if !hostMatch && req.PublicKey != "" && a.PublicKey != "" && a.PublicKey == req.PublicKey {
+			hostMatch = true
+		}
+	}
+	if !hostMatch {
+		return false
+	}
+	return strings.EqualFold(a.AppID, req.AppID) ||
+		(workstationApp(req.AppID) && (workstationApp(a.AppID) || a.AuthMode == "oidc" || a.AuthMode == "otc" || a.EnrolledAt != nil || a.DeviceType != ""))
+}
+
+// samePhysicalWorkstation identifies a prior registration from the exact same laptop
+// when the user re-authenticates under a different IdP/email identity (proven by the
+// persistent workstation proof key).
+func samePhysicalWorkstation(a *types.RegisteredAgent, req types.RegisteredAgent) bool {
+	if req.PublicKey == "" || a.PublicKey == "" || a.PublicKey != req.PublicKey {
+		return false
+	}
+	if req.Hostname != "" && a.Hostname != "" &&
+		!strings.EqualFold(strings.TrimSpace(a.Hostname), strings.TrimSpace(req.Hostname)) {
 		return false
 	}
 	return strings.EqualFold(a.AppID, req.AppID) ||
@@ -41,21 +81,28 @@ func (s *Store) EnrollWorkstation(req types.RegisteredAgent) (*types.RegisteredA
 
 	var primary *types.RegisteredAgent
 	var matches []*types.RegisteredAgent
+	var priorIdentityMatches []*types.RegisteredAgent
 	for _, a := range s.agents {
-		if !sameWorkstation(a, req) {
+		if sameWorkstation(a, req) {
+			if a.Status == types.StatusRevoked || a.Status == types.StatusQuarantined {
+				return nil, fmt.Errorf("workstation is administratively blocked")
+			}
+			matches = append(matches, a)
+			if a.SupersededBy != "" {
+				continue
+			}
+			if primary == nil || (primary.RecoveryOnly && !a.RecoveryOnly) ||
+				(primary.RecoveryOnly == a.RecoveryOnly &&
+					(a.CreatedAt.Before(primary.CreatedAt) || (a.CreatedAt.Equal(primary.CreatedAt) && a.AgentID < primary.AgentID))) {
+				primary = a
+			}
 			continue
 		}
-		if a.Status == types.StatusRevoked || a.Status == types.StatusQuarantined {
-			return nil, fmt.Errorf("workstation is administratively blocked")
-		}
-		matches = append(matches, a)
-		if a.SupersededBy != "" {
-			continue
-		}
-		if primary == nil || (primary.RecoveryOnly && !a.RecoveryOnly) ||
-			(primary.RecoveryOnly == a.RecoveryOnly &&
-				(a.CreatedAt.Before(primary.CreatedAt) || (a.CreatedAt.Equal(primary.CreatedAt) && a.AgentID < primary.AgentID))) {
-			primary = a
+		if samePhysicalWorkstation(a, req) {
+			if a.Status == types.StatusRevoked || a.Status == types.StatusQuarantined {
+				return nil, fmt.Errorf("workstation is administratively blocked")
+			}
+			priorIdentityMatches = append(priorIdentityMatches, a)
 		}
 	}
 	now := time.Now()
@@ -79,8 +126,7 @@ func (s *Store) EnrollWorkstation(req types.RegisteredAgent) (*types.RegisteredA
 		} else if len(matches) > 0 && matches[0].InstanceID != "" {
 			primary.InstanceID = matches[0].InstanceID
 		} else {
-			h := sha256.Sum256([]byte(strings.ToLower(req.Hostname) + ":" + strings.ToLower(req.UserEmail)))
-			primary.InstanceID = fmt.Sprintf("%s-%s", strings.ToLower(req.Hostname), hex.EncodeToString(h[:4]))
+			primary.InstanceID = deterministicInstanceID(req.Hostname, req.UserEmail)
 		}
 	}
 	s.removeIdentityLocked(primary)
@@ -110,6 +156,11 @@ func (s *Store) EnrollWorkstation(req types.RegisteredAgent) (*types.RegisteredA
 	s.agents[primary.AgentID] = primary
 	s.indexIdentityLocked(primary)
 	for _, a := range matches {
+		if a.AgentID != primary.AgentID {
+			a.Status, a.RevokedAt, a.SupersededBy = types.StatusDeregistered, &now, primary.AgentID
+		}
+	}
+	for _, a := range priorIdentityMatches {
 		if a.AgentID != primary.AgentID {
 			a.Status, a.RevokedAt, a.SupersededBy = types.StatusDeregistered, &now, primary.AgentID
 		}

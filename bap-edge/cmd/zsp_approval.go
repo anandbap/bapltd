@@ -193,11 +193,18 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	if approve && forSession {
 		scope, note, err := sessionNote(authz.ResolveZSPDir(), *p, sessionTTL)
 		if err != nil {
-			return err
+			if errors.Is(err, authz.ErrNotRememberable) {
+				fmt.Fprintf(os.Stderr, "\x1b[31m[BAP] --session dropped (%v) — approving this request once instead.\x1b[0m\n", err)
+				forSession = false
+			} else {
+				return err
+			}
+		} else {
+			fmt.Fprint(os.Stderr, note)
+			goal += fmt.Sprintf("  [AND ALLOW %s for this session, %d hour(s)]", scope, int(sessionTTL.Hours()))
 		}
-		fmt.Fprint(os.Stderr, note)
-		goal += fmt.Sprintf("  [AND ALLOW %s for this session, %d hour(s)]", scope, int(sessionTTL.Hours()))
-	} else if approve {
+	}
+	if approve && !forSession {
 		note, err := coachNote(authz.ResolveZSPDir(), *p, remember, ttl)
 		if err != nil {
 			return err

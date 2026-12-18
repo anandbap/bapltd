@@ -177,22 +177,95 @@ func waitMilliseconds(timeout time.Duration) uint32 {
 // Run grants the AppContainer access to Writable/Readable, starts argv inside it with no capabilities
 // (no network), waits, and returns the exit code. The process and everything it starts belong to one
 // job object: they are all terminated when argv exits, when Timeout passes, or when the caller dies.
-func Run(o Options) (int, error) {
+// Process is a suspended or running process inside a Windows AppContainer and its kill-on-close Job Object.
+type Process struct {
+	pid     int
+	sid     string
+	process syscall.Handle
+	thread  syscall.Handle
+	job     syscall.Handle
+}
+
+// PID returns the OS process ID of the contained root process.
+func (p *Process) PID() int { return p.pid }
+
+// SID returns the AppContainer SID string granted to this process.
+func (p *Process) SID() string { return p.sid }
+
+// Release resumes the suspended AppContainer process after caller setup (e.g. identity registration).
+func (p *Process) Release() error {
+	if p.thread == 0 {
+		return nil
+	}
+	if previous, _, e := pResume.Call(uintptr(p.thread)); uint32(previous) == 0xFFFFFFFF {
+		p.Kill()
+		return fmt.Errorf("resume contained process: %v", e)
+	}
+	return nil
+}
+
+// Kill terminates the AppContainer process and every descendant in its Job Object.
+func (p *Process) Kill() {
+	if p.process != 0 {
+		_ = syscall.TerminateProcess(p.process, 1)
+	}
+	if p.job != 0 {
+		_ = syscall.CloseHandle(p.job)
+		p.job = 0
+	}
+}
+
+// Wait blocks until the AppContainer process exits (or timeout elapses) and returns its exit code.
+func (p *Process) Wait(timeout time.Duration) (int, error) {
+	ev, err := syscall.WaitForSingleObject(p.process, waitMilliseconds(timeout))
+	if ev == waitTimedOut {
+		p.Kill()
+		return 2, fmt.Errorf("appcontainer process timed out after %s", timeout)
+	}
+	if err != nil || ev != waitSignaled {
+		return 2, fmt.Errorf("wait: %v", err)
+	}
+	var code uint32
+	if err := syscall.GetExitCodeProcess(p.process, &code); err != nil {
+		return 2, err
+	}
+	return int(code), nil
+}
+
+// Close releases all OS handles; closing the Job Object terminates any surviving child processes.
+func (p *Process) Close() {
+	if p.thread != 0 {
+		_ = syscall.CloseHandle(p.thread)
+		p.thread = 0
+	}
+	if p.process != 0 {
+		_ = syscall.CloseHandle(p.process)
+		p.process = 0
+	}
+	if p.job != 0 {
+		_ = syscall.CloseHandle(p.job)
+		p.job = 0
+	}
+}
+
+// Start creates a suspended process inside a Windows AppContainer and assigns it to a restricted
+// kill-on-close Job Object. Call Release() to start execution, Wait() to join, and Close() to clean up.
+func Start(o Options) (*Process, error) {
 	if len(o.Argv) == 0 {
-		return 2, fmt.Errorf("appcontainer: no command")
+		return nil, fmt.Errorf("appcontainer: no command")
 	}
 	sid, err := SID(o.Name)
 	if err != nil {
-		return 2, err
+		return nil, err
 	}
 	for _, w := range o.Writable {
 		if err := Grant(sid, w, "M"); err != nil {
-			return 2, err
+			return nil, err
 		}
 	}
 	for _, r := range o.Readable {
 		if err := Grant(sid, r, "RX"); err != nil {
-			return 2, err
+			return nil, err
 		}
 	}
 
@@ -200,7 +273,7 @@ func Run(o Options) (int, error) {
 	var psid uintptr
 	n, _ := syscall.UTF16PtrFromString(o.Name)
 	if r, _, _ := pDeriveSid.Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(&psid))); hrFailed(r) {
-		return 2, fmt.Errorf("derive sid: 0x%08x", uint32(r))
+		return nil, fmt.Errorf("derive sid: 0x%08x", uint32(r))
 	}
 	defer pFreeSid.Call(psid)
 	sc := securityCapabilities{AppContainerSid: psid}
@@ -227,18 +300,18 @@ func Run(o Options) (int, error) {
 	buf := make([]byte, size)
 	list := uintptr(unsafe.Pointer(&buf[0]))
 	if r, _, e := pInitAttr.Call(list, attrCount, 0, uintptr(unsafe.Pointer(&size))); r == 0 {
-		return 2, fmt.Errorf("InitializeProcThreadAttributeList: %v", e)
+		return nil, fmt.Errorf("InitializeProcThreadAttributeList: %v", e)
 	}
 	defer pDelAttr.Call(list)
 	if r, _, e := pUpdAttr.Call(list, 0, procThreadAttributeSecurityCapabilities, uintptr(unsafe.Pointer(&sc)), unsafe.Sizeof(sc), 0, 0); r == 0 {
-		return 2, fmt.Errorf("UpdateProcThreadAttribute (security capabilities): %v", e)
+		return nil, fmt.Errorf("UpdateProcThreadAttribute (security capabilities): %v", e)
 	}
 	if len(handles) > 0 {
 		for _, h := range handles {
 			_ = syscall.SetHandleInformation(h, syscall.HANDLE_FLAG_INHERIT, syscall.HANDLE_FLAG_INHERIT)
 		}
 		if r, _, e := pUpdAttr.Call(list, 0, procThreadAttributeHandleList, uintptr(unsafe.Pointer(&handles[0])), uintptr(len(handles))*unsafe.Sizeof(handles[0]), 0, 0); r == 0 {
-			return 2, fmt.Errorf("UpdateProcThreadAttribute (handle list): %v", e)
+			return nil, fmt.Errorf("UpdateProcThreadAttribute (handle list): %v", e)
 		}
 	}
 
@@ -270,41 +343,44 @@ func Run(o Options) (int, error) {
 	// process is terminated. Breaking away from the job is not permitted.
 	job, err := sandbox.CreateRestrictedJob()
 	if err != nil {
-		return 2, fmt.Errorf("create job object: %w", err)
+		return nil, fmt.Errorf("create job object: %w", err)
 	}
-	defer syscall.CloseHandle(job)
 
 	var pi syscall.ProcessInformation
-	// Suspended, so that no code runs before the process is in the job.
+	// Suspended, so that no code runs before the process is in the job (and registered with identityd).
 	r, _, e := pCreateProc.Call(0, uintptr(unsafe.Pointer(cmdline)), 0, 0, bInherit,
 		extendedStartupInfoPresent|createUnicodeEnvironment|createSuspended,
 		uintptr(unsafe.Pointer(envBlock(o.Env))), uintptr(unsafe.Pointer(dir)),
 		uintptr(unsafe.Pointer(&si)), uintptr(unsafe.Pointer(&pi)))
 	if r == 0 {
-		return 2, fmt.Errorf("CreateProcess in AppContainer: %v", e)
+		_ = syscall.CloseHandle(job)
+		return nil, fmt.Errorf("CreateProcess in AppContainer: %v", e)
 	}
-	defer syscall.CloseHandle(pi.Thread)
-	defer syscall.CloseHandle(pi.Process)
 
 	if err := sandbox.AssignProcessToJob(job, int(pi.ProcessId)); err != nil {
 		_ = syscall.TerminateProcess(pi.Process, 1)
-		return 2, fmt.Errorf("assign process to job object: %w", err)
+		_ = syscall.CloseHandle(pi.Thread)
+		_ = syscall.CloseHandle(pi.Process)
+		_ = syscall.CloseHandle(job)
+		return nil, fmt.Errorf("assign process to job object: %w", err)
 	}
-	if previous, _, e := pResume.Call(uintptr(pi.Thread)); uint32(previous) == 0xFFFFFFFF {
-		_ = syscall.TerminateProcess(pi.Process, 1)
-		return 2, fmt.Errorf("resume contained process: %v", e)
-	}
+	return &Process{
+		pid:     int(pi.ProcessId),
+		sid:     sid,
+		process: pi.Process,
+		thread:  pi.Thread,
+		job:     job,
+	}, nil
+}
 
-	ev, err := syscall.WaitForSingleObject(pi.Process, waitMilliseconds(o.Timeout))
-	if ev == waitTimedOut {
-		return 2, fmt.Errorf("appcontainer process timed out after %s", o.Timeout) // closing the job kills the tree
-	}
-	if err != nil || ev != waitSignaled {
-		return 2, fmt.Errorf("wait: %v", err)
-	}
-	var code uint32
-	if err := syscall.GetExitCodeProcess(pi.Process, &code); err != nil {
+func Run(o Options) (int, error) {
+	proc, err := Start(o)
+	if err != nil {
 		return 2, err
 	}
-	return int(code), nil
+	defer proc.Close()
+	if err := proc.Release(); err != nil {
+		return 2, err
+	}
+	return proc.Wait(o.Timeout)
 }

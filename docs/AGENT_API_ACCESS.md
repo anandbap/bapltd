@@ -261,10 +261,34 @@ it. macOS is not supported for agent identity yet.
 The Linux behavior is tested against real processes by `scripts/identity_linux_check.py`, which runs
 in CI.
 
-## 9. What this does and does not cover
+## 9. How the defense mechanism works (no hooks, no `.md` files)
 
-BAP decides whether an agent may perform an operation on an API behind the gateway. It does not by
-itself stop an agent from doing things that never reach the gateway, such as editing local files or
-calling a service that accepts the agent's traffic directly. Put the credential for a protected
-system only in the gateway, and restrict the agent's own network and shell access where that
-matters.
+The API protection path (`bapedge identity run` + `bapedge identity mcp` + `bapgateway`) does **not** rely on agent hooks, plugins, or prompt/instruction files (`AGENTS.md`, `GEMINI.md`). Even if the agent ignores MCP completely, enforcement holds at the **resource-side gateway (Layer 5)**:
+
+1. **OS process-tree identity (`bapedge identity run`):** The agent starts held (`CREATE_SUSPENDED` on Windows; pipe-gated on Linux) until the local identity service (`identityd`) wraps its PID in an OS container (Windows Job Object / Linux `PR_SET_CHILD_SUBREAPER` + Landlock `SCOPE_SIGNAL`), generates a fresh per-instance Ed25519 keypair held **only in `identityd`'s memory**, and registers that public key with the control plane (`assurance: "process"`).
+2. **Zero-credential MCP bridge (`bapedge identity mcp`):** Spawned as a child process of Codex, so `identityd` attributes its local calls to Codex's registered instance via the OS process/TCP table (`GetExtendedTcpTable` + SID check on Windows; `/proc/net/tcp` + UID check on Linux). The MCP server holds no secrets and makes no policy decisions.
+3. **Per-call grant + proof-of-possession + atomic burn:** For each `bap_request`, `identityd` requests a single-use (`max_uses=1`) Ed25519 JWT grant bound to the instance key (`cnf.jkt`), signs the HTTP request (RFC 9449 DPoP + RFC 9530 `Content-Digest` + RFC 9421 HTTP Message Signature for bodies), and sends it to `bapgateway`. The gateway verifies the JWT via JWKS, verifies the signature, **atomically consumes the grant** at `/oauth2/introspect`, strips all BAP/override headers, and injects the backend's real credential (`token_env`)—which only the gateway holds.
+
+## 10. Threat model: how safe is it, and how hard is it to break?
+
+Distinguish two modes—`bapedge identity run` (identity attribution only, **not** a filesystem/network sandbox) vs. `bapedge agent` (Linux `bubblewrap` OS sandbox)—and two adversaries:
+
+| Adversary | Mode | Target | Difficulty to Break | Why |
+|---|---|---|---|---|
+| **Prompt-injected / rogue agent** | `bapedge identity run` (Windows/Linux) | **Protected API behind `bapgateway`** | **Hard** (unless agent escapes to host memory) | Backend secret exists only in `bapgateway`. Direct calls to backend return `401`; unlisted routes (`DELETE`) return `403`; grants are single-use and key-bound (`cnf.jkt`). |
+| **Prompt-injected / rogue agent** | `bapedge identity run` (same OS user, no sandbox) | **Host files, `credentials.json`, or `identityd` memory** | **Moderate** (if agent has shell/code execution) | `identityd` runs as the same OS user. Without an OS sandbox, a same-user process with arbitrary code execution can read host files, read `.bapstate/credentials.json`, or inspect same-user process memory (`ReadProcessMemory` / `ptrace`). |
+| **Prompt-injected / rogue agent** | `bapedge agent` (Linux `bwrap` sandbox) | **Host files, `identityd` memory, arbitrary network** | **Very hard** (requires Linux kernel/userns escape) | Isolated PID, mount, and network namespaces: the agent cannot see `$HOME`, `.bapstate`, or `identityd`'s PID, and can only reach Unix sockets for `identityd` (boxed handler), `bapgateway`, and `--allow` hosts. |
+| **Malicious human user** (owns the OS account) | Either mode | **Local sandbox / `identityd`** | **Trivial** (they own the OS account) | A local user can skip `bapedge` or inspect their own processes. **However**, they still **cannot** perform unauthorized API actions (`orders.refund`, `DELETE`) because `token_env` lives on `bapgateway` and grant rules + revocation are enforced server-side on `bap-controlplane`. |
+
+### What this does and does not cover
+
+BAP decides whether an agent may perform an operation on an API behind the gateway. It does not by itself stop an unboxed agent from editing local files or calling a service that accepts the agent's traffic directly. Put the credential for a protected system only in the gateway, and restrict the agent's own network and shell access where that matters.
+
+## 11. Hardening ladder (stronger isolation options)
+
+To raise assurance beyond `"process"` (same-user host execution):
+
+1. **Privilege-separated `identityd` + hardware-backed keys:** Run `identityd` under a dedicated OS service account (Windows service / Linux `bap-identityd` user) so the agent's OS user cannot read `credentials.json` or attach to `identityd` memory, and back workstation/instance keys with **TPM / CNG / PKCS#11**.
+2. **OS sandboxing on Windows & macOS:** Extend `bapedge agent` beyond Linux `bwrap` using **Windows AppContainer** (`bap-edge/internal/appcontainer`) and **macOS Seatbelt** so agents on developer laptops cannot read `%USERPROFILE%`/`$HOME` or open direct sockets.
+3. **MicroVM / ephemeral remote sandbox (`isolated` / `attested`):** For untrusted or high-risk agents, run the agent inside a **Firecracker / Kata / Hyper-V microVM** (no shared host kernel with `identityd`) and verify workload identity with **TPM / SPIRE / cloud confidential-VM attestation**.
+4. **Network-isolated backends (VPC / mTLS):** Ensure protected backend APIs only accept connections from `bapgateway` (private VPC security group or mTLS), so workstations and agents cannot route packets directly to backends even if a backend route is misconfigured.

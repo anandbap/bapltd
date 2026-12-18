@@ -22,6 +22,20 @@ func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "A workstation credential is required")
 		return
 	}
+	if s.policyStore != nil && s.policyStore.GetBundle().KillSwitch {
+		writeError(w, http.StatusForbidden, "SVID issuance is disabled while the fleet kill-switch is active")
+		return
+	}
+	if s.registry != nil {
+		if s.registry.WorkstationBlocked(claims.InstanceID, claims.AppID, true) {
+			writeError(w, http.StatusForbidden, "Workstation is frozen or blocked by administrator")
+			return
+		}
+		if ag, gerr := s.registry.Get(claims.Sub); gerr == nil && ag != nil && ag.RecoveryOnly {
+			writeError(w, http.StatusForbidden, "Workstation requires re-enrollment before minting SVIDs")
+			return
+		}
+	}
 	issuer := s.minter.SVID()
 	if issuer == nil {
 		writeError(w, http.StatusServiceUnavailable, "JWT-SVIDs are not available on this control plane")
@@ -65,11 +79,22 @@ func (s *Server) handleSVIDBundle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "JWT-SVIDs are not available on this control plane")
 		return
 	}
+	keys := issuer.Bundle().Keys
+	if r.URL.Query().Get("standard") == "true" || r.URL.Query().Get("standard") == "1" {
+		filtered := make([]jose.JWK, 0, len(keys))
+		for _, k := range keys {
+			if k.Kty == "EC" || k.Kty == "RSA" {
+				filtered = append(filtered, k)
+			}
+		}
+		keys = filtered
+	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	writeJSON(w, http.StatusOK, struct {
 		Keys        []jose.JWK `json:"keys"`
 		RefreshHint int        `json:"spiffe_refresh_hint"`
-	}{issuer.Bundle().Keys, 300})
+		Sequence    int        `json:"spiffe_sequence"`
+	}{keys, 300, 1})
 }
 
 func orDefault(v, d string) string {

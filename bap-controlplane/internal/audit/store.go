@@ -3,13 +3,23 @@ package audit
 import (
 	"bap-controlplane/pkg/types"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
+
+// DefaultMaxInMemory caps how many audit events remain resident in RAM.
+// Older committed events stay durable in SQLite (authority_audit) and are queried on demand.
+const DefaultMaxInMemory = 10000
+
+const genesisHash = "genesis-bapltd-control-plane"
 
 type Event struct {
 	DefenseObservations []types.DefenseObservation `json:"defense_observations,omitempty"`
@@ -88,11 +98,94 @@ type Event struct {
 type Store struct {
 	mu               sync.RWMutex
 	lastHash         string
+	basePrevHash     string
+	baseIndex        int
+	maxInMemory      int
+	db               *sql.DB
 	events           []Event
 	seenIDs          map[string]struct{}
 	verifiedCount    int
 	verifiedHash     string
 	integrityFailure error
+}
+
+// AttachDB binds the durable authority_audit SQLite database so evicted events remain
+// deduplicated, queryable by session/limit, and chain-verifiable without holding all rows in RAM.
+func (s *Store) AttachDB(db *sql.DB) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db = db
+}
+
+// SetMaxInMemory sets the maximum number of recent events retained in RAM (<=0 disables eviction).
+func (s *Store) SetMaxInMemory(limit int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maxInMemory = limit
+}
+
+// TotalCount returns the total number of canonical events ingested (evicted + in-memory).
+func (s *Store) TotalCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.baseIndex + len(s.events)
+}
+
+// InMemoryCount returns the number of events currently resident in RAM.
+func (s *Store) InMemoryCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.events)
+}
+
+// TrimCommitted evicts committed prefix events from RAM when the in-memory window exceeds maxInMemory.
+// It never evicts events beyond committedCount so uncommitted suffix links remain available for checkpointing.
+func (s *Store) TrimCommitted(committedCount int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.maxInMemory <= 0 || len(s.events) <= s.maxInMemory {
+		return
+	}
+	excess := len(s.events) - s.maxInMemory
+	canEvict := committedCount - s.baseIndex
+	if canEvict <= 0 {
+		return
+	}
+	if excess > canEvict {
+		excess = canEvict
+	}
+	s.evictLocked(excess)
+}
+
+func (s *Store) evictLocked(n int) {
+	if n <= 0 || n > len(s.events) {
+		return
+	}
+	for i := 0; i < n; i++ {
+		delete(s.seenIDs, s.events[i].EventID)
+	}
+	s.basePrevHash = s.events[n-1].EventHash
+	s.baseIndex += n
+	remaining := make([]Event, len(s.events)-n)
+	copy(remaining, s.events[n:])
+	s.events = remaining
+	if s.verifiedCount < s.baseIndex {
+		s.verifiedCount = s.baseIndex
+		s.verifiedHash = s.basePrevHash
+	}
+}
+
+func (s *Store) isSeenLocked(eventID string) bool {
+	if _, exists := s.seenIDs[eventID]; exists {
+		return true
+	}
+	if s.db != nil && s.baseIndex > 0 {
+		var one int
+		if err := s.db.QueryRow(`SELECT 1 FROM authority_audit WHERE event_id = ? LIMIT 1`, eventID).Scan(&one); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // VerifyAppend verifies the new suffix after an already verified immutable
@@ -104,29 +197,23 @@ func (s *Store) VerifyAppend() (bool, error) {
 	if s.integrityFailure != nil {
 		return false, s.integrityFailure
 	}
-	expected := "genesis-bapltd-control-plane"
-	if s.verifiedCount > 0 {
-		if s.verifiedCount > len(s.events) || s.events[s.verifiedCount-1].EventHash != s.verifiedHash {
+	expected := s.basePrevHash
+	if expected == "" {
+		expected = genesisHash
+	}
+	localStart := 0
+	if s.verifiedCount > s.baseIndex {
+		localStart = s.verifiedCount - s.baseIndex
+		if localStart > len(s.events) || s.events[localStart-1].EventHash != s.verifiedHash {
 			return false, fmt.Errorf("verified ledger frontier changed")
 		}
 		expected = s.verifiedHash
 	}
-	for _, ev := range s.events[s.verifiedCount:] {
+	for _, ev := range s.events[localStart:] {
 		if ev.PreviousHash != expected {
 			return false, fmt.Errorf("append previous hash mismatch")
 		}
-		h := sha256.New()
-		h.Write([]byte(ev.PreviousHash))
-		h.Write([]byte(ev.EventID))
-		h.Write([]byte(ev.Timestamp))
-		h.Write([]byte(ev.Source))
-		h.Write([]byte(ev.FullCommand))
-		h.Write([]byte(ev.Decision))
-		h.Write([]byte(ev.PrimaryIntent))
-		h.Write([]byte(ev.IntentClassifier))
-		h.Write([]byte(ev.PromptHash))
-		writeEventIdentity(h, ev)
-		if hex.EncodeToString(h.Sum(nil)) != ev.EventHash {
+		if computeEventHash(ev) != ev.EventHash {
 			return false, fmt.Errorf("append hash mismatch")
 		}
 		expected = ev.EventHash
@@ -134,15 +221,38 @@ func (s *Store) VerifyAppend() (bool, error) {
 	if expected != s.lastHash {
 		return false, fmt.Errorf("ledger tail mismatch")
 	}
-	s.verifiedCount, s.verifiedHash = len(s.events), expected
+	s.verifiedCount, s.verifiedHash = s.baseIndex+len(s.events), expected
 	return true, nil
 }
 
+func computeEventHash(ev Event) string {
+	h := sha256.New()
+	h.Write([]byte(ev.PreviousHash))
+	h.Write([]byte(ev.EventID))
+	h.Write([]byte(ev.Timestamp))
+	h.Write([]byte(ev.Source))
+	h.Write([]byte(ev.FullCommand))
+	h.Write([]byte(ev.Decision))
+	h.Write([]byte(ev.PrimaryIntent))
+	h.Write([]byte(ev.IntentClassifier))
+	h.Write([]byte(ev.PromptHash))
+	writeEventIdentity(h, ev)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func NewStore() *Store {
+	limit := DefaultMaxInMemory
+	if raw := strings.TrimSpace(os.Getenv("BAP_AUDIT_MEM_LIMIT")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
 	return &Store{
-		lastHash: "genesis-bapltd-control-plane",
-		events:   make([]Event, 0),
-		seenIDs:  make(map[string]struct{}),
+		lastHash:     genesisHash,
+		basePrevHash: genesisHash,
+		maxInMemory:  limit,
+		events:       make([]Event, 0),
+		seenIDs:      make(map[string]struct{}),
 	}
 }
 
@@ -160,7 +270,7 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 	accepted := make([]Event, 0, len(incoming))
 	for _, ev := range incoming {
 		if ev.EventID == "" {
-			ev.EventID = fmt.Sprintf("ev-%d-%d", time.Now().UTC().UnixNano(), len(s.events))
+			ev.EventID = fmt.Sprintf("ev-%d-%d", time.Now().UTC().UnixNano(), s.baseIndex+len(s.events))
 		}
 		if ev.Timestamp == "" {
 			ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
@@ -168,7 +278,7 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 			ev.Timestamp = parsed.UTC().Format(time.RFC3339Nano)
 		}
 
-		if _, exists := s.seenIDs[ev.EventID]; exists {
+		if s.isSeenLocked(ev.EventID) {
 			continue // skip duplicate
 		}
 
@@ -209,6 +319,12 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		accepted = append(accepted, acceptedCopy)
 	}
 
+	// In non-durable (in-memory only) mode, evict oldest entries immediately to cap RAM.
+	// In durable mode, TrimCommitted evicts right after SQLite commit.
+	if s.db == nil && s.maxInMemory > 0 && len(s.events) > s.maxInMemory {
+		s.evictLocked(len(s.events) - s.maxInMemory)
+	}
+
 	return accepted, nil
 }
 
@@ -216,15 +332,47 @@ func (s *Store) List(limit int) []Event {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	if limit <= 0 || limit > len(s.events) {
-		limit = len(s.events)
+	total := s.baseIndex + len(s.events)
+	if limit <= 0 || limit > total {
+		limit = total
+	}
+	if limit <= len(s.events) {
+		start := len(s.events) - limit
+		result := make([]Event, limit)
+		copy(result, s.events[start:])
+		for i := range result {
+			result[i].DefenseObservations = append([]types.DefenseObservation(nil), result[i].DefenseObservations...)
+		}
+		return result
 	}
 
-	start := len(s.events) - limit
-	result := make([]Event, limit)
-	copy(result, s.events[start:])
-	for i := range result {
-		result[i].DefenseObservations = append([]types.DefenseObservation(nil), result[i].DefenseObservations...)
+	// Caller asked for more events than currently reside in RAM; fetch the older prefix from SQLite.
+	needPrefix := limit - len(s.events)
+	var prefix []Event
+	if s.db != nil && s.baseIndex > 0 && needPrefix > 0 {
+		startSeq := s.baseIndex - needPrefix + 1
+		if startSeq < 1 {
+			startSeq = 1
+		}
+		rows, err := s.db.Query(`SELECT payload FROM authority_audit WHERE sequence >= ? AND sequence <= ? ORDER BY sequence`, startSeq, s.baseIndex)
+		if err == nil {
+			for rows.Next() {
+				var raw []byte
+				if rows.Scan(&raw) == nil {
+					var ev Event
+					if json.Unmarshal(raw, &ev) == nil {
+						prefix = append(prefix, ev)
+					}
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+	result := make([]Event, 0, len(prefix)+len(s.events))
+	result = append(result, prefix...)
+	for _, ev := range s.events {
+		ev.DefenseObservations = append([]types.DefenseObservation(nil), ev.DefenseObservations...)
+		result = append(result, ev)
 	}
 	return result
 }
@@ -235,6 +383,21 @@ func (s *Store) ListBySession(sessionID string) []Event {
 	defer s.mu.RUnlock()
 
 	result := make([]Event, 0)
+	if s.db != nil && s.baseIndex > 0 {
+		rows, err := s.db.Query(`SELECT payload FROM authority_audit WHERE sequence <= ? AND (session_id = ? OR session_id = '') ORDER BY sequence`, s.baseIndex, sessionID)
+		if err == nil {
+			for rows.Next() {
+				var raw []byte
+				if rows.Scan(&raw) == nil {
+					var ev Event
+					if json.Unmarshal(raw, &ev) == nil && ev.SessionID == sessionID {
+						result = append(result, ev)
+					}
+				}
+			}
+			_ = rows.Close()
+		}
+	}
 	for _, ev := range s.events {
 		if ev.SessionID == sessionID {
 			ev.DefenseObservations = append([]types.DefenseObservation(nil), ev.DefenseObservations...)
@@ -253,29 +416,56 @@ func (s *Store) VerifyChain() (valid bool, err error) {
 		}
 	}()
 
-	expectedPrev := "genesis-bapltd-control-plane"
-	for i, ev := range s.events {
-		if ev.PreviousHash != expectedPrev {
-			return false, fmt.Errorf("chain broken at index %d: expected previous %s, got %s", i, expectedPrev, ev.PreviousHash)
+	expectedPrev := genesisHash
+	index := 0
+	if s.baseIndex > 0 {
+		if s.db != nil {
+			rows, qerr := s.db.Query(`SELECT payload FROM authority_audit WHERE sequence <= ? ORDER BY sequence`, s.baseIndex)
+			if qerr != nil {
+				return false, fmt.Errorf("query audit prefix: %w", qerr)
+			}
+			for rows.Next() {
+				var raw []byte
+				if serr := rows.Scan(&raw); serr != nil {
+					_ = rows.Close()
+					return false, serr
+				}
+				var ev Event
+				if uerr := json.Unmarshal(raw, &ev); uerr != nil {
+					_ = rows.Close()
+					return false, uerr
+				}
+				if ev.PreviousHash != expectedPrev {
+					_ = rows.Close()
+					return false, fmt.Errorf("chain broken at index %d: expected previous %s, got %s", index, expectedPrev, ev.PreviousHash)
+				}
+				if computed := computeEventHash(ev); ev.EventHash != computed {
+					_ = rows.Close()
+					return false, fmt.Errorf("hash mismatch at index %d: event_hash %s != computed %s", index, ev.EventHash, computed)
+				}
+				expectedPrev = ev.EventHash
+				index++
+			}
+			if rerr := rows.Err(); rerr != nil {
+				_ = rows.Close()
+				return false, rerr
+			}
+			_ = rows.Close()
+		} else {
+			expectedPrev = s.basePrevHash
+			index = s.baseIndex
 		}
+	}
 
-		h := sha256.New()
-		h.Write([]byte(ev.PreviousHash))
-		h.Write([]byte(ev.EventID))
-		h.Write([]byte(ev.Timestamp))
-		h.Write([]byte(ev.Source))
-		h.Write([]byte(ev.FullCommand))
-		h.Write([]byte(ev.Decision))
-		h.Write([]byte(ev.PrimaryIntent))
-		h.Write([]byte(ev.IntentClassifier))
-		h.Write([]byte(ev.PromptHash))
-		writeEventIdentity(h, ev)
-		computed := hex.EncodeToString(h.Sum(nil))
-
-		if ev.EventHash != computed {
-			return false, fmt.Errorf("hash mismatch at index %d: event_hash %s != computed %s", i, ev.EventHash, computed)
+	for _, ev := range s.events {
+		if ev.PreviousHash != expectedPrev {
+			return false, fmt.Errorf("chain broken at index %d: expected previous %s, got %s", index, expectedPrev, ev.PreviousHash)
+		}
+		if computed := computeEventHash(ev); ev.EventHash != computed {
+			return false, fmt.Errorf("hash mismatch at index %d: event_hash %s != computed %s", index, ev.EventHash, computed)
 		}
 		expectedPrev = ev.EventHash
+		index++
 	}
 	return true, nil
 }

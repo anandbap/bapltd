@@ -1,0 +1,79 @@
+//go:build darwin
+
+package identityd
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// Supported reports whether process attribution works on this operating system.
+const Supported = true
+
+// CallerPID resolves the local PID owning the client side of a loopback TCP connection on macOS.
+func CallerPID(client, server *net.TCPAddr) (int, error) {
+	if client == nil || server == nil || !client.IP.IsLoopback() || !server.IP.IsLoopback() {
+		return 0, errors.New("only loopback connections are supported")
+	}
+	out, err := exec.Command("lsof", "-nP", "-F", "p", fmt.Sprintf("-iTCP@127.0.0.1:%d", client.Port), "-sTCP:ESTABLISHED").Output()
+	if err != nil {
+		return 0, fmt.Errorf("cannot resolve loopback peer pid: %w", err)
+	}
+	self := os.Getpid()
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.HasPrefix(line, "p") {
+			continue
+		}
+		pid, perr := strconv.Atoi(strings.TrimSpace(line[1:]))
+		if perr == nil && pid > 0 && pid != self {
+			return pid, nil
+		}
+	}
+	return 0, errors.New("cannot find owning process for loopback connection")
+}
+
+// ParentOf returns the parent PID of pid on macOS.
+func ParentOf(pid int) (int, error) {
+	if pid <= 0 {
+		return 0, errors.New("invalid pid")
+	}
+	out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0, err
+	}
+	ppid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || ppid <= 0 {
+		return 0, fmt.Errorf("invalid parent pid for %d", pid)
+	}
+	return ppid, nil
+}
+
+// Alive reports whether pid is still running.
+func Alive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func sameUser(pid int) (bool, error) {
+	if pid <= 0 {
+		return false, errors.New("invalid pid")
+	}
+	out, err := exec.Command("ps", "-o", "uid=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return false, err
+	}
+	uid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return false, err
+	}
+	return uid == os.Geteuid(), nil
+}

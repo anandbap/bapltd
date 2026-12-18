@@ -123,6 +123,29 @@ func (i *Issuer) Bundle() jose.JWKS {
 	return jose.JWKS{Keys: append([]jose.JWK(nil), i.set.Keys...)}
 }
 
+// AddPreviousSecret publishes verification-only public keys derived from a prior control-plane
+// secret alongside the active keys, enabling zero-downtime key rotation across verifiers.
+func (i *Issuer) AddPreviousSecret(prev string) error {
+	if prev == "" {
+		return nil
+	}
+	old, err := NewIssuer(prev)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, k := range i.set.Keys {
+		have[k.Kid] = true
+	}
+	for _, k := range old.set.Keys {
+		if !have[k.Kid] {
+			i.set.Keys = append(i.set.Keys, k)
+			have[k.Kid] = true
+		}
+	}
+	return nil
+}
+
 // Issue signs an SVID for subject, good for the given audiences. An empty alg means ES256.
 func (i *Issuer) Issue(subject string, audience []string, alg string, now time.Time) (string, Claims, error) {
 	if alg == "" {
@@ -199,6 +222,7 @@ func Verify(token string, bundle jose.JWKS, audience, trustDomain string, now ti
 		Aud json.RawMessage `json:"aud"`
 		Exp int64           `json:"exp"`
 		Iat int64           `json:"iat"`
+		Nbf int64           `json:"nbf"`
 		Jti string          `json:"jti"`
 	}
 	if err := json.Unmarshal(jws.Payload, &raw); err != nil {
@@ -219,6 +243,9 @@ func Verify(token string, bundle jose.JWKS, audience, trustDomain string, now ti
 	exp := time.Unix(raw.Exp, 0)
 	if !now.Before(exp) {
 		return nil, errors.New("svid: expired")
+	}
+	if raw.Nbf != 0 && time.Unix(raw.Nbf, 0).After(now.Add(allowedClockLag)) {
+		return nil, errors.New("svid: not yet valid")
 	}
 	if raw.Iat != 0 {
 		iat := time.Unix(raw.Iat, 0)
