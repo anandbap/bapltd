@@ -506,6 +506,8 @@ type report struct {
 	RegisterSecs float64 `json:"registration_seconds"`
 	Stages       []stage `json:"stages"`
 	Checks       []check `json:"checks"`
+
+	SVID []svidStat `json:"jwt_svid,omitempty"`
 }
 
 func (r report) markdown() string {
@@ -539,6 +541,7 @@ func (r report) markdown() string {
 			fmt.Fprintf(&b, "- %d x `%s`\n", n, strings.ReplaceAll(msg, "`", "'"))
 		}
 	}
+	b.WriteString(svidMarkdown(r.SVID))
 	return b.String()
 }
 
@@ -657,6 +660,7 @@ func main() {
 	r := report{Version: *version, Started: time.Now().UTC().Format(time.RFC3339), Setup: *setup, CPUs: runtime.NumCPU(),
 		Agents: *n, Registered: summarize(times), RegisterSecs: regSecs}
 	r.Checks = checks(ws, agents)
+	r.Checks = append(r.Checks, svidChecks(ws)...)
 	if *bapedge != "" && *realN > 0 {
 		fmt.Printf("running %d agents with %s...\n", *realN, *bapedge)
 		r.Checks = append(r.Checks, realAgents(ws, *bapedge, *realN))
@@ -676,6 +680,23 @@ func main() {
 		fmt.Printf("running %d agent(s) nonstop for %s...\n", level, *d)
 		r.Stages = append(r.Stages, runStage(ws, agents[:level], *d, 0))
 	}
+	svidDur := *d
+	if svidDur > 20*time.Second {
+		svidDur = 20 * time.Second
+	}
+	svidWorkers := *n
+	if svidWorkers > 50 {
+		svidWorkers = 50
+	}
+	fmt.Printf("running JWT-SVID issuing with %d workers, %s per algorithm...\n", svidWorkers, svidDur)
+	r.SVID = svidLoad(ws, svidWorkers, svidDur)
+	svidFailed, svidIssued := 0, 0
+	for _, s := range r.SVID {
+		svidFailed += s.Failed
+		svidIssued += s.OK
+	}
+	r.Checks = append(r.Checks, check{"JWT-SVIDs are issued and verified under load without failures", len(r.SVID) >= 2 && svidFailed == 0 && svidIssued > 0,
+		fmt.Sprintf("%d issued across %d algorithms, %d failed", svidIssued, len(r.SVID), svidFailed)})
 	failed, total := 0, 0
 	for _, s := range r.Stages {
 		failed += s.Failed
