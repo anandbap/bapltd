@@ -88,7 +88,16 @@ func runGovernedAgent(client string, args []string) error {
 	return child.Run()
 }
 
-func RunCodex(args []string) error       { return runGovernedAgent("codex", args) }
+func RunCodex(args []string) error {
+	useSandbox, agentArgs, err := buildSandboxedAgentArgs("codex", args)
+	if err != nil {
+		return err
+	}
+	if useSandbox {
+		return RunAgent(agentArgs)
+	}
+	return runGovernedAgent("codex", args)
+}
 func RunAntigravity(args []string) error { return runGovernedAgent("antigravity", args) }
 func RunCopilot(args []string) error     { return runGovernedAgent("copilot", args) }
 func RunOpenCode(args []string) error    { return runGovernedAgent("opencode", args) }
