@@ -22,8 +22,8 @@ Commands:
   install [--debug] Run single-click user-mode onboarding installer (--debug installs review/watch/sts tools)
   uninstall     Cleanly remove BAP binaries, PATH entries, and agent hooks
   setup         Configure workspace governance & install native plugins for AI agents (--app=...)
-  claude        Launch Claude Code CLI in active zero-trust transactional sandbox
-  codex         Launch OpenAI Codex CLI in active zero-trust transactional sandbox
+  claude        Launch Claude Code CLI in active zero-trust sandbox (--sandbox for OS AppContainer/Seatbelt/bwrap isolation)
+  codex         Launch OpenAI Codex CLI in active zero-trust sandbox (--sandbox for OS AppContainer/Seatbelt/bwrap isolation)
   login         Authenticate workstation session with corporate SSO (Google / GitHub / Entra / Okta)
   logout        Deregister workstation and clear authenticated corporate session
   launch        Start developer cockpit, verify hooks & monitor agents
