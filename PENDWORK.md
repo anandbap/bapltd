@@ -1,5 +1,12 @@
 # Pending work: where things stand (updated 2026-12-19)
 
+## 2026-12-19: simpler danger zone and Events tab (BAP-1749)
+
+The danger zone is one form with a risk tick box instead of three pop-ups. A new admin-only **Events** tab
+(`GET /api/v1/admin/events`) shows registrations, heartbeats, policy syncs, check-ins, sweeps, refusals and admin
+changes. It is held in memory (500 per kind), so a restart empties it. Managed workload registration and refused
+registrations are not recorded yet. Needs a control plane redeploy.
+
 ## 2026-12-19: sandbox hardening and danger zone (BAP-1744 to BAP-1748) - merged to `main` (PR #50)
 
 **Danger zone (BAP-1748):** no option could be switched on because the control plane did not know its public
