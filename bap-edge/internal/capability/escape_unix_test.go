@@ -62,13 +62,14 @@ try write 'echo x > ordinary.txt'`
 		if os.Getenv("BAP_REQUIRE_SANDBOX") == "1" {
 			diag := ""
 			if runtime.GOOS == "darwin" {
-				pOut, pErr := exec.Command("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/bin/sh", "-c", "echo probe-ok").CombinedOutput()
-				diag = "\nminimal probe: " + strings.TrimSpace(string(pOut)) + " err=" + func() string {
-					if pErr == nil {
-						return "<nil>"
+				lines := strings.Split(strings.TrimSpace(profile), "\n")
+				for i := 1; i <= len(lines); i++ {
+					sub := strings.Join(lines[:i], "\n")
+					if pOut, pErr := exec.Command("/usr/bin/sandbox-exec", "-p", sub, "/bin/sh", "-c", "echo ok").CombinedOutput(); pErr != nil {
+						diag = "\nfirst failing line (" + lines[i-1] + "): err=" + pErr.Error() + " out=" + strings.TrimSpace(string(pOut))
+						break
 					}
-					return pErr.Error()
-				}()
+				}
 			}
 			t.Fatalf("sandbox did not run: %v\n%s%s", err, out, diag)
 		}
