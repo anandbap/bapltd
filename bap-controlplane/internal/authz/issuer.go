@@ -177,16 +177,47 @@ func (tm *TokenMinter) DefaultAudience() string {
 	return tm.defaultAudience
 }
 
+// AddPreviousSecret publishes verification-only public keys derived from a prior control-plane
+// secret in both /.well-known/jwks.json and /.well-known/spiffe-bundle.json during key rotation.
+func (tm *TokenMinter) AddPreviousSecret(prev string) {
+	prev = strings.TrimSpace(prev)
+	if prev == "" {
+		return
+	}
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if tm.signGrantsPQ {
+		if _, jwk, err := grantIssuerPQ(prev); err == nil && jwk.Kid != tm.grantJWKPQ.Kid {
+			jwk.Use = "sig"
+			tm.prevGrantJWKs = append(tm.prevGrantJWKs, jwk)
+		}
+	} else {
+		oldKey := ed25519.NewKeyFromSeed(issuerSeed(prev))
+		if jwk, err := jose.PublicJWK(oldKey.Public()); err == nil && jwk.Kid != tm.publicJWK.Kid {
+			jwk.Use = "sig"
+			tm.prevGrantJWKs = append(tm.prevGrantJWKs, jwk)
+		}
+	}
+	if tm.svid != nil {
+		_ = tm.svid.AddPreviousSecret(prev)
+	}
+}
+
 // JWKS returns the public keys that verify this issuer's tokens. With ML-DSA
 // grants on, the Ed25519 key is left out: nothing a resource server verifies
 // is signed with it, so a forged Ed25519 grant must not verify anywhere.
 func (tm *TokenMinter) JWKS() jose.JWKS {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
 	k := tm.publicJWK
 	if tm.signGrantsPQ {
 		k = tm.grantJWKPQ
 	}
 	k.Use = "sig"
-	return jose.JWKS{Keys: []jose.JWK{k}}
+	keys := make([]jose.JWK, 0, 1+len(tm.prevGrantJWKs))
+	keys = append(keys, k)
+	keys = append(keys, tm.prevGrantJWKs...)
+	return jose.JWKS{Keys: keys}
 }
 
 // KeyID returns the kid of the key that signs grants.

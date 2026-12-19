@@ -59,6 +59,8 @@ func RunIdentity(args []string) error {
 		return identityWhoami(args[1:])
 	case "grant":
 		return identityGrant(args[1:])
+	case "svid":
+		return identitySVID(args[1:])
 	case "mcp":
 		return identityMCP(args[1:], os.Stdin, os.Stdout)
 	case "present":
@@ -79,8 +81,23 @@ func identityServe(args []string) error {
 	credsPath := fs.String("credentials", DefaultCredentialsPath(), "Enrolled host credentials file")
 	binaryHash := fs.String("binary-hash", "", "Binary hash to state in grant requests (default: this executable's SHA-256)")
 	addrFile := fs.String("addr-file", identityAddrFile(), "Where to write the listening address")
+	var workloadFlags stringList
+	fs.Var(&workloadFlags, "workload", "Auto-attest an OS executable: NAME=PATH or NAME=sha256:HEX (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	var workloads []identityd.WorkloadRule
+	for _, spec := range workloadFlags {
+		def, target, ok := strings.Cut(spec, "=")
+		def, target = strings.TrimSpace(def), strings.TrimSpace(target)
+		if !ok || def == "" || target == "" {
+			return fmt.Errorf("invalid --workload %q (want NAME=PATH or NAME=sha256:HEX)", spec)
+		}
+		if h, isHash := strings.CutPrefix(strings.ToLower(target), "sha256:"); isHash {
+			workloads = append(workloads, identityd.WorkloadRule{Definition: def, BinarySHA256: h})
+		} else {
+			workloads = append(workloads, identityd.WorkloadRule{Definition: def, BinaryPath: target})
+		}
 	}
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil || !net.ParseIP(host).IsLoopback() {
@@ -100,7 +117,7 @@ func identityServe(args []string) error {
 		})
 	}
 	svc := identityd.New(identityd.Config{
-		ControlPlane: *cpURL, BinaryHash: hash,
+		ControlPlane: *cpURL, BinaryHash: hash, Workloads: workloads,
 		HostToken: func() (string, error) {
 			raw, err := os.ReadFile(*credsPath)
 			if err != nil {
@@ -253,6 +270,29 @@ func identityGrant(args []string) error {
 	}
 	data, err := identityd.Do(identityAddr(*addrFlag), "/v1/grant", map[string]any{
 		"action": *action, "resource": *resource, "session_id": *session, "audience": *audience, "max_uses": *maxUses})
+	if err != nil {
+		return err
+	}
+	_, _ = os.Stdout.Write(data)
+	return nil
+}
+
+func identitySVID(args []string) error {
+	fs := flag.NewFlagSet("identity svid", flag.ContinueOnError)
+	var aud stringList
+	fs.Var(&aud, "audience", "Target audience for the JWT-SVID (repeatable, required)")
+	alg := fs.String("alg", "ES256", "Signing algorithm: ES256, EdDSA, or ML-DSA-65")
+	addrFlag := fs.String("addr", "", "Identity service address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if len(aud) == 0 {
+		return errors.New("usage: bapedge identity svid --audience URL [--alg ES256|EdDSA|ML-DSA-65]")
+	}
+	data, err := identityd.Do(identityAddr(*addrFlag), "/v1/svid", map[string]any{
+		"audience": []string(aud),
+		"alg":      *alg,
+	})
 	if err != nil {
 		return err
 	}

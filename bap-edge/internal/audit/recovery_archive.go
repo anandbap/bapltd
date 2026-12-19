@@ -61,6 +61,11 @@ func archiveAcknowledged(server, log string, entries []AuditEntry, epoch string)
 
 var archiveReplayMu sync.Mutex
 
+// maxRecoveryReplayBytes bounds how much of a large recovery archive is backfilled when the
+// control plane restarts with a new epoch. Without a tail bound, a multi-month archive (tens of
+// megabytes) floods a fresh control plane from byte 0 for hours before reaching recent sessions.
+var maxRecoveryReplayBytes int64 = 4 << 20
+
 // One bounded background batch per flush. Current-epoch records are skipped;
 // only a changed control-plane instance triggers historical backfill.
 func replayRecoveryArchive(server, log string) (int, error) {
@@ -78,6 +83,10 @@ func replayRecoveryArchive(server, log string) (int, error) {
 		return 0, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
 	var cursor recoveryCursor
 	if raw, err := os.ReadFile(path + ".cursor"); err == nil {
 		var saved recoveryCursor
@@ -87,10 +96,18 @@ func replayRecoveryArchive(server, log string) (int, error) {
 	}
 	if cursor.Epoch != epoch {
 		cursor = recoveryCursor{Epoch: epoch}
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return 0, err
+		if maxRecoveryReplayBytes > 0 && info.Size() > maxRecoveryReplayBytes {
+			start := info.Size() - maxRecoveryReplayBytes
+			if _, err = f.Seek(start, io.SeekStart); err != nil {
+				return 0, err
+			}
+			// Align to the start of the next complete JSONL line.
+			partial, rerr := bufio.NewReader(f).ReadBytes('\n')
+			if rerr != nil && rerr != io.EOF {
+				return 0, rerr
+			}
+			cursor.Offset = start + int64(len(partial))
+		}
 	}
 	if cursor.Offset < 0 || cursor.Offset > info.Size() {
 		cursor.Offset = 0
@@ -102,50 +119,73 @@ func replayRecoveryArchive(server, log string) (int, error) {
 	var entries []AuditEntry
 	for scanned := 0; scanned < 5000 && len(entries) < 50; scanned++ {
 		line, err := reader.ReadBytes('\n')
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
+		if err != nil && err != io.EOF {
 			return 0, err
 		}
+		if len(line) == 0 {
+			break
+		}
 		var record recoveryRecord
-		if err = json.Unmarshal(line, &record); err != nil {
-			return 0, fmt.Errorf("invalid retained recovery record: %w", err)
+		if uerr := json.Unmarshal(line, &record); uerr != nil {
+			return 0, fmt.Errorf("invalid retained recovery record: %w", uerr)
 		}
 		cursor.Offset += int64(len(line))
 		if record.Epoch != epoch {
-			entry := record.Entry
-			entry.FullCommand, entry.Arguments, entry.UserPrompt = defangWAF(entry.FullCommand), defangWAF(entry.Arguments), defangWAF(entry.UserPrompt)
-			entries = append(entries, entry)
+			entries = append(entries, record.Entry)
+		}
+		if err == io.EOF {
+			break
 		}
 	}
-	if len(entries) > 0 {
-		body, _ := json.Marshal(entries)
-		req, err := http.NewRequest("POST", strings.TrimRight(server, "/")+"/api/v1/audit/ingest", bytes.NewReader(body))
+	replayed := 0
+	ingestURL := strings.TrimRight(server, "/") + "/api/v1/audit/ingest"
+	for _, batch := range sessionUploadBatches(entries, 50) {
+		payload := make([]map[string]any, 0, len(batch))
+		for _, entry := range batch {
+			if entry.EventID == "" {
+				entry.EventID = GenerateEventID()
+			}
+			payload = append(payload, uploadRecord(entry))
+		}
+		body, err := json.Marshal(payload)
 		if err != nil {
-			return 0, err
+			return replayed, err
+		}
+		req, err := http.NewRequest("POST", ingestURL, bytes.NewReader(body))
+		if err != nil {
+			return replayed, err
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := httpClient.Do(req)
+		resp, err := batchHTTPClient.Do(req)
 		if err != nil {
-			return 0, err
+			return replayed, err
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			_ = resp.Body.Close()
+			// A session owned by an earlier enrollment cannot be reassigned; skip it
+			// so it does not wedge the recovery cursor for all later sessions.
+			continue
 		}
 		var ack HandshakeAck
 		err = json.NewDecoder(resp.Body).Decode(&ack)
 		_ = resp.Body.Close()
 		if err != nil || resp.StatusCode != 200 || !ack.ChainValid || (ack.Ingested == 0 && ack.Status != "acknowledged") {
-			return 0, fmt.Errorf("recovery backfill was not verified")
+			return replayed, fmt.Errorf("recovery backfill was not verified (HTTP %d)", resp.StatusCode)
 		}
 		if ack.ServerEpoch != "" && ack.ServerEpoch != epoch {
-			return 0, fmt.Errorf("control plane restarted during backfill")
+			return replayed, fmt.Errorf("control plane restarted during backfill")
 		}
+		replayed += len(batch)
 	}
-	data, _ := json.Marshal(cursor)
+	data, err := json.Marshal(cursor)
+	if err != nil {
+		return replayed, err
+	}
 	// A torn/missing cursor causes duplicate replay, not loss; EventID dedup handles it.
 	if err = os.WriteFile(path+".cursor", data, 0600); err != nil {
-		return 0, err
+		return replayed, err
 	}
-	return len(entries), nil
+	return replayed, nil
 }
 
 func RecoveryArchiveBytes(server, log string) int64 {

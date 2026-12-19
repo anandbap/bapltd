@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"bap-edge/internal/capability"
+	"bap-edge/internal/identityd"
 )
 
 // stringList is a flag that may be given more than once.
@@ -103,4 +105,18 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 func pathContains(dir, inner string) bool {
 	rel, err := filepath.Rel(dir, inner)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func agentUsable(addr, id string) (bool, error) {
+	data, err := identityd.Do(addr, "/v1/status", map[string]string{"instance_id": id})
+	if err != nil {
+		return false, err
+	}
+	var out struct {
+		Usable bool `json:"usable"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return false, err
+	}
+	return out.Usable, nil
 }

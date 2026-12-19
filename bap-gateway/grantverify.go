@@ -240,7 +240,15 @@ func fetchStatusList(cfg GatewayConfig, uri string) (statusList, error) {
 		return statusList{}, err
 	}
 	if _, err := j.VerifyWithSet(set); err != nil {
-		return statusList{}, fmt.Errorf("status list signature: %v", err)
+		// Retry once with a forced JWKS refresh in case the issuer rotated its signing key.
+		if fresh, ferr := issuerFor(cfg).keys(cfg, true); ferr == nil {
+			if _, err2 := j.VerifyWithSet(fresh); err2 == nil {
+				err = nil
+			}
+		}
+		if err != nil {
+			return statusList{}, fmt.Errorf("status list signature: %v", err)
+		}
 	}
 	var c struct {
 		Sub        string `json:"sub"`
@@ -254,8 +262,8 @@ func fetchStatusList(cfg GatewayConfig, uri string) (statusList, error) {
 	if err := json.Unmarshal(j.Payload, &c); err != nil || c.Sub != uri || c.StatusList.Bits != 1 {
 		return statusList{}, errors.New("status list claims do not match")
 	}
-	if c.Exp > 0 && time.Now().Unix() >= c.Exp {
-		return statusList{}, errors.New("status list expired")
+	if c.Exp <= 0 || time.Now().Unix() >= c.Exp {
+		return statusList{}, errors.New("status list expired or missing exp")
 	}
 	compressed, err := base64.RawURLEncoding.DecodeString(c.StatusList.Lst)
 	if err != nil {
@@ -422,14 +430,20 @@ func verifyGrantRequest(cfg GatewayConfig, r *http.Request, token string, extraS
 			required = append(required, strings.ToLower(h))
 		}
 	}
-	if len(required) > 3 || r.Header.Get("Signature-Input") != "" {
+	// Require RFC 9421 whenever there is a body, extra signed headers, a query string
+	// (DPoP strips query params from htu), or the caller presented Signature-Input.
+	if len(required) > 3 || r.URL.RawQuery != "" || r.Header.Get("Signature-Input") != "" {
 		if len(body) > 0 {
 			if err := jose.CheckContentDigest(r.Header.Get("Content-Digest"), body); err != nil {
 				return nil, err
 			}
 		}
-		if _, err := jose.VerifyRequest(res.Key, r.Method, htu, r.Header, required, time.Now(), proofWindow); err != nil {
+		signed, err := jose.VerifyRequest(res.Key, r.Method, htu, r.Header, required, time.Now(), proofWindow)
+		if err != nil {
 			return nil, err
+		}
+		if signed.KeyID != "" && signed.KeyID != claims.CnfJKT {
+			return nil, errors.New("request signature keyid does not match grant cnf.jkt")
 		}
 	}
 	return &verifiedGrant{Claims: claims, DPoP: proof, HTU: htu}, nil

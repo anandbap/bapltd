@@ -65,21 +65,55 @@ func insideDir(p string) bool {
 	return true
 }
 
+// stripLeadingCD unwraps a single harmless leading "cd <subdir>;" or "cd <subdir> &&" when <subdir>
+// stays strictly inside the workspace and the remaining command is a plain command with no further
+// chains, pipes, variables, or substitutions.
+func stripLeadingCD(command string) (dir, rest string, ok bool) {
+	trimmed := strings.TrimSpace(command)
+	sepIdx := -1
+	sepLen := 0
+	if i := strings.Index(trimmed, "&&"); i >= 0 {
+		sepIdx, sepLen = i, 2
+	}
+	if i := strings.IndexByte(trimmed, ';'); i >= 0 && (sepIdx < 0 || i < sepIdx) {
+		sepIdx, sepLen = i, 1
+	}
+	if sepIdx < 0 {
+		return "", "", false
+	}
+	prefix := strings.TrimSpace(trimmed[:sepIdx])
+	after := strings.TrimSpace(trimmed[sepIdx+sepLen:])
+	if !plainCommand(prefix) || !plainCommand(after) {
+		return "", "", false
+	}
+	w := commandWords(prefix)
+	if len(w) != 2 || !strings.EqualFold(w[0], "cd") || !insideDir(w[1]) {
+		return "", "", false
+	}
+	return path.Clean(strings.ReplaceAll(w[1], `\`, "/")), after, true
+}
+
 // SessionScope returns what approving command for a session would cover, such as
 // "go test in bap-edge", or an error saying why it can only be approved once.
 func SessionScope(command string) (string, error) {
-	if !plainCommand(strings.TrimSpace(command)) {
-		return "", fmt.Errorf("%w: the command has pipes, chains, variables or substitutions", ErrNotRememberable)
+	trimmed := strings.TrimSpace(command)
+	dir := "."
+	cdUsed := false
+	if !plainCommand(trimmed) {
+		cdDir, rest, ok := stripLeadingCD(trimmed)
+		if !ok {
+			return "", fmt.Errorf("%w: the command has pipes, chains, variables or substitutions", ErrNotRememberable)
+		}
+		dir, trimmed, cdUsed = cdDir, rest, true
 	}
 	unsupported := fmt.Errorf("%w for a session: only go test and go vet have a session scope", ErrNotRememberable)
-	words := commandWords(command)
+	words := commandWords(trimmed)
 	if len(words) < 2 || words[0] != "go" {
 		return "", unsupported
 	}
 	words = words[1:]
-	dir := "."
 	if words[0] == "-C" {
-		if len(words) < 3 || !insideDir(words[1]) {
+		if cdUsed || len(words) < 3 || !insideDir(words[1]) {
 			return "", fmt.Errorf("%w for a session: -C must name a folder inside the workspace", ErrNotRememberable)
 		}
 		dir = path.Clean(strings.ReplaceAll(words[1], `\`, "/"))
@@ -134,7 +168,13 @@ func CheckSessionApprovable(zspDir string, p PendingApproval) (string, error) {
 	if p.RequestingSessionID != "" && p.RequestingSessionID != p.SessionID {
 		return "", fmt.Errorf("%w for a session: the request links two sessions", ErrNotRememberable)
 	}
-	if _, err := CheckRememberable(zspDir, p); err != nil {
+	normalized := p
+	if !plainCommand(strings.TrimSpace(p.Command)) {
+		if _, rest, ok := stripLeadingCD(p.Command); ok {
+			normalized.Command = rest
+		}
+	}
+	if _, err := CheckRememberable(zspDir, normalized); err != nil {
 		return "", err
 	}
 	return scope, nil

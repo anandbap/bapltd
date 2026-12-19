@@ -224,17 +224,3 @@ func systemShellPaths() []string {
 	}
 	return out
 }
-
-func agentUsable(addr, id string) (bool, error) {
-	data, err := identityd.Do(addr, "/v1/status", map[string]string{"instance_id": id})
-	if err != nil {
-		return false, err
-	}
-	var out struct {
-		Usable bool `json:"usable"`
-	}
-	if err := json.Unmarshal(data, &out); err != nil {
-		return false, err
-	}
-	return out.Usable, nil
-}

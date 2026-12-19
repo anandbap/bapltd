@@ -49,6 +49,7 @@ type TokenMinter struct {
 	workstationGrants map[string]string   // app/instance -> current login grant
 	proofs            *replayCache
 	svid              *svid.Issuer // JWT-SVIDs; nil only if its keys could not be derived
+	prevGrantJWKs     []jose.JWK   // verification-only keys from BAP_PREVIOUS_SECRET_KEY during rotation
 }
 
 // SVID returns the issuer of JWT-SVIDs, or nil when its keys could not be derived.

@@ -92,21 +92,24 @@ const modelPlaceholder = "bap-placeholder-not-a-credential"
 
 // ShimOptions are the sockets the sandbox was given.
 type ShimOptions struct {
-	Socket      string // egress proxy
-	ModelSocket string // optional model gateway (ADR-009)
+	Socket        string // egress proxy
+	ModelSocket   string // optional model gateway (ADR-009)
+	GatewaySocket string // optional BAP gateway (binds 127.0.0.1:0 and sets BAP_GATEWAY_URL)
 	// Forwards are host services the sandbox was given, each as "127.0.0.1:PORT=/path/to/socket".
 	Forwards []string
 }
 
-// ParseShimArgs reads `[--socket PATH] [--model-socket PATH] [--forward ADDR=PATH]... [--] cmd args...`.
+// ParseShimArgs reads `[--socket PATH] [--model-socket PATH] [--gateway-socket PATH] [--forward ADDR=PATH]... [--] cmd args...`.
 func ParseShimArgs(args []string) (ShimOptions, []string) {
 	var o ShimOptions
-	for len(args) >= 2 && (args[0] == "--socket" || args[0] == "--model-socket" || args[0] == "--forward") {
+	for len(args) >= 2 && (args[0] == "--socket" || args[0] == "--model-socket" || args[0] == "--gateway-socket" || args[0] == "--forward") {
 		switch args[0] {
 		case "--socket":
 			o.Socket = args[1]
 		case "--model-socket":
 			o.ModelSocket = args[1]
+		case "--gateway-socket":
+			o.GatewaySocket = args[1]
 		default:
 			o.Forwards = append(o.Forwards, args[1])
 		}
@@ -137,7 +140,7 @@ func RunShim(o ShimOptions, argv []string) (int, error) {
 		return 2, fmt.Errorf("shim: no command")
 	}
 	env := os.Environ()
-	if o.Socket != "" || len(o.Forwards) == 0 {
+	if o.Socket != "" || (len(o.Forwards) == 0 && o.GatewaySocket == "" && o.ModelSocket == "") {
 		l, err := Relay("127.0.0.1:0", o.Socket)
 		if err != nil {
 			return 2, err
@@ -146,6 +149,18 @@ func RunShim(o ShimOptions, argv []string) (int, error) {
 		for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 			env = append(env, k+"=http://"+l.Addr().String())
 		}
+	}
+	if o.GatewaySocket != "" {
+		gl, err := Relay("127.0.0.1:0", o.GatewaySocket)
+		if err != nil {
+			return 2, fmt.Errorf("shim: gateway relay: %w", err)
+		}
+		defer gl.Close()
+		env = append(env,
+			"BAP_GATEWAY_URL=http://"+gl.Addr().String(),
+			"NO_PROXY=127.0.0.1,localhost",
+			"no_proxy=127.0.0.1,localhost",
+		)
 	}
 	for _, f := range o.Forwards {
 		addr, socket, ok := strings.Cut(f, "=")

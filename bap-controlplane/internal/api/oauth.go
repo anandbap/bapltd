@@ -318,8 +318,12 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "subject_token_type must be "+tokenTypeJWT)
 		return
 	}
-	subject, err := s.minter.Verify(f.Get("subject_token"))
+	subjectToken := f.Get("subject_token")
+	subject, err := s.minter.Verify(subjectToken)
 	if err != nil || !authz.IsWorkstationCredential(subject) {
+		if s.tryFederatedSVIDExchange(w, r, f, subjectToken) {
+			return
+		}
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "subject_token must be a valid workstation enrollment credential")
 		return
 	}
