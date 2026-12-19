@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"bap-edge/internal/appcontainer"
 	"bap-edge/internal/capability"
@@ -80,14 +79,14 @@ func runBoxedAgent(o agentOptions) error {
 			exe = abs
 		}
 		resolvedCmd[0] = exe
-		readable = append(readable, exe, filepath.Dir(exe))
+		readable = append(readable, programMounts(exe)...)
 		if realExe, serr := filepath.EvalSymlinks(exe); serr == nil && realExe != exe {
-			readable = append(readable, realExe, filepath.Dir(realExe))
+			readable = append(readable, programMounts(realExe)...)
 		}
 		lower := strings.ToLower(exe)
 		if strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat") {
 			if nodeExe, nerr := exec.LookPath("node"); nerr == nil {
-				readable = append(readable, nodeExe, filepath.Dir(nodeExe))
+				readable = append(readable, programMounts(nodeExe)...)
 			}
 		}
 	}
@@ -101,8 +100,13 @@ func runBoxedAgent(o agentOptions) error {
 		argv = append(argv, resolvedCmd...)
 	}
 
-	sandboxHome, err := persistentAgentHome(o.definition, runDir)
+	sandboxHome, err := persistentAgentHome(o.definition, o.profile.Workspace, runDir)
 	if err != nil {
+		return err
+	}
+	// Temporary files go in this run's folder, not into the project.
+	tmp := filepath.Join(runDir, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return err
 	}
 	sandboxCodexHome := filepath.Join(sandboxHome, ".codex")
@@ -123,8 +127,8 @@ func runBoxedAgent(o agentOptions) error {
 		"CLAUDE_CONFIG_DIR=" + sandboxClaudeHome,
 		"APPDATA=" + sandboxAppData,
 		"LOCALAPPDATA=" + sandboxLocalAppData,
-		"TEMP=" + o.profile.Workspace,
-		"TMP=" + o.profile.Workspace,
+		"TEMP=" + tmp,
+		"TMP=" + tmp,
 	}
 	seenEnv := map[string]bool{
 		strings.ToUpper(identityd.AddrEnv): true,
@@ -156,7 +160,19 @@ func runBoxedAgent(o agentOptions) error {
 	sum := sha256.Sum256([]byte(strings.ToLower(o.definition) + "\x00" + strings.ToLower(filepath.Clean(o.profile.Workspace))))
 	profileName := "bap.agent." + hex.EncodeToString(sum[:6])
 
+	cleanup, err := capability.PrepareProtection(o.profile.Workspace)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	protect, err := capability.Protect(o.profile.Workspace)
+	if err != nil {
+		return err
+	}
+
 	proc, err := appcontainer.Start(appcontainer.Options{
+		// The identity socket is shared by every agent: connecting is needed, deleting it is not.
+		Pin: append(protect.Pins, svc.Socket), DenyWrite: protect.ReadOnly, DenyRead: protect.Secrets,
 		Name:     profileName,
 		Dir:      o.profile.Workspace,
 		Env:      env,
@@ -196,69 +212,18 @@ func runBoxedAgent(o agentOptions) error {
 		return err
 	}
 
-	done := make(chan struct{})
-	go func() {
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		warned := false
-		for {
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-			}
-			usable, err := agentUsable(addr, started.ID)
-			switch {
-			case err != nil:
-				if !warned {
-					fmt.Fprintf(os.Stderr, "bap: cannot check whether this agent was revoked, still trying: %v\n", err)
-					warned = true
-				}
-			case !usable:
-				fmt.Fprintln(os.Stderr, "bap: this agent was revoked. Stopping it and everything it started.")
-				proc.Kill()
-				return
-			default:
-				warned = false
-			}
-		}
-	}()
-
+	stopWatch := superviseAgent(addr, started.ID, proc.Kill)
 	code, err := proc.Wait(0)
-	close(done)
+	stopWatch()
 	if err != nil {
 		return err
 	}
 	if code != 0 {
+		// os.Exit skips the deferred calls.
+		proc.Close()
+		cleanup()
 		os.RemoveAll(runDir)
 		os.Exit(code)
 	}
 	return nil
-}
-
-// persistentAgentHome returns a dedicated, per-agent sandbox home directory under
-// %LOCALAPPDATA%\BAP\agent-homes\<definition> so CLI logins (Codex, Claude Code, etc.) persist
-// across runs without exposing the user's real profile or BAP's state directory.
-func persistentAgentHome(definition, fallbackDir string) (string, error) {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		return filepath.Join(fallbackDir, "home"), nil
-	}
-	var b strings.Builder
-	for _, r := range strings.ToLower(strings.TrimSpace(definition)) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	name := b.String()
-	if name == "" {
-		name = "agent"
-	}
-	dir := filepath.Join(base, "BAP", "agent-homes", name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	return dir, nil
 }

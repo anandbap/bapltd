@@ -75,8 +75,7 @@ func TestPrivateAddressRefusedAtDialTime(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
 	defer origin.Close()
 	oh, op, _ := net.SplitHostPort(strings.TrimPrefix(origin.URL, "http://"))
-	prof, _ := capability.New(t.TempDir()).AddEgress(oh)
-	_ = op
+	prof, _ := capability.New(t.TempDir()).AddEgress(oh + ":" + op)
 	p := New(prof, nil, "s") // AllowPrivate=false: an allowlisted name resolving to loopback is SSRF
 	resp, err := proxiedClient(t, p).Get(origin.URL)
 	if err != nil {

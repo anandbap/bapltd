@@ -191,6 +191,9 @@ jobs:
       - name: Agent escape checks
         run: python scripts/agent_box_check.py
 
+      - name: Sandbox escape attempts
+        run: BAP_REQUIRE_SANDBOX=1 go -C bap-edge test -v ./internal/capability -run TestSandboxEscapeAttempts -count=1
+
   # BAP-1101: the macOS/Linux launchers inject hooks/policy per session and clean up at startup and exit.
   # Fake agent binaries are used, so no real Claude/Codex/Antigravity or control plane is needed.
   test-launchers-posix:
@@ -244,7 +247,7 @@ jobs:
         run: |
           go -C bap-edge build -o "$RUNNER_TEMP/bapedge" .
           go -C bap-edge test -v ./internal/identityd -run TestListenBoxedResolvesPeerPIDOnDarwin -count=1
-          which sandbox-exec
+          BAP_REQUIRE_SANDBOX=1 go -C bap-edge test -v ./internal/capability -run TestSandboxEscapeAttempts -count=1
 
       - name: Launcher checks
         run: |

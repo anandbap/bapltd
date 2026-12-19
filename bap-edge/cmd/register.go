@@ -279,6 +279,10 @@ func RunRegister(args []string) error {
 	fmt.Println("==================================================")
 	fmt.Println("  Bounded Authority Plane (BAP) Agent Enrolled!")
 	fmt.Println("==================================================")
+	if regResp.PolicyAssetID != "" {
+		// The dashboard asks for this id before it changes anything for this machine only.
+		fmt.Printf("  Machine id:  %s\n", regResp.PolicyAssetID)
+	}
 	fmt.Printf("Agent ID:      %s\n", regResp.AgentID)
 	fmt.Printf("App ID:        %s\n", regResp.AppID)
 	if regResp.InstanceID != "" {

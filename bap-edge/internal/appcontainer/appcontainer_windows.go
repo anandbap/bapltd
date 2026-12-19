@@ -9,9 +9,12 @@
 package appcontainer
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"sort"
 	"strings"
 	"syscall"
@@ -28,6 +31,7 @@ var (
 	modKernel   = syscall.NewLazyDLL("kernel32.dll")
 	pCreateProf = modUserenv.NewProc("CreateAppContainerProfile")
 	pDeriveSid  = modUserenv.NewProc("DeriveAppContainerSidFromAppContainerName")
+	pDeleteProf = modUserenv.NewProc("DeleteAppContainerProfile")
 	pSidToStr   = modAdvapi.NewProc("ConvertSidToStringSidW")
 	pFreeSid    = modAdvapi.NewProc("FreeSid")
 	pLocalFree  = modKernel.NewProc("LocalFree")
@@ -69,7 +73,11 @@ type Options struct {
 	Env      []string
 	Writable []string // directories granted read/write (workspace)
 	Readable []string // files/directories granted read+execute (the tool binaries it must run)
-	Stdin    *os.File
+	// Carved back out of what is granted above.
+	DenyWrite []string // readable, not writable or removable
+	DenyRead  []string // files the process cannot read
+	Pin       []string // directories that cannot be renamed or removed
+	Stdin   *os.File
 	Stdout   *os.File
 	Stderr   *os.File
 	Timeout  time.Duration // zero means no limit
@@ -158,13 +166,6 @@ func envBlock(env []string) *uint16 {
 	return &b[0]
 }
 
-func quoteArg(a string) string {
-	if a != "" && !strings.ContainsAny(a, " \t\"") {
-		return a
-	}
-	return `"` + strings.ReplaceAll(strings.ReplaceAll(a, `\`, `\\`), `"`, `\"`) + `"`
-}
-
 // waitMilliseconds converts a timeout for WaitForSingleObject, where all ones means forever.
 func waitMilliseconds(timeout time.Duration) uint32 {
 	if timeout <= 0 {
@@ -184,6 +185,62 @@ type Process struct {
 	process syscall.Handle
 	thread  syscall.Handle
 	job     syscall.Handle
+	grants  *grants
+}
+
+// grants is what one run added to the machine, so that all of it can be taken back.
+type grants struct {
+	name, sid  string
+	paths      []string
+	interrupts chan os.Signal
+}
+
+func (g *grants) add(path string, apply func() error) error {
+	g.paths = append(g.paths, path) // recorded first: a failed icacls may have applied part of it
+	return apply()
+}
+
+// revoke removes this run's ACEs and its AppContainer profile. It is best effort: an ACE left behind
+// names a SID that no later run uses.
+func (g *grants) revoke() {
+	for _, path := range g.paths {
+		if out, err := exec.Command("icacls", path, "/remove", "*"+g.sid, "/Q").CombinedOutput(); err != nil {
+			if _, serr := os.Stat(path); serr == nil {
+				fmt.Fprintf(os.Stderr, "bap: could not remove sandbox access from %s: %v: %s\n", path, err, strings.TrimSpace(string(out)))
+			}
+		}
+	}
+	g.paths = nil
+	if n, err := syscall.UTF16PtrFromString(g.name); err == nil && g.name != "" {
+		pDeleteProf.Call(uintptr(unsafe.Pointer(n)))
+		g.name = ""
+	}
+	if g.interrupts != nil {
+		signal.Stop(g.interrupts)
+		g.interrupts = nil
+	}
+}
+
+// restrict replaces what this run inherited on path with rights (nothing when none are given).
+// A deny entry cannot do this: Windows does not apply one to an AppContainer SID.
+// shortcut: the path stays disconnected from its folder's permissions, because reconnecting it while
+// another run is live would hand that run access. `icacls <path> /reset` reconnects it by hand.
+func restrict(sid, path string, rights ...string) error {
+	steps := [][]string{{"/inheritance:d"}, {"/remove:g", "*" + sid}}
+	if len(rights) > 0 {
+		grant := []string{"/grant"}
+		for _, r := range rights {
+			grant = append(grant, "*"+sid+":"+r)
+		}
+		steps = append(steps, grant)
+	}
+	for _, step := range steps {
+		args := append(append([]string{path}, step...), "/Q")
+		if out, err := exec.Command("icacls", args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("icacls %s %s: %v: %s", step[0], path, err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
 }
 
 // PID returns the OS process ID of the contained root process.
@@ -232,8 +289,15 @@ func (p *Process) Wait(timeout time.Duration) (int, error) {
 	return int(code), nil
 }
 
-// Close releases all OS handles; closing the Job Object terminates any surviving child processes.
+// Close releases all OS handles; closing the Job Object terminates any surviving child processes. It
+// then takes back every access this run granted. Call it before os.Exit, which skips deferred calls.
 func (p *Process) Close() {
+	defer func() {
+		if p.grants != nil {
+			p.grants.revoke()
+			p.grants = nil
+		}
+	}()
 	if p.thread != 0 {
 		_ = syscall.CloseHandle(p.thread)
 		p.thread = 0
@@ -254,24 +318,74 @@ func Start(o Options) (*Process, error) {
 	if len(o.Argv) == 0 {
 		return nil, fmt.Errorf("appcontainer: no command")
 	}
-	sid, err := SID(o.Name)
+	// A new profile, and so a new SID, per run: a run can never use what an earlier one was granted.
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return nil, err
+	}
+	name := o.Name + "." + hex.EncodeToString(suffix[:])
+	sid, err := SID(name)
 	if err != nil {
 		return nil, err
 	}
+	g := &grants{name: name, sid: sid}
+	started := false
+	defer func() {
+		if !started {
+			g.revoke()
+		}
+	}()
 	for _, w := range o.Writable {
-		if err := Grant(sid, w, "M"); err != nil {
+		if err := g.add(w, func() error { return Grant(sid, w, "M") }); err != nil {
 			return nil, err
 		}
 	}
 	for _, r := range o.Readable {
-		if err := Grant(sid, r, "RX"); err != nil {
+		if err := g.add(r, func() error { return Grant(sid, r, "RX") }); err != nil {
 			return nil, err
 		}
 	}
+	// Readable, not writable or removable.
+	for _, d := range o.DenyWrite {
+		info, err := os.Stat(d)
+		if err != nil {
+			return nil, err
+		}
+		rights := "(RX)"
+		if info.IsDir() {
+			rights = "(OI)(CI)(RX)"
+		}
+		if err := g.add(d, func() error { return restrict(sid, d, rights) }); err != nil {
+			return nil, err
+		}
+	}
+	// Writable, but the item itself cannot be renamed or removed.
+	for _, d := range o.Pin {
+		info, err := os.Stat(d)
+		if err != nil {
+			return nil, err
+		}
+		rights := []string{"(RX,W)"}
+		if info.IsDir() {
+			rights = append(rights, "(OI)(CI)(IO)(M)") // what is inside stays fully writable
+		}
+		if err := g.add(d, func() error { return restrict(sid, d, rights...) }); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range o.DenyRead {
+		if err := g.add(d, func() error { return restrict(sid, d) }); err != nil {
+			return nil, err
+		}
+	}
+	// Ctrl+C also reaches the child, which decides what to do. The launcher stays to clean up.
+	g.interrupts = make(chan os.Signal, 1)
+	// SIGTERM is how Go reports a closed console window or a logoff.
+	signal.Notify(g.interrupts, os.Interrupt, syscall.SIGTERM)
 
 	// SID string -> binary SID for SECURITY_CAPABILITIES.
 	var psid uintptr
-	n, _ := syscall.UTF16PtrFromString(o.Name)
+	n, _ := syscall.UTF16PtrFromString(name)
 	if r, _, _ := pDeriveSid.Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(&psid))); hrFailed(r) {
 		return nil, fmt.Errorf("derive sid: 0x%08x", uint32(r))
 	}
@@ -332,7 +446,7 @@ func Start(o Options) (*Process, error) {
 
 	parts := make([]string, len(o.Argv))
 	for i, a := range o.Argv {
-		parts[i] = quoteArg(a)
+		parts[i] = syscall.EscapeArg(a)
 	}
 	cmdline, _ := syscall.UTF16PtrFromString(strings.Join(parts, " "))
 	var dir *uint16
@@ -364,7 +478,9 @@ func Start(o Options) (*Process, error) {
 		_ = syscall.CloseHandle(job)
 		return nil, fmt.Errorf("assign process to job object: %w", err)
 	}
+	started = true
 	return &Process{
+		grants:  g,
 		pid:     int(pi.ProcessId),
 		sid:     sid,
 		process: pi.Process,

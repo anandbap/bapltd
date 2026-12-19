@@ -1484,6 +1484,8 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
+	// The server's write timeout is for ordinary requests; it would cut this stream every few seconds.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
 	// Register subscriber
 	subChan := make(chan *types.AgentActivityEvent, 32)

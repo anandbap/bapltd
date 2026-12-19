@@ -114,7 +114,7 @@ Inside the sandbox:
 | | The agent gets |
 |---|---|
 | Files | the current folder, plus system programs read-only. Not the home folder. `--read PATH` adds a folder, read-only |
-| Network | the BAP gateway at the same address. Nothing else, unless a host is named with `--allow api.example.com` |
+| Network | the BAP gateway at the same address. Nothing else, unless a host is named with `--allow api.example.com` (ports 80 and 443; name any other port as `host:port`) |
 | Environment | a short list of ordinary variables. `--env NAME` adds one; names that look like secrets are never passed |
 | Programs it starts | the same sandbox and the same identity, including ones that detach themselves |
 | Kill in the dashboard | the agent and everything it started are stopped, within a few seconds |

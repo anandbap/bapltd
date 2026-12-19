@@ -39,6 +39,23 @@ func IsToolDiscoveryCall(toolName, target string) bool {
 	return strings.TrimSpace(target) == "" && strings.EqualFold(strings.TrimSpace(toolName), "ToolSearch")
 }
 
+// harnessOnlyTools change only what the agent's own window shows or what text it has loaded. Anything
+// they lead to is a separate tool call, checked on its own. Exact names: a new tool is checked until listed.
+var harnessOnlyTools = map[string]bool{
+	"skill": true, "askuserquestion": true, "todowrite": true,
+	"taskcreate": true, "taskupdate": true, "tasklist": true, "taskget": true,
+	"mcp__ccd_turn__update_plan": true, "mcp__ccd_turn__wrap_up": true,
+}
+
+// IsHarnessOnlyToolCall reports a call with no file, process or network effect, so no permit applies.
+// Like tool discovery, it needs one when the machine requires grants for reads.
+func IsHarnessOnlyToolCall(toolName, target string) bool {
+	if strictReadsForced() || (ReadExemptProvider != nil && !ReadExemptProvider()) {
+		return false
+	}
+	return strings.TrimSpace(target) == "" && harnessOnlyTools[strings.ToLower(strings.TrimSpace(toolName))]
+}
+
 // IsLocalReadOnlyCommand reports whether a shell command's EVERY effect is a plain local read
 // inside the workspace, so it needs no task grant (the same reasoning as Read/Glob/Grep). It is
 // conservative on purpose: any output redirection, any non-read effect, any target outside the
