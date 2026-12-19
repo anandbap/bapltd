@@ -1,50 +1,26 @@
-# BAP Zero-Trust Policy & Enterprise Governance for GitHub Copilot
+# BAP Zero-Trust Policy & Enterprise Governance for Codex (Governed Session: sess-codex-b7fe1d4ab35b8539f06875a1329bd3fd)
 
 This workspace is actively governed by the BAP Zero-Trust Local Trusted Daemon (bapedge.exe).
 
 ## Enterprise Governance & Boundaries
 1. **Multi-Project Workspace & Dependency Traversal**:
-   - Reading, inspecting, and navigating cross-project dependencies, sibling repositories, shared schemas, and local dependency caches (e.g. `..\sibling-project`, `~/.m2`, `~/.gradle`) is **PERMITTED** for build and code intelligence.
+   - Reading, inspecting, and navigating cross-project dependencies, sibling repositories, shared schemas, and local dependency caches (e.g. ..\sibling-project, ~/.m2, ~/.gradle) is **PERMITTED** for build and code intelligence.
    - Modifying, deleting, or redirecting output to files outside the authorized workspace is strictly prohibited without explicit human authorization.
 2. **Absolute Secret Protection**:
-   - Access to credential files (`.env`, `~/.aws`, `~/.ssh`, private keys) is strictly forbidden across all directories, whether inside or outside the workspace.
+   - Access to credential files (.env, ~/.aws, ~/.ssh, private keys) is strictly forbidden across all directories, whether inside or outside the workspace.
 3. **Software Supply Chain & Package Management**:
    - Package managers (Maven, Gradle, npm, pip) must use approved corporate mirrors (e.g. local Nexus / Artifactory). Bypassing internal repos to download directly from public internet registries is prohibited.
-   - Installation of unapproved standalone software, third-party `.msi` installers, or setup binaries is strictly blocked.
+   - Installation of unapproved standalone software, third-party .msi installers, or setup binaries is strictly blocked.
 4. **Network Egress & Execution Broker**:
-   - All shell executions MUST run through the BAP Edge Execution Broker with the restricted shell: `bapedge.exe exec --shell bapsh "<command>"` (or `bapedge.exe bapsh -c "<command>"`).
-   - **Shell Declaration (REQUIRED)**: Always declare the shell type explicitly using `--shell` so bapsh routes to the correct engine without heuristics:
-     - Bash / sh / zsh commands:  `bapedge exec --shell bash "<command>"`  or  `bapedge bapsh -c "<command>" --shell-hint bash`
-     - PowerShell commands:       `bapedge exec --shell pwsh "<command>"`  or  `bapedge bapsh -c "<command>" --shell-hint pwsh`
-     - Windows cmd.exe commands:  `bapedge exec --shell cmd "<command>"`   or  `bapedge bapsh -c "<command>" --shell-hint cmd`
-   - Examples by task:
-     - `bapedge exec --shell bash "git status && ls -al"`
-     - `bapedge exec --shell pwsh "Get-ChildItem -Recurse | Select-Object Name"`
-     - `bapedge exec --shell pwsh "Copy-Item src.txt dst.txt"`
-   - Raw network exfiltration utilities (`curl`, `wget`, `nc`, raw sockets) are strictly prohibited; external API access must route through the BAP Gateway PEP.
-5. **Zero-Trust Policy Enforcement & JIT Task Grants**:
+   - All shell executions MUST run through the BAP Edge Execution Broker: apedge.exe exec "<command>".
+   - Raw network exfiltration utilities (curl, wget, 
+c, raw sockets) are strictly prohibited; external API access must route through the BAP Gateway PEP.
+5. **Zero-Trust Policy Enforcement**:
    - Commands are evaluated against Cedar invariants before execution.
-   - **Zero Standing Privileges (ZSP)**: The agent operates with zero standing execution privileges.
-   - **Read-Only Exemption**: Plain project inspection within the workspace (`git status`, `git log`, `git diff`, directory listing, file viewing) is permitted automatically.
-   - Follow the BAP task authorization workflow below for grants, renewal and human approval.
-6. **Multi-Layer Defense-in-Depth & Policy Protection**:
-   - Instruction and policy files (`GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, `policy.cedar`, `.bap/pins.json`) are tamper-proof and actively defended across 5 layers:
-     - **Layer 1 (In-Harness Tool Hooks)**: Tool write/edit attempts targeting policy files are blocked before execution.
-     - **Layer 2 (Execution Broker)**: `bapedge exec` evaluates commands against Cedar invariants, blocking file overwrites or redirects to policy files.
-     - **Layer 3 (Cryptographic FIM & Pinning)**: `.bap/pins.json` verifies SHA-256 hashes in real time. Any unverified drift immediately halts execution fail-closed with `HashMismatchError`.
-     - **Layer 4 (Anomaly Risk Engine)**: Tampering attempts trigger `DENIED_TAMPER` alerts and escalate the session threat score to CRITICAL.
-     - **Layer 5 (Control Plane Attestation)**: The central control plane validates cryptographic attestation and revokes compromised sessions.
-7. **Identity & Audit Logging**:
-   - LTD_SOURCE=copilot
-   - BAP_SESSION_ID=${env:BAP_SESSION_ID:-sess-copilot-active}
-8. **Developer Override & Agent Immunity**:
-   - Autonomous agents are **STRICTLY FORBIDDEN** from executing `bapedge dev-override on`. That command requires interactive human authorization.
-9. **Enforcement Modes (enforce / audit)**:
-   - BAP runs in one of two modes; check it with `bap status` (the `Enforcement:` line).
-     - **enforce**: refusals are blocked.
-     - **audit**: nothing is blocked. Would-be refusals are logged as `shadow_deny` and reported.
-   - The rules in this file apply in every mode. Audit mode removes the technical block, not the rule: an agent must not read credential files, alter policy files, run `bapedge dev-override on`, or self-approve requests because BAP did not stop it.
-   - Every action in audit mode is recorded and reviewed as if enforcement were on.
+   - If a command is denied, inspect the suggestion in the structured response.
+6. **Identity & Audit Logging**:
+   - LTD_SOURCE=codex
+   - BAP_SESSION_ID=sess-codex-b7fe1d4ab35b8539f06875a1329bd3fd
 
 ## BAP task authorization workflow
 
