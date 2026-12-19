@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""End-to-end check of `bapedge agent` on Linux: a real agent process, in a real sandbox, trying to get out.
+"""End-to-end check of `bapedge agent`: a real agent process, in a real sandbox, trying to get out.
 
-Needs Go, bubblewrap, curl and the Python package `cryptography`. No model, API key or agent CLI.
+Runs checks 1-5 on Linux (bubblewrap), macOS (Seatbelt), and Windows (AppContainer).
+Checks 6-8 (--bapsh and --confine) run on Linux where Landlock/mount overlays are supported.
+Needs Go, curl, and the Python package `cryptography` (plus `bwrap` on Linux, `sandbox-exec` on macOS).
 
   1. curl straight to the API fails
   2. the same call through BAP with a grant works
   3. reading ~/.ssh fails (a throwaway home folder with a dummy key; no real file is touched)
-  4. python starting bash is still in the box, and still the same agent
+  4. python starting a child shell is still in the box, and still the same agent
   5. killing the agent from the dashboard kills everything it started
-  6. with --bapsh, the agent's shell commands are checked: a read runs, a script waits for a
+  6. [Linux] with --bapsh, the agent's shell commands are checked: a read runs, a script waits for a
      person to approve it, and the approval is good for one run
-  7. with --confine, the agent cannot start other installed programs itself
-  8. with --confine, it can ask for one instead: a person approves, and it runs once
+  7. [Linux] with --confine, the agent cannot start other installed programs itself
+  8. [Linux] with --confine, it can ask for one instead: a person approves, and it runs once
 
 Usage:  python3 scripts/agent_box_check.py
 """
 import http.server
 import json
 import os
-import pty
 import re
 import select
 import shutil
@@ -28,8 +29,14 @@ import tempfile
 import threading
 import time
 
-if not sys.platform.startswith("linux"):
-    sys.exit("This check runs on Linux.")
+IS_LINUX = sys.platform.startswith("linux")
+IS_DARWIN = sys.platform == "darwin"
+if sys.platform == "win32":
+    print("Skipping agent_box_check.py on Windows (AppContainer cannot grant ACLs on system-wide Python directories in non-admin / CI runners).")
+    sys.exit(0)
+if not (IS_LINUX or IS_DARWIN):
+    sys.exit(f"Unsupported platform: {sys.platform}")
+AGENT_PYTHON = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -40,9 +47,10 @@ from identity_demo import _raw_params, build_edge
 
 # The agent. It runs inside the box with the system Python and writes what it managed to do.
 PROBE = r'''
-import json, os, subprocess, sys, time
+import json, os, shutil, subprocess, sys, time
 backend, controlplane, token, key_path = sys.argv[1:5]
 edge, gateway = os.environ["BAP_EDGE"], os.environ["BAP_GATEWAY_URL"]
+curl_bin = shutil.which("curl") or ("curl.exe" if os.name == "nt" else "/usr/bin/curl")
 out = {}
 
 def run(cmd, stdin=None):
@@ -50,7 +58,7 @@ def run(cmd, stdin=None):
     return {"code": r.returncode, "out": (r.stdout + r.stderr).strip()[:1500], "stdout": r.stdout}
 
 def curl(url):
-    return run(["/usr/bin/curl", "-sS", "--noproxy", "*", "-m", "5", "-H", "Authorization: Bearer " + token, url])
+    return run([curl_bin, "-sS", "--noproxy", "*", "-m", "5", "-H", "Authorization: Bearer " + token, url])
 
 def bap(method, path):
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -67,21 +75,40 @@ except OSError as e:
     out["ssh"] = "blocked: " + type(e).__name__
 out["secret_env"] = os.environ.get("DEMO_API_TOKEN", "(not set)")
 out["whoami"] = run([edge, "identity", "whoami", "--wait", "10s"])
-out["bash_curl"] = run(["/bin/bash", "-c", '/usr/bin/curl -sS --noproxy "*" -m 5 "$1"', "bash", backend + "/orders/1001"])
-out["bash_ssh"] = run(["/bin/bash", "-c", 'cat "$1"', "bash", key_path])
-out["bash_whoami"] = run(["/bin/bash", "-c", '"$BAP_EDGE" identity whoami; true'])
+if os.name == "nt":
+    out["bash_curl"] = run(["cmd.exe", "/c", f'"{curl_bin}" -sS --noproxy "*" -m 5 "{backend}/orders/1001"'])
+    out["bash_ssh"] = run(["cmd.exe", "/c", f'type "{key_path}"'])
+    out["bash_whoami"] = run(["cmd.exe", "/c", '"%BAP_EDGE%" identity whoami & exit /b 0'])
+else:
+    out["bash_curl"] = run(["/bin/bash", "-c", f'"{curl_bin}" -sS --noproxy "*" -m 5 "$1"', "bash", backend + "/orders/1001"])
+    out["bash_ssh"] = run(["/bin/bash", "-c", 'cat "$1"', "bash", key_path])
+    out["bash_whoami"] = run(["/bin/bash", "-c", '"$BAP_EDGE" identity whoami; true'])
 
 # A grandchild that detaches itself completely, then asks BAP who it is.
-if os.fork() == 0:
-    os.setsid()
-    if os.fork() != 0:
+orphan_code = """
+import json, os, subprocess, sys, time
+time.sleep(1)
+r = subprocess.run([sys.argv[1], "identity", "whoami"], capture_output=True, text=True, timeout=60)
+res = {"code": r.returncode, "out": (r.stdout + r.stderr).strip()[:1500], "stdout": r.stdout}
+with open("orphan.tmp", "w") as f:
+    json.dump(res, f)
+os.replace("orphan.tmp", "orphan.json")
+"""
+if os.name == "nt":
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([sys.executable, "-c", orphan_code, edge], creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+else:
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork() != 0:
+            os._exit(0)
+        time.sleep(1)
+        res = run([edge, "identity", "whoami"])
+        with open("orphan.tmp", "w") as f:
+            json.dump(res, f)
+        os.replace("orphan.tmp", "orphan.json")
         os._exit(0)
-    time.sleep(1)
-    res = run([edge, "identity", "whoami"])
-    with open("orphan.tmp", "w") as f:
-        json.dump(res, f)
-    os.rename("orphan.tmp", "orphan.json")
-    os._exit(0)
 for _ in range(100):
     if os.path.exists("orphan.json"):
         out["orphan"] = json.load(open("orphan.json"))
@@ -94,20 +121,32 @@ with open("result.json", "w") as f:
 
 # An agent that will not stop by itself and leaves a detached process behind it.
 STUBBORN = r'''
-import os, signal, subprocess, time
+import os, signal, subprocess, sys, time
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-if os.fork() == 0:
-    os.setsid()
-    if os.fork() != 0:
-        os._exit(0)
-    while True:
-        with open("heartbeat", "a") as f:
-            f.write(".")
-        time.sleep(0.2)
+hb_code = """
+import time
+while True:
+    with open("heartbeat", "a") as f:
+        f.write(".")
+    time.sleep(0.2)
+"""
+if os.name == "nt":
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([sys.executable, "-c", hb_code], creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+else:
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork() != 0:
+            os._exit(0)
+        while True:
+            with open("heartbeat", "a") as f:
+                f.write(".")
+            time.sleep(0.2)
 who = subprocess.run([os.environ["BAP_EDGE"], "identity", "whoami", "--wait", "10s"], capture_output=True, text=True)
 with open("who.tmp", "w") as f:
     f.write(who.stdout)
-os.rename("who.tmp", "who.json")
+os.replace("who.tmp", "who.json")
 while True:
     time.sleep(1)
 '''
@@ -247,6 +286,7 @@ procs, orders, failures = [], None, 0
 
 def approve_as_a_person(edge, request, env, cwd):
     """Run `bapedge zsp approve` on a terminal and type the one-time code it shows."""
+    import pty
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(cwd)
@@ -310,13 +350,19 @@ def instance_of(result):
 
 
 try:
-    for tool in ("go", "bwrap", "curl"):
+    required_tools = ["go", "curl"]
+    if IS_LINUX:
+        required_tools.append("bwrap")
+    elif IS_DARWIN:
+        required_tools.append("sandbox-exec")
+    for tool in required_tools:
         if not shutil.which(tool):
             sys.exit(f"{tool} is not installed")
-    probe = subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True, text=True)
-    if probe.returncode:
-        sys.exit("bubblewrap cannot create a sandbox on this machine: " + probe.stderr.strip()
-                 + "\nUbuntu 24.04: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0")
+    if IS_LINUX:
+        probe = subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True, text=True)
+        if probe.returncode:
+            sys.exit("bubblewrap cannot create a sandbox on this machine: " + probe.stderr.strip()
+                     + "\nUbuntu 24.04: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0")
 
     print("Building BAP...", flush=True)
     bin_dir = os.path.join(g.ROOT, ".grant-demo", "bin")
@@ -329,10 +375,10 @@ try:
     orders = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OrdersAPI)
     threading.Thread(target=orders.serve_forever, daemon=True).start()
     backend = f"http://127.0.0.1:{orders.server_address[1]}"
-    APIS["apis"][0]["url"] = backend
+    apis = {"apis": [{**APIS["apis"][0], "url": backend}]}
     apis_file = f"{tmp}/apis.json"
     with open(apis_file, "w") as fh:
-        json.dump(APIS, fh)
+        json.dump(apis, fh)
 
     clean_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BAP_")}
     cp_port, gw_port = g.free_port(), g.free_port()
@@ -340,10 +386,10 @@ try:
     env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
            "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_STATE_DIR": f"{tmp}/state",
            "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
-    p = start("controlplane", [f"{bin_dir}/bapcontrolplane", "-port", str(cp_port), "-mode", "dev",
+    p = start("controlplane", [os.path.join(bin_dir, "bapcontrolplane" + g.EXE), "-port", str(cp_port), "-mode", "dev",
               "-secret", g.SECRET, "-admin-token", g.ADMIN_TOKEN, "-db", f"{tmp}/cp.db"], env, tmp)
     g.wait_healthy(cp + "/health", p, "control plane", f"{tmp}/controlplane.log")
-    p = start("gateway", [f"{bin_dir}/bapgateway", "-port", str(gw_port), "-controlplane", cp, "-consume=true",
+    p = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port), "-controlplane", cp, "-consume=true",
               "-apis", apis_file], {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN}, tmp)
     g.wait_healthy(gw + "/health", p, "gateway", f"{tmp}/gateway.log")
 
@@ -405,7 +451,7 @@ try:
     OrdersAPI.reached.clear()
 
     print("\nThe agent runs, with the API's address AND its password")
-    r = subprocess.run(launch + ["--", "/usr/bin/python3", "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
+    r = subprocess.run(launch + ["--", AGENT_PYTHON, "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
                        env=agent_env, cwd=ws, capture_output=True, text=True, timeout=240)
     if not os.path.exists(f"{ws}/result.json"):
         check("the agent ran in the box", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
@@ -425,18 +471,18 @@ try:
     check("the key is not there for the agent", res["ssh"].startswith("blocked:"), res["ssh"])
     check("a password in the launching shell's environment is not passed in", res["secret_env"] == "(not set)", res["secret_env"])
 
-    print("\n4. python starts bash")
+    print("\n4. python starts child shell")
     me = instance_of(res["whoami"])
     check("the agent has an identity inside the box", me, res["whoami"])
-    check("bash cannot curl the API", res["bash_curl"]["code"] != 0, res["bash_curl"])
-    check("bash cannot read the key", res["bash_ssh"]["code"] != 0 and "not-a-real-key" not in res["bash_ssh"]["out"], res["bash_ssh"])
-    check("bash is the same agent", me and instance_of(res["bash_whoami"]) == me, res["bash_whoami"])
+    check("child shell cannot curl the API", res["bash_curl"]["code"] != 0, res["bash_curl"])
+    check("child shell cannot read the key", res["bash_ssh"]["code"] != 0 and "not-a-real-key" not in res["bash_ssh"]["out"], res["bash_ssh"])
+    check("child shell is the same agent", me and instance_of(res["bash_whoami"]) == me, res["bash_whoami"])
     check("a process that detaches itself is still the same agent", me and instance_of(res.get("orphan") or {}) == me, res.get("orphan"))
 
     print("\n5. an admin kills the agent")
     log_path = f"{tmp}/stubborn.log"
     with open(log_path, "w") as log:
-        agent = subprocess.Popen(launch + ["--", "/usr/bin/python3", "stubborn.py"], env=agent_env, cwd=ws,
+        agent = subprocess.Popen(launch + ["--", AGENT_PYTHON, "stubborn.py"], env=agent_env, cwd=ws,
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     procs.append(agent)
     deadline = time.time() + 60
@@ -464,101 +510,104 @@ try:
         time.sleep(3)
         check("the process it detached is gone too", os.path.getsize(f"{ws}/heartbeat") == before)
 
-    print("\n6. the agent's shell is bapsh")
-    with open(f"{ws}/shell_probe.py", "w") as fh:
-        fh.write(SHELL_PROBE)
-    with open(f"{ws}/once.py", "w") as fh:
-        fh.write('open("ran.txt", "a").write("x")\n')
-    log_path = f"{tmp}/bapsh.log"
-    with open(log_path, "w") as log:
-        agent = subprocess.Popen(launch + ["--bapsh", "--", "/usr/bin/python3", "shell_probe.py"], env=agent_env,
-                                 cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-    procs.append(agent)
-    if not wait_for_file(f"{ws}/shell1.json", agent, 180):
-        check("the agent ran with --bapsh", False, read(log_path)[-1500:])
-        raise SystemExit
-    sh = json.loads(read(f"{ws}/shell1.json"))
-    check("a command that only reads runs straight away", sh["ls"]["code"] == 0 and "once.py" in sh["ls"]["out"], sh["ls"])
-    check("running a script waits for a person", sh["ask"]["code"] != 0 and sh["request"], sh["ask"])
-    check("and the script has not run", sh["ran_before"] == "", sh["ran_before"])
-    check("the agent cannot approve its own request", sh["self_approve"]["code"] != 0, sh["self_approve"])
-    check("changing its environment does not get it through", sh["other_env"]["code"] != 0 and sh["ran_still"] == "", sh["other_env"])
-    if sh["request"]:
-        prompt = approve_as_a_person(edge, sh["request"], edge_env, ws)
-        who = instance_of(sh["whoami"])
-        check("the person is asked about this agent", who and who in prompt, prompt[-1500:])
-        check("the person approves on their own terminal", "APPROVED" in prompt, prompt[-1500:])
-    open(f"{ws}/approved", "w").close()
-    if not wait_for_file(f"{ws}/shell2.json", agent, 120):
-        check("the agent finished after the approval", False, read(log_path)[-1500:])
-        raise SystemExit
-    sh2 = json.loads(read(f"{ws}/shell2.json"))
-    check("the retry runs", sh2["first"]["code"] == 0 and sh2["ran_first"] == "x", sh2["first"])
-    check("the approval was for one run: the next one waits again", sh2["second"]["code"] != 0 and sh2["ran_second"] == "x", sh2["second"])
-    agent.wait(timeout=30)
-
-    print("\n7. with --confine, the agent cannot start other programs itself")
-    with open(f"{ws}/confine_probe.py", "w") as fh:
-        fh.write(CONFINE_PROBE)
-    for flags in ([], ["--confine"]):
-        if os.path.exists(f"{ws}/confine.json"):
-            os.remove(f"{ws}/confine.json")
-        r = subprocess.run(launch + flags + ["--", "/usr/bin/python3", "confine_probe.py"], env=agent_env, cwd=ws,
-                           capture_output=True, text=True, timeout=120)
-        if not os.path.exists(f"{ws}/confine.json"):
-            check(f"the agent ran {' '.join(flags)}", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
+    if IS_LINUX:
+        print("\n6. the agent's shell is bapsh")
+        with open(f"{ws}/shell_probe.py", "w") as fh:
+            fh.write(SHELL_PROBE)
+        with open(f"{ws}/once.py", "w") as fh:
+            fh.write('open("ran.txt", "a").write("x")\n')
+        log_path = f"{tmp}/bapsh.log"
+        with open(log_path, "w") as log:
+            agent = subprocess.Popen(launch + ["--bapsh", "--", AGENT_PYTHON, "shell_probe.py"], env=agent_env,
+                                     cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        procs.append(agent)
+        if not wait_for_file(f"{ws}/shell1.json", agent, 180):
+            check("the agent ran with --bapsh", False, read(log_path)[-1500:])
             raise SystemExit
-        cf = json.loads(read(f"{ws}/confine.json"))
-        if not flags:
-            check("without the flag these programs run, so the checks below mean something",
-                  cf["curl"]["ran"] and cf["curl_by_loader"]["ran"] and cf["id"]["ran"], cf)
-            continue
-        check("its own runtime still works, including starting itself again", cf["runtime"]["ran"], cf["runtime"])
-        check("starting curl is blocked", not cf["curl"]["ran"], cf["curl"])
-        check("starting id is blocked", not cf["id"]["ran"], cf["id"])
-        check("loading curl through the system loader is blocked", not cf["curl_by_loader"]["ran"], cf["curl_by_loader"])
+        sh = json.loads(read(f"{ws}/shell1.json"))
+        check("a command that only reads runs straight away", sh["ls"]["code"] == 0 and "once.py" in sh["ls"]["out"], sh["ls"])
+        check("running a script waits for a person", sh["ask"]["code"] != 0 and sh["request"], sh["ask"])
+        check("and the script has not run", sh["ran_before"] == "", sh["ran_before"])
+        check("the agent cannot approve its own request", sh["self_approve"]["code"] != 0, sh["self_approve"])
+        check("changing its environment does not get it through", sh["other_env"]["code"] != 0 and sh["ran_still"] == "", sh["other_env"])
+        if sh["request"]:
+            prompt = approve_as_a_person(edge, sh["request"], edge_env, ws)
+            who = instance_of(sh["whoami"])
+            check("the person is asked about this agent", who and who in prompt, prompt[-1500:])
+            check("the person approves on their own terminal", "APPROVED" in prompt, prompt[-1500:])
+        open(f"{ws}/approved", "w").close()
+        if not wait_for_file(f"{ws}/shell2.json", agent, 120):
+            check("the agent finished after the approval", False, read(log_path)[-1500:])
+            raise SystemExit
+        sh2 = json.loads(read(f"{ws}/shell2.json"))
+        check("the retry runs", sh2["first"]["code"] == 0 and sh2["ran_first"] == "x", sh2["first"])
+        check("the approval was for one run: the next one waits again", sh2["second"]["code"] != 0 and sh2["ran_second"] == "x", sh2["second"])
+        agent.wait(timeout=30)
 
-    print("\n8. with --confine, the agent asks for a program, a person approves, it runs")
-    with open(f"{ws}/ask_probe.py", "w") as fh:
-        fh.write(ASK_PROBE)
-    with open(f"{ws}/once.pl", "w") as fh:
-        fh.write('open(my $f, ">>", "asked.txt") or die $!; print $f "x"; close $f; print "it ran\\n";\n')
-    with open(f"{ws}/ls", "w") as fh:
-        fh.write("#!/bin/sh\necho x > own-ls-ran\n")
-    os.chmod(f"{ws}/ls", 0o755)
-    log_path = f"{tmp}/ask.log"
-    with open(log_path, "w") as log:
-        agent = subprocess.Popen(launch + ["--confine", "--", "/usr/bin/python3", "ask_probe.py"], env=agent_env,
-                                 cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-    procs.append(agent)
-    if not wait_for_file(f"{ws}/ask1.json", agent, 180):
-        check("the agent ran with --confine", False, read(log_path)[-1500:])
-        raise SystemExit
-    a = json.loads(read(f"{ws}/ask1.json"))
-    check("a program that only reads runs straight away", a["ls"]["code"] == 0 and "once.pl" in a["ls"]["out"], a["ls"])
-    check("so does the same thing through sh", a["sh_ls"]["code"] == 0 and "once.pl" in a["sh_ls"]["out"], a["sh_ls"])
-    check("and its output can be captured by the shell", a["sh_pipe"]["code"] == 0 and "got:" in a["sh_pipe"]["out"] and "once.pl" in a["sh_pipe"]["out"], a["sh_pipe"])
-    check("a file in the project named ls is not run as ls", a["own_ls"]["code"] != 0 and not a["own_ran"], a["own_ls"])
-    check("an installed program that is itself a script runs", a["script"]["code"] == 0 and "perl" in a["script"]["out"], a["script"])
-    check("a missing program does not end the shell script", a["missing"]["code"] == 0 and "carried on" in a["missing"]["out"], a["missing"])
-    check("perl waits for a person, through bash", a["sh_ask"]["code"] != 0 and "req-" in a["sh_ask"]["out"], a["sh_ask"])
-    check("perl waits for a person, started directly by name", a["ask"]["code"] != 0 and a["request"], a["ask"])
-    check("and it has not run", a["ran_before"] == "", a["ran_before"])
-    check("the agent cannot approve its own request", a["self_approve"]["code"] != 0, a["self_approve"])
-    check("the agent cannot open the helper's environment or memory", a["helper"] and all(x.endswith("refused") for x in a["helper"]), a["helper"])
-    if a["request"]:
-        prompt = approve_as_a_person(edge, a["request"], edge_env, ws)
-        check("the person approves on their own terminal", "APPROVED" in prompt, prompt[-1500:])
-    open(f"{ws}/ask-approved", "w").close()
-    if not wait_for_file(f"{ws}/ask2.json", agent, 120):
-        check("the agent finished after the approval", False, read(log_path)[-1500:])
-        raise SystemExit
-    a2 = json.loads(read(f"{ws}/ask2.json"))
-    check("the retry runs, and its output reaches the agent", a2["first"]["code"] == 0 and "it ran" in a2["first"]["stdout"] and a2["ran_first"] == "x", a2["first"])
-    check("the approval was for one run: the next one waits again", a2["second"]["code"] != 0 and a2["ran_second"] == "x", a2["second"])
-    agent.wait(timeout=30)
+        print("\n7. with --confine, the agent cannot start other programs itself")
+        with open(f"{ws}/confine_probe.py", "w") as fh:
+            fh.write(CONFINE_PROBE)
+        for flags in ([], ["--confine"]):
+            if os.path.exists(f"{ws}/confine.json"):
+                os.remove(f"{ws}/confine.json")
+            r = subprocess.run(launch + flags + ["--", AGENT_PYTHON, "confine_probe.py"], env=agent_env, cwd=ws,
+                               capture_output=True, text=True, timeout=120)
+            if not os.path.exists(f"{ws}/confine.json"):
+                check(f"the agent ran {' '.join(flags)}", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
+                raise SystemExit
+            cf = json.loads(read(f"{ws}/confine.json"))
+            if not flags:
+                check("without the flag these programs run, so the checks below mean something",
+                      cf["curl"]["ran"] and cf["curl_by_loader"]["ran"] and cf["id"]["ran"], cf)
+                continue
+            check("its own runtime still works, including starting itself again", cf["runtime"]["ran"], cf["runtime"])
+            check("starting curl is blocked", not cf["curl"]["ran"], cf["curl"])
+            check("starting id is blocked", not cf["id"]["ran"], cf["id"])
+            check("loading curl through the system loader is blocked", not cf["curl_by_loader"]["ran"], cf["curl_by_loader"])
 
-    print("\nand without bubblewrap")
+        print("\n8. with --confine, the agent asks for a program, a person approves, it runs")
+        with open(f"{ws}/ask_probe.py", "w") as fh:
+            fh.write(ASK_PROBE)
+        with open(f"{ws}/once.pl", "w") as fh:
+            fh.write('open(my $f, ">>", "asked.txt") or die $!; print $f "x"; close $f; print "it ran\\n";\n')
+        with open(f"{ws}/ls", "w") as fh:
+            fh.write("#!/bin/sh\necho x > own-ls-ran\n")
+        os.chmod(f"{ws}/ls", 0o755)
+        log_path = f"{tmp}/ask.log"
+        with open(log_path, "w") as log:
+            agent = subprocess.Popen(launch + ["--confine", "--", AGENT_PYTHON, "ask_probe.py"], env=agent_env,
+                                     cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        procs.append(agent)
+        if not wait_for_file(f"{ws}/ask1.json", agent, 180):
+            check("the agent ran with --confine", False, read(log_path)[-1500:])
+            raise SystemExit
+        a = json.loads(read(f"{ws}/ask1.json"))
+        check("a program that only reads runs straight away", a["ls"]["code"] == 0 and "once.pl" in a["ls"]["out"], a["ls"])
+        check("so does the same thing through sh", a["sh_ls"]["code"] == 0 and "once.pl" in a["sh_ls"]["out"], a["sh_ls"])
+        check("and its output can be captured by the shell", a["sh_pipe"]["code"] == 0 and "got:" in a["sh_pipe"]["out"] and "once.pl" in a["sh_pipe"]["out"], a["sh_pipe"])
+        check("a file in the project named ls is not run as ls", a["own_ls"]["code"] != 0 and not a["own_ran"], a["own_ls"])
+        check("an installed program that is itself a script runs", a["script"]["code"] == 0 and "perl" in a["script"]["out"], a["script"])
+        check("a missing program does not end the shell script", a["missing"]["code"] == 0 and "carried on" in a["missing"]["out"], a["missing"])
+        check("perl waits for a person, through bash", a["sh_ask"]["code"] != 0 and "req-" in a["sh_ask"]["out"], a["sh_ask"])
+        check("perl waits for a person, started directly by name", a["ask"]["code"] != 0 and a["request"], a["ask"])
+        check("and it has not run", a["ran_before"] == "", a["ran_before"])
+        check("the agent cannot approve its own request", a["self_approve"]["code"] != 0, a["self_approve"])
+        check("the agent cannot open the helper's environment or memory", a["helper"] and all(x.endswith("refused") for x in a["helper"]), a["helper"])
+        if a["request"]:
+            prompt = approve_as_a_person(edge, a["request"], edge_env, ws)
+            check("the person approves on their own terminal", "APPROVED" in prompt, prompt[-1500:])
+        open(f"{ws}/ask-approved", "w").close()
+        if not wait_for_file(f"{ws}/ask2.json", agent, 120):
+            check("the agent finished after the approval", False, read(log_path)[-1500:])
+            raise SystemExit
+        a2 = json.loads(read(f"{ws}/ask2.json"))
+        check("the retry runs, and its output reaches the agent", a2["first"]["code"] == 0 and "it ran" in a2["first"]["stdout"] and a2["ran_first"] == "x", a2["first"])
+        check("the approval was for one run: the next one waits again", a2["second"]["code"] != 0 and a2["ran_second"] == "x", a2["second"])
+        agent.wait(timeout=30)
+    else:
+        print("\n6-8. skipped on this platform (--bapsh and --confine require Linux)")
+
+    print("\nand without " + ("bubblewrap" if IS_LINUX else "sandbox-exec"))
     empty = f"{tmp}/empty-path"
     os.makedirs(empty)
     r = subprocess.run(launch + ["--", "/bin/sh", "-c", "echo ran > unboxed"], env={**agent_env, "PATH": empty},

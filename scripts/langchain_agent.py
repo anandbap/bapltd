@@ -215,6 +215,19 @@ def main():
     ap.add_argument("--scripted-model", action="store_true", help="no model: for CI")
     ap.add_argument("--chat", action="store_true", help="type the prompts yourself")
     ARGS = ap.parse_args()
+    if os.environ.get("BAP_GATEWAY_URL"):
+        ARGS.gateway = os.environ["BAP_GATEWAY_URL"].rstrip("/")
+
+    try:
+        who = bapedge("whoami")
+        print(f"   identity -> SPIFFE ID: {who.get('instance_id')} (assurance={who.get('assurance')}, jkt={who.get('jkt')})", flush=True)
+        try:
+            svid = bapedge("svid", "--audience", ARGS.gateway)
+            print(f"   jwt-svid -> sub={svid.get('spiffe_id')} alg={svid.get('alg')} expires={svid.get('expires_at')}", flush=True)
+        except PermissionError as exc:
+            print(f"   jwt-svid -> unavailable ({exc})", flush=True)
+    except PermissionError as exc:
+        print(f"   identity -> unavailable ({exc})", flush=True)
 
     model = ScriptedChat() if ARGS.scripted_model else OllamaChat(model=ARGS.model)
     agent = build_agent(model, [orders_api], SYSTEM)

@@ -2169,7 +2169,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 							}
 							if pending != nil {
 								reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
-								suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
+								suggestion = authz.ApprovalNoticeFor(pending, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
 							}
 						}
 					}

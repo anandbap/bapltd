@@ -1,0 +1,191 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"bap-controlplane/internal/authz"
+	"bap-controlplane/internal/instances"
+	"bap-controlplane/internal/svid"
+	"bap-controlplane/pkg/jose"
+	"bap-controlplane/pkg/types"
+)
+
+// SetFederatedBundles configures external SPIFFE trust-domain JWKS bundles (for example from a
+// SPIRE server) whose JWT-SVIDs can be exchanged for BAP execution grants at POST /oauth2/token.
+func (s *Server) SetFederatedBundles(bundles map[string]jose.JWKS) {
+	s.federatedMu.Lock()
+	defer s.federatedMu.Unlock()
+	cp := make(map[string]jose.JWKS, len(bundles))
+	for td, b := range bundles {
+		td = strings.TrimSpace(td)
+		if td != "" {
+			cp[td] = jose.JWKS{Keys: append([]jose.JWK(nil), b.Keys...)}
+		}
+	}
+	s.federatedBundles = cp
+}
+
+func (s *Server) federatedBundleFor(trustDomain string) (jose.JWKS, bool) {
+	s.federatedMu.RLock()
+	b, ok := s.federatedBundles[trustDomain]
+	s.federatedMu.RUnlock()
+	if ok {
+		return b, true
+	}
+	raw := strings.TrimSpace(os.Getenv("BAP_FEDERATED_SPIFFE_BUNDLES"))
+	if raw == "" {
+		return jose.JWKS{}, false
+	}
+	var parsed map[string]jose.JWKS
+	if json.Unmarshal([]byte(raw), &parsed) != nil {
+		return jose.JWKS{}, false
+	}
+	s.SetFederatedBundles(parsed)
+	s.federatedMu.RLock()
+	b, ok = s.federatedBundles[trustDomain]
+	s.federatedMu.RUnlock()
+	return b, ok
+}
+
+// tryFederatedSVIDExchange checks whether subjectToken is a JWT-SVID from a configured federated
+// SPIFFE trust domain (e.g. SPIRE in Kubernetes) and exchanges it for a DPoP-bound BAP grant.
+// Returns true if it handled the HTTP response (success or error), false if no federated bundle
+// matches the token's trust domain.
+func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request, f url.Values, subjectToken string) bool {
+	j, err := jose.Parse(subjectToken)
+	if err != nil {
+		return false
+	}
+	var unverified struct {
+		Sub string `json:"sub"`
+	}
+	if json.Unmarshal(j.Payload, &unverified) != nil || !strings.HasPrefix(unverified.Sub, "spiffe://") {
+		return false
+	}
+	rest := strings.TrimPrefix(unverified.Sub, "spiffe://")
+	slash := strings.IndexByte(rest, '/')
+	if slash <= 0 {
+		return false
+	}
+	td := rest[:slash]
+	bundle, ok := s.federatedBundleFor(td)
+	if !ok {
+		return false
+	}
+
+	svidClaims, err := svid.VerifyFederated(subjectToken, bundle, s.minter.Issuer(), td, time.Now())
+	if err != nil {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "federated JWT-SVID rejected: "+err.Error())
+		return true
+	}
+	if s.policyStore != nil && s.policyStore.GetBundle().KillSwitch {
+		writeOAuthError(w, http.StatusForbidden, "access_denied", "Fleet is frozen")
+		return true
+	}
+
+	// Bind the resulting BAP grant to the caller's DPoP key.
+	dpopRes, err := jose.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, s.minter.Issuer()+"/oauth2/token", "", "", time.Now(), authz.DPoPWindow)
+	if err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_dpop_proof", err.Error())
+		return true
+	}
+	if err := s.minter.MarkDPoPUsed(dpopRes.JKT, dpopRes.Claims.Jti, dpopRes.Claims.Iat); err != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_dpop_proof", err.Error())
+		return true
+	}
+
+	var details []jose.OperationDetail
+	if err := json.Unmarshal([]byte(f.Get("authorization_details")), &details); err != nil || len(details) != 1 || details[0].Type != jose.OperationDetailType {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_authorization_details", "exactly one authorization_details entry of type "+jose.OperationDetailType+" is required")
+		return true
+	}
+	d := details[0]
+	if len(d.Actions) > 1 {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_authorization_details", "one action per grant")
+		return true
+	}
+	audience := f.Get("resource")
+	if audience == "" && len(d.Locations) == 1 {
+		audience = d.Locations[0]
+	}
+	action := ""
+	if len(d.Actions) == 1 {
+		action = d.Actions[0]
+	}
+	var constraints *types.GrantConstraints
+	if d.Limits != nil {
+		constraints = &types.GrantConstraints{MaxUses: d.Limits.MaxUses, MaxAmount: d.Limits.MaxAmount}
+	}
+
+	sum := sha256.Sum256([]byte(svidClaims.Sub))
+	agentID := "fed-" + hex.EncodeToString(sum[:8])
+	b64Pub := ""
+	if rawJWK, err := json.Marshal(dpopRes.JWK); err == nil {
+		// Derive raw 32-byte public key when Ed25519 so MintGrant sets cnf.jkt.
+		if dpopRes.JWK.Kty == "OKP" && dpopRes.JWK.Crv == "Ed25519" {
+			if raw, derr := base64.RawURLEncoding.DecodeString(dpopRes.JWK.X); derr == nil {
+				b64Pub = base64.StdEncoding.EncodeToString(raw)
+			}
+		}
+		_ = rawJWK
+	}
+	federatedAgent := &types.RegisteredAgent{
+		AgentID:         agentID,
+		AppID:           td,
+		InstanceID:      svidClaims.Sub,
+		SPIFFEID:        svidClaims.Sub,
+		AgentName:       "federated-spiffe-workload",
+		PublicKey:       b64Pub,
+		Status:          types.StatusActive,
+		PermittedScopes: []string{"*"},
+	}
+	bundlePolicy := s.policyStore.GetBundle()
+	policyVersion := "v0"
+	if s.policyStore != nil {
+		policyVersion = "v" + strings.TrimSpace(bundlePolicy.Digest)
+	}
+	token, _, _, err := s.minter.MintGrant(
+		federatedAgent,
+		"",
+		strings.Fields(f.Get("scope")),
+		f.Get("session_id"),
+		action,
+		d.Identifier,
+		constraints,
+		policyVersion,
+		audience,
+		authz.ForInstance(svidClaims.Sub, "", instances.AssuranceProcess),
+		func(c *authz.GrantClaims) {
+			if c.CnfJKT == "" {
+				c.CnfJKT = dpopRes.JKT
+			}
+		},
+	)
+	if err != nil {
+		writeOAuthError(w, http.StatusForbidden, "access_denied", "Failed to mint grant: "+err.Error())
+		return true
+	}
+	issued, _ := s.minter.Verify(token)
+	ttl := int(time.Until(time.Unix(issued.Exp, 0)).Seconds())
+	if ttl < 0 {
+		ttl = 0
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"access_token":      token,
+		"issued_token_type": types.RFC8693TokenTypeAccessToken,
+		"token_type":        "DPoP",
+		"expires_in":        ttl,
+		"scope":             strings.Join(issued.Scopes, " "),
+		"spiffe_id":         svidClaims.Sub,
+	})
+	return true
+}

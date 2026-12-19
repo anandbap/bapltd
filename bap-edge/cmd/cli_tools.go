@@ -1082,6 +1082,7 @@ func RunStatus(args []string) error {
 				"out_of_sync_reason": outOfSyncReason,
 				"auth_mode":          authModeLabel,
 				"agent_id":           creds.AgentID,
+				"spiffe_id":          creds.SPIFFEID,
 				"app_id":             creds.AppID,
 				"user_email":         creds.UserEmail,
 				"department":         creds.Department,
@@ -1215,6 +1216,9 @@ func RunStatus(args []string) error {
 			fmt.Printf("  IdP Groups:       %v\n", creds.Groups)
 		}
 		fmt.Printf("  Agent Workload:   %s (App: %s)\n", creds.AgentID, creds.AppID)
+		if creds.SPIFFEID != "" {
+			fmt.Printf("  SPIFFE ID:        %s\n", creds.SPIFFEID)
+		}
 	} else if outOfSync {
 		fmt.Printf("  Enrollment:       OUT OF SYNC [⚠️  Central Control Plane has no record of this enrollment]\n")
 		fmt.Printf("  Sync Diagnostic:  %s\n", outOfSyncReason)

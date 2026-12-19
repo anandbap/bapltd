@@ -1406,7 +1406,7 @@ func RunExec(args []string) {
 									if refusal := authz.NativeApprovalRefusal(*targetFlag, res, reqResources[0], wsRoot); refusal != nil {
 										suggestion = fmt.Sprintf("BAP BOUNDARY: %v. No approval request was raised for %s. AGENT: stop and tell the developer; do not retry.", refusal, *targetFlag)
 									} else if pending := raiseHITLRequest(ec.sessionID, ec.source, "NATIVE_TOOL", *toolNameFlag+" "+*targetFlag, reqActions, reqResources, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
-										suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Native tool action %s on %s requires human approval.", action, *targetFlag), "retry once approved.")
+										suggestion = authz.ApprovalNoticeFor(pending, fmt.Sprintf("Native tool action %s on %s requires human approval.", action, *targetFlag), "retry once approved.")
 									}
 								}
 							}
@@ -1724,7 +1724,7 @@ func RunExec(args []string) {
 							} else if authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr) {
 								if pending := raiseShellHITLRequest(fullCommand, workspaceRoot, ec.shell, ec.sessionID, ec.source, reqActions, reqResources, zspErr); pending != nil {
 									reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
-									suggestion = authz.ApprovalNotice(pending.ID, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
+									suggestion = authz.ApprovalNoticeFor(pending, fmt.Sprintf("Action(s) %s require verified human approval.", suggestedActions), "retry your command once the developer approves.")
 								}
 							}
 						}

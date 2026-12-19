@@ -255,3 +255,25 @@ func ApprovalNotice(id, detail, agentTail string) string {
 		"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; %s",
 		id, id, id, detail, id, id, agentTail)
 }
+
+// ApprovalNoticeFor builds the refusal text for a pending request. It only includes the
+// `bapedge zsp approve <id> --session` tip when the request's command actually qualifies for
+// a session scope, so developers are not nudged toward a flag that will fall back to one-time
+// approval.
+func ApprovalNoticeFor(p *PendingApproval, detail, agentTail string) string {
+	id, cmd := "", ""
+	if p != nil {
+		id, cmd = p.ID, p.Command
+	}
+	tip := ""
+	if cmd != "" {
+		if scope, err := SessionScope(cmd); err == nil {
+			tip = fmt.Sprintf("DEVELOPER TIP: 'bapedge zsp approve %s --session' allows %s for the rest of this session (4h).\n", id, scope)
+		}
+	}
+	return fmt.Sprintf("HUMAN APPROVAL REQUIRED [%s]: run 'bapedge zsp approve %s' in your terminal.\n"+
+		"Pending Request ID: %s\n%s\n"+
+		"%s"+
+		"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; %s",
+		id, id, id, detail, tip, id, agentTail)
+}

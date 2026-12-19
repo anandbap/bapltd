@@ -138,7 +138,7 @@ func rememberApproval(zspDir string, p authz.PendingApproval, ttl time.Duration)
 func sessionNote(zspDir string, p authz.PendingApproval, ttl time.Duration) (scope, note string, err error) {
 	scope, err = authz.CheckSessionApprovable(zspDir, p)
 	if err != nil {
-		return "", "", fmt.Errorf("%w. Approve it without --session", err)
+		return "", "", err
 	}
 	return scope, fmt.Sprintf("\n[BAP] Approving for this session will let session %s run without asking:\n"+
 		"    %s   (for %d hour(s), in %s)\n"+

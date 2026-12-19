@@ -350,6 +350,13 @@ func claudeSettingsPaths(workspace, home string) ([]string, map[string]bool) {
 }
 
 func RunClaude(args []string) (result error) {
+	useSandbox, agentArgs, err := buildSandboxedAgentArgs("claude", args)
+	if err != nil {
+		return err
+	}
+	if useSandbox {
+		return RunAgent(agentArgs)
+	}
 	if handled, err := reexecUnderWinpty("claude", args); handled {
 		return err
 	}

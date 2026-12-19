@@ -113,6 +113,7 @@ policy-trust.json
 manual-acceptance-results.json
 .bapstate/
 .bap/
+.bapdemo/
 .ltd/
 
 # ==============================================================================
