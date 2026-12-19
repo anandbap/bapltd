@@ -21,18 +21,30 @@ func CallerPID(client, server *net.TCPAddr) (int, error) {
 	if client == nil || server == nil || !client.IP.IsLoopback() || !server.IP.IsLoopback() {
 		return 0, errors.New("only loopback connections are supported")
 	}
-	out, err := exec.Command("lsof", "-nP", "-F", "p", fmt.Sprintf("-iTCP@127.0.0.1:%d", client.Port), "-sTCP:ESTABLISHED").Output()
+	clientAddr := net.JoinHostPort(client.IP.String(), strconv.Itoa(client.Port))
+	serverAddr := net.JoinHostPort(server.IP.String(), strconv.Itoa(server.Port))
+	out, err := exec.Command("lsof", "-nP", "-F", "pn", "-iTCP@"+clientAddr, "-sTCP:ESTABLISHED").Output()
 	if err != nil {
 		return 0, fmt.Errorf("cannot resolve loopback peer pid: %w", err)
 	}
-	self := os.Getpid()
-	for _, line := range strings.Split(string(out), "\n") {
-		if !strings.HasPrefix(line, "p") {
+	return parseLsofCallerPID(string(out), clientAddr+"->"+serverAddr)
+}
+
+func parseLsofCallerPID(out, wantConn string) (int, error) {
+	currentPID := 0
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "p") {
+			pid, err := strconv.Atoi(line[1:])
+			if err == nil && pid > 0 {
+				currentPID = pid
+			} else {
+				currentPID = 0
+			}
 			continue
 		}
-		pid, perr := strconv.Atoi(strings.TrimSpace(line[1:]))
-		if perr == nil && pid > 0 && pid != self {
-			return pid, nil
+		if strings.HasPrefix(line, "n") && currentPID > 0 && line[1:] == wantConn {
+			return currentPID, nil
 		}
 	}
 	return 0, errors.New("cannot find owning process for loopback connection")
