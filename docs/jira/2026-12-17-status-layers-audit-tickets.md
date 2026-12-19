@@ -354,6 +354,10 @@ which `render.yaml` never set; it now falls back to `RENDER_EXTERNAL_URL`. Confi
 real machine. Still open: the free plan loses switches and the machine list on every restart (needs persistent
 storage).
 
+### NEW-43 (Feature, High) Simpler danger zone and an admin Events tab (BAP-1749) - CODE WRITTEN 2026-12-19
+One form with a risk tick box replaces three pop-ups. `GET /api/v1/admin/events` and the Events tab show what
+machines are doing. Open: events are in memory only and are lost on restart or spin-down.
+
 ### NEW-19 (Gap, Medium) Layer 1 hook plugins Degraded/Unverified for 4 of 5 clients - OPEN
 claude-code, copilot, antigravity, codex plugins show Degraded; no hook evidence in 24h while the broker reports.
 Investigate per client whether the hook is unapproved, not installed, or not firing.

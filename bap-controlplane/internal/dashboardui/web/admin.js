@@ -184,7 +184,7 @@
   }
   var evShown = false, evTimer = null, evList = [];
   var EV_LABEL = {heartbeat: ['Heartbeat', 'off'], policy_sync: ['Policy sync', 'g'], check_in: ['Check-in', 'g'], sweep: ['Audit sweep', 'g'],
-    register: ['Registered', 'g'], deregister: ['Signed out', 'a'], refused: ['Refused', 'r'], admin: ['Admin change', 'a']};
+    register: ['Registered', 'g'], instance: ['Agent instance', 'g'],deregister: ['Signed out', 'a'], refused: ['Refused', 'r'], admin: ['Admin change', 'a']};
   function renderEvents() {
     var kind = $('evKind').value, q = $('evSearch').value.trim().toLowerCase();
     var rows = evList.filter(function (e) {
