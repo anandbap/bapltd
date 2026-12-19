@@ -1986,15 +1986,19 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 	if command != "" {
 		unwrapped, unwrapErr := unwrapPluginBrokerCommand(command, sessionID)
 		if unwrapErr != nil && shadow {
-			recordPluginShadow(sessionID, normClient, command, "Security Invariant Violation: "+unwrapErr.Error())
+			recordPluginShadow(sessionID, normClient, command, brokerRefusalReason(unwrapErr))
 			unwrapped, unwrapErr = brokerCommand{Command: command}, nil
 		}
 		if unwrapErr != nil {
+			// Repeats of the same refusal halt the turn.
+			brk := newDenialBreaker(sessionID, authz.DenialKey("unreadable-wrapper", unwrapErr.Error(), command), "unreadable command")
 			return types.ExecResponse{
 				Allowed:    false,
 				ExitCode:   1,
-				Reason:     "Security Invariant Violation: " + unwrapErr.Error(),
-				Suggestion: `Use 'bapedge exec --shell <shell> "<command>"' with the whole command inside one pair of quotes (only --shell and --shell-hint are accepted). Run BAPEdge control commands (such as bapedge zsp status) standalone without chaining operators.`,
+				Reason:     brokerRefusalReason(unwrapErr),
+				Suggestion: brk.wrap(`Use 'bapedge exec --shell <shell> "<command>"' with the whole command inside one pair of quotes (only --shell and --shell-hint are accepted). Run BAPEdge control commands (such as bapedge zsp status) standalone without chaining operators.`),
+				Halt:       brk.halt,
+				StopReason: brk.stop,
 			}
 		}
 		command, declaredShell = unwrapped.Command, unwrapped.Shell

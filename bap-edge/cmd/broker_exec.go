@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -42,6 +43,21 @@ func brokerExecError(format string, args ...any) error {
 	return fmt.Errorf("untrusted BAPEdge invocation: "+format, args...)
 }
 
+// syntaxMistake marks a command refused only for how it was quoted or written. It is still refused.
+type syntaxMistake struct{ error }
+
+func brokerSyntaxError(format string, args ...any) error {
+	return syntaxMistake{brokerExecError(format, args...)}
+}
+
+// brokerRefusalReason labels every other unreadable wrapper a violation, which ends the agent's turn.
+func brokerRefusalReason(err error) string {
+	if errors.As(err, &syntaxMistake{}) {
+		return err.Error()
+	}
+	return "Security Invariant Violation: " + err.Error()
+}
+
 // nextBrokerToken splits off the first whitespace-delimited token, keeping quoted spans together.
 func nextBrokerToken(s string) (string, string) {
 	s = strings.TrimLeft(s, " \t")
@@ -72,15 +88,15 @@ func unquoteBrokerValue(v string) string {
 func checkBrokerQuoted(quote byte, content string) error {
 	if quote == '\'' {
 		if strings.Contains(content, `^"`) {
-			return brokerExecError(`'^"' inside a single-quoted command is not permitted`)
+			return brokerSyntaxError(`'^"' inside a single-quoted command is not permitted`)
 		}
 		return nil
 	}
 	if strings.Contains(content, "`") || brokerExpansionRe.MatchString(content) || brokerCmdVariableRe.MatchString(content) {
-		return brokerExecError("variable or command substitution inside double quotes is expanded before BAP can check it (use single quotes)")
+		return brokerSyntaxError("variable or command substitution inside double quotes is expanded before BAP can check it (use single quotes)")
 	}
 	if strings.Contains(content, `\\`) || strings.HasSuffix(content, `\`) {
-		return brokerExecError("backslash escapes inside double quotes are not permitted (use single quotes)")
+		return brokerSyntaxError("backslash escapes inside double quotes are not permitted (use single quotes)")
 	}
 	return nil
 }
@@ -95,7 +111,7 @@ func checkBrokerBare(command string) error {
 			bare = rest[:start]
 		}
 		if !brokerBareCommandRe.MatchString(bare) {
-			return brokerExecError("chaining, redirection and expansion are not permitted outside the quoted command (put the whole command in quotes)")
+			return brokerSyntaxError("chaining, redirection and expansion are not permitted outside the quoted command (put the whole command in quotes)")
 		}
 		if start < 0 {
 			return nil
@@ -103,7 +119,7 @@ func checkBrokerBare(command string) error {
 		quote := rest[start]
 		end := strings.IndexByte(rest[start+1:], quote)
 		if end < 0 {
-			return brokerExecError("unbalanced quotes")
+			return brokerSyntaxError("unbalanced quotes")
 		}
 		if err := checkBrokerQuoted(quote, rest[start+1:start+1+end]); err != nil {
 			return err
@@ -138,10 +154,10 @@ func parseDirectBrokerExec(command string) (brokerCommand, error) {
 	none := brokerCommand{}
 	command = strings.TrimSpace(command)
 	if strings.ContainsAny(command, "\r\n\x00") {
-		return none, brokerExecError("the direct exec form must be a single line")
+		return none, brokerSyntaxError("the direct exec form must be a single line")
 	}
 	if strings.ContainsAny(command, brokerTypographicQuotes) {
-		return none, brokerExecError("typographic quote characters are not permitted")
+		return none, brokerSyntaxError("typographic quote characters are not permitted")
 	}
 
 	executable, rest := nextBrokerToken(command)
@@ -199,10 +215,10 @@ func parseDirectBrokerExec(command string) (brokerCommand, error) {
 	if quote := rest[0]; quote == '"' || quote == '\'' {
 		end := strings.IndexByte(rest[1:], quote)
 		if end < 0 {
-			return none, brokerExecError("unbalanced quotes")
+			return none, brokerSyntaxError("unbalanced quotes")
 		}
 		if end+2 != len(rest) {
-			return none, brokerExecError("unexpected text after the quoted command (put the whole command inside one pair of quotes)")
+			return none, brokerSyntaxError("unexpected text after the quoted command (put the whole command inside one pair of quotes)")
 		}
 		content := rest[1 : end+1]
 		if err := checkBrokerQuoted(quote, content); err != nil {
@@ -225,7 +241,7 @@ func parseDirectBrokerExec(command string) (brokerCommand, error) {
 	// policy parser cannot see what it would run. "auto" may select cmd.exe.
 	if parsed.Shell == "cmd" || parsed.Shell == "auto" {
 		if strings.ContainsAny(parsed.Command, "'^") || brokerCmdVariableRe.MatchString(parsed.Command) {
-			return none, brokerExecError("single quotes, '^' and %%VAR%% are not permitted with --shell %s", parsed.Shell)
+			return none, brokerSyntaxError("single quotes, '^' and %%VAR%% are not permitted with --shell %s", parsed.Shell)
 		}
 	}
 	if nestedBrokerExecution(parsed.Command) {
