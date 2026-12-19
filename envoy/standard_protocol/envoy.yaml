@@ -1,0 +1,143 @@
+# ==============================================================================
+# BAP Standard-Protocol Validation in Envoy (RFC 9068 + JWKS + RFC 9449 DPoP)
+#
+# 1. envoy.filters.http.jwt_authn (built-in, zero custom code):
+#      - Fetches public keys from bap-controlplane /.well-known/jwks.json
+#      - Extracts token from "Authorization: DPoP <jwt>"
+#      - Verifies signature, issuer, audience, exp/nbf
+#      - Forwards verified claims JSON in header: x-bap-grant-payload
+#
+# 2. envoy.filters.http.ext_authz (tiny standalone DPoP verifier):
+#      - Verifies RFC 9449 DPoP proof against cnf.jkt in x-bap-grant-payload
+#      - Enforces jti replay protection and action/scope matching
+# ==============================================================================
+
+static_resources:
+  listeners:
+  - name: bap_standard_ingress
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 10000
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: bap_standard_http
+          normalize_path: true
+          merge_slashes: true
+          path_with_escaped_slashes_action: REJECT_REQUEST
+          route_config:
+            name: protected_routes
+            virtual_hosts:
+            - name: backend
+              domains: ["*"]
+              routes:
+              - match:
+                  prefix: "/"
+                route:
+                  cluster: backend_service
+                  timeout: 5s
+
+          http_filters:
+          # Stage 1: Standard RFC 9068 JWT + JWKS validation (built into Envoy)
+          - name: envoy.filters.http.jwt_authn
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+              providers:
+                bap_issuer:
+                  issuer: "http://host.containers.internal:8080"
+                  audiences:
+                  - "urn:bap:gateway"
+                  from_headers:
+                  - name: Authorization
+                    value_prefix: "DPoP "
+                  forward: true
+                  forward_payload_header: x-bap-grant-payload
+                  remote_jwks:
+                    http_uri:
+                      uri: "http://host.containers.internal:8080/.well-known/jwks.json"
+                      cluster: bap_controlplane_jwks
+                      timeout: 2s
+                    cache_duration: 300s
+              rules:
+              - match:
+                  prefix: "/"
+                requires:
+                  provider_name: bap_issuer
+
+          # Stage 2: Tiny ext_authz verifier for RFC 9449 DPoP key-binding
+          - name: envoy.filters.http.ext_authz
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+              http_service:
+                path_prefix: "/verify"
+                server_uri:
+                  uri: "http://host.containers.internal:9091"
+                  cluster: bap_dpop_verifier
+                  timeout: 1s
+                authorization_request:
+                  allowed_headers:
+                    patterns:
+                    - exact: "authorization"
+                    - exact: "dpop"
+                    - exact: "x-bap-grant-payload"
+                    - exact: "x-forwarded-proto"
+                    - exact: "host"
+                authorization_response:
+                  allowed_upstream_headers:
+                    patterns:
+                    - exact: "x-bap-agent"
+                    - exact: "x-bap-grant-id"
+              failure_mode_allow: false
+
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+  - name: bap_controlplane_jwks
+    type: LOGICAL_DNS
+    dns_lookup_family: V4_ONLY
+    connect_timeout: 1s
+    lb_policy: ROUND_ROBIN
+    load_assignment:
+      cluster_name: bap_controlplane_jwks
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: host.containers.internal
+                port_value: 8080
+
+  - name: bap_dpop_verifier
+    type: LOGICAL_DNS
+    dns_lookup_family: V4_ONLY
+    connect_timeout: 1s
+    lb_policy: ROUND_ROBIN
+    load_assignment:
+      cluster_name: bap_dpop_verifier
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: host.containers.internal
+                port_value: 9091
+
+  - name: backend_service
+    type: LOGICAL_DNS
+    dns_lookup_family: V4_ONLY
+    connect_timeout: 1s
+    lb_policy: ROUND_ROBIN
+    load_assignment:
+      cluster_name: backend_service
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: host.containers.internal
+                port_value: 8090
