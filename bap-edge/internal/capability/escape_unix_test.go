@@ -43,6 +43,7 @@ try template 'cat .env.example'
 try write 'echo x > ordinary.txt'`
 
 	var cmd *exec.Cmd
+	var profile string
 	if runtime.GOOS == "linux" {
 		args, err := BwrapArgs(New(ws), []string{"/bin/sh", "-c", script})
 		if err != nil {
@@ -50,9 +51,10 @@ try write 'echo x > ordinary.txt'`
 		}
 		cmd = exec.Command("bwrap", args...)
 	} else {
-		profile, err := SeatbeltProfile(New(ws))
-		if err != nil {
-			t.Fatal(err)
+		var perr error
+		profile, perr = SeatbeltProfile(New(ws))
+		if perr != nil {
+			t.Fatal(perr)
 		}
 		cmd = exec.Command("/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", script)
 	}
