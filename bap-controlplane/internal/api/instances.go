@@ -121,7 +121,7 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.events.add("register", agent.InstanceID, "agent instance registered: "+req.Definition)
+	s.events.add("instance", agent.InstanceID,"agent instance registered: "+req.Definition)
 	writeJSON(w, http.StatusOK, in)
 }
 

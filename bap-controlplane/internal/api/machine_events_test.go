@@ -23,6 +23,22 @@ func TestMachineEventsAreAdminOnlyAndShowCheckIns(t *testing.T) {
 	}
 }
 
+func TestMachineEventsShowTheDangerOptionsAMachineWasSent(t *testing.T) {
+	s, pol := newSettingsServer(t, t.TempDir())
+	pol.SetIssuer("https://cp.example.com")
+	token, _ := enroll(t, s, "dev-box", "inst-a", "asset-a")
+	if code, body := dangerPost(s, true, enableBody("asset-a")); code != http.StatusOK {
+		t.Fatalf("enable: %d %s", code, body)
+	}
+	syncGrants(t, s, token, "asset-a")
+	w := call(s, http.MethodGet, "/api/v1/admin/events", nil, map[string]string{"X-BAP-Admin-Token": "admin-secret-test"})
+	for _, want := range []string{`"kind":"policy_sync"`, "danger: audit-mode", `"kind":"admin"`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("missing %s in %s", want, w.Body.String())
+		}
+	}
+}
+
 func TestEventLogCollapsesRepeatsAndCapsEachKind(t *testing.T) {
 	var l eventLog
 	l.add("register", "m1", "registered")

@@ -3211,11 +3211,6 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	var sessionFound, agentFound bool
 	// The event names the machine when the session is known, otherwise the id that was sent.
 	machine, detail := id, "session "+id
-	if s.sessionStore != nil {
-		if sess, err := s.sessionStore.GetSummary(id); err == nil && sess.InstanceID != "" {
-			machine = sess.InstanceID
-		}
-	}
 	// Every answer below that stops the session is a 200, so read the decision from the reply itself.
 	stopped, send := "", writeJSON
 	writeJSON := func(w http.ResponseWriter, code int, v any) {
@@ -3247,6 +3242,9 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if sess, err := s.sessionStore.GetSummary(id); err == nil {
+			if sess.InstanceID != "" {
+				machine = sess.InstanceID
+			}
 			parentRevoked := false
 			if sess.ParentSessionID != "" && s.sessionStore.IsRevoked(sess.ParentSessionID) {
 				parentRevoked = true
