@@ -112,18 +112,23 @@
   var dangerData = null, dangerBusy = false;
   function dangerControls() {
     var off = !authorized() || dangerBusy;
-    if ($('dzAsset')) $('dzAsset').disabled = off;
-    if ($('dzList') && $('dzList').querySelectorAll) Array.prototype.forEach.call($('dzList').querySelectorAll('button'), function (b) { b.disabled = off; });
+    if (!$('dzAsset')) return;
+    var on = dangerEntry(), ready = !off && !!$('dzAsset').value && !!$('dzOption').value;
+    ['dzAsset', 'dzOption', 'dzHours', 'dzReason', 'dzAccept'].forEach(function (id) { $(id).disabled = off; });
+    $('dzOn').disabled = !ready || !$('dzAccept').checked;
+    $('dzOff').disabled = !ready || !on;
   }
+  function dangerOnFor(asset) { return (dangerData && dangerData.danger.on && dangerData.danger.on[asset]) || {}; }
+  function dangerEntry() { return dangerOnFor($('dzAsset').value)[$('dzOption').value]; }
   function dangerMachines(data) {
     var seen = {}, out = [];
     Object.keys(data.enrolled_assets || {}).forEach(function (k) { var a = data.enrolled_assets[k]; if (a && !seen[a]) { seen[a] = 1; out.push(a); } });
     return out.sort();
   }
   function renderDanger(data) {
-    if (!data || !data.danger || !$('dzList')) return;
+    if (!data || !data.danger || !$('dzAsset')) return;
     dangerData = data;
-    var d = data.danger, machines = dangerMachines(data), sel = $('dzAsset'), keep = sel.value;
+    var d = data.danger, machines = dangerMachines(data), sel = $('dzAsset'), keep = sel.value, opt = $('dzOption'), keepOpt = opt.value || 'audit-mode';
     // People know a machine by the name it registered with, not by its hardware id: show both.
     var enrolled = data.enrolled_assets || {};
     sel.innerHTML = machines.map(function (a) {
@@ -131,18 +136,28 @@
       return '<option value="' + esc(a) + '">' + esc(names + ' · machine id ' + a) + '</option>';
     }).join('');
     if (machines.indexOf(keep) >= 0) sel.value = keep;
-    var asset = sel.value, on = (d.on && d.on[asset]) || {};
-    $('dzList').innerHTML = machines.length ? '<table style="width:100%"><tbody>' + (d.options || []).map(function (o) {
-      var e = on[o.id];
-      return '<tr style="border-top:1px solid #d0d7de"><td style="padding:8px 4px"><b>' + esc(o.title) + '</b><br><span>' + esc(o.consequence) + '</span>' +
-        (e ? '<br><b style="color:#cf222e">ON until ' + esc(e.until) + '</b> · ' + esc(e.reason) : '<br>Off (default)') + '</td>' +
-        '<td align="right" style="padding:8px 4px;white-space:nowrap">' + (e
-          ? '<button class="btn" data-dz-off="' + esc(o.id) + '">Switch off</button>'
-          : '<button class="btn" style="border-color:#cf222e;color:#cf222e" data-dz-on="' + esc(o.id) + '">Switch on…</button>') + '</td></tr>';
-    }).join('') + '</tbody></table>' : '<p>No enrolled machines yet.</p>';
+    var options = d.options || [];
+    opt.innerHTML = options.map(function (o) { return '<option value="' + esc(o.id) + '">' + esc(o.title) + '</option>'; }).join('');
+    if (options.some(function (o) { return o.id === keepOpt; })) opt.value = keepOpt;
+    showDanger();
     showMessage('dzStatus', d.problem ? 'Nothing can be switched on: ' + d.problem + '.' : 'Grants are issued for ' + (d.issuer || '?') + ' and last at most 2 hours each, renewed while the switch is on.');
+  }
+  // What the chosen option costs, and everything already on for the chosen machine.
+  function showDanger() {
+    if (!dangerData) return;
+    var d = dangerData.danger, options = d.options || [], on = dangerOnFor($('dzAsset').value);
+    var title = function (id) { var o = options.filter(function (x) { return x.id === id; })[0]; return o ? o.title : id; };
+    var chosen = options.filter(function (o) { return o.id === $('dzOption').value; })[0];
+    var active = Object.keys(on).map(function (id) {
+      return '<b style="color:#cf222e">ON until ' + esc(on[id].until) + ': ' + esc(title(id)) + '</b> · ' + esc(on[id].reason);
+    });
+    $('dzInfo').innerHTML = !dangerMachines(dangerData).length ? '<p>No enrolled machines yet.</p>' :
+      (chosen ? '<p>' + esc(chosen.consequence) + '</p>' : '') + '<p>' + (active.join('<br>') || 'Nothing is switched on for this machine.') + '</p>';
     dangerControls();
   }
+  // A new machine starts from the defaults; the risk box never carries over to a new choice.
+  function onDangerMachine() { $('dzHours').value = '1'; $('dzReason').value = 'Development testing'; onDangerOption(); }
+  function onDangerOption() { $('dzAccept').checked = false; showDanger(); }
   function saveDanger(body) {
     if (!authorized() || dangerBusy) return Promise.resolve();
     var run = epoch;
@@ -150,24 +165,55 @@
     return post('/api/v1/admin/policy/settings', {danger: body}).then(function (data) {
       if (run !== epoch) return;
       if (!data || !data.danger) throw new Error((data && (data.error || data.message)) || 'the control plane did not confirm the change');
+      $('dzAccept').checked = false;
       renderDanger(data);
-      showMessage('dzStatus', $('dzStatus').textContent + ' Saved.');
+      showMessage('dzStatus', $('dzStatus').textContent + ' Saved; the machine picks it up at its next sync.');
     }).catch(function (err) { if (run === epoch) { renderDanger(dangerData); showMessage('dzStatus', 'Not saved: ' + err.message); } })
       .finally(function () { if (run === epoch) { dangerBusy = false; dangerControls(); } });
   }
-  function onDangerClick(event) {
-    var b = event.target.closest && event.target.closest('button');
-    if (!b || b.disabled) return Promise.resolve();
-    var asset = $('dzAsset').value, off = b.getAttribute('data-dz-off'), on = b.getAttribute('data-dz-on');
-    if (off) return saveDanger({asset_id: asset, option: off, enabled: false});
-    if (!on) return Promise.resolve();
-    var hours = root.prompt('Switch this on for how many hours? (up to 24)', '1');
-    if (hours === null) return Promise.resolve();
-    var reason = root.prompt('Why? This is recorded in the audit trail.');
-    if (reason === null || !reason.trim()) { showMessage('dzStatus', 'Not saved: say why.'); return Promise.resolve(); }
-    var confirmId = root.prompt('This loosens enforcement on ' + asset + '.\nType the machine id to confirm:');
-    if (confirmId === null) return Promise.resolve();
-    return saveDanger({asset_id: asset, option: on, enabled: true, hours: parseFloat(hours), reason: reason.trim(), confirm: confirmId.trim()});
+  function switchDanger(enable) {
+    var asset = $('dzAsset').value, option = $('dzOption').value;
+    if (!asset || !option) return Promise.resolve();
+    if (!enable) return saveDanger({asset_id: asset, option: option, enabled: false});
+    if (!$('dzAccept').checked) return Promise.resolve();
+    var hours = parseFloat($('dzHours').value), reason = $('dzReason').value.trim();
+    if (!(hours > 0 && hours <= 24)) { showMessage('dzStatus', 'Not saved: choose up to 24 hours.'); return Promise.resolve(); }
+    if (!reason) { showMessage('dzStatus', 'Not saved: say why.'); return Promise.resolve(); }
+    // The API wants the machine id repeated; ticking the box is the confirmation here.
+    return saveDanger({asset_id: asset, option: option, enabled: true, hours: hours, reason: reason, confirm: asset});
+  }
+  var evShown = false, evTimer = null, evList = [];
+  var EV_LABEL = {heartbeat: ['Heartbeat', 'off'], policy_sync: ['Policy sync', 'g'], check_in: ['Check-in', 'g'], sweep: ['Audit sweep', 'g'],
+    register: ['Registered', 'g'], instance: ['Agent instance', 'g'],deregister: ['Signed out', 'a'], refused: ['Refused', 'r'], admin: ['Admin change', 'a']};
+  function renderEvents() {
+    var kind = $('evKind').value, q = $('evSearch').value.trim().toLowerCase();
+    var rows = evList.filter(function (e) {
+      return (!kind || e.kind === kind) && (!q || [e.name, e.machine, e.detail].join(' ').toLowerCase().indexOf(q) >= 0);
+    });
+    $('evRows').innerHTML = rows.slice(0, 300).map(function (e) {
+      var label = EV_LABEL[e.kind] || [e.kind, 'off'];
+      return '<tr><td style="white-space:nowrap">' + esc(new Date(e.last).toLocaleString()) + '</td><td><span class="pill ' + label[1] + '">' + esc(label[0]) + '</span></td>' +
+        '<td>' + esc(e.name || '') + '<br><small>' + esc(e.machine || '') + '</small></td><td>' + esc(e.detail || '') + '</td><td>' + esc(e.count) + '</td></tr>';
+    }).join('') || '<tr><td colspan="5">No matching events.</td></tr>';
+    showMessage('evStatus', rows.length + ' of ' + evList.length + ' rows' + (rows.length > 300 ? ', showing the newest 300' : '') + ' · refreshes every 5s');
+  }
+  function loadEvents() {
+    if (!evShown || !authorized()) return Promise.resolve();
+    var run = epoch;
+    return deps.getJSON('/api/v1/admin/events').then(function (data) {
+      if (run !== epoch || !evShown) return;
+      evList = data.events || []; renderEvents();
+    }).catch(function (err) { if (run === epoch) showMessage('evStatus', 'Could not load events: ' + err.message); });
+  }
+  // Poll only while the tab is open and an admin is signed in.
+  function refreshEventsView() {
+    if (!$('evRows')) return;
+    if (evTimer) { root.clearInterval(evTimer); evTimer = null; }
+    var allow = authorized();
+    $('evLocked').hidden = allow;
+    $('evWorkspace').hidden = !allow;
+    if (!allow) { evList = []; $('evRows').innerHTML = ''; showMessage('evStatus', 'Not loaded.'); return; }
+    if (evShown) { loadEvents(); evTimer = root.setInterval(loadEvents, 5000); }
   }
   function loadPromptMode() {
     if (!authorized()) return Promise.resolve();
@@ -448,7 +494,8 @@
     promptMode = null; promptBusy = false; showMessage('promptStatus', 'Not loaded.');
     permData = null; permBusy = false; if ($('permList')) { $('permList').innerHTML = ''; $('permPresets').innerHTML = ''; showMessage('permStatus', 'Not loaded.'); }
     grantRules = null; grantBusy = false; if ($('grList')) { $('grList').innerHTML = ''; $('grEnforce').checked = false; showMessage('grStatus', 'Not loaded.'); }
-    dangerData = null; dangerBusy = false; if ($('dzList')) { $('dzList').innerHTML = ''; $('dzAsset').innerHTML = ''; showMessage('dzStatus', 'Not loaded.'); }
+    dangerData = null; dangerBusy = false; if ($('dzAsset')) { $('dzInfo').innerHTML = ''; $('dzAsset').innerHTML = ''; $('dzOption').innerHTML = ''; $('dzAccept').checked = false; showMessage('dzStatus', 'Not loaded.'); }
+    refreshEventsView();
     if ($('permSuggestions')) { $('permSuggestions').innerHTML = ''; showMessage('permSuggestStatus', 'Not loaded.'); }
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
@@ -469,7 +516,18 @@
       if ($('permSuggestions')) $('permSuggestions').addEventListener('click', onSuggestClick);
       if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
       if ($('grList')) { $('grEnforce').addEventListener('change', onGrantEnforce); $('grAdd').addEventListener('click', addGrantRule); $('grList').addEventListener('click', onGrantRemove); }
-      if ($('dzList')) { $('dzList').addEventListener('click', onDangerClick); $('dzAsset').addEventListener('change', function () { renderDanger(dangerData); }); }
+      if ($('dzAsset')) {
+        $('dzAsset').addEventListener('change', onDangerMachine);
+        $('dzOption').addEventListener('change', onDangerOption);
+        $('dzAccept').addEventListener('change', dangerControls);
+        $('dzOn').addEventListener('click', function () { return switchDanger(true); });
+        $('dzOff').addEventListener('click', function () { return switchDanger(false); });
+      }
+      if ($('evRows')) {
+        $('evUnlock').addEventListener('click', deps.requireAdminLogin);
+        $('evKind').addEventListener('change', renderEvents);
+        $('evSearch').addEventListener('input', renderEvents);
+      }
       promptRadios().forEach(function (r) { r.addEventListener('change', promptControls); });
       $('approvalsRefresh').addEventListener('click', loadRequests);
       $('recommendationsRefresh').addEventListener('click', loadRecommendations);
@@ -491,6 +549,7 @@
     },
     show: function () { visible = true; controls(); if (authorized()) { if (!bundle) loadPolicy(); loadRequests(); loadRecommendations(); loadPromptMode(); } },
     hide: function () { visible = false; }, authChanged: authChanged,
+    events: function (shown) { evShown = shown; refreshEventsView(); },
     refresh: loadRequests, resolve: resolveRequest, validate: validatePolicy, simulate: simulatePolicy, deploy: deployPolicy,
     refreshRecommendations: loadRecommendations, decideRecommendation: decideRecommendation
   };

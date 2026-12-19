@@ -161,6 +161,32 @@ async function main() {
   assert.equal(deploy.kill_switch, true, 'Policy editing must preserve fleet freeze');
   assert.match(el('policyResult').textContent, /version 4 deployed/);
 
+  // Danger zone: nothing is sent until the risk box is ticked; the tick is the confirmation.
+  const danger = {danger:{options:[{id:'audit-mode',title:'Audit',consequence:'Records only'}], on:{}}, enrolled_assets:{'wkstn-1':'asset-1'}};
+  const realFetch = deps.apiFetch, realGet = deps.getJSON;
+  const sent = [];
+  deps.apiFetch = async (url, options) => { sent.push(JSON.parse(options.body)); return {json:async()=>danger}; };
+  deps.getJSON = async url => url.endsWith('/policy/settings') ? danger :
+    url.endsWith('/admin/events') ? {events:[{kind:'heartbeat',machine:'<img>',detail:'session s',count:3,last:'2026-12-19T10:00:00Z'}]} : realGet(url);
+  ctx.BAPAdmin.authChanged(); await flush();
+  el('dzAsset').value = 'asset-1'; el('dzOption').value = 'audit-mode'; el('dzHours').value = '2'; el('dzReason').value = 'testing';
+  el('dzAsset').events.change();
+  assert.equal(el('dzHours').value, '1', 'A new machine starts from the defaults');
+  await el('dzOn').events.click();
+  assert.equal(sent.length, 0, 'Nothing is sent without accepting the risk');
+  el('dzAccept').checked = true;
+  await el('dzOn').events.click(); await flush();
+  assert.deepEqual(sent[0].danger, {asset_id:'asset-1', option:'audit-mode', enabled:true, hours:1, reason:'Development testing', confirm:'asset-1'});
+  assert.equal(el('dzAccept').checked, false, 'Accepting the risk does not carry over');
+
+  // Events: loaded only while the tab is open, and escaped.
+  ctx.setInterval = () => 1; ctx.clearInterval = () => {};
+  ctx.BAPAdmin.events(true); await flush();
+  assert.match(el('evRows').innerHTML, /Heartbeat/);
+  assert.doesNotMatch(el('evRows').innerHTML, /<img>/);
+  ctx.BAPAdmin.events(false);
+  deps.apiFetch = realFetch; deps.getJSON = realGet;
+
   const beforeDemo = calls.length;
   live = false; ctx.BAPAdmin.authChanged();
   await ctx.BAPAdmin.validate(); await ctx.BAPAdmin.resolve('esc-fixture', 'deny');
