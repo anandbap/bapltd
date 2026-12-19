@@ -12,6 +12,24 @@ import (
 	"time"
 )
 
+func TestPackagesCanRead(t *testing.T) {
+	sys := filepath.Join(os.Getenv("SystemRoot"), "System32")
+	for _, p := range []string{sys, filepath.Join(sys, "notepad.exe")} {
+		if !packagesCanRead(p) {
+			t.Errorf("%s: want true", p)
+		}
+	}
+	private := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(private, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{private, filepath.Dir(private), private + ".missing"} {
+		if packagesCanRead(p) {
+			t.Errorf("%s: want false", p)
+		}
+	}
+}
+
 // TestMain doubles as the in-container helper: the test binary re-launches itself inside the AppContainer
 // and records what the contained process could and could not do.
 func TestMain(m *testing.M) {
