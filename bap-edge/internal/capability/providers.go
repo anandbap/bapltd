@@ -154,7 +154,7 @@ func SeatbeltProfile(p Profile) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString("(version 1)\n(deny default)\n(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n")
-	b.WriteString("(allow sysctl-read)\n(allow mach-lookup)\n(allow ipc-posix-shm*)\n(allow process-info* (target self))\n(allow file-map-executable)\n(allow file-read* (subpath \"/usr\") (subpath \"/bin\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/private/etc\") (subpath \"/dev\"))\n")
+	b.WriteString("(allow sysctl-read)\n(allow mach-lookup)\n(allow ipc-posix-shm*)\n(allow process-info* (target self))\n(allow file-map-executable)\n(allow file-read* (literal \"/\") (subpath \"/usr\") (subpath \"/bin\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/private/etc\") (subpath \"/dev\"))\n")
 	// No blanket temporary folders: they hold other apps' and other agents' files. The caller adds this
 	// run's own folder to ExtraWrite.
 	b.WriteString("(allow file-read-metadata)\n")

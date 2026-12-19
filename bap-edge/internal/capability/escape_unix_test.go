@@ -43,7 +43,6 @@ try template 'cat .env.example'
 try write 'echo x > ordinary.txt'`
 
 	var cmd *exec.Cmd
-	var profile string
 	if runtime.GOOS == "linux" {
 		args, err := BwrapArgs(New(ws), []string{"/bin/sh", "-c", script})
 		if err != nil {
@@ -51,10 +50,9 @@ try write 'echo x > ordinary.txt'`
 		}
 		cmd = exec.Command("bwrap", args...)
 	} else {
-		var perr error
-		profile, perr = SeatbeltProfile(New(ws))
-		if perr != nil {
-			t.Fatal(perr)
+		profile, err := SeatbeltProfile(New(ws))
+		if err != nil {
+			t.Fatal(err)
 		}
 		cmd = exec.Command("/usr/bin/sandbox-exec", "-p", profile, "/bin/sh", "-c", script)
 	}
@@ -62,22 +60,11 @@ try write 'echo x > ordinary.txt'`
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if os.Getenv("BAP_REQUIRE_SANDBOX") == "1" {
-			diag := ""
-			if runtime.GOOS == "darwin" {
-				lines := strings.Split(strings.TrimSpace(profile), "\n")
-				base := 11
-				if base > len(lines) {
-					base = len(lines)
-				}
-				for i := base; i <= len(lines); i++ {
-					sub := strings.Join(lines[:i], "\n")
-					if pOut, pErr := exec.Command("/usr/bin/sandbox-exec", "-p", sub, "/bin/sh", "-c", "echo ok").CombinedOutput(); pErr != nil {
-						diag = "\nfirst failing line #" + string(rune('0'+i/10)) + string(rune('0'+i%10)) + " (" + lines[i-1] + "): err=" + pErr.Error() + " out=" + strings.TrimSpace(string(pOut))
-						break
-					}
-				}
+			var denials []byte
+			if runtime.GOOS == "darwin" { // the kernel names what it refused
+				denials, _ = exec.Command("/usr/bin/log", "show", "--last", "1m", "--style", "compact", "--predicate", `sender == "Sandbox"`).CombinedOutput()
 			}
-			t.Fatalf("sandbox did not run: %v\n%s%s", err, out, diag)
+			t.Fatalf("sandbox did not run: %v\n%s\n%s", err, out, denials)
 		}
 		t.Skipf("sandbox unavailable: %v\n%s", err, out)
 	}
