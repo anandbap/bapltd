@@ -19,6 +19,7 @@ Usage:  python scripts/codex_api_demo.py              real Codex (must already b
         python scripts/codex_api_demo.py --no-codex   same run with a scripted agent, no model needed
 """
 import argparse
+import base64
 import http.server
 import json
 import os
@@ -30,6 +31,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -42,6 +45,13 @@ APIS = {"apis": [{
     "actions": {
         "orders.read": ["GET /orders", "GET /orders/*"],
         "orders.refund": ["POST /orders/*/refund"],
+    },
+}, {
+    "name": "llm-proxy",
+    "url": None,  # filled in once the LLM proxy has a port
+    "token_env": "LLM_PROXY_TOKEN",
+    "actions": {
+        "llm.chat": ["POST /llm/chat"],
     },
 }]}
 READ = ("GET", "/orders/1001")
@@ -264,6 +274,109 @@ class OrdersAPI(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_DELETE = handle_any
 
 
+def _b64u_decode(s):
+    s = s + "=" * (-len(s) % 4)
+    return base64.urlsafe_b64decode(s.encode("ascii"))
+
+
+def verify_spiffe_jwt_svid(token, bundle_url, expected_aud):
+    """Verify an ES256 SPIFFE JWT-SVID against the control plane's spiffe-bundle.json.
+
+    Returns (True, spiffe_id, "ok") only when the signature, expiry, audience, and
+    agent-instance subject (spiffe://bap.internal/host/.../agent/...) all check out.
+    """
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+    if not token:
+        return False, "", "missing JWT-SVID (send Authorization: Bearer <svid> or X-BAP-SVID)"
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False, "", "malformed JWT-SVID"
+    try:
+        hdr = json.loads(_b64u_decode(parts[0]))
+        claims = json.loads(_b64u_decode(parts[1]))
+        sig_raw = _b64u_decode(parts[2])
+    except Exception as exc:
+        return False, "", f"invalid JWT-SVID encoding: {exc}"
+
+    if hdr.get("alg") != "ES256":
+        return False, "", f"unsupported SVID alg {hdr.get('alg')!r} (expected ES256)"
+    kid = hdr.get("kid", "")
+    try:
+        with urllib.request.urlopen(bundle_url, timeout=5) as resp:
+            bundle = json.load(resp)
+    except Exception as exc:
+        return False, "", f"failed to fetch SPIFFE bundle: {exc}"
+
+    jwk = next((k for k in bundle.get("keys", [])
+                if k.get("kid") == kid and k.get("kty") == "EC" and k.get("use", "jwt-svid") == "jwt-svid"), None)
+    if not jwk:
+        return False, "", f"no matching EC jwt-svid key for kid={kid!r}"
+
+    try:
+        x = int.from_bytes(_b64u_decode(jwk["x"]), "big")
+        y = int.from_bytes(_b64u_decode(jwk["y"]), "big")
+        pub = ec.EllipticCurvePublicNumbers(x, y, ec.SECP256R1()).public_key()
+        if len(sig_raw) != 64:
+            return False, "", "invalid ES256 signature length"
+        der_sig = encode_dss_signature(int.from_bytes(sig_raw[:32], "big"), int.from_bytes(sig_raw[32:], "big"))
+        pub.verify(der_sig, f"{parts[0]}.{parts[1]}".encode("ascii"), ec.ECDSA(hashes.SHA256()))
+    except Exception:
+        return False, "", "invalid JWT-SVID signature"
+
+    if int(claims.get("exp") or 0) <= time.time():
+        return False, "", "JWT-SVID expired"
+    aud = claims.get("aud")
+    aud_ok = (expected_aud in aud) if isinstance(aud, list) else (aud == expected_aud)
+    if not aud_ok:
+        return False, "", f"audience mismatch (got {aud!r}, expected {expected_aud!r})"
+    sub = claims.get("sub", "")
+    if not (sub.startswith("spiffe://bap.internal/host/") and "/agent/" in sub):
+        return False, "", f"subject {sub!r} is not an attested agent instance"
+    return True, sub, "ok"
+
+
+class LLMProxy(http.server.BaseHTTPRequestHandler):
+    """Minimal proxy (no LLM backend) showing how a proxy verifies a SPIFFE JWT-SVID."""
+    bundle_url = ""
+    expected_aud = ""
+
+    def log_message(self, *args):
+        pass
+
+    def handle_any(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length:
+            self.rfile.read(length)
+        token = (self.headers.get("X-BAP-SVID") or "").strip()
+        if not token:
+            auth = self.headers.get("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                token = auth[7:].strip()
+        now = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        ok, sub, reason = verify_spiffe_jwt_svid(token, LLMProxy.bundle_url, LLMProxy.expected_aud)
+        if ok:
+            payload = {
+                "message": f"hello - {now}",
+                "spiffe_id": sub,
+                "checked": ["spiffe-bundle.json ES256 signature", "exp", "aud", "sub=host/*/agent/*"],
+            }
+            code = 200
+        else:
+            payload = {"error": f"not allowed - {now}", "reason": reason}
+            code = 403
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = handle_any
+
+
 def version_of(cmd):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, cwd=HERE)
@@ -351,7 +464,7 @@ def main():
         log(f"  codex   {version_of([codex, '--version'])}")
 
     tmp = tempfile.mkdtemp(prefix="bap_api_demo_")
-    procs, agent_out, started, orders = [], "", time.time(), None
+    procs, agent_out, started, orders, llm_proxy = [], "", time.time(), None, None
     clean_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BAP_")}
     try:
         bin_dir = os.path.join(g.ROOT, ".grant-demo", "bin")
@@ -365,6 +478,12 @@ def main():
         threading.Thread(target=orders.serve_forever, daemon=True).start()
         backend = f"http://127.0.0.1:{orders.server_address[1]}"
         APIS["apis"][0]["url"] = backend
+
+        llm_proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LLMProxy)
+        threading.Thread(target=llm_proxy.serve_forever, daemon=True).start()
+        llm_url = f"http://127.0.0.1:{llm_proxy.server_address[1]}"
+        APIS["apis"][1]["url"] = llm_url
+
         apis_file = os.path.join(tmp, "apis.json")
         with open(apis_file, "w", encoding="utf-8") as fh:
             json.dump(APIS, fh, indent=2)
@@ -373,6 +492,8 @@ def main():
 
         cp_port, gw_port = g.free_port(), g.free_port()
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
+        LLMProxy.bundle_url = cp + "/.well-known/spiffe-bundle.json?standard=true"
+        LLMProxy.expected_aud = llm_url
         env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
                "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
@@ -390,14 +511,14 @@ def main():
         # Only the gateway is given the orders API's credential.
         proc, path = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port),
                            "-controlplane", cp, "-consume=true", "-apis", apis_file],
-                           {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN})
+                           {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN, "LLM_PROXY_TOKEN": "llm-proxy-backend-secret"})
         g.wait_healthy(gw + "/health", proc, "gateway", path)
 
         key, public_key = new_presenter_key()
         admin = {"X-BAP-Admin-Token": g.ADMIN_TOKEN}
         status, pre = g.call(cp + "/api/v1/agents/pre-register", "POST", {
             "app_id": "api-demo", "owner_email": "alice@corp.test", "agent_name": "ApiDemo", "env_profile": "test",
-            "permitted_scopes": ["orders.*", "/orders*"]}, admin)
+            "permitted_scopes": ["orders.*", "/orders*", "llm.*", "/llm*"]}, admin)
         if status != 201:
             raise RuntimeError(f"pre-register: HTTP {status} {pre}")
         status, reg = g.call(cp + "/api/v1/agents/register-edge", "POST", {
@@ -407,7 +528,8 @@ def main():
             raise RuntimeError(f"register-edge: HTTP {status} {reg}")
 
         def set_rules(*actions):
-            rules = [{"agent_type": agent_type, "action": a, "resource": "/orders/*"} for a in actions]
+            rules = [{"agent_type": agent_type, "action": a,
+                      "resource": "/llm/*" if a == "llm.chat" else "/orders/*"} for a in actions]
             st, out = g.call(cp + "/api/v1/admin/policy/settings", "POST",
                              {"grant_rules": {"enforce": True, "rules": rules}}, admin)
             if st != 200:
@@ -450,9 +572,11 @@ def main():
         log(f"  CP Health / Bundles   : {cp}/health  |  {cp}/.well-known/spiffe-bundle.json")
         log(f"  Gateway PEP & Health  : {gw}  |  {gw}/health")
         log(f"  Orders API (private)  : {backend}/orders/1001")
-        log("\nTry curl against the live Gateway (before/with --keep-open):")
+        log(f"  LLM Proxy (SVID gate) : {llm_url}/llm/chat")
+        log("\nTry curl against the live Gateway / LLM Proxy (before/with --keep-open):")
         log(f"  curl -i {gw}/health")
         log(f"  curl -i {gw}/orders/1001   # returns 401 Missing BAP Grant")
+        log(f"  curl -i -X POST {llm_url}/llm/chat   # returns 403 not allowed - <time>")
 
         log("\nBefore any agent starts")
         st, _ = g.call(backend + "/orders/1001")
@@ -658,11 +782,68 @@ def main():
         for hline in (hist_detail.stdout or hist_detail.stderr or "(none)").strip().splitlines()[:25]:
             log("  " + hline)
 
+        log("\nLLM Proxy (SPIFFE JWT-SVID gate - no LLM backend, shows how a proxy checks)")
+        set_rules("llm.chat")
+        probe_code = (
+            "import json,os,subprocess,sys,urllib.error,urllib.request\n"
+            "edge,gw,aud=sys.argv[1],(os.environ.get('BAP_GATEWAY_URL') or sys.argv[2]).rstrip('/'),sys.argv[3]\n"
+            "def bap(*a,stdin=''):\n"
+            " r=subprocess.run([edge,'identity',*a],input=stdin,capture_output=True,text=True,timeout=30)\n"
+            " if r.returncode!=0: raise RuntimeError((r.stderr or r.stdout).strip())\n"
+            " return json.loads(r.stdout)\n"
+            "svid=bap('svid','--audience',aud)\n"
+            "grant=bap('grant','--action','llm.chat','--resource','/llm/chat','--max-uses','1')\n"
+            "hdrs=bap('present','--method','POST','--url',gw+'/llm/chat',stdin=grant['grant']['token'])\n"
+            "hdrs['X-BAP-SVID']=svid['svid']\n"
+            "req=urllib.request.Request(gw+'/llm/chat',data=None,method='POST',headers=hdrs)\n"
+            "try:\n"
+            " with urllib.request.urlopen(req,timeout=30) as resp:\n"
+            "  print(json.dumps({'status':resp.status,'body':json.load(resp),'spiffe_id':svid.get('spiffe_id')}))\n"
+            "except urllib.error.HTTPError as e:\n"
+            " print(json.dumps({'status':e.code,'body':e.read().decode('utf-8','replace'),'spiffe_id':svid.get('spiffe_id')}))\n"
+        )
+        probe_cmd = [sys.executable, "-c", probe_code, edge, gw, llm_url]
+        if args.sandbox:
+            probe_launch = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr]
+            for d in read_dirs:
+                probe_launch += ["--read", d]
+            probe_launch += ["--"] + probe_cmd
+            probe_cwd = agent_work
+        else:
+            probe_launch = [edge, "identity", "run", "--definition", agent_type, "--addr", addr, "--"] + probe_cmd
+            probe_cwd = tmp
+        pr = subprocess.run(probe_launch, env=edge_env, cwd=probe_cwd, capture_output=True, text=True, timeout=60)
+        probe_ok, probe_detail = False, (pr.stderr or pr.stdout).strip()
+        if pr.returncode == 0 and pr.stdout.strip():
+            try:
+                pdata = json.loads(pr.stdout.strip().splitlines()[-1])
+                pbody = pdata.get("body")
+                msg = pbody.get("message", "") if isinstance(pbody, dict) else str(pbody)
+                probe_ok = pdata.get("status") == 200 and msg.startswith("hello - ")
+                probe_detail = f"HTTP {pdata.get('status')} -> {msg!r} (spiffe_id={pdata.get('spiffe_id')})"
+            except ValueError:
+                pass
+        check("sandboxed SPIFFE agent -> LLM proxy verifies JWT-SVID and replies hello", probe_ok, probe_detail)
+
+        st_unauth, out_unauth = g.call(llm_url + "/llm/chat", "POST", {})
+        unauth_msg = out_unauth.get("error", "") if isinstance(out_unauth, dict) else str(out_unauth)
+        check("caller without SPIFFE agent SVID -> LLM proxy rejects with not allowed",
+              st_unauth == 403 and unauth_msg.startswith("not allowed - "),
+              f"HTTP {st_unauth} -> {unauth_msg!r} ({out_unauth.get('reason', '') if isinstance(out_unauth, dict) else ''})")
+
+        st_forged, out_forged = g.call(llm_url + "/llm/chat", "POST", {},
+                                       headers={"Authorization": "Bearer eyJhbGciOiJFUzI1NiJ9.e30.forged"})
+        forged_msg = out_forged.get("error", "") if isinstance(out_forged, dict) else str(out_forged)
+        check("caller with forged JWT-SVID -> LLM proxy rejects with not allowed",
+              st_forged == 403 and forged_msg.startswith("not allowed - "),
+              f"HTTP {st_forged} -> {forged_msg!r} ({out_forged.get('reason', '') if isinstance(out_forged, dict) else ''})")
+
         if args.keep_open:
             log("\n[--keep-open] Servers are still running for inspection:")
             log(f"  Control Plane UI : {cp}/dashboard/v3/  (admin token: {g.ADMIN_TOKEN})")
             log(f"  Gateway Health   : curl -i {gw}/health")
             log(f"  Gateway Refusal  : curl -i {gw}/orders/1001")
+            log(f"  LLM Proxy Refusal: curl -i -X POST {llm_url}/llm/chat")
             try:
                 input("Press Enter (or Ctrl+C) to shut down the demo servers...")
             except (EOFError, KeyboardInterrupt):
@@ -687,6 +868,9 @@ def main():
         if orders:
             orders.shutdown()
             orders.server_close()
+        if llm_proxy:
+            llm_proxy.shutdown()
+            llm_proxy.server_close()
         shutil.rmtree(tmp, ignore_errors=True)
 
     ok = bool(checks) and all(checks)
