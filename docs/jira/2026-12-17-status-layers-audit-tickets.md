@@ -327,13 +327,13 @@ minutes, the manifest shows a backlog, or an administrator pressed Request sync 
 flush plus recovery-archive replay and reports `{sent, remaining, refused, errors}`; the console shows last sync,
 demanded or not, per workstation. Pull of already-retained records only: the directive cannot execute anything.
 
-### NEW-39 (Security, Highest) Sandbox boundary hardening (BAP-1744) - IN PROGRESS 2026-12-19; Windows file locks rewritten and passing; Linux/macOS unchecked
+### NEW-39 (Security, Highest) Sandbox boundary hardening (BAP-1744) - MERGED 2026-12-19 (PR #50); Windows passing; Linux/macOS CI results not verified
 Fixes from two code reviews of `bapedge agent` and `bap run`: credential mount check ran the wrong way; agents could
 write `.git/hooks`, `.git/config`, `.claude/`, instruction files and read `.env`; one exit unlocked another run's
 folders; `.git` pointer files and renaming `.github` bypassed locks; Windows access was never removed; macOS allowed
 `localhost:*`. Acceptance: `go test ./...` passes on Windows; `TestSandboxEscapeAttempts` passes on Linux and macOS CI.
 
-### NEW-40 (Bug, Medium) Harness tools refused; `sed` writes and reads mislabelled (BAP-1745) - CODE WRITTEN, tests pass on Windows
+### NEW-40 (Bug, Medium) Harness tools refused; `sed` writes and reads mislabelled (BAP-1745) - MERGED 2026-12-19 (PR #50), tests pass on Windows
 `Skill` and the task list got "no approval can authorize". `sed -Ei` passed as a read. Open: confirm that shell commands
 inside a skill file reach BAP's hooks, else remove `skill` from the exempt list.
 

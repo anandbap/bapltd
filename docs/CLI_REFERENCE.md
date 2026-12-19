@@ -567,6 +567,7 @@ The daemon checks in with the control plane within seconds of starting and then 
 | `POST /api/v1/audit/sync/result` | workstation | Report a sweep: sent, remaining, error |
 | `POST /api/v1/admin/sync/request` | administrator | `{"instance_id": "..."}` or `{"all": true}`; ask for a sweep |
 | `GET /api/v1/admin/sync/status` | administrator (viewer) | Per workstation: `in_sync`, `backlog`, `sweep_requested`, `not_checking_in` |
+| `GET /api/v1/admin/events` | administrator (viewer) | The dashboard **Events** tab: registrations, heartbeats, policy syncs, check-ins, sweeps, refusals, admin changes. In memory; a restart empties it |
 
 #### Approvals: who approved, and how
 
