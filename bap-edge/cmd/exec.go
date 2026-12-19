@@ -524,6 +524,15 @@ func splitShellWords(cmd string) []string {
 	return words
 }
 
+// checkShellSyntax covers only the shells the embedded parser reads: not zsh, PowerShell or cmd.
+func checkShellSyntax(shell, command string) error {
+	if !strings.EqualFold(shell, "bash") && !strings.EqualFold(shell, "sh") {
+		return nil
+	}
+	_, err := bapsh.Parse(command)
+	return err
+}
+
 func splitSubCommands(cmd string) []string {
 	var subs []string
 	var cur strings.Builder
@@ -1639,6 +1648,15 @@ func RunExec(args []string) {
 	if !allowed && !authz.IsStrictTierMandated() {
 		if !isCedarInvariantViolation(reason) {
 			allowed = true
+		}
+	}
+
+	// What BAP cannot parse it cannot classify, and bash still runs the lines before a syntax error.
+	if allowed {
+		if err := checkShellSyntax(ec.shell, fullCommand); err != nil {
+			if ec.refuse(types.ExecResponse{Allowed: false, ExitCode: 1, Mode: ec.enforcementMode, Reason: err.Error(), Suggestion: "Nothing was run. Fix the syntax and submit the command again."}) {
+				return
+			}
 		}
 	}
 

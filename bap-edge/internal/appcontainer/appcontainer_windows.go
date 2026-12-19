@@ -40,6 +40,8 @@ var (
 	pDelAttr    = modKernel.NewProc("DeleteProcThreadAttributeList")
 	pCreateProc = modKernel.NewProc("CreateProcessW")
 	pResume     = modKernel.NewProc("ResumeThread")
+	pGetSecInfo = modAdvapi.NewProc("GetNamedSecurityInfoW")
+	pGetAce     = modAdvapi.NewProc("GetAce")
 )
 
 const (
@@ -107,6 +109,59 @@ func SID(name string) (string, error) {
 	}
 	defer pLocalFree.Call(uintptr(unsafe.Pointer(sp)))
 	return syscall.UTF16ToString((*[256]uint16)(unsafe.Pointer(sp))[:]), nil
+}
+
+// packagesCanRead reports whether ALL APPLICATION PACKAGES, which every AppContainer belongs to, may
+// already read and execute path (and, for a folder, what is inside it). Any doubt answers false.
+func packagesCanRead(path string) bool {
+	const (
+		seFileObject, daclInfo         = 1, 4
+		inherit, inheritOnly           = 0x03, 0x08 // object+container inherit
+		readExecute                    = 0x1200a9
+		genericReadExecute, genericAll = 0xa0000000, 0x10000000
+	)
+	fi, err := os.Stat(path)
+	p, perr := syscall.UTF16PtrFromString(path)
+	if err != nil || perr != nil {
+		return false
+	}
+	var dacl, sd uintptr
+	if r, _, _ := pGetSecInfo.Call(uintptr(unsafe.Pointer(p)), seFileObject, daclInfo, 0, 0,
+		uintptr(unsafe.Pointer(&dacl)), 0, uintptr(unsafe.Pointer(&sd))); r != 0 || dacl == 0 {
+		return false
+	}
+	defer pLocalFree.Call(sd)
+	self, children := false, !fi.IsDir()
+	for i := uintptr(0); ; i++ {
+		var ace *struct {
+			Type, Flags uint8
+			Size        uint16
+			Mask, Sid   uint32
+		}
+		if ok, _, _ := pGetAce.Call(dacl, i, uintptr(unsafe.Pointer(&ace))); ok == 0 {
+			break // past the last entry
+		}
+		if ace.Type != 0 { // only "allow" entries count
+			continue
+		}
+		var sp *uint16
+		if ok, _, _ := pSidToStr.Call(uintptr(unsafe.Pointer(&ace.Sid)), uintptr(unsafe.Pointer(&sp))); ok == 0 {
+			continue
+		}
+		sid := syscall.UTF16ToString((*[256]uint16)(unsafe.Pointer(sp))[:])
+		pLocalFree.Call(uintptr(unsafe.Pointer(sp)))
+		if sid != "S-1-15-2-1" {
+			continue
+		}
+		full := ace.Mask&readExecute == readExecute || ace.Mask&genericAll != 0
+		if ace.Flags&inheritOnly == 0 && full {
+			self = true
+		}
+		if ace.Flags&inherit == inherit && (full || ace.Mask&genericReadExecute == genericReadExecute) {
+			children = true
+		}
+	}
+	return self && children
 }
 
 // Grant gives the AppContainer access to path. mode: "M" (modify) or "RX" (read+execute). Directories get
@@ -341,7 +396,12 @@ func Start(o Options) (*Process, error) {
 		}
 	}
 	for _, r := range o.Readable {
-		if err := g.add(r, func() error { return Grant(sid, r, "RX") }); err != nil {
+		// Changing permissions on an admin-installed program needs admin, and is pointless if Windows
+		// already lets every sandbox read it.
+		if packagesCanRead(r) {
+			continue
+		}
+		if err := g.add(r,func() error { return Grant(sid, r, "RX") }); err != nil {
 			return nil, err
 		}
 	}

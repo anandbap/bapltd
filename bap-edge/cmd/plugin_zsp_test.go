@@ -152,6 +152,26 @@ func TestSyncBinaryAndStandaloneHookDetection(t *testing.T) {
 	}
 }
 
+// A quoting mistake is refused without ending the turn; repeating it still does.
+func TestUnreadableWrapperDoesNotHaltAtOnce(t *testing.T) {
+	t.Setenv("BAP_ZSP_DIR", t.TempDir())
+	command := `bapedge exec --shell bash "echo $(id)"`
+	resp := evaluatePluginToolCall(false, "s", "claude-code", "Bash", command, "")
+	if resp.Allowed || resp.Halt || strings.Contains(resp.Reason, "Security Invariant Violation") {
+		t.Fatalf("first refusal: %+v", resp)
+	}
+	nested := evaluatePluginToolCall(false, "s", "claude-code", "Bash", `bapedge exec --shell bash "bapedge exec ls"`, "")
+	if nested.Allowed || !strings.Contains(nested.Reason, "Security Invariant Violation") {
+		t.Fatalf("nested execution must stay a violation: %+v", nested)
+	}
+	for i := 1; i < authz.DenialHaltAfter; i++ {
+		resp = evaluatePluginToolCall(false, "s", "claude-code", "Bash", command, "")
+	}
+	if !resp.Halt {
+		t.Fatalf("repeated refusal must halt: %+v", resp)
+	}
+}
+
 // Agents never request permits: inside a broker `zsp authorize` points at the normal flow, and the
 // manual flow (BAP_ZSP_AUTO_GRANTS=0) is unchanged.
 func TestZSPAuthorizeIsForHumansInsideABroker(t *testing.T) {
