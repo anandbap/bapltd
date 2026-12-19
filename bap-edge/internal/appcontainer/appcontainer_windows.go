@@ -77,10 +77,10 @@ type Options struct {
 	DenyWrite []string // readable, not writable or removable
 	DenyRead  []string // files the process cannot read
 	Pin       []string // directories that cannot be renamed or removed
-	Stdin   *os.File
-	Stdout   *os.File
-	Stderr   *os.File
-	Timeout  time.Duration // zero means no limit
+	Stdin     *os.File
+	Stdout    *os.File
+	Stderr    *os.File
+	Timeout   time.Duration // zero means no limit
 }
 
 func hrFailed(r uintptr) bool { return int32(r) < 0 }

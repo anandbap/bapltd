@@ -346,12 +346,11 @@ inside a skill file reach BAP's hooks, else remove `skill` from the exempt list.
 6. Agents can edit BAP's own policy code and CI workflows with no approval.
 7. Developer report 2026-12-19: auto-approve needs the danger zone, and the machine id it asks for is not the one
    shown at registration (that is the instance id). Code written: the dropdown shows both, and `bapedge register`
-   prints the machine id. Needs a control plane redeploy and a new bapedge build; `bapedge login` still does not
-   print it. Not confirmed this is the whole problem.
+   and `bapedge login` print the machine id. Developer confirmed it working.
 
-### NEW-42 (Bug, Highest) No danger zone option can be switched on for a Render deployment - CODE WRITTEN 2026-12-19
+### NEW-42 (Bug, Highest) No danger zone option can be switched on for a Render deployment - FIXED 2026-12-19
 Audit mode and auto-approve could not be used. The control plane took its public address only from `BAP_PUBLIC_URL`,
-which `render.yaml` never set; it now falls back to `RENDER_EXTERNAL_URL`. Needs a redeploy, then confirmation on a
+which `render.yaml` never set; it now falls back to `RENDER_EXTERNAL_URL`. Confirmed working by the developer on a
 real machine. Still open: the free plan loses switches and the machine list on every restart (needs persistent
 storage).
 

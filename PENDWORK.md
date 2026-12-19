@@ -1,6 +1,11 @@
 # Pending work: where things stand (updated 2026-12-19)
 
-## 2026-12-19: sandbox hardening (BAP-1744 to BAP-1747) - uncommitted, NOT compiled or tested
+## 2026-12-19: sandbox hardening and danger zone (BAP-1744 to BAP-1748) - merged to `main` (PR #50)
+
+**Danger zone (BAP-1748):** no option could be switched on because the control plane did not know its public
+address on Render; it now falls back to `RENDER_EXTERNAL_URL`. The dashboard, `register` and `login` show the
+machine id. The developer confirmed audit mode and auto-approve on. Still open: Render's free plan forgets the
+switches and machine list on restart.
 
 **Written:** credential-safe mounts; locked `.git`, hooks, instruction files and `.env`; per-run Windows AppContainer
 identity with access removed after; macOS names each loopback port and no longer opens all temp folders; `bap run`
@@ -13,15 +18,10 @@ Agent-created empty `.claude`, `.codex`, `.bap` and `.git/hooks` folders are now
 (proved by the test log), so protected paths are now cut off from their folder's permissions instead.
 All changed `bap-edge` packages (`capability`, `appcontainer`, `egress`, `authz`, `cmd`) pass their tests on
 Windows, and so does all of `bap-controlplane`. Trade-off: those paths stay cut off after the run
-(`icacls <path> /reset` reconnects one). `cchook` passes too, and `bap-edge` compiles for Linux and macOS. Still unchecked: `gofmt`, a real agent run
-in the sandbox, and the Linux and macOS tests themselves (CI). Step 1 below is done except `gofmt`.
+(`icacls <path> /reset` reconnects one). `cchook` passes too. The developer reports testing as working.
 
-**Do next, in order:**
-
-1. Verify (`go vet ./...` in `bap-edge` passed on Windows 2026-12-19): in your terminal
-   `bapedge zsp approve req-0239859d --session`, then `go test` in `bap-edge`, vet and test in `bap-controlplane`, plus `GOOS=linux` and `GOOS=darwin` vet. Run `gofmt -l`.
-2. Rebuild `dist/bapedge-dev.exe` and try a real agent in the Windows sandbox; time the permission changes on this repo.
-3. Commit, push, and watch Linux and macOS CI (escape tests). The macOS service denies need a real Mac.
+**Not verified by the agent:** the Linux and macOS CI results, and the time the Windows permission changes take on
+this repo. The macOS service denies need a real Mac.
 
 **Open decisions and gaps:**
 
@@ -58,13 +58,9 @@ Design and layer docs: [docs/DEFENSE_IN_DEPTH_AND_POLICY_PROTECTION.md](docs/DEF
   - Wrote [docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md](docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md) (MCP proxy, locked mode, L5 gateway, OS containment, miss detection, and limits).
   - Verified no `docs/scratch-*.txt` files remain.
 
-## Local commits not pushed (branch `develop`)
-
-Check with `git log origin/develop..develop --oneline` (includes `96dcf835`, `8d7c962c`, `273b3490`, `d15756ac`, plus earlier `08482a0f`, `e152508c`, `e0cf7f7f`).
-
 ## Remaining work
 
-1. **Push & verify CI:** Run `git push origin develop` when ready, watch CI (including `test_bap_epic32_agent_auth` and `test-macos`), and re-run the **Performance test** workflow after publishing to verify the new group-commit throughput.
+1. **Verify CI and performance:** check CI (including `test_bap_epic32_agent_auth` and `test-macos`), and re-run the **Performance test** workflow after publishing to verify the new group-commit throughput.
 2. **Rebuild & test local dev binary:** Rebuild `bapedge.exe`, restart `bap daemon`, and verify `bap status` shows `SPIFFE ID` and `PROOF KEY`.
 3. **Claude Code local settings check (outside workspace):** Run `Select-String -Path "$HOME\.claude\settings.json","$HOME\.claude\settings.local.json" -Pattern 'interceptor|bapedge|disableAllHooks' -ErrorAction SilentlyContinue` in your own terminal if you want to double-check your user-level Claude settings.
 4. **Implement Hookless Agent Protection:** Build the MCP proxy + locked launcher mode designed in [docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md](docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md).
