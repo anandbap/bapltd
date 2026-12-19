@@ -22,12 +22,12 @@ func TestNativeChildEnvironmentIsExplicit(t *testing.T) {
 
 func TestSeatbeltDoesNotAllowArbitraryLoopbackDestinations(t *testing.T) {
 	p := New(t.TempDir())
-	p.ProxyAddr = "unix:/tmp/bap-proxy.sock"
+	p.LoopbackPorts = []int{45123}
 	profile, err := SeatbeltProfile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(profile, "localhost:*") || !strings.Contains(profile, "localhost:3128") {
+	if strings.Contains(profile, "localhost:*") || !strings.Contains(profile, "localhost:45123") {
 		t.Fatalf("proxy spec permits arbitrary loopback destinations: %s", profile)
 	}
 }

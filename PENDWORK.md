@@ -1,4 +1,40 @@
-# Pending work: where things stand (updated 2026-12-18)
+# Pending work: where things stand (updated 2026-12-19)
+
+## 2026-12-19: sandbox hardening (BAP-1744 to BAP-1747) - uncommitted, NOT compiled or tested
+
+**Written:** credential-safe mounts; locked `.git`, hooks, instruction files and `.env`; per-run Windows AppContainer
+identity with access removed after; macOS names each loopback port and no longer opens all temp folders; `bap run`
+on Seatbelt fixed; agent homes are now **per agent and per workspace** (log in again once); per-run temp folders;
+port-less egress rules mean 80 and 443; more private address ranges blocked; harness tools need no permit; `sed -i`
+detection; anonymous chain verify is cached for 5 s; activity stream no longer cut by the write timeout.
+Agent-created empty `.claude`, `.codex`, `.bap` and `.git/hooks` folders are now left in place on purpose.
+
+**Windows file locks, rewritten and passing (2026-12-19):** deny entries do nothing against an AppContainer
+(proved by the test log), so protected paths are now cut off from their folder's permissions instead.
+All changed `bap-edge` packages (`capability`, `appcontainer`, `egress`, `authz`, `cmd`) pass their tests on
+Windows, and so does all of `bap-controlplane`. Trade-off: those paths stay cut off after the run
+(`icacls <path> /reset` reconnects one). `cchook` passes too, and `bap-edge` compiles for Linux and macOS. Still unchecked: `gofmt`, a real agent run
+in the sandbox, and the Linux and macOS tests themselves (CI). Step 1 below is done except `gofmt`.
+
+**Do next, in order:**
+
+1. Verify (`go vet ./...` in `bap-edge` passed on Windows 2026-12-19): in your terminal
+   `bapedge zsp approve req-0239859d --session`, then `go test` in `bap-edge`, vet and test in `bap-controlplane`, plus `GOOS=linux` and `GOOS=darwin` vet. Run `gofmt -l`.
+2. Rebuild `dist/bapedge-dev.exe` and try a real agent in the Windows sandbox; time the permission changes on this repo.
+3. Commit, push, and watch Linux and macOS CI (escape tests). The macOS service denies need a real Mac.
+
+**Open decisions and gaps:**
+
+- Should a failed revocation check stop the agent after a grace period? Today it keeps running.
+- `bap run` and `bapedge agent` write no receipt of what the sandbox enforced.
+- Does a skill's inline shell reach BAP's hooks? If not, remove `skill` from the exempt tools.
+- Windows: a killed launcher leaves access entries behind; nothing records or removes them later.
+- No process or memory limits on any sandbox.
+- A locked file that did not exist before a run can be created on Linux, Windows and Docker; BAP only warns.
+- MCP tools with real effects need a policy.
+- Unauthenticated control-plane routes and duplicated `jose.go` (BAP-1747).
+- BAP usability refusals (NEW-41 in the Jira drafts).
+- The whole-repo audit was stopped early: control-plane routes were read; gateway, broker and hooks were not finished.
 
 Tickets: `docs/jira/2026-12-17-status-layers-audit-tickets.md` (NEW-26, NEW-34 to NEW-38), [jira-spiffe.md](jira-spiffe.md), and [bap-identity.md](bap-identity.md).
 Design and layer docs: [docs/DEFENSE_IN_DEPTH_AND_POLICY_PROTECTION.md](docs/DEFENSE_IN_DEPTH_AND_POLICY_PROTECTION.md), [docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md](docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md).

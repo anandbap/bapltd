@@ -31,6 +31,27 @@ type AgentBox struct {
 	ShellPaths     []string // paths of the system's shells, which bapedge is mounted over when ShellSocket is set
 	Confine        bool     // let the agent start only its own runtime and bapedge; other programs are asked for
 	ProgramDir     string   // host path of the directory of program links, mounted at BoxProgramDir when Confine is set
+	HomeDir        string   // host folder kept as the agent's home, so logins persist; "" for a throwaway one
+}
+
+// fileMounts is the part every bubblewrap box shares: read paths, the workspace, extra write paths and,
+// last, what is held back inside the workspace.
+func fileMounts(p Profile) ([]string, error) {
+	var args []string
+	// -try: a listed folder that does not exist is skipped, not fatal.
+	for _, ro := range p.ReadOnly {
+		args = append(args, "--ro-bind-try", expandHome(ro), expandHome(ro))
+	}
+	ws := filepath.ToSlash(p.Workspace)
+	args = append(args, "--bind", ws, ws)
+	for _, w := range p.ExtraWrite {
+		args = append(args, "--bind-try", expandHome(w), expandHome(w))
+	}
+	protect, err := protectMounts(p.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	return append(args, protect...), nil
 }
 
 // BwrapArgs renders the bubblewrap arguments that run argv in the box.
@@ -55,16 +76,19 @@ func (b AgentBox) BwrapArgs(argv []string) ([]string, error) {
 		"--ro-bind-try", "/etc/alternatives", "/etc/alternatives", "--ro-bind-try", "/etc/hosts", "/etc/hosts",
 		"--ro-bind-try", "/etc/ssl", "/etc/ssl", "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
 		"--ro-bind-try", "/etc/passwd", "/etc/passwd", "--ro-bind-try", "/etc/group", "/etc/group",
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", BoxHome}
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"}
+	if b.HomeDir != "" {
+		args = append(args, "--bind", b.HomeDir, BoxHome)
+	} else {
+		args = append(args, "--dir", BoxHome)
+	}
 	// After --tmpfs /tmp, so a workspace or read path under /tmp is still mounted.
-	for _, ro := range b.Profile.ReadOnly {
-		p := expandHome(ro)
-		args = append(args, "--ro-bind", p, p)
+	mounts, err := fileMounts(b.Profile)
+	if err != nil {
+		return nil, err
 	}
-	args = append(args, "--bind", ws, ws, "--chdir", ws)
-	for _, w := range b.Profile.ExtraWrite {
-		args = append(args, "--bind", expandHome(w), expandHome(w))
-	}
+	args = append(args, mounts...)
+	args = append(args, "--chdir", ws)
 	args = append(args,
 		"--ro-bind", b.Self, BoxEdge,
 		"--bind", b.IdentitySocket, BoxIdentitySocket)

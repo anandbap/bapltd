@@ -55,7 +55,7 @@ bap claude
    - **Read-only:** Only the agent binary, Node/toolchain dirs explicitly passed via `--read`, and `bapedge`.
 2. **Zero direct network egress:**
    - Direct sockets are blocked by the OS kernel.
-   - Only `--gateway` and explicit `--allow` hosts (defaulted to `api.openai.com`/`auth.openai.com`/`chatgpt.com` for Codex, `api.anthropic.com`/`claude.ai`/`console.anthropic.com` for Claude) are reachable via `bapedge __shim` + host-side Unix socket proxies.
+   - Only `--gateway` and explicit `--allow` hosts (defaulted to `api.openai.com`/`auth.openai.com`/`chatgpt.com` for Codex, `api.anthropic.com`/`claude.ai`/`console.anthropic.com` for Claude) are reachable via `bapedge __shim` + host-side Unix socket proxies (Linux). On macOS there is no relay: the proxy listens on a host loopback port that the Seatbelt profile names. A host without a port covers ports 80 and 443 only.
 3. **Per-instance SPIFFE identity & instant kill switch:**
    - Starts suspended, registers `spiffe://<td >/host/<h>/agent/<codex|claude>/i-<hex>` with its own in-memory Ed25519 key in `identityd`, verifies `agentUsable`, then resumes.
    - Polls `/v1/status` every 1s; if revoked from the Control Plane dashboard, kills the entire Job Object / process group / namespace immediately.

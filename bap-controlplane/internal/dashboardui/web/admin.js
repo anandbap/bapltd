@@ -124,7 +124,12 @@
     if (!data || !data.danger || !$('dzList')) return;
     dangerData = data;
     var d = data.danger, machines = dangerMachines(data), sel = $('dzAsset'), keep = sel.value;
-    sel.innerHTML = machines.map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + '</option>'; }).join('');
+    // People know a machine by the name it registered with, not by its hardware id: show both.
+    var enrolled = data.enrolled_assets || {};
+    sel.innerHTML = machines.map(function (a) {
+      var names = Object.keys(enrolled).filter(function (k) { return enrolled[k] === a; }).join(', ');
+      return '<option value="' + esc(a) + '">' + esc(names + ' · machine id ' + a) + '</option>';
+    }).join('');
     if (machines.indexOf(keep) >= 0) sel.value = keep;
     var asset = sel.value, on = (d.on && d.on[asset]) || {};
     $('dzList').innerHTML = machines.length ? '<table style="width:100%"><tbody>' + (d.options || []).map(function (o) {

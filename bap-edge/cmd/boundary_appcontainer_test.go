@@ -178,10 +178,10 @@ func TestModelGatewaySocketIsChecked(t *testing.T) {
 func TestBapRunAppContainerEndToEnd(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("origin-ok")) }))
 	defer origin.Close()
-	oh, _, _ := net.SplitHostPort(strings.TrimPrefix(origin.URL, "http://"))
+	oh, op, _ := net.SplitHostPort(strings.TrimPrefix(origin.URL, "http://"))
 
 	ws := t.TempDir()
-	prof, err := capability.New(ws).AddEgress(oh) // allow the origin host only
+	prof, err := capability.New(ws).AddEgress(oh + ":" + op) // allow the origin only
 	if err != nil {
 		t.Fatal(err)
 	}

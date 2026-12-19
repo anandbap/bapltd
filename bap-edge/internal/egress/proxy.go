@@ -31,6 +31,9 @@ type Proxy struct {
 	Approve      Approver // optional live approval
 	AllowPrivate bool     // tests only: permit loopback/private destinations
 	Dial         func(ctx context.Context, network, addr string) (net.Conn, error)
+
+	once      sync.Once
+	transport *http.Transport
 }
 
 func New(p capability.Profile, log *learn.Log, session string) *Proxy {
@@ -73,7 +76,11 @@ func (p *Proxy) Decide(host, port string) (bool, string) {
 		return true, ""
 	}
 	p.record(host, port, "deny", false)
-	return false, fmt.Sprintf("BAP egress: %s:%s is not on this workspace's allowlist. Developer: run `bap egress allow %s` (or `bap learn` to review what the agent has been blocked on). Agent: do not retry; ask the developer.", host, port, host)
+	allow := host
+	if port != "80" && port != "443" {
+		allow = net.JoinHostPort(host, port)
+	}
+	return false, fmt.Sprintf("BAP egress: %s:%s is not on this workspace's allowlist. Developer: run `bap egress allow %s` (or `bap learn` to review what the agent has been blocked on). Agent: do not retry; ask the developer.", host, port, allow)
 }
 
 // guardedDial refuses to connect to a private/loopback/link-local address even if DNS says the allowed
@@ -88,7 +95,7 @@ func (p *Proxy) guardedDial(ctx context.Context, addr string) (net.Conn, error) 
 		return nil, err
 	}
 	for _, ip := range ips {
-		if !p.AllowPrivate && (ip.IP.IsLoopback() || ip.IP.IsPrivate() || ip.IP.IsLinkLocalUnicast() || ip.IP.IsLinkLocalMulticast() || ip.IP.IsUnspecified()) {
+		if !p.AllowPrivate && !isPublic(ip.IP) {
 			return nil, fmt.Errorf("BAP egress: %s resolves to non-public address %s; refused", host, ip.IP)
 		}
 	}
@@ -96,6 +103,26 @@ func (p *Proxy) guardedDial(ctx context.Context, addr string) (net.Conn, error) 
 		return nil, fmt.Errorf("no address for %s", host)
 	}
 	return p.Dial(ctx, "tcp", net.JoinHostPort(ips[0].IP.String(), port))
+}
+
+// cgnat is the shared address space of carrier NAT and of VPNs such as Tailscale.
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
+
+// isPublic reports whether ip is outside the developer's own networks, including when it is an IPv6
+// address that carries an IPv4 one (NAT64, 6to4).
+func isPublic(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || cgnat.Contains(ip) {
+		return false
+	}
+	if v6 := ip.To16(); ip.To4() == nil && v6 != nil {
+		switch {
+		case v6[0] == 0x00 && v6[1] == 0x64 && v6[2] == 0xff && v6[3] == 0x9b: // 64:ff9b::/32
+			return isPublic(net.IP(v6[12:16]))
+		case v6[0] == 0x20 && v6[1] == 0x02: // 2002::/16
+			return isPublic(net.IP(v6[2:6]))
+		}
+	}
+	return true
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -150,11 +177,15 @@ func (p *Proxy) serveForward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, why, http.StatusForbidden)
 		return
 	}
-	tr := &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) { return p.guardedDial(ctx, addr) }}
+	// One transport for the proxy's life, so idle connections are reused and bounded.
+	p.once.Do(func() {
+		p.transport = &http.Transport{IdleConnTimeout: 30 * time.Second,
+			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) { return p.guardedDial(ctx, addr) }}
+	})
 	out := r.Clone(r.Context())
 	out.RequestURI = ""
 	out.Header.Del("Proxy-Connection")
-	resp, err := tr.RoundTrip(out)
+	resp, err := p.transport.RoundTrip(out)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
