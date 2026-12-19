@@ -26,6 +26,7 @@ import os
 import platform
 import shlex
 import shutil
+import site
 import subprocess
 import sys
 import tempfile
@@ -666,10 +667,15 @@ def main():
             candidates = [os.path.dirname(sys.executable), sys.prefix, HERE]
             if os.path.normcase(os.path.abspath(sys.base_prefix)).startswith(user_home):
                 candidates.append(sys.base_prefix)
+            # `pip install --user` packages live under the home folder, which the sandbox hides.
+            candidates.append(site.getusersitepackages())
             for d in candidates:
                 if d and os.path.isdir(d) and d not in read_dirs:
                     read_dirs.append(d)
-            launch_cmd = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr]
+            # The sandbox has its own APPDATA/HOME, so say where those packages are.
+            edge_env["PYTHONUSERBASE"] = site.getuserbase()
+            launch_cmd = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr,
+                          "--env", "PYTHONUSERBASE"]
             for d in read_dirs:
                 launch_cmd += ["--read", d]
             launch_cmd += ["--"] + agent_cmd
@@ -721,7 +727,12 @@ def main():
         step("2. refund it: refused, and it never reached the orders API", REFUND, "REFUSED", first is not None and REFUND not in first)
         step("3. delete it: refused, DELETE is not in the config", DELETE, "REFUSED", first is not None and DELETE not in first)
         step("4+5. admin adds a refund rule, same agent refunds: allowed", REFUND, "ALLOWED", second == [REFUND])
-        step("6+7. admin revokes the agent, same agent reads again: refused", READ, "REFUSED", revoked == [200] and last == [])
+        name = "6+7. admin revokes the agent, same agent reads again: refused"
+        # BAP may stop the revoked agent before it can even try; that passes too.
+        if "this agent was revoked" in agent_out and not any((c["method"], c["path"]) == READ for c in remaining):
+            check(name, revoked == [200] and last == [], "BAP stopped the revoked agent and everything it started")
+        else:
+            step(name, READ, "REFUSED", revoked == [200] and last == [])
 
         log("\nAgent SPIFFE Identity & Control Plane Evidence")
         _, inst_listing = g.call(cp + "/api/v1/instances", headers=admin)
