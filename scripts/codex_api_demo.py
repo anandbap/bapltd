@@ -286,6 +286,10 @@ def main():
     ap.add_argument("--bypass-codex-approvals", action="store_true",
                     help="only if Codex cancels the tool calls: passes --dangerously-bypass-approvals-and-sandbox, "
                          "which lets Codex run ANY command on this machine without asking, for this run")
+    ap.add_argument("--keep-open", action="store_true",
+                    help="keep Control Plane, Gateway, and Orders API running after the demo until Enter is pressed")
+    ap.add_argument("--sandbox", action="store_true",
+                    help="run the agent inside `bapedge agent` (AppContainer/Seatbelt/bwrap) instead of `bapedge identity run`")
     ap.add_argument("--admin-mcp", help=argparse.SUPPRESS)
     ap.add_argument("--scripted-agent", help=argparse.SUPPRESS)
     args = ap.parse_args()
@@ -431,6 +435,25 @@ def main():
                 addr = open(addr_file, encoding="utf-8").read().strip()
             time.sleep(0.2)
 
+        log("\nHow it works:")
+        log("  1. Workstation & agent each get a cryptographic SPIFFE ID (agent key stays in identityd memory).")
+        log("  2. For each API call, the agent gets a 1-use RFC 9068 grant bound to its key (cnf.jkt) and")
+        log("     signs the HTTP request with DPoP + RFC 9421 (`bapedge identity present`).")
+        log("  3. The Gateway verifies the grant via JWKS, checks revocation, atomically spends it at the")
+        log("     Control Plane (/oauth2/introspect), and injects ORDERS_API_TOKEN only on the backend hop.")
+
+        log("\nLive endpoints:")
+        log(f"  Workstation SPIFFE ID : {reg.get('spiffe_id', '(none)')}")
+        log(f"  Control Plane UI (V3) : {cp}/dashboard/v3/")
+        log(f"  Agents / Instances UI : {cp}/agents")
+        log(f"  Demo UI Admin Token   : {g.ADMIN_TOKEN}")
+        log(f"  CP Health / Bundles   : {cp}/health  |  {cp}/.well-known/spiffe-bundle.json")
+        log(f"  Gateway PEP & Health  : {gw}  |  {gw}/health")
+        log(f"  Orders API (private)  : {backend}/orders/1001")
+        log("\nTry curl against the live Gateway (before/with --keep-open):")
+        log(f"  curl -i {gw}/health")
+        log(f"  curl -i {gw}/orders/1001   # returns 401 Missing BAP Grant")
+
         log("\nBefore any agent starts")
         st, _ = g.call(backend + "/orders/1001")
         check("calling the orders API directly: refused, you don't have its credential", st == 401, f"orders API HTTP {st}")
@@ -438,7 +461,10 @@ def main():
         check("calling the gateway with no grant: refused", st == 401, f"gateway HTTP {st}")
         OrdersAPI.reached.clear()
 
-        calls_log = os.path.join(tmp, "calls.jsonl")
+        agent_work = os.path.join(tmp, "sandbox-workspace") if args.sandbox else tmp
+        if args.sandbox:
+            os.makedirs(agent_work, exist_ok=True)
+        calls_log = os.path.join(agent_work, "calls.jsonl")
         reached = {}  # what had reached the orders API at each admin step
         revoked = []
 
@@ -454,20 +480,20 @@ def main():
 
         def administrator(done):
             for n, action in ((1, add_refund_rule), (2, revoke_agent)):
-                while not os.path.exists(os.path.join(tmp, f"waiting-{n}")):
+                while not os.path.exists(os.path.join(agent_work, f"waiting-{n}")):
                     if done.is_set():
                         return
                     time.sleep(0.2)
                 reached[n] = list(OrdersAPI.reached)
                 OrdersAPI.reached.clear()
                 action()
-                open(os.path.join(tmp, f"done-{n}"), "w").close()
+                open(os.path.join(agent_work, f"done-{n}"), "w").close()
 
         me = os.path.abspath(__file__)
         servers = {"bap": [edge, "identity", "mcp", "--gateway", gw, "--addr", addr, "--log", calls_log],
-                   "admin": [sys.executable, me, "--admin-mcp", tmp]}
+                   "admin": [sys.executable, me, "--admin-mcp", agent_work]}
         langchain_cmd = [sys.executable, os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
-                         "--tmp", tmp, "--log", calls_log, "--model", args.model]
+                         "--tmp", agent_work, "--log", calls_log, "--model", args.model]
         if args.scripted_model:
             langchain_cmd.append("--scripted-model")
         if args.ui:
@@ -506,13 +532,29 @@ def main():
                     agent_cmd += ["-c", o]
             agent_cmd += ["-"]
 
-        log("\nStarting the agent (one session, takes a few minutes with Codex)...")
+        log(f"\nStarting the agent ({'OS sandbox via bapedge agent' if args.sandbox else 'process-level via bapedge identity run'})...")
         done = threading.Event()
         watcher = threading.Thread(target=administrator, args=(done,), daemon=True)
         watcher.start()
-        agent = subprocess.Popen([edge, "identity", "run", "--definition", agent_type, "--addr", addr, "--"] + agent_cmd,
-                                 env=edge_env, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT)
+        if args.sandbox:
+            read_dirs = []
+            user_home = os.path.normcase(os.path.abspath(os.path.expanduser("~")))
+            candidates = [os.path.dirname(sys.executable), sys.prefix, HERE]
+            if os.path.normcase(os.path.abspath(sys.base_prefix)).startswith(user_home):
+                candidates.append(sys.base_prefix)
+            for d in candidates:
+                if d and os.path.isdir(d) and d not in read_dirs:
+                    read_dirs.append(d)
+            launch_cmd = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr]
+            for d in read_dirs:
+                launch_cmd += ["--read", d]
+            launch_cmd += ["--"] + agent_cmd
+            launch_cwd = agent_work
+        else:
+            launch_cmd = [edge, "identity", "run", "--definition", agent_type, "--addr", addr, "--"] + agent_cmd
+            launch_cwd = tmp
+        agent = subprocess.Popen(launch_cmd, env=edge_env, cwd=launch_cwd,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         procs.append(agent)
         try:
             raw, _ = agent.communicate(PROMPT.encode(), timeout=args.timeout)
@@ -556,6 +598,75 @@ def main():
         step("3. delete it: refused, DELETE is not in the config", DELETE, "REFUSED", first is not None and DELETE not in first)
         step("4+5. admin adds a refund rule, same agent refunds: allowed", REFUND, "ALLOWED", second == [REFUND])
         step("6+7. admin revokes the agent, same agent reads again: refused", READ, "REFUSED", revoked == [200] and last == [])
+
+        log("\nAgent SPIFFE Identity & Control Plane Evidence")
+        _, inst_listing = g.call(cp + "/api/v1/instances", headers=admin)
+        for inst in (inst_listing.get("instances", []) if isinstance(inst_listing, dict) else []):
+            log(f"  Instance SPIFFE ID : {inst.get('instance_id')}  status={inst.get('status')}  assurance={inst.get('assurance')}  grants={len(inst.get('grants') or [])}")
+
+        _, audit_listing = g.call(cp + "/api/v1/audit/events?limit=20", headers=admin)
+        audit_events = audit_listing.get("events", []) if isinstance(audit_listing, dict) else []
+        if audit_events:
+            log(f"  CP Audit Events ({len(audit_events)} shown):")
+            for ev in audit_events[-10:]:
+                log(f"    - [{ev.get('decision', '?')}] {ev.get('source', '?')}  {ev.get('action', ev.get('full_command', ''))}  {ev.get('resource', '')}  spiffe={ev.get('spiffe_id', '')}")
+        else:
+            log("  CP Audit Events: none recorded yet")
+
+        # Also show `bapedge history` from the demo state directory so the user can see the CLI view.
+        with open(os.path.join(state, "credentials.json"), "w", encoding="utf-8") as fh:
+            json.dump({
+                "agent_id": reg.get("agent_id", ""),
+                "app_id": "api-demo",
+                "instance_id": "api-demo-ws",
+                "spiffe_id": reg.get("spiffe_id", ""),
+                "session_token": reg["session_token"],
+                "server_url": cp,
+            }, fh)
+        # Record the demo session's API calls into local audit.jsonl so `bapedge history` (local)
+        # shows the session and every allow/refuse decision without needing a remote server.
+        demo_sess_id = f"sess-api-demo-{os.getpid()}"
+        inst_spiffe = ""
+        if isinstance(inst_listing, dict) and inst_listing.get("instances"):
+            inst_spiffe = inst_listing["instances"][0].get("instance_id", "")
+        audit_path = os.path.join(state, "audit.jsonl")
+        with open(audit_path, "w", encoding="utf-8") as af:
+            for idx, c in enumerate(calls, 1):
+                decision = "allow" if c.get("outcome") == "ALLOWED" else "deny"
+                ev = {
+                    "event_id": f"demo-{os.getpid()}-{idx}",
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "session_id": demo_sess_id,
+                    "source": agent_type,
+                    "action": "api:" + c.get("method", "GET").lower(),
+                    "resource": c.get("path", "/"),
+                    "full_command": f"{c.get('method', '')} {c.get('path', '')}",
+                    "decision": decision,
+                    "reason": c.get("detail", ""),
+                    "spiffe_id": inst_spiffe or reg.get("spiffe_id", ""),
+                    "reporting_layer": "gateway",
+                }
+                af.write(json.dumps(ev) + "\n")
+
+        log(f"\nDemo Session ID: {demo_sess_id}")
+        hist_list = subprocess.run([edge, "history"], env=edge_env, capture_output=True, text=True, timeout=15)
+        log("`bapedge history` (local audit.jsonl):")
+        for hline in (hist_list.stdout or hist_list.stderr or "(none)").strip().splitlines()[:15]:
+            log("  " + hline)
+        hist_detail = subprocess.run([edge, "history", demo_sess_id], env=edge_env, capture_output=True, text=True, timeout=15)
+        log(f"`bapedge history {demo_sess_id}` (local):")
+        for hline in (hist_detail.stdout or hist_detail.stderr or "(none)").strip().splitlines()[:25]:
+            log("  " + hline)
+
+        if args.keep_open:
+            log("\n[--keep-open] Servers are still running for inspection:")
+            log(f"  Control Plane UI : {cp}/dashboard/v3/  (admin token: {g.ADMIN_TOKEN})")
+            log(f"  Gateway Health   : curl -i {gw}/health")
+            log(f"  Gateway Refusal  : curl -i {gw}/orders/1001")
+            try:
+                input("Press Enter (or Ctrl+C) to shut down the demo servers...")
+            except (EOFError, KeyboardInterrupt):
+                pass
     except StopIteration:
         return 0  # --ui: there is nothing to score; cleanup below still runs
     except (Exception, SystemExit) as exc:
