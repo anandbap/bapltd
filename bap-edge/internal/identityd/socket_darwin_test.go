@@ -10,7 +10,12 @@ import (
 )
 
 func TestListenBoxedResolvesPeerPIDOnDarwin(t *testing.T) {
-	dir := t.TempDir()
+	// macOS sockaddr_un.sun_path is limited to 104 bytes; t.TempDir() + test name can exceed it.
+	dir, err := os.MkdirTemp("/tmp", "bap-peer-")
+	if err != nil {
+		t.Fatalf("mkdtemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "peer.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
