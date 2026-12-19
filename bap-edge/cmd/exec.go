@@ -1373,7 +1373,7 @@ func RunExec(args []string) {
 			}
 
 			if isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsWorkspaceReadOnlyToolCall(*toolNameFlag, *targetFlag, wsRoot) &&
-				!authz.IsApprovedToolCall(*toolNameFlag, *targetFlag, wsRoot) && !authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) {
+				!authz.IsApprovedToolCall(*toolNameFlag, *targetFlag, wsRoot) && !authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) && !authz.IsHarnessOnlyToolCall(*toolNameFlag, *targetFlag) {
 				var svid *types.CryptographicAgentSVID
 				var grant *types.TaskGrant
 				var zspErr error

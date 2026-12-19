@@ -6,11 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
-	"time"
+	"strconv"
 
 	"bap-edge/internal/capability"
 	"bap-edge/internal/egress"
@@ -44,69 +43,56 @@ func runBoxedAgent(o agentOptions) error {
 		return errors.New("the identity service did not say where its socket for boxed agents is")
 	}
 
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
+	// The box shares the host's network, so there is no relay inside it: the proxy listens on the host
+	// and the profile names each loopback port that can be reached.
 	runDir, err := os.MkdirTemp("", "bap-agent-") // 0700
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(runDir)
-
-	var shimArgs []string
-	var allowedSockets []string
-	allowedSockets = append(allowedSockets, svc.Socket)
-
+	home, err := persistentAgentHome(o.definition, o.profile.Workspace, runDir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	// This run's temporary folder and this agent's home: not the whole of /private/var/folders.
+	o.profile.ExtraWrite = append(o.profile.ExtraWrite, runDir, home)
+	o.profile.ReadOnly = append(o.profile.ReadOnly, programReadRoots(o.command[0])...)
+	o.profile.UnixSockets = []string{svc.Socket}
+	env := append(capability.EnvValues(o.profile), identityd.AddrEnv+"=unix:"+svc.Socket, "HOME="+home, "TMPDIR="+runDir)
 	if len(o.profile.EgressAllow) > 0 {
-		egressSock := filepath.Join(runDir, "egress.sock")
-		stop, err := egress.ServeUnix(egress.New(o.profile, effectLog(), "agent"), egressSock)
+		port, stop, err := egress.ServeTCP(egress.New(o.profile, effectLog(), "agent"))
 		if err != nil {
 			return fmt.Errorf("egress proxy: %w", err)
 		}
 		defer stop()
-		shimArgs = append(shimArgs, "--socket", egressSock)
-		allowedSockets = append(allowedSockets, egressSock)
+		o.profile.LoopbackPorts = append(o.profile.LoopbackPorts, port)
+		env = append(env, egress.ProxyEnv(port)...)
 	}
 	if o.gateway != "" {
-		gwSock := filepath.Join(runDir, "gateway.sock")
-		stop, err := egress.ForwardTCP(gwSock, o.gateway)
+		_, p, err := net.SplitHostPort(o.gateway)
 		if err != nil {
-			return fmt.Errorf("gateway forwarder: %w", err)
+			return err
 		}
-		defer stop()
-		shimArgs = append(shimArgs, "--gateway-socket", gwSock)
-		allowedSockets = append(allowedSockets, gwSock)
+		port, err := strconv.Atoi(p)
+		if err != nil {
+			return fmt.Errorf("gateway port: %w", err)
+		}
+		o.profile.LoopbackPorts = append(o.profile.LoopbackPorts, port)
+		env = append(env, "BAP_GATEWAY_URL=http://"+o.gateway, "NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost")
 	}
 
 	prof, err := capability.SeatbeltProfile(o.profile)
 	if err != nil {
 		return err
 	}
-	var extra strings.Builder
-	extra.WriteString(prof)
-	// Allow connecting to the exact Unix domain sockets for identityd, gateway, and egress proxy.
-	for _, s := range allowedSockets {
-		extra.WriteString(fmt.Sprintf("\n(allow network-outbound (remote unix-socket (literal %q)))\n", s))
-	}
-	// Allow __shim's ephemeral loopback relays inside the sandbox (127.0.0.1:0).
-	if len(shimArgs) > 0 {
-		extra.WriteString("(allow network-bind (local ip \"localhost:*\"))\n")
-		extra.WriteString("(allow network-inbound (local ip \"localhost:*\"))\n")
-		extra.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
-	}
 
-	argv := o.command
-	if len(shimArgs) > 0 {
-		argv = append(append([]string{self, "__shim"}, shimArgs...), "--")
-		argv = append(argv, o.command...)
-	}
-
-	full := append([]string{"-p", extra.String()}, argv...)
-	child := exec.Command(sandboxExec, full...)
+	child := exec.Command(sandboxExec, append([]string{"-p", prof}, o.command...)...)
 	child.Dir = o.profile.Workspace
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	child.Env = append(capability.EnvValues(o.profile), identityd.AddrEnv+"=unix:"+svc.Socket)
+	child.Env = env
 
 	held, err := identityd.StartHeldBox(child)
 	if err != nil {
@@ -136,36 +122,9 @@ func runBoxedAgent(o agentOptions) error {
 		return err
 	}
 
-	done := make(chan struct{})
-	go func() {
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		warned := false
-		for {
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-			}
-			usable, err := agentUsable(addr, started.ID)
-			switch {
-			case err != nil:
-				if !warned {
-					fmt.Fprintf(os.Stderr, "bap: cannot check whether this agent was revoked, still trying: %v\n", err)
-					warned = true
-				}
-			case !usable:
-				fmt.Fprintln(os.Stderr, "bap: this agent was revoked. Stopping it and everything it started.")
-				held.Kill()
-				return
-			default:
-				warned = false
-			}
-		}
-	}()
-
+	stopWatch := superviseAgent(addr, started.ID, held.Kill)
 	err = held.Wait()
-	close(done)
+	stopWatch()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {

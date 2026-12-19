@@ -327,6 +327,34 @@ minutes, the manifest shows a backlog, or an administrator pressed Request sync 
 flush plus recovery-archive replay and reports `{sent, remaining, refused, errors}`; the console shows last sync,
 demanded or not, per workstation. Pull of already-retained records only: the directive cannot execute anything.
 
+### NEW-39 (Security, Highest) Sandbox boundary hardening (BAP-1744) - IN PROGRESS 2026-12-19; Windows file locks rewritten and passing; Linux/macOS unchecked
+Fixes from two code reviews of `bapedge agent` and `bap run`: credential mount check ran the wrong way; agents could
+write `.git/hooks`, `.git/config`, `.claude/`, instruction files and read `.env`; one exit unlocked another run's
+folders; `.git` pointer files and renaming `.github` bypassed locks; Windows access was never removed; macOS allowed
+`localhost:*`. Acceptance: `go test ./...` passes on Windows; `TestSandboxEscapeAttempts` passes on Linux and macOS CI.
+
+### NEW-40 (Bug, Medium) Harness tools refused; `sed` writes and reads mislabelled (BAP-1745) - CODE WRITTEN, tests pass on Windows
+`Skill` and the task list got "no approval can authorize". `sed -Ei` passed as a read. Open: confirm that shell commands
+inside a skill file reach BAP's hooks, else remove `skill` from the exempt list.
+
+### NEW-41 (Bug, Low) BAP refusals that are wrong or unhelpful - OPEN
+1. Reading the session's own `tool-results` folder (outside the workspace) is refused.
+2. A quoting rule refusal says "CEASE attempts to access this resource", which reads like a permanent denial.
+3. `bapedge` nested inside `bapedge exec` asks for approval of the whole batch; say "do not nest" instead.
+4. `bapedge version` and `status` should be read-only.
+5. `cchook` allows unrecognised non-shell tools, including connector tools that send or delete.
+6. Agents can edit BAP's own policy code and CI workflows with no approval.
+7. Developer report 2026-12-19: auto-approve needs the danger zone, and the machine id it asks for is not the one
+   shown at registration (that is the instance id). Code written: the dropdown shows both, and `bapedge register`
+   prints the machine id. Needs a control plane redeploy and a new bapedge build; `bapedge login` still does not
+   print it. Not confirmed this is the whole problem.
+
+### NEW-42 (Bug, Highest) No danger zone option can be switched on for a Render deployment - CODE WRITTEN 2026-12-19
+Audit mode and auto-approve could not be used. The control plane took its public address only from `BAP_PUBLIC_URL`,
+which `render.yaml` never set; it now falls back to `RENDER_EXTERNAL_URL`. Needs a redeploy, then confirmation on a
+real machine. Still open: the free plan loses switches and the machine list on every restart (needs persistent
+storage).
+
 ### NEW-19 (Gap, Medium) Layer 1 hook plugins Degraded/Unverified for 4 of 5 clients - OPEN
 claude-code, copilot, antigravity, codex plugins show Degraded; no hook evidence in 24h while the broker reports.
 Investigate per client whether the hook is unapproved, not installed, or not firing.

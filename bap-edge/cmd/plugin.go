@@ -2091,7 +2091,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 	if sessionID != "synthetic-probe-session" && taskGrantsEnforced() &&
 		!(command == "" && authz.IsWorkspaceReadOnlyToolCall(toolName, filePath, wsRoot)) &&
 		!(command == "" && authz.IsApprovedToolCall(toolName, filePath, wsRoot)) &&
-		!(command == "" && authz.IsToolDiscoveryCall(toolName, filePath)) &&
+		!(command == "" && (authz.IsToolDiscoveryCall(toolName, filePath) || authz.IsHarnessOnlyToolCall(toolName, filePath))) &&
 		!(command != "" && func() bool {
 			en, ea := sandbox.ParseProgram(command)
 			return authz.IsLocalReadOnlyCommand(command, en, ea, wsRoot, shell) ||

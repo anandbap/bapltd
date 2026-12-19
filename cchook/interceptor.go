@@ -3564,7 +3564,7 @@ func main() {
 
 		// Allow any non-shell tool (e.g. MCP tools, model query tools)
 		if payload.ToolName != "" && !isShellTool(toolLower) {
-			outputDecision("allow", "", fmt.Sprintf("Non-shell tool %q permitted", payload.ToolName))
+			outputDecision("allow", "", fmt.Sprintf("Non-shell tool %q not checked by this hook; another hook may still refuse it", payload.ToolName))
 			return
 		}
 

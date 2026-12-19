@@ -227,7 +227,7 @@ func RunRun(args []string) error {
 		return fmt.Errorf("--model-socket is not supported by provider %q", prov)
 	}
 	var bin string
-	var full []string
+	var full, extraEnv []string
 	switch prov {
 	case "bwrap":
 		bin = "bwrap"
@@ -243,29 +243,46 @@ func RunRun(args []string) error {
 				return serr
 			}
 			defer stop()
+			cleanup, perr := capability.PrepareProtection(p.Workspace)
+			if perr != nil {
+				return perr
+			}
+			defer cleanup()
 		}
 		full, err = capability.BwrapArgs(p, argv)
 	case "docker":
 		bin = "docker"
+		if !*printOnly {
+			report, perr := capability.PrepareProtection(p.Workspace)
+			if perr != nil {
+				return perr
+			}
+			defer report()
+		}
 		full, err = capability.DockerArgs(p, *network, argv)
 	case "seatbelt":
 		bin = "sandbox-exec"
-		sock := filepath.Join(os.TempDir(), fmt.Sprintf("bap-egress-%d.sock", os.Getpid()))
-		p.ProxyAddr = "unix:" + sock
-		self, _ := os.Executable()
 		if !*printOnly {
 			if _, lerr := exec.LookPath(bin); lerr != nil {
 				return fmt.Errorf("provider %q needs %q installed. Nothing was run: BAP will not fall back to an unsandboxed process", prov, bin)
 			}
-			stop, serr := egress.ServeUnix(egress.New(p, effectLog(), "run"), sock)
+			port, stop, serr := egress.ServeTCP(egress.New(p, effectLog(), "run"))
 			if serr != nil {
 				return serr
 			}
 			defer stop()
+			p.LoopbackPorts = []int{port}
+			tmp, terr := os.MkdirTemp("", "bap-run-")
+			if terr != nil {
+				return terr
+			}
+			defer os.RemoveAll(tmp)
+			p.ExtraWrite = append(p.ExtraWrite, tmp)
+			extraEnv = append(egress.ProxyEnv(port), "TMPDIR="+tmp)
 		}
 		var prof string
 		prof, err = capability.SeatbeltProfile(p)
-		full = append([]string{"-p", prof, self, "__shim", "--socket", sock, "--"}, argv...)
+		full = append([]string{"-p", prof}, argv...)
 	default:
 		return fmt.Errorf("unknown provider %q", prov)
 	}
@@ -280,7 +297,7 @@ func RunRun(args []string) error {
 		return fmt.Errorf("provider %q needs %q installed. Nothing was run: BAP will not fall back to an unsandboxed process", prov, bin)
 	}
 	cmd := exec.Command(bin, full...)
-	cmd.Env = capability.EnvValues(p)
+	cmd.Env = append(capability.EnvValues(p), extraEnv...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }

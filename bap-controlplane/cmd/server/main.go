@@ -450,8 +450,12 @@ func runStart(args []string) {
 		log.Printf("[bapcontrolplane] Policy signing active (ed25519 key_id=%s)", sg.KeyID())
 		// Danger-zone grants are bound to the address machines enrolled with. Without it none can be
 		// issued: a grant that does not name its issuer would be worth the same to any control plane.
-		policyStore.SetIssuer(os.Getenv("BAP_PUBLIC_URL"))
-		if os.Getenv("BAP_PUBLIC_URL") == "" {
+		publicURL := strings.TrimSpace(os.Getenv("BAP_PUBLIC_URL"))
+		if publicURL == "" {
+			publicURL = strings.TrimSpace(os.Getenv("RENDER_EXTERNAL_URL")) // Render sets this itself
+		}
+		policyStore.SetIssuer(publicURL)
+		if publicURL == "" {
 			log.Printf("[bapcontrolplane] BAP_PUBLIC_URL is not set: danger-zone options (audit mode, disabling hooks, ...) cannot be switched on for any machine. Set it to the https address machines enroll with.")
 		}
 		if os.Getenv("BAP_POLICY_SIGNING_SEED") == "" && (os.Getenv("RENDER") != "" || os.Getenv("DYNO") != "" || os.Getenv("KUBERNETES_SERVICE_HOST") != "") {

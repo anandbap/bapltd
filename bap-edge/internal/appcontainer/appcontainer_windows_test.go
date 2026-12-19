@@ -5,6 +5,7 @@ package appcontainer
 import (
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,10 @@ import (
 // and records what the contained process could and could not do.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "-bap-probe" {
+		os.Exit(0)
+	}
+	if len(os.Args) == 3 && os.Args[1] == "-bapdeny" {
+		denyProbe(os.Args[2])
 		os.Exit(0)
 	}
 	if code, handled := lifecycleHelper(os.Args[1:]); handled {
@@ -63,6 +68,76 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+// A run must hold back the denied paths and leave no access behind when it ends.
+func TestAppContainerDeniesAndRevokes(t *testing.T) {
+	ws := t.TempDir()
+	hooks := filepath.Join(ws, "hooks")
+	if err := os.MkdirAll(hooks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := filepath.Join(ws, ".env")
+	pinned := filepath.Join(ws, "pinned")
+	if err := os.MkdirAll(pinned, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env, []byte("hunter2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := os.Executable()
+	proc, err := Start(Options{Name: "bap.test.deny", Argv: []string{exe, "-bapdeny", ws}, Dir: ws,
+		Env: []string{"SystemRoot=" + os.Getenv("SystemRoot")}, Writable: []string{ws}, Readable: []string{exe},
+		DenyWrite: []string{hooks}, DenyRead: []string{env}, Pin: []string{pinned}})
+	if err != nil {
+		if strings.Contains(err.Error(), "access permissions") || strings.Contains(err.Error(), "CreateAppContainerProfile") || strings.Contains(err.Error(), "The parameter is incorrect") {
+			t.Skipf("appcontainer unsupported in this environment: %v", err)
+		}
+		t.Fatalf("start: %v", err)
+	}
+	defer proc.Close()
+	if err := proc.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := proc.Wait(30 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(ws, "deny.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b), "env_read=denied hook_write=denied hooks_rename=denied pin_write=ok pin_rename=denied"; got != want {
+		t.Errorf("contained process saw %q, want %q", got, want)
+	}
+	sid := proc.SID()
+	proc.Close()
+	// deny.txt was made inside the sandbox, so it only ever had the inherited entry.
+	for _, path := range []string{ws, hooks, env, pinned, filepath.Join(ws, "deny.txt")} {
+		out, err := exec.Command("icacls", path).CombinedOutput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), sid) {
+			t.Errorf("%s still grants or denies the finished run:\n%s", path, out)
+		}
+	}
+}
+
+func denyProbe(ws string) {
+	word := func(err error) string {
+		if err != nil {
+			return "denied"
+		}
+		return "ok"
+	}
+	_, readErr := os.ReadFile(filepath.Join(ws, ".env"))
+	writeErr := os.WriteFile(filepath.Join(ws, "hooks", "pre-commit"), []byte("x"), 0o600)
+	renameErr := os.Rename(filepath.Join(ws, "hooks"), filepath.Join(ws, "moved"))
+	pinWrite := os.WriteFile(filepath.Join(ws, "pinned", "f"), []byte("x"), 0o600)
+	pinRename := os.Rename(filepath.Join(ws, "pinned"), filepath.Join(ws, "unpinned"))
+	out := "env_read=" + word(readErr) + " hook_write=" + word(writeErr) + " hooks_rename=" + word(renameErr) +
+		" pin_write=" + word(pinWrite) + " pin_rename=" + word(pinRename)
+	_ = os.WriteFile(filepath.Join(ws, "deny.txt"), []byte(out), 0o600)
 }
 
 func TestAppContainerBoundaryWithoutAdmin(t *testing.T) {

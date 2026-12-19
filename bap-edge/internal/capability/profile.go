@@ -26,6 +26,10 @@ type Profile struct {
 	ProxyAddr   string   `json:"proxy_addr,omitempty"`   // egress proxy the sandbox is pointed at
 	Image       string   `json:"image,omitempty"`        // container image (docker provider)
 	ShimPath    string   `json:"-"`                      // path of this binary, mounted as the in-sandbox relay (bwrap)
+
+	// Seatbelt only: macOS has no network namespace, so each reachable loopback port is named.
+	LoopbackPorts []int    `json:"-"`
+	UnixSockets   []string `json:"-"`
 }
 
 // DefaultEnvAllow is the environment an agent gets: enough to build, nothing that looks like a credential.
@@ -77,6 +81,11 @@ func (p Profile) Validate() error {
 			return fmt.Errorf("read-only mount %q exposes a root or credential location: %w", r, ErrImmutable)
 		}
 	}
+	for _, m := range append(append([]string{p.Workspace}, p.ExtraWrite...), p.ReadOnly...) {
+		if err := CheckMount(m); err != nil {
+			return err
+		}
+	}
 	for _, h := range p.EgressAllow {
 		if err := ValidateEgressPattern(h); err != nil {
 			return err
@@ -119,6 +128,10 @@ func MatchEgress(patterns []string, host string, port string) bool {
 			pat, pport = pat[:i], pat[i+1:]
 		}
 		if pport != "" && port != "" && pport != port {
+			continue
+		}
+		// A pattern without a port means the web ports, not SSH or a database on the same host.
+		if pport == "" && port != "" && port != "80" && port != "443" {
 			continue
 		}
 		if strings.HasPrefix(pat, "*.") {

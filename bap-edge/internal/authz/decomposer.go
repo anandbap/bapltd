@@ -13,6 +13,14 @@ type DecomposedAction struct {
 	TargetEntity      string
 }
 
+// isSedInPlaceFlag reports a sed option that edits files. Short options can be bundled: -Ei, -ni.
+func isSedInPlaceFlag(t string) bool {
+	if strings.HasPrefix(t, "--") {
+		return strings.HasPrefix(t, "--in-place")
+	}
+	return strings.HasPrefix(t, "-") && strings.ContainsRune(t, 'i')
+}
+
 // Decompose deterministically parses executable, command, and arguments into canonical action and resource.
 func Decompose(executable, fullCommand, args string) DecomposedAction {
 	// The words below are read by position, so the program has to come first.
@@ -137,15 +145,28 @@ func Decompose(executable, fullCommand, args string) DecomposedAction {
 		actionType := "read"
 		canonicalAction := "fs:file:read"
 		if exec == "sed" {
+			// An -i belongs to sed only inside sed's own segment: in `sed -n 1p f; grep -i x f` it is grep's.
+			inSed := false
 			for _, t := range tokens {
-				if t == "-i" || strings.HasPrefix(t, "-i") || strings.HasPrefix(t, "--in-place") {
+				switch {
+				case strings.TrimSuffix(strings.ToLower(filepath.Base(strings.Trim(t, `"'`))), ".exe") == "sed":
+					inSed = true
+					continue
+				case t == "&&" || t == "||" || t == "|" || t == ";":
+					inSed = false
+					continue
+				}
+				if inSed && isSedInPlaceFlag(t) {
 					actionType = "write"
 					canonicalAction = "fs:file:write"
 					break
 				}
+				if strings.HasSuffix(t, ";") {
+					inSed = false
+				}
 			}
 		}
-		target := extractFirstFileTargetForTool(exec, tokens)
+		target := strings.TrimSuffix(extractFirstFileTargetForTool(exec, tokens), ";")
 		return DecomposedAction{
 			CanonicalAction:   canonicalAction,
 			CanonicalResource: "file://" + target,
