@@ -65,10 +65,14 @@ try write 'echo x > ordinary.txt'`
 			diag := ""
 			if runtime.GOOS == "darwin" {
 				lines := strings.Split(strings.TrimSpace(profile), "\n")
-				for i := 1; i <= len(lines); i++ {
+				base := 11
+				if base > len(lines) {
+					base = len(lines)
+				}
+				for i := base; i <= len(lines); i++ {
 					sub := strings.Join(lines[:i], "\n")
 					if pOut, pErr := exec.Command("/usr/bin/sandbox-exec", "-p", sub, "/bin/sh", "-c", "echo ok").CombinedOutput(); pErr != nil {
-						diag = "\nfirst failing line (" + lines[i-1] + "): err=" + pErr.Error() + " out=" + strings.TrimSpace(string(pOut))
+						diag = "\nfirst failing line #" + string(rune('0'+i/10)) + string(rune('0'+i%10)) + " (" + lines[i-1] + "): err=" + pErr.Error() + " out=" + strings.TrimSpace(string(pOut))
 						break
 					}
 				}
