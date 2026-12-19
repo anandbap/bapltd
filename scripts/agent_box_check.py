@@ -36,6 +36,7 @@ if sys.platform == "win32":
     sys.exit(0)
 if not (IS_LINUX or IS_DARWIN):
     sys.exit(f"Unsupported platform: {sys.platform}")
+AGENT_PYTHON = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -450,7 +451,7 @@ try:
     OrdersAPI.reached.clear()
 
     print("\nThe agent runs, with the API's address AND its password")
-    r = subprocess.run(launch + ["--", sys.executable, "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
+    r = subprocess.run(launch + ["--", AGENT_PYTHON, "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
                        env=agent_env, cwd=ws, capture_output=True, text=True, timeout=240)
     if not os.path.exists(f"{ws}/result.json"):
         check("the agent ran in the box", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
@@ -481,7 +482,7 @@ try:
     print("\n5. an admin kills the agent")
     log_path = f"{tmp}/stubborn.log"
     with open(log_path, "w") as log:
-        agent = subprocess.Popen(launch + ["--", sys.executable, "stubborn.py"], env=agent_env, cwd=ws,
+        agent = subprocess.Popen(launch + ["--", AGENT_PYTHON, "stubborn.py"], env=agent_env, cwd=ws,
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     procs.append(agent)
     deadline = time.time() + 60
@@ -517,7 +518,7 @@ try:
             fh.write('open("ran.txt", "a").write("x")\n')
         log_path = f"{tmp}/bapsh.log"
         with open(log_path, "w") as log:
-            agent = subprocess.Popen(launch + ["--bapsh", "--", sys.executable, "shell_probe.py"], env=agent_env,
+            agent = subprocess.Popen(launch + ["--bapsh", "--", AGENT_PYTHON, "shell_probe.py"], env=agent_env,
                                      cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         procs.append(agent)
         if not wait_for_file(f"{ws}/shell1.json", agent, 180):
@@ -549,7 +550,7 @@ try:
         for flags in ([], ["--confine"]):
             if os.path.exists(f"{ws}/confine.json"):
                 os.remove(f"{ws}/confine.json")
-            r = subprocess.run(launch + flags + ["--", sys.executable, "confine_probe.py"], env=agent_env, cwd=ws,
+            r = subprocess.run(launch + flags + ["--", AGENT_PYTHON, "confine_probe.py"], env=agent_env, cwd=ws,
                                capture_output=True, text=True, timeout=120)
             if not os.path.exists(f"{ws}/confine.json"):
                 check(f"the agent ran {' '.join(flags)}", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
@@ -574,7 +575,7 @@ try:
         os.chmod(f"{ws}/ls", 0o755)
         log_path = f"{tmp}/ask.log"
         with open(log_path, "w") as log:
-            agent = subprocess.Popen(launch + ["--confine", "--", sys.executable, "ask_probe.py"], env=agent_env,
+            agent = subprocess.Popen(launch + ["--confine", "--", AGENT_PYTHON, "ask_probe.py"], env=agent_env,
                                      cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         procs.append(agent)
         if not wait_for_file(f"{ws}/ask1.json", agent, 180):
