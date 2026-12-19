@@ -173,7 +173,7 @@ func ProtectedCommandTarget(args []string, dir, workspaceRoot string) (string, b
 		case modifiesDestination[name] && (lower == "-t" || strings.HasPrefix(lower, "-dest")) && !strings.ContainsAny(arg, "=:"):
 			expectDestination = true
 		case strings.HasPrefix(arg, "-"):
-			if strings.HasPrefix(arg, "-i") || strings.HasPrefix(arg, "--in-place") {
+			if isSedInPlaceFlag(arg) { // only read for sed, below
 				inPlace = true
 			}
 			// -Path:file and --target-directory=dir carry a path in the flag itself.

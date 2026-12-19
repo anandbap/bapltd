@@ -22,7 +22,7 @@ import (
 func TestRelayToUnixSocketEnforcesPolicyEndToEnd(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
 	defer origin.Close()
-	oh, _, _ := net.SplitHostPort(strings.TrimPrefix(origin.URL, "http://"))
+	oh, op, _ := net.SplitHostPort(strings.TrimPrefix(origin.URL, "http://"))
 
 	dir, err := os.MkdirTemp("", "bap")
 	if err != nil {
@@ -32,7 +32,7 @@ func TestRelayToUnixSocketEnforcesPolicyEndToEnd(t *testing.T) {
 	sock := filepath.Join(dir, "e.sock")
 
 	log := learn.NewLog(filepath.Join(dir, "e.jsonl"))
-	prof, _ := capability.New(dir).AddEgress(oh)
+	prof, _ := capability.New(dir).AddEgress(oh + ":" + op)
 	p := New(prof, log, "s")
 	p.AllowPrivate = true
 	stop, err := ServeUnix(p, sock)

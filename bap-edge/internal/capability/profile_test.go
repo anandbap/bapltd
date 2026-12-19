@@ -16,6 +16,7 @@ func TestEgressMatching(t *testing.T) {
 		{"github.com", "443", true}, {"api.github.com", "443", false}, {"pypi.org", "443", true},
 		{"files.pypi.org", "443", true}, {"evilpypi.org", "443", false}, {"registry.npmjs.org", "443", true},
 		{"registry.npmjs.org", "80", false}, {"169.254.169.254", "80", false}, {"pastebin.com", "443", false},
+		{"github.com", "80", true}, {"github.com", "22", false}, {"files.pypi.org", "5432", false},
 	}
 	for _, c := range cases {
 		if got := MatchEgress(pats, c.host, c.port); got != c.want {

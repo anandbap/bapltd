@@ -488,6 +488,9 @@ func RunLogin(args []string) error {
 	fmt.Printf("    Department:   %s\n", tokenResp.Department)
 	fmt.Printf("    Workstation:  %s (%s, IP: %s)\n", hostname, strings.Title(devType), outboundIP)
 	fmt.Printf("    Session ID:   %s\n", tokenResp.InstanceID)
+	if tokenResp.PolicyAssetID != "" {
+		fmt.Printf("    Machine id:   %s\n", tokenResp.PolicyAssetID)
+	}
 	fmt.Printf("[✓] Enrolled credentials saved to: %s\n", *configPath)
 	fmt.Println("[✓] Local agent session is now bound to your corporate identity and ready for Cedar governance.")
 

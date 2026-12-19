@@ -50,8 +50,15 @@ Once the machine is enrolled the control plane decides, whatever the build.
 
 ## Setting it up
 
-Set `BAP_PUBLIC_URL` on the control plane to the `https` address machines enroll with. Without it no grant
-can be issued, and the dashboard says why.
+Set `BAP_PUBLIC_URL` on the control plane to the `https` address machines enroll with. On Render it defaults to
+`RENDER_EXTERNAL_URL`; set it only if machines enroll through a custom domain. Without it no grant can be issued,
+and the dashboard says why.
+
+After switching an option on, run `bapedge sync` on the machine. The dashboard lists machines by the name they
+registered with and their machine id.
+
+A control plane without persistent storage (Render's free plan) forgets its switches and machine list on every
+restart. A machine reappears at its next sync; switch the option on again.
 
 ## Limits
 

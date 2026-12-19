@@ -21,6 +21,19 @@ import (
 // reaches the world only through the BAP egress proxy over a unix socket (relay shim inside). A
 // non-empty modelSocket adds one more route, to a model gateway listening there (ADR-009).
 func runAppContainer(p capability.Profile, argv []string, timeout time.Duration, modelSocket string) error {
+	// A profile that was never saved has not been validated.
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	cleanup, err := capability.PrepareProtection(p.Workspace)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	protect, err := capability.Protect(p.Workspace)
+	if err != nil {
+		return err
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -58,12 +71,16 @@ func runAppContainer(p capability.Profile, argv []string, timeout time.Duration,
 
 	readable := []string{self}
 	if exe, lerr := exec.LookPath(argv[0]); lerr == nil {
-		readable = append(readable, filepath.Dir(exe))
+		readable = append(readable, programMounts(exe)...)
 	}
 	for _, r := range p.ReadOnly {
 		readable = append(readable, expandHomeLocal(r))
 	}
-	env := []string{"TEMP=" + p.Workspace, "TMP=" + p.Workspace}
+	tmp := filepath.Join(runDir, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return err
+	}
+	env := []string{"TEMP=" + tmp, "TMP=" + tmp}
 	for _, n := range capability.EnvPassthrough(p) {
 		if v, ok := os.LookupEnv(n); ok && v != "" {
 			env = append(env, n+"="+v)
@@ -74,6 +91,7 @@ func runAppContainer(p capability.Profile, argv []string, timeout time.Duration,
 		Argv:     append(append(shim, "--"), argv...),
 		Writable: []string{p.Workspace, runDir}, // workspace + this run's socket dir only
 		Readable: readable,
+		Pin:      protect.Pins, DenyWrite: protect.ReadOnly, DenyRead: protect.Secrets,
 	})
 	if err != nil {
 		return err
@@ -100,6 +118,16 @@ func modelGatewaySocket(workspace, path string) (string, error) {
 	}
 	_ = c.Close()
 	return abs, nil
+}
+
+// programMounts is what a sandbox needs in order to run exe: its folder, or only the file when the
+// folder also holds something the sandbox must not see.
+func programMounts(exe string) []string {
+	dir := filepath.Dir(exe)
+	if err := capability.CheckMount(dir); err != nil {
+		return []string{exe}
+	}
+	return []string{exe, dir}
 }
 
 // allowPrivateEgressForTest lets the end-to-end test use a loopback origin; never set in production.

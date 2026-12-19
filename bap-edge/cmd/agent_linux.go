@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"bap-edge/internal/capability"
 	"bap-edge/internal/egress"
@@ -49,7 +48,15 @@ func runBoxedAgent(o agentOptions) error {
 	}
 	defer os.RemoveAll(runDir)
 
-	box := capability.AgentBox{Profile: o.profile, Self: self, IdentitySocket: svc.Socket, GatewayAddr: o.gateway, Confine: o.confine}
+	home, err := persistentAgentHome(o.definition, o.profile.Workspace, runDir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	o.profile.ReadOnly = append(o.profile.ReadOnly, programReadRoots(o.command[0])...)
+	box := capability.AgentBox{Profile: o.profile, Self: self, IdentitySocket: svc.Socket, GatewayAddr: o.gateway, Confine: o.confine, HomeDir: home}
 	if o.gateway != "" {
 		box.GatewaySocket = filepath.Join(runDir, "gateway.sock")
 		stop, err := egress.ForwardTCP(box.GatewaySocket, o.gateway)
@@ -87,6 +94,11 @@ func runBoxedAgent(o agentOptions) error {
 			return err
 		}
 	}
+	cleanup, err := capability.PrepareProtection(o.profile.Workspace)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	args, err := box.BwrapArgs(o.command)
 	if err != nil {
 		return err
@@ -128,38 +140,13 @@ func runBoxedAgent(o agentOptions) error {
 		return err
 	}
 
-	done := make(chan struct{})
-	go func() {
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		warned := false
-		for {
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-			}
-			usable, err := agentUsable(addr, started.ID)
-			switch {
-			case err != nil:
-				if !warned {
-					fmt.Fprintf(os.Stderr, "bap: cannot check whether this agent was revoked, still trying: %v\n", err)
-					warned = true
-				}
-			case !usable:
-				fmt.Fprintln(os.Stderr, "bap: this agent was revoked. Stopping it and everything it started.")
-				held.Kill()
-				return
-			default:
-				warned = false
-			}
-		}
-	}()
+	stopWatch := superviseAgent(addr, started.ID, held.Kill)
 	err = held.Wait()
-	close(done)
+	stopWatch()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
+			cleanup()
 			os.RemoveAll(runDir)
 			code := ee.ExitCode()
 			if code < 0 { // ended by a signal

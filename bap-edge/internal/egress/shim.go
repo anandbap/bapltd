@@ -26,6 +26,25 @@ func ServeUnix(p *Proxy, path string) (func(), error) {
 	return func() { _ = srv.Close(); _ = os.Remove(path) }, nil
 }
 
+// ServeTCP serves the proxy on a free loopback port, for a sandbox that shares the host's network
+// (Seatbelt). It returns the port and a stop function.
+func ServeTCP(p *Proxy) (int, func(), error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, nil, err
+	}
+	srv := &http.Server{Handler: p}
+	go func() { _ = srv.Serve(l) }()
+	return l.Addr().(*net.TCPAddr).Port, func() { _ = srv.Close() }, nil
+}
+
+// ProxyEnv points HTTP(S)_PROXY-aware tools at the proxy on the given loopback port.
+func ProxyEnv(port int) []string {
+	url := fmt.Sprintf("http://127.0.0.1:%d", port)
+	return []string{"HTTP_PROXY=" + url, "HTTPS_PROXY=" + url, "http_proxy=" + url, "https_proxy=" + url,
+		"NO_PROXY=127.0.0.1,localhost", "no_proxy=127.0.0.1,localhost"}
+}
+
 // Relay accepts TCP connections on listenAddr and pipes each to the unix socket. It runs INSIDE the
 // sandbox so ordinary HTTP(S)_PROXY-aware tools can reach the socket. It returns the bound address.
 func Relay(listenAddr, socket string) (net.Listener, error) {

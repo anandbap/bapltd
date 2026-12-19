@@ -15,7 +15,12 @@ type Options struct {
 	Env      []string
 	Writable []string
 	Readable []string
-	Stdin    *os.File
+
+	DenyWrite []string
+	DenyRead  []string
+	Pin       []string
+
+	Stdin   *os.File
 	Stdout   *os.File
 	Stderr   *os.File
 	Timeout  time.Duration // zero means no limit

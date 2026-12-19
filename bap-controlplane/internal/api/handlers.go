@@ -112,6 +112,9 @@ type Server struct {
 	siemExporter     *audit.SIEMExporter
 	recoveryMu       sync.Mutex
 	recoveryRestores map[string]bool
+	chainMu          sync.Mutex
+	chainCached      map[string]any
+	chainCachedAt    time.Time
 	serverEpoch      string
 	federatedMu      sync.RWMutex
 	federatedBundles map[string]jose.JWKS
@@ -4466,6 +4469,21 @@ func (s *Server) handleVerifyChain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.isAdminViewer(r) {
+		writeJSON(w, http.StatusOK, s.chainReport())
+		return
+	}
+	// Verifying locks the audit store and reads all of it, so anonymous callers share one recent
+	// result: calling this in a loop must not stall audit writes.
+	s.chainMu.Lock()
+	defer s.chainMu.Unlock()
+	if s.chainCached == nil || time.Since(s.chainCachedAt) > 5*time.Second {
+		s.chainCached, s.chainCachedAt = s.chainReport(), time.Now()
+	}
+	writeJSON(w, http.StatusOK, s.chainCached)
+}
+
+func (s *Server) chainReport() map[string]any {
 	valid, chainErr := s.auditStore.VerifyChain()
 	events := s.auditStore.List(1)
 	headHash := "genesis-bapltd-control-plane"
@@ -4478,7 +4496,7 @@ func (s *Server) handleVerifyChain(w http.ResponseWriter, r *http.Request) {
 		errStr = chainErr.Error()
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"valid":                   valid,
 		"error":                   errStr,
 		"total_events":            len(s.auditStore.List(10000)),
@@ -4487,7 +4505,7 @@ func (s *Server) handleVerifyChain(w http.ResponseWriter, r *http.Request) {
 		"compliance_status":       "not_assessed",
 		"verification_scope":      "retained_audit_hash_chain_only",
 		"collection_completeness": "unknown",
-	})
+	}
 }
 
 // A session's client PID belongs to the workstation, so only the workstation can act on it. A
