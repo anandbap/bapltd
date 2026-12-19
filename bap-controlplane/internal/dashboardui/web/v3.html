@@ -410,6 +410,7 @@
       <button id="navDiscovery" role="tab" aria-selected="false" type="button" title="Agent Tool Discovery &amp; Capability Coverage">🔍 Discovery &amp; Coverage</button>
       <button id="navOBO" role="tab" aria-selected="false" type="button" title="STS &amp; On-Behalf-Of Delegation Tokens">🔐 STS &amp; OBO Tokens <span class="badge-count" id="navOboCount">0</span></button>
       <button id="navAdmin" role="tab" aria-selected="false" type="button">Admin &amp; approvals</button>
+      <button id="navEvents" role="tab" aria-selected="false" type="button" title="Registrations, heartbeats, syncs, refusals and admin changes">📡 Events</button>
     </div>
     <div class="top-right">
       <span class="conn" id="conn" title="Connection to the central control plane">Control plane connected</span>
@@ -548,15 +549,42 @@
           </section>
           <section class="panel" id="dangerZone" aria-labelledby="dangerHeading" style="border:2px solid #cf222e;border-radius:8px">
             <h2 id="dangerHeading" style="color:#cf222e">Danger zone</h2>
-            <p>These options <b>loosen enforcement</b> on one machine. Each is <b>off by default</b> and cannot be turned on from the machine itself: an environment variable, a file or a command line is ignored. You switch one on for a single machine, for a limited time (at most 24 hours), and say why. It switches itself off when the time is up, and switching it off here reaches the machine at its next sync. Every change is recorded in the audit trail.</p>
-            <p>A machine only accepts these from the control plane it enrolled with (same address, same key), so a grant cannot be reused on another control plane.</p>
-            <label style="display:block;margin:6px 0">Machine <select id="dzAsset"></select></label>
-            <div id="dzList"></div>
+            <p>Loosen enforcement on <b>one machine</b> for a limited time (at most 24 hours). It switches itself off, only the control plane can switch it on, and every change is audited.</p>
+            <div style="display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end;margin:10px 0">
+              <label style="flex:2;min-width:240px">Machine<select id="dzAsset" style="display:block;width:100%;padding:7px"></select></label>
+              <label style="flex:2;min-width:220px">Option<select id="dzOption" style="display:block;width:100%;padding:7px"></select></label>
+              <label>Hours<input id="dzHours" type="number" min="0.25" max="24" step="0.25" value="1" style="display:block;width:80px;padding:6px"></label>
+              <label style="flex:2;min-width:220px">Reason (audited)<input id="dzReason" value="Development testing" maxlength="200" style="display:block;width:100%;padding:6px"></label>
+            </div>
+            <div id="dzInfo"></div>
+            <label style="display:block;margin:10px 0"><input id="dzAccept" type="checkbox"> <b>I accept the risk</b> of loosening enforcement on this machine</label>
+            <div class="btns"><button class="btn danger" id="dzOn" type="button">Switch on</button> <button class="btn" id="dzOff" type="button">Switch off</button></div>
             <p id="dzStatus" role="status" aria-live="polite">Not loaded.</p>
           </section>
         </div>
       </section>
     </div>
+    <div id="viewEvents" role="tabpanel" aria-labelledby="navEvents" hidden>
+      <section class="panel">
+        <h1 style="margin:0 0 4px">Control plane events</h1>
+        <p class="cov-note">Registrations, heartbeats, syncs, refusals and admin changes. Identical events within 5 minutes share a row. Kept in memory: a control plane restart empties this list.</p>
+        <div id="evLocked"><p>Verify your admin token and use Live mode to see events.</p><button class="btn" id="evUnlock" type="button">Sign in as admin</button></div>
+        <div id="evWorkspace" hidden>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0">
+            <label>Show <select id="evKind" style="padding:6px"><option value="">All events</option><option value="heartbeat">Heartbeats</option><option value="policy_sync">Policy syncs</option><option value="check_in">Audit check-ins</option><option value="sweep">Audit sweeps</option><option value="register">Registrations</option><option value="instance">Agent instances</option><option value="deregister">Sign-outs</option><option value="refused">Refused</option><option value="admin">Admin changes</option></select></label>
+            <input id="evSearch" type="search" placeholder="Filter by machine, user or detail..." style="padding:6px 12px;border:1.5px solid var(--line);border-radius:8px;min-width:260px">
+            <span id="evStatus" role="status" style="font-size:12.5px;color:var(--ink-2)">Not loaded.</span>
+          </div>
+          <div class="reg-table-wrap">
+            <table class="cov">
+              <thead><tr><th>Last seen</th><th>Event</th><th>Machine</th><th>Detail</th><th>Times</th></tr></thead>
+              <tbody id="evRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+
     <!-- View 1: AI Agent Activity & Invariants -->
     <div id="viewActivity" role="tabpanel" aria-labelledby="navActivity">
       <section class="verdict" id="verdict" aria-labelledby="vHead">
@@ -2782,8 +2810,8 @@
   }
   /* ---------- primary view navigation & tabs ---------- */
   function switchView(target) {
-    var isWs = target === 'workstations', isDiscovery = target === 'discovery', isObo = target === 'obo', isAdmin = target === 'admin';
-    [['Activity',!isWs&&!isDiscovery&&!isObo&&!isAdmin],['Workstations',isWs],['Discovery',isDiscovery],['OBO',isObo],['Admin',isAdmin]].forEach(function (entry) {
+    var isWs = target === 'workstations', isDiscovery = target === 'discovery', isObo = target === 'obo', isAdmin = target === 'admin', isEvents = target === 'events';
+    [['Activity',!isWs&&!isDiscovery&&!isObo&&!isAdmin&&!isEvents],['Workstations',isWs],['Discovery',isDiscovery],['OBO',isObo],['Admin',isAdmin],['Events',isEvents]].forEach(function (entry) {
       var navBtn = $('nav'+entry[0]), viewDiv = $('view'+entry[0]);
       if (navBtn) navBtn.setAttribute('aria-selected', String(entry[1]));
       if (viewDiv) viewDiv.hidden = !entry[1];
@@ -2792,8 +2820,9 @@
     if (isWs) renderRegisteredAgents();
     if (isObo) renderOBOExchanges();
     if (window.BAPDiscovery) { if (isDiscovery) window.BAPDiscovery.show(); else window.BAPDiscovery.hide(); }
-    if (window.BAPAdmin) { if (isAdmin) window.BAPAdmin.show(); else window.BAPAdmin.hide(); }
+    if (window.BAPAdmin) { if (isAdmin) window.BAPAdmin.show(); else window.BAPAdmin.hide(); window.BAPAdmin.events(isEvents); }
   }
+  $('navEvents').addEventListener('click', function () {switchView('events');});
   $('navActivity').addEventListener('click', function () {switchView('activity');});
   $('navWorkstations').addEventListener('click', function () {switchView('workstations');});
   $('navDiscovery').addEventListener('click', function () {switchView('discovery');});
@@ -3172,6 +3201,8 @@
   window.BAPAdmin.init({getJSON:getJSON,apiFetch:apiFetch,isAdmin:isVerifiedAdmin,isLive:function(){return S.mode==='live';},requireAdminLogin:openAdminPopover,onDecision:function(){loadLive(true);}});
   if (location.hash === '#admin' || location.hash === '#policies') {
     switchView('admin');
+  } else if (location.hash === '#events') {
+    switchView('events');
   } else if (location.hash === '#discovery') {
     switchView('discovery');
   } else if (location.hash === '#workstations') {

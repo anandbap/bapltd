@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -60,6 +61,7 @@ func (s *Server) handleSyncHello(w http.ResponseWriter, r *http.Request) {
 	}
 	m.OldestUnsent, m.TailHash, m.Version = clipText(m.OldestUnsent, 40), clipText(m.TailHash, 128), clipText(m.Version, 40)
 	now := time.Now().UTC()
+	s.events.add("check_in", claims.InstanceID, "version "+m.Version+" · "+strconv.Itoa(int(m.Unsent))+" events waiting to upload")
 	writeJSON(w, http.StatusOK, helloResponse{
 		Directive:   s.auditSync.Hello(claims.InstanceID, m, now),
 		Attestation: s.attestCheckIn(claims, hello.BinaryHash, now),
@@ -94,6 +96,7 @@ func (s *Server) handleSyncResult(w http.ResponseWriter, r *http.Request) {
 		rep.Errors[i] = clipText(rep.Errors[i], 300)
 	}
 	s.auditSync.Report(claims.InstanceID, rep, time.Now().UTC())
+	s.events.add("sweep", claims.InstanceID, fmt.Sprintf("sent %d, remaining %d, refused %d", rep.Sent, rep.Remaining, rep.Refused))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
 }
 
@@ -134,6 +137,7 @@ func (s *Server) handleSyncRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	n := s.auditSync.Request(targets, "administrator", now)
+	s.events.add("admin", clipText(req.InstanceID, 80), "audit sweep requested from "+strconv.Itoa(n)+" workstation(s)")
 	if s.auditStore != nil {
 		who := "all " + strconv.Itoa(n) + " known workstation(s)"
 		if !req.All {

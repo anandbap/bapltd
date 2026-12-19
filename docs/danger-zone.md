@@ -15,7 +15,9 @@ flag on the machine is ignored.
 ## How it works
 
 An administrator opens **Danger zone** in the dashboard, picks one enrolled machine and one option, gives a
-duration of at most 24 hours and a reason, and types the machine's id to confirm. It is never fleet-wide.
+duration of at most 24 hours and a reason (both pre-filled, changeable), ticks **I accept the risk**, and
+presses **Switch on**. It is never fleet-wide. The **Events** tab shows each machine's next policy sync and
+the options it was sent.
 Each change is recorded in the audit trail.
 
 The control plane signs a small grant for that option and machine. It is bound to the control plane's
