@@ -75,6 +75,7 @@ type Server struct {
 	policyKeyDir        string
 	auditStore          *audit.Store
 	auditSync           *syncstate.Store
+	events              eventLog
 	sessionStore        *session.Store
 	govStore            *governance.Store
 	notaryStore         *notary.Store
@@ -418,6 +419,7 @@ func (s *Server) registerRoutes() {
 	// Complete per-session timeline: admin reads any session, a workstation only its own by id.
 	s.mux.HandleFunc("/api/v1/sessions/history", s.handleSessionHistory)
 	s.registerAuditSyncRoutes()
+	s.mux.HandleFunc("/api/v1/admin/events", s.requireAdminViewer(s.handleMachineEvents))
 	// Fleet-wide review across every session: how actions were authorised, by whom, and what may be missed.
 	s.mux.HandleFunc("/api/v1/admin/history/review", s.requireAdminViewer(s.handleHistoryReview))
 	s.mux.HandleFunc("/api/v1/sessions", s.requireAdminViewer(s.handleListSessions))
@@ -780,6 +782,7 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 		MinSupportedAgentVersion: s.minEdgeVersion,
 		PolicyEnrollment:         s.policyEnrollment(enrolled.InstanceID, req.AssetID),
 	}
+	s.events.add("register", enrolled.InstanceID, "registered by "+userEmail)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1198,6 +1201,7 @@ func (s *Server) handleOIDCDeviceToken(w http.ResponseWriter, r *http.Request) {
 		Provider:     session.Provider,
 	}
 	resp.PolicyEnrollment = s.policyEnrollment(session.InstanceID, req.AssetID)
+	s.events.add("register", session.InstanceID, "signed in with "+session.Provider)
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -2416,6 +2420,7 @@ func (s *Server) handleDeregisterAgent(w http.ResponseWriter, r *http.Request) {
 		s.activities = s.activities[len(s.activities)-1000:]
 	}
 	s.activityMu.Unlock()
+	s.events.add("deregister", agent.InstanceID, "logged out")
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deregistered": true,
@@ -2587,18 +2592,23 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 				MinEdgeVersion: s.minEdgeVersion,
 				Message:        fmt.Sprintf("UPGRADE_REQUIRED: Client version %s is deprecated. Minimum required version is %s.", agentVer, s.minEdgeVersion),
 			})
+			// Not yet authenticated, so no machine is named.
+			s.events.add("refused", "", "policy sync: client too old")
 			return
 		}
 	}
 
 	// Identity comes from the enrollment credential, never from the request body. A presented
 	// but invalid credential (revoked, logged out, blocked, forged) gets nothing.
+	machine := ""
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		claims, idErr := s.workstationIdentity(r)
 		if idErr != nil {
+			s.events.add("refused", "", "policy sync: enrollment credential not accepted: "+idErr.Error())
 			writeError(w, http.StatusUnauthorized, "Valid enrolled workstation credential required")
 			return
 		}
+		machine = claims.InstanceID
 		asset, ok := s.policyStore.EnrolledAsset(claims.InstanceID)
 		if !ok { // enrolled before asset binding existed: bind on first authenticated sync
 			reported := req.AssetID
@@ -2620,6 +2630,13 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 	resp := s.policyStore.Sync(req)
 	resp.ServerVersion = version.Version
 	resp.MinEdgeVersion = s.minEdgeVersion
+	if machine != "" {
+		detail := fmt.Sprintf("%s · client %s", resp.Directive, agentVer)
+		for _, g := range resp.DangerGrants {
+			detail += " · danger: " + g.ID
+		}
+		s.events.add("policy_sync", machine, detail)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -2713,6 +2730,7 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record := func(cmd, reason string) {
+		s.events.add("admin", "", reason)
 		if s.auditStore == nil {
 			return
 		}
@@ -3191,6 +3209,30 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var sessionFound, agentFound bool
+	// The event names the machine when the session is known, otherwise the id that was sent.
+	machine, detail := id, "session "+id
+	if s.sessionStore != nil {
+		if sess, err := s.sessionStore.GetSummary(id); err == nil && sess.InstanceID != "" {
+			machine = sess.InstanceID
+		}
+	}
+	// Every answer below that stops the session is a 200, so read the decision from the reply itself.
+	stopped, send := "", writeJSON
+	writeJSON := func(w http.ResponseWriter, code int, v any) {
+		if m, ok := v.(map[string]any); ok && m["status"] != "alive" {
+			stopped, _ = m["status"].(string)
+		}
+		send(w, code, v)
+	}
+	defer func() {
+		kind := "heartbeat"
+		if stopped != "" {
+			kind, detail = "refused", "heartbeat: "+stopped+" · "+detail
+		} else if !sessionFound && !agentFound {
+			kind, detail = "refused", "heartbeat: unknown id · "+detail
+		}
+		s.events.add(kind, machine, detail)
+	}()
 
 	if s.sessionStore != nil {
 		if s.sessionStore.IsRevoked(id) || s.sessionStore.IsUserRevoked(id) {
