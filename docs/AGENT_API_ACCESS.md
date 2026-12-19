@@ -292,3 +292,61 @@ To raise assurance beyond `"process"` (same-user host execution):
 2. **OS sandboxing on Windows & macOS:** Extend `bapedge agent` beyond Linux `bwrap` using **Windows AppContainer** (`bap-edge/internal/appcontainer`) and **macOS Seatbelt** so agents on developer laptops cannot read `%USERPROFILE%`/`$HOME` or open direct sockets.
 3. **MicroVM / ephemeral remote sandbox (`isolated` / `attested`):** For untrusted or high-risk agents, run the agent inside a **Firecracker / Kata / Hyper-V microVM** (no shared host kernel with `identityd`) and verify workload identity with **TPM / SPIRE / cloud confidential-VM attestation**.
 4. **Network-isolated backends (VPC / mTLS):** Ensure protected backend APIs only accept connections from `bapgateway` (private VPC security group or mTLS), so workstations and agents cannot route packets directly to backends even if a backend route is misconfigured.
+
+## 12. All Ways to Start & Showcase (Normal, Sandbox, UI, CLI)
+
+`scripts/codex_api_demo.py` starts a throwaway local Control Plane, Gateway, Orders API, and `identityd` and prints the live **Workstation SPIFFE ID**, **Agent Instance SPIFFE ID**, **Control Plane UI URLs**, **Gateway `/health`**, `curl` test commands, and **`bapedge history`** / CP audit output:
+
+### 1. Normal (Process Identity via `bapedge identity run`)
+```powershell
+# LangChain with scripted model (no Ollama/API key needed)
+python scripts\codex_api_demo.py --langchain --scripted-model
+
+# LangChain with real local Ollama model
+python scripts\codex_api_demo.py --langchain --model llama3.1:8b
+
+# Scripted MCP agent (no Codex or LangChain needed)
+python scripts\codex_api_demo.py --no-codex
+
+# Real Codex CLI (must already be logged in)
+python scripts\codex_api_demo.py
+```
+
+### 2. OS Sandbox (`--sandbox` via `bapedge agent`: AppContainer / Seatbelt / `bwrap`)
+Runs the agent in a kernel-enforced sandbox with zero access to `$HOME`, `.bapstate`, or direct internet (traffic routes only through `--gateway` and `identityd`'s Unix socket):
+```powershell
+# LangChain inside OS sandbox (Windows AppContainer / macOS Seatbelt / Linux bwrap)
+python scripts\codex_api_demo.py --langchain --scripted-model --sandbox
+
+# Keep Control Plane + Gateway open after the run for live curl & browser inspection
+python scripts\codex_api_demo.py --langchain --scripted-model --sandbox --keep-open
+```
+
+### 3. Interactive UI (`--ui`)
+Opens an interactive chat/agent session while this terminal acts as the live admin console (add/remove rules, revoke the agent mid-session):
+```powershell
+# Interactive LangChain chat + live admin console
+python scripts\codex_api_demo.py --langchain --ui --model llama3.1:8b
+
+# Interactive Codex window + live admin console
+python scripts\codex_api_demo.py --ui
+```
+
+### 4. Direct CLI (`bap` / `bapedge` on a workstation or server)
+```powershell
+# Launch coding agents directly inside BAP's OS sandbox
+bap codex --sandbox --gateway http://127.0.0.1:8081
+bap claude --sandbox --gateway http://127.0.0.1:8081
+
+# Launch any Python/LangChain script or executable inside the OS sandbox
+bapedge agent --name langchain --gateway http://127.0.0.1:8081 -- python .\your_agent.py
+
+# Run without OS sandbox (process-level identity attribution only)
+bapedge identity run --definition langchain -- python .\your_agent.py
+
+# Inspect identity, SVID, and history
+bapedge identity whoami
+bapedge identity svid --audience http://127.0.0.1:8081
+bapedge status
+bapedge history --remote
+```
