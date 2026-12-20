@@ -42,8 +42,10 @@ tells the agent what to do next.
 2. **Test and build approvals.** `--session` approval (`approval_session.go`, `go test` and `go vet` only) and
    project-approved effects such as `dev:go:test` already exist. Make them easy to find, then decide whether build
    and other languages' test runners join them.
-3. **Refusal text.** Every refusal states: can a person approve it, the exact command, and what the agent can still
-   do meanwhile.
+3. **Partly done (2026-12-20): refusal text.** Policy denials, boundary refusals and refusals that raise no request
+   now say that no person can approve them and there is no command to run, and tell the agent to stop and report.
+   Pending and outside-workspace notices already gave the command. Unchanged: the errors `bapsh` returns itself.
+   Not offering "carry on with other work": the agent instructions say to stop.
 4. **Partly done (2026-12-20): hook tool matching.** Only the exact names in `subagentTools` (`cchook`) now skip the
    broker; any other name containing `agent` or `subagent` is checked, and one with no file target is refused with
    no approval route (add its exact name). Still open: a tool the matcher does not

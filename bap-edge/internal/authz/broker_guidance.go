@@ -50,8 +50,14 @@ func ApprovalRefusalReason(decision PolicyEvaluation, actions string, err error)
 
 // UngrantableNativeSuggestion is the guidance for ErrNativeUngrantable, in either grant mode.
 func UngrantableNativeSuggestion(err error, actions string) string {
-	return fmt.Sprintf("BAP BOUNDARY: %s refused: %v. No approval request was raised, because approving could not change this. "+
+	return fmt.Sprintf("BAP BOUNDARY: %s refused: %v. No approval request was raised, because approving could not change this; there is no command to run. "+
 		"AGENT: stop and tell the developer; do not retry or work around it.", actions, err)
+}
+
+// PolicyDenialSuggestion is the guidance for a deny rule. subject names what was refused.
+func PolicyDenialSuggestion(denied, subject string) string {
+	return fmt.Sprintf("BAP POLICY DENIAL: %s. %s permanently denied by policy. No person can approve this and there is no command to run; only a change to the signed policy would allow it. "+
+		"AGENT: stop and tell the developer; do not retry, request authorization or use another tool.", denied, subject)
 }
 
 // AgentRefusalSuggestion is the guidance for a refusal that raised no request.
@@ -59,7 +65,7 @@ func AgentRefusalSuggestion(err error, principal, sessionID, goal, actions strin
 	if !BrokerMediated() {
 		return FormatZSPAgentSuggestion(principal, sessionID, goal, actions, checkCount)
 	}
-	return fmt.Sprintf("BAP did not authorize %s and raised no approval request: %v. "+
+	return fmt.Sprintf("BAP did not authorize %s and raised no approval request: %v. There is nothing to approve and no command to run. "+
 		"AGENT: stop and tell the developer which command was refused and why. "+
 		"Do NOT run bapedge zsp authorize, and do not retry the command another way.", actions, err)
 }
