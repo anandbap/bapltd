@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -230,6 +231,37 @@ var checkOwner = func(pid int) error {
 	return nil
 }
 
+// errInherited must stay distinct from errNotAgent: handleStart would let a "not an agent" caller
+// start a fresh top-level instance.
+var errInherited = errors.New("a process started by an agent does not share its identity: only the agent process, or bapedge started directly by it, may ask")
+
+// mayAsk keeps an instance's identity to its own process. Anything the agent launches, a script or a
+// shell, stays attributed to it but cannot act as it.
+func mayAsk(inst *Instance, pid int) error {
+	if pid == inst.RootPID {
+		return nil
+	}
+	if parent, err := ParentOf(pid); err == nil && parent == inst.RootPID && isBAPClient(pid) {
+		return nil
+	}
+	return errInherited
+}
+
+// isBAPClient reports whether pid runs this same program. A variable so tests can stand in.
+var isBAPClient = func(pid int) bool {
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	exe, _, err := attestProcessOS(pid)
+	if err != nil {
+		return false
+	}
+	a, errA := os.Stat(self)
+	b, errB := os.Stat(exe)
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
 // instanceFor finds the instance the calling process belongs to.
 func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 	pid, err := callerPID(r)
@@ -241,6 +273,9 @@ func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 	hasRules := len(s.workloads) > 0
 	s.mu.Unlock()
 	if err == nil {
+		if err := mayAsk(inst, pid); err != nil {
+			return nil, pid, err
+		}
 		return inst, pid, nil
 	}
 	if !errors.Is(err, errNotAgent) || !hasRules {
@@ -280,7 +315,10 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	if err != nil {
 		return nil, pid, err
 	}
+	fp, program := fingerprint(pid)
 	body := map[string]any{
+		"fingerprint":     fp,
+		"program":         program,
 		"definition":      rule.Definition,
 		"public_key":      proofkey.PublicKeyB64(key),
 		"proof":           proof,
@@ -495,6 +533,7 @@ func (s *Service) register(definition string, rootPID int, parent *Instance) (*I
 	}
 	body := map[string]any{"definition": definition, "public_key": proofkey.PublicKeyB64(key), "proof": proof,
 		"assurance_claim": "process"}
+	body["fingerprint"], body["program"] = fingerprint(rootPID)
 	if parent != nil {
 		pp, err := jose.NewDPoP(parent.key, "POST", uri, host, time.Now())
 		if err != nil {

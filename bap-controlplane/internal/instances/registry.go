@@ -57,7 +57,12 @@ type Instance struct {
 	Reason     string    `json:"reason,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	Grants     []string  `json:"grants,omitempty"`
+	// Fingerprint of the code the identity service saw, kept so an approval can be rechecked.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
+
+// Definition is an agent's name as the registry records it.
+func Definition(name string) string { return sanitize(name) }
 
 // Registry holds the instances.
 type Registry struct {
@@ -133,6 +138,7 @@ type Request struct {
 	JKT         string
 	PublicKey   string
 	Claim       string
+	Fingerprint string
 }
 
 // Register adds an instance. The claimed assurance is recorded but capped at Cap.
@@ -196,6 +202,7 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	in := &Instance{
 		ID: id, Host: q.Host, Definition: def, Parent: q.Parent, Depth: depth, JKT: q.JKT,
 		PublicKey: q.PublicKey, Assurance: granted, Status: "active", CreatedAt: time.Now().UTC(),
+		Fingerprint: q.Fingerprint,
 	}
 	if claim != granted {
 		in.Claimed = claim

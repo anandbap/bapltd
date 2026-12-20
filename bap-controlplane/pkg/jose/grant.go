@@ -101,6 +101,7 @@ type BAPContext struct {
 	// vouches for that instance (label, process, isolated, attested).
 	Instance       string `json:"instance,omitempty"`
 	ParentInstance string `json:"parent_instance,omitempty"`
+	Host           string `json:"host,omitempty"` // the workstation an instance runs on
 	Assurance      string `json:"assurance,omitempty"`
 	Depth          int    `json:"depth,omitempty"`
 }

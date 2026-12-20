@@ -9,7 +9,7 @@ semantics: one audience, the resource owns consumption, idempotency and receipts
 
 Amended by [ADR-013](ADR-013-Agent-Instance-Identity.md): `cnf.jkt` is now the agent
 **instance** key, not the workstation key, and grants without an instance are refused.
-`act.sub` is still the workstation's SPIFFE ID; the instance ID is in `urn:bap:claims`.
+`act.sub` is the instance ID; the workstation it runs on is `urn:bap:claims.host`.
 The agent JWT-SVID described below was not built.
 
 The Problem, Decision and Migration sections below are the proposal as accepted.
@@ -250,7 +250,8 @@ What was built, December 2026.
   key of a live agent instance of that workstation (registered at
   `/api/v1/instances/register`), with `htu` = `<issuer>/oauth2/token`. Each proof
   is accepted once. The grant is bound to that key and names the instance in
-  `urn:bap:claims.instance`; `act.sub` is still the workstation identity. The
+  `urn:bap:claims.instance` and as `act.sub`; the workstation is
+  `urn:bap:claims.host`. The
   workstation key itself gets no grant, here or at `/api/v1/grants/acquire`.
   `actor_token`, `authorization_pending` and a Cedar decision at issuance are not
   implemented: what may be granted is limited by the scopes registered for the

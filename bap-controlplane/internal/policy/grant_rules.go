@@ -24,7 +24,13 @@ type GrantRules struct {
 	// update, leaving it out keeps the current text, so a client that only edits Rules cannot remove
 	// a forbid. Send "" to clear it.
 	Cedar *string `json:"cedar,omitempty"`
+	// ApproveAgents refuses an identity to any program an admin has not approved. Like Cedar, leaving
+	// it out of an update keeps it, so editing rules cannot switch the gate off.
+	ApproveAgents *bool `json:"approve_agents,omitempty"`
 }
+
+// ApprovalRequired reports whether programs need an admin's approval to get an identity.
+func (g GrantRules) ApprovalRequired() bool { return g.ApproveAgents != nil && *g.ApproveAgents }
 
 // ErrGrantRule marks a rejected rule set.
 var ErrGrantRule = errors.New("invalid grant rule")
@@ -70,7 +76,7 @@ func (g GrantRules) Narrowed(next GrantRules) []string {
 }
 
 func normalizeGrantRules(in GrantRules) (GrantRules, error) {
-	out := GrantRules{Enforce: in.Enforce, Rules: []GrantRule{}}
+	out := GrantRules{Enforce: in.Enforce, Rules: []GrantRule{}, ApproveAgents: in.ApproveAgents}
 	if text := strings.TrimSpace(in.cedarText()); text != "" {
 		out.Cedar = &text
 	}
@@ -104,6 +110,7 @@ func (s *Store) grantRulesLocked() GrantRules {
 	out := GrantRules{Rules: []GrantRule{}}
 	if s.grantRules != nil {
 		out.Enforce = s.grantRules.Enforce
+		out.ApproveAgents = s.grantRules.ApproveAgents
 		out.Rules = append(out.Rules, s.grantRules.Rules...)
 		if s.grantRules.Cedar != nil {
 			text := *s.grantRules.Cedar
@@ -154,6 +161,9 @@ func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
 	before = s.grantRulesLocked()
 	if keep {
 		next.Cedar = before.Cedar
+	}
+	if next.ApproveAgents == nil {
+		next.ApproveAgents = before.ApproveAgents
 	}
 	// Refused here, while the admin can see why, and not later at the first grant request.
 	if _, err := next.Compile(); err != nil {

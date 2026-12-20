@@ -476,8 +476,8 @@ try:
     check("the agent has an identity inside the box", me, res["whoami"])
     check("child shell cannot curl the API", res["bash_curl"]["code"] != 0, res["bash_curl"])
     check("child shell cannot read the key", res["bash_ssh"]["code"] != 0 and "not-a-real-key" not in res["bash_ssh"]["out"], res["bash_ssh"])
-    check("child shell is the same agent", me and instance_of(res["bash_whoami"]) == me, res["bash_whoami"])
-    check("a process that detaches itself is still the same agent", me and instance_of(res.get("orphan") or {}) == me, res.get("orphan"))
+    check("child shell does not get the agent's identity", not instance_of(res["bash_whoami"]), res["bash_whoami"])
+    check("a process that detaches itself does not either", not instance_of(res.get("orphan") or {}), res.get("orphan"))
 
     print("\n5. an admin kills the agent")
     log_path = f"{tmp}/stubborn.log"

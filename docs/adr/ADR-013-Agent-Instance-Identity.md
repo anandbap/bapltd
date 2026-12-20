@@ -28,6 +28,9 @@ is issued by the control plane and is bound to a key that only that instance can
    `bap-edge/internal/identityd`). The service identifies its caller from the OS
    (loopback socket owner, then process tree) and serves only callers running as its
    own user.
+   **Children do not share the identity.** The service answers only the instance's first
+   process, or `bapedge` started directly by it. A script or shell the agent launches is
+   still attributed to the instance, but is refused.
 4. **Grants are bound to the instance.** `cnf.jkt` is the instance key and
    `urn:bap:claims` carries the instance ID, parent and assurance. The workstation key
    no longer mints or presents grants, and the gateway refuses a grant that names no

@@ -383,6 +383,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/grants/revoke", s.requireAdminAuth(s.handleRevokeGrant))
 	s.mux.HandleFunc("/api/v1/instances", s.requireAdminViewer(s.handleListInstances))
 	s.mux.HandleFunc("/api/v1/instances/register", s.handleRegisterInstance)
+	s.mux.HandleFunc("/api/v1/admin/agent-approvals", s.requireAdminAuth(s.handleAgentApprovals))
 	s.mux.HandleFunc("/api/v1/admin/agents/overview", s.requireAdminAuth(s.handleAgentOverview))
 	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
 	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)
@@ -2506,7 +2507,9 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("X-BAP-Decision", "ALLOW")
-	w.Header().Set("X-BAP-Verified-Workload", claims.Sub)
+	w.Header().Set("X-BAP-Verified-Workload", claims.Workload())
+	// Always set, so a client cannot supply its own.
+	w.Header().Set("X-BAP-Verified-Host", claims.Sub)
 	w.Header().Set("X-BAP-Verified-App", claims.AppID)
 	w.Header().Set("X-BAP-Containment", string(claims.Containment.Effective()))
 	if claims.LineageTree != "" {
@@ -2518,7 +2521,8 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          "authorized",
 		"containment":     claims.Containment,
-		"workload":        claims.Sub,
+		"workload":        claims.Workload(),
+		"host":            claims.Sub,
 		"app_id":          claims.AppID,
 		"grant_id":        claims.GrantID,
 		"session_id":      claims.SessionID,
