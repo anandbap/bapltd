@@ -259,6 +259,15 @@ func (tm *TokenMinter) MintGrant(
 // ClaimMod adjusts a grant's claims after the standard ones are set and before it is signed.
 type ClaimMod func(*GrantClaims)
 
+// Workload is who a resource is dealing with: the agent instance, or the registered agent when the
+// grant has no instance.
+func (c *GrantClaims) Workload() string {
+	if c.Instance != "" {
+		return c.Instance
+	}
+	return c.Sub
+}
+
 // ForInstance binds a grant to an agent instance. The instance's key, not the host's, is the one
 // the presenter must prove (the caller passes an agent copy carrying that key).
 func ForInstance(instanceSPIFFE, parentInstanceSPIFFE, assurance string) ClaimMod {

@@ -173,6 +173,14 @@ func identityStart(path string, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The service fingerprints a script from the process's own arguments, so it needs a full path.
+	if len(command) > 1 {
+		if st, err := os.Stat(command[1]); err == nil && st.Mode().IsRegular() {
+			if abs, err := filepath.Abs(command[1]); err == nil {
+				command[1] = abs
+			}
+		}
+	}
 	child := exec.Command(command[0], command[1:]...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	child.Env = append(os.Environ(), identityd.AddrEnv+"="+addr)
@@ -181,6 +189,11 @@ func identityStart(path string, args []string) error {
 		return err
 	}
 	_, err = identityd.Do(addr, path, map[string]any{"definition": *definition, "pid": child.Process.Pid})
+	// Not approved is not forbidden to run: it runs with no identity, so protected APIs refuse it.
+	if err != nil && strings.Contains(err.Error(), "agent approval required") {
+		fmt.Fprintf(os.Stderr, "bap: running without an identity: %v\n", err)
+		err = nil
+	}
 	if err == nil {
 		err = held.Release()
 	}

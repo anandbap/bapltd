@@ -70,6 +70,10 @@ func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
 			return
 		}
+		if s.policyStore != nil && s.policyStore.GrantRules().ApprovalRequired() && !s.policyStore.AgentApproved(inst.Definition, inst.Fingerprint) {
+			writeError(w, http.StatusForbidden, "agent approval required: "+inst.Definition+" is not approved")
+			return
+		}
 		hostToken := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		if err := s.proveKey(r.Header.Get("DPoP"), "/api/v1/svid/jwt", hostToken, inst.JKT); err != nil {
 			w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof"`)

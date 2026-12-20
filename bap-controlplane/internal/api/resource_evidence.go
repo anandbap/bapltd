@@ -29,6 +29,7 @@ func (s *Server) recordResourceAuthorization(claims *authz.GrantClaims, action, 
 		if denied == nil {
 			event.AgentID = claims.Sub
 			event.InstanceID = claims.InstanceID
+			event.SPIFFEID = claims.Instance
 			event.SessionID = claims.SessionID
 			event.UserEmail = claims.UserEmail
 		}

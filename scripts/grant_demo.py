@@ -302,7 +302,7 @@ def main():
         show("header", header)
         show("claims", claims)
         say("Read it like this:")
-        say("  sub = the human the agent acts for     act.sub = the enrolled workstation (RFC 8693 actor)")
+        say("  sub = the human the agent acts for     act.sub = the agent instance (RFC 8693 actor)")
         say("  urn:bap:claims.instance = which agent process on that workstation")
         say("  aud = which gateway may accept it      cnf.jkt = the key that must prove possession")
         say("  authorization_details = the ONE operation and its limits (max_uses=1)")
