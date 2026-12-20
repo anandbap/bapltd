@@ -113,8 +113,8 @@ The publisher condition is rule 1 of the
 [agent approval design](../superpowers/specs/2026-12-19-agent-approval-design.md); its rules
 on interpreters and on who may ask still apply.
 
-An entry with several conditions needs its own ID. Today's ID is a hash of name and
-fingerprint, so renaming in `DecideAgentApproval` changes with it.
+Each entry has its own random ID, so renaming it or changing a condition keeps the ID, and
+several entries may trust one role. What is built is listed in ADR-016, "Moving over".
 
 **What this does not cover.**
 

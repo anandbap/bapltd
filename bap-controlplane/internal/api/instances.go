@@ -9,6 +9,7 @@ import (
 
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/instances"
+	"bap-controlplane/internal/policy"
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
@@ -95,6 +96,7 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
 		return
 	}
+	caller := policy.RoleCaller{Name: req.Definition, Fingerprint: req.Fingerprint, Host: agent.AgentID}
 	if req.ParentInstance != "" {
 		parent, ok := s.instances.Get(req.ParentInstance)
 		if !ok || parent.Host != agent.AgentID {
@@ -109,8 +111,13 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusUnauthorized, "The parent does not prove possession of its key: "+err.Error())
 			return
 		}
+		if s.policyStore.GrantRules().ApprovalRequired() && !s.stillTrusted(parent) {
+			writeError(w, http.StatusForbidden, "agent approval required: the parent's role no longer trusts it, so it can start no subagents")
+			return
+		}
+		caller.ParentRole = parent.Definition
 	}
-	definition, reason := s.approvalRefusal(req.Definition, req.Fingerprint, req.Program, agent.AgentID)
+	definition, reason := s.approvalRefusal(caller, req.Program)
 	if reason != "" {
 		writeError(w, http.StatusForbidden, reason)
 		return

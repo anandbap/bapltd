@@ -3,7 +3,8 @@
 Date: December 20, 2026
 
 Status: **Proposed.** Built so far: agent sessions use the `role/<name>/session/<random>` ID,
-and every ID is kept inside the SPIFFE character set. BAP is not live, so old IDs get no
+every ID is kept inside the SPIFFE character set, and approval entries are roles with trust
+conditions. BAP is not live, so old IDs get no
 aliases. While `approve_agents` is off, the role in an ID is what the caller asked for, not
 what an admin assigned.
 
@@ -70,7 +71,13 @@ Default deny at the role layer needs `grant_rules.enforce` on.
 
 ## Moving over
 
-1. **Roles.** Approval entries become roles with their own IDs and trust conditions.
+1. **Roles (built, control plane).** An approval entry is a role: a name, its own random ID and
+   its trust conditions. The code fingerprint is always required; `only_host` and `parent_role`
+   are optional and checked by the control plane. Several entries may trust one role. A block
+   beats an approval, and conditions are rechecked at every grant and SVID, for the instance
+   and every instance above it. So blocking a parent's role also stops its subagents.
+   `only_host` is stored as given: copy it from an entry's `host`. Not built: a publisher
+   condition (the identity service does not send a signature).
 2. **One place for permissions.** Evaluate the five layers in one function, and log which
    layer refused.
 3. **New IDs (agent sessions done).** Change `spiffeid`, the only builder; no aliases. The
