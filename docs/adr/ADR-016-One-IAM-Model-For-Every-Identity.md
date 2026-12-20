@@ -3,8 +3,8 @@
 Date: December 20, 2026
 
 Status: **Proposed.** Built so far: agent sessions use the `role/<name>/session/<random>` ID,
-every ID is kept inside the SPIFFE character set, and approval entries are roles with trust
-conditions. BAP is not live, so old IDs get no
+every ID is kept inside the SPIFFE character set, and roles are created by an admin with their
+trust conditions. BAP is not live, so old IDs get no
 aliases. While `approve_agents` is off, the role in an ID is what the caller asked for, not
 what an admin assigned.
 
@@ -71,13 +71,15 @@ Default deny at the role layer needs `grant_rules.enforce` on.
 
 ## Moving over
 
-1. **Roles (built, control plane).** An approval entry is a role: a name, its own random ID and
-   its trust conditions. The code fingerprint is always required; `only_host` and `parent_role`
-   are optional and checked by the control plane. Several entries may trust one role. A block
-   beats an approval, and conditions are rechecked at every grant and SVID, for the instance
-   and every instance above it. So blocking a parent's role also stops its subagents.
-   `only_host` is stored as given: copy it from an entry's `host`. Not built: a publisher
-   condition (the identity service does not send a signature).
+1. **Roles (built).** An admin creates a role before anything can ask for it: a name, which
+   workstations may ask, and optionally the parent role it must run under
+   (`/api/v1/admin/agent-roles`, or the `/agents` page). Grant rules give the name its
+   permissions. A request no role allows is refused and not recorded. An approval then says one
+   code fingerprint may use one role. A block beats an approval, and role conditions are
+   rechecked at every grant and SVID, for the instance and every instance above it. So blocking
+   a parent also stops its subagents, and deleting a role removes its approvals. All of this
+   needs `approve_agents`. Not built: a publisher condition (the identity service does not send
+   a signature).
 2. **One place for permissions.** Evaluate the five layers in one function, and log which
    layer refused.
 3. **New IDs (agent sessions done).** Change `spiffeid`, the only builder; no aliases. The

@@ -107,6 +107,7 @@ type Store struct {
 	writeApproval  *WriteApprovalSettings // nil means the defaults
 	grantRules     *GrantRules            // nil means not enforced
 	agentApprovals map[string]AgentApproval
+	agentRoles     map[string]AgentRole
 	grantDecider   *compiledGrantRules // grantRules compiled to Cedar; rebuilt when they change
 
 	issuer   string                            // the address machines enrolled with (BAP_PUBLIC_URL); danger grants are bound to it

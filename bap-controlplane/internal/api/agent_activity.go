@@ -220,7 +220,18 @@ func (s *Server) handleAgentOverview(w http.ResponseWriter, r *http.Request) {
 		agents = append(agents, agentRow{in.ID, in.Definition, in.Parent, status, in.CreatedAt})
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].CreatedAt.After(agents[j].CreatedAt) })
+	type workstation struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	workstations := []workstation{}
+	for _, a := range s.registry.List() {
+		workstations = append(workstations, workstation{a.AgentID, a.Hostname})
+	}
+	sort.Slice(workstations, func(i, j int) bool { return workstations[i].ID < workstations[j].ID })
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enforce": rules.Enforce, "rules": rules.Rules, "suggested": suggested, "agents": agents, "calls": calls,
+		"approval_required": rules.ApprovalRequired(), "roles": s.policyStore.AgentRoles(),
+		"requests": s.policyStore.AgentApprovals(), "workstations": workstations,
 	})
 }
