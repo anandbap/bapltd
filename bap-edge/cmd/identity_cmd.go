@@ -38,8 +38,8 @@ func identityAddr(flagValue string) string {
 // RunIdentity implements `bapedge identity`: the on-host identity service and its clients.
 //
 //	bapedge identity serve                       run the service (holds instance keys in memory)
-//	bapedge identity run --definition NAME -- C  start C as an agent instance
-//	bapedge identity spawn --definition NAME -- C  start C as a subagent of the calling instance
+//	bapedge identity run [--definition NAME] -- C  start C as an agent instance
+//	bapedge identity spawn [--definition NAME] -- C  start C as a subagent of the calling instance
 //	bapedge identity whoami [--wait 5s]          which instance is this process in
 //	bapedge identity grant --action A --resource R   get a grant for this instance
 //	bapedge identity present --method M --url U < token   signed headers for a grant of this instance
@@ -164,13 +164,13 @@ func splitDashDash(args []string) (own, command []string) {
 func identityStart(path string, args []string) error {
 	own, command := splitDashDash(args)
 	fs := flag.NewFlagSet("identity run", flag.ContinueOnError)
-	definition := fs.String("definition", "", "What kind of agent this is, for example claude-code")
+	definition := fs.String("definition", "", "What kind of agent this is; leave out where an admin's approval names it")
 	addrFlag := fs.String("addr", "", "Identity service address (default: $"+identityd.AddrEnv+" or the address file)")
 	if err := fs.Parse(own); err != nil {
 		return err
 	}
-	if *definition == "" || len(command) == 0 {
-		return errors.New("usage: bapedge identity run --definition NAME -- COMMAND [ARGS...]")
+	if len(command) == 0 {
+		return errors.New("usage: bapedge identity run [--definition NAME] -- COMMAND [ARGS...]")
 	}
 	addr, err := ensureIdentityService(identityAddr(*addrFlag))
 	if err != nil {

@@ -67,9 +67,13 @@ audits single runs, which a shared workload ID cannot express.
    are revoked; a parent waits for a running subagent. No expiry was added: the key lives
    only in the service, and every control-plane route that acts for an instance requires a
    proof from that key, so a record it never ends cannot be used. Run on Windows only.
-3. **Server-assigned definitions.** Turn the approval list into registration entries
-   (selectors to definition) and require them by default. `identity run` asks for no name,
-   or its name must match the entry.
+3. **Server-assigned definitions (partly done).** With `approve_agents` on, an approval is a
+   registration entry: the admin sets or renames the definition when deciding (`name`),
+   `identity run` may state no name and get that one, and a name it does state must be
+   approved. **Not done, needs a decision:** requiring entries by default. It would refuse an
+   identity to every program without one, and approvals expire after at most 30 days.
+   The fingerprint comes from the identity service, so a process holding the host credential
+   can still register any name and fingerprint it likes.
 4. **One node identity.** Derive it from the enrolled key. Keep old workstation IDs as
    aliases so audit history still joins.
 5. **Sockets everywhere.** Move local callers from loopback TCP to unix sockets on all three
@@ -79,6 +83,50 @@ audits single runs, which a shared workload ID cannot express.
    to the SPIFFE character set, and record the harness's subagent ID as an attribute.
 
 Phases 3, 4 and 6 change IDs or what operators must configure.
+
+## Phase 3 design: roles a process assumes (proposed)
+
+A process may ask for a role. The control plane decides from what is known about it, never
+from the name it gives. This reuses the approval list; there is no second role store.
+
+| IAM | BAP |
+|---|---|
+| Role | An approval entry an admin owns. Its permissions are the grant rules for that `agent_type` |
+| Trust policy | The entry's conditions, below |
+| AssumeRole | `identity run`, `spawn` and `--workload`, with or without a name |
+| Session | One instance: its own key, short-lived grants and SVIDs, ended when the process exits |
+| Role chaining | An entry may require the parent's role. Delegation still caps what the child gets |
+
+**Choosing the role.** Among the entries whose conditions all hold: a stated name must be one
+of them; with no name, one match is assigned, none records a request, several are refused.
+
+**Conditions, by who can prove them.** IAM evaluates signed facts. Most of these are reports.
+
+| Condition | Proof |
+|---|---|
+| Host | Checked by the control plane (host credential) |
+| Parent's role | Checked by the control plane (parent's key proof) |
+| Script or program fingerprint, program path, container | Reported by the identity service |
+| Publisher signature and product | Reported by the identity service. The only one that survives an upgrade |
+
+The publisher condition is rule 1 of the
+[agent approval design](../superpowers/specs/2026-12-19-agent-approval-design.md); its rules
+on interpreters and on who may ask still apply.
+
+An entry with several conditions needs its own ID. Today's ID is a hash of name and
+fingerprint, so renaming in `DecideAgentApproval` changes with it.
+
+**What this does not cover.**
+
+- `bapedge claude` and hook sessions never call `identity run`, so Claude, Copilot and Codex
+  stay labels until they start through the identity service.
+- With `grant_rules.enforce` off (the default) a role changes an agent's name, not what it
+  may do.
+- A program under the same user can use the host credential and report whatever it likes.
+  Only a separate account for the identity service closes that.
+
+[ADR-016](ADR-016-One-IAM-Model-For-Every-Identity.md) extends this model to every identity
+and holds the decisions needed.
 
 ## Subagent IDs from harnesses (for phase 6)
 

@@ -12,7 +12,7 @@ import (
 // handleSVIDIssue gives an enrolled workstation—or one of its registered agent instances—a
 // short-lived JWT-SVID good for one audience. By default the subject is the calling workstation's
 // SPIFFE ID; when instance_id is provided alongside a DPoP proof from that instance's key, the
-// subject is the instance's own SPIFFE ID (spiffe://<td >/host/<h>/agent/<d>/i-<x>). A request
+// subject is the instance's own SPIFFE ID (spiffe://<td>/role/<d>/session/<x>). A request
 // cannot name an arbitrary subject.
 func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

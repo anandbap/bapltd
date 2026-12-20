@@ -44,7 +44,7 @@ const Cap = AssuranceProcess
 
 // Instance is one registered agent instance.
 type Instance struct {
-	ID         string    `json:"instance_id"` // spiffe://<td>/host/<host>/agent/<definition>/i-<random>
+	ID         string    `json:"instance_id"` // spiffe://<td>/role/<definition>/session/<random>
 	Host       string    `json:"host_agent_id"`
 	Definition string    `json:"definition"`
 	Parent     string    `json:"parent,omitempty"`
@@ -132,7 +132,6 @@ func New() *Registry {
 type Request struct {
 	TrustDomain string
 	Host        string // the enrolled host's agent ID
-	HostKey     string // the host's stable identifier used in the instance ID
 	Definition  string
 	Parent      string
 	JKT         string
@@ -198,7 +197,7 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	if td == "" {
 		td = "bap.internal"
 	}
-	id := spiffeid.HostAgentInstance(td, sanitize(q.HostKey), def, raw[:])
+	id := spiffeid.RoleSession(td, def, raw[:])
 	in := &Instance{
 		ID: id, Host: q.Host, Definition: def, Parent: q.Parent, Depth: depth, JKT: q.JKT,
 		PublicKey: q.PublicKey, Assurance: granted, Status: "active", CreatedAt: time.Now().UTC(),

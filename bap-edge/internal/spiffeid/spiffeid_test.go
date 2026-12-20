@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// The strings below are what BAP issued before this package existed. They must not change: receipts,
-// policy rules and stored sessions name identities by these exact values.
+// The exact strings BAP issues. Receipts, policy rules and stored sessions name identities by them,
+// so a change here changes every record that follows.
 func TestEveryBuilderProducesTheShapeBAPAlreadyIssues(t *testing.T) {
 	cases := []struct {
 		got, want string
@@ -24,7 +24,7 @@ func TestEveryBuilderProducesTheShapeBAPAlreadyIssues(t *testing.T) {
 		{Principal("bap.internal", "p-1"), "spiffe://bap.internal/principal/p-1", KindPrincipal, []string{"p-1"}},
 		{AgentClient("bap.internal", "claude-code"), "spiffe://bap.internal/agent/claude-code", KindAgentClient, []string{"claude-code"}},
 		{AppInstance("bap.internal", "fleet-service", "inst-001"), "spiffe://bap.internal/app/fleet-service/instance/inst-001", KindAppInstance, []string{"fleet-service", "inst-001"}},
-		{HostAgentInstance("bap.internal", "host-a", "claude-code", []byte{0xde, 0xad, 0xbe, 0xef}), "spiffe://bap.internal/host/host-a/agent/claude-code/i-deadbeef", KindHostAgentInstance, []string{"host-a", "claude-code", "i-deadbeef"}},
+		{RoleSession("bap.internal", "claude-code", []byte{0xde, 0xad, 0xbe, 0xef}), "spiffe://bap.internal/role/claude-code/session/deadbeef", KindRoleSession, []string{"claude-code", "deadbeef"}},
 	}
 	for _, c := range cases {
 		if c.got != c.want {
@@ -45,11 +45,20 @@ func TestEveryBuilderProducesTheShapeBAPAlreadyIssues(t *testing.T) {
 func TestAValueCannotChangeTheShapeOfAnID(t *testing.T) {
 	id := Workstation("bap.internal", "evil/principal/admin")
 	p, err := Parse(id)
-	if err != nil || p.Kind != KindWorkstation || len(p.Segments) != 1 || p.Segments[0] != "evil/principal/admin" {
+	if err != nil || p.Kind != KindWorkstation || len(p.Segments) != 1 || !strings.HasPrefix(p.Segments[0], "evil-principal-admin..h") {
 		t.Fatalf("%q parsed as %+v, %v", id, p, err)
 	}
-	if strings.Contains(strings.TrimPrefix(id, "spiffe://bap.internal/workstation/"), "/") {
-		t.Fatalf("a slash in a value survived: %q", id)
+	if strings.ContainsAny(strings.TrimPrefix(id, "spiffe://bap.internal/workstation/"), "/%") {
+		t.Fatalf("a slash or an encoding survived: %q", id)
+	}
+}
+
+// A value the standard does not allow is rewritten, and nothing else can take the rewritten form.
+func TestARewrittenValueCannotBeClaimed(t *testing.T) {
+	colon := Principal("bap.internal", "a:b")
+	p, err := Parse(colon)
+	if err != nil || colon == Principal("bap.internal", "a-b") || Principal("bap.internal", p.Segments[0]) == colon {
+		t.Fatalf("a:b became %q, which another value can claim: %v", colon, err)
 	}
 }
 
@@ -58,7 +67,7 @@ func TestParseRefusesWhatBAPDoesNotIssue(t *testing.T) {
 		"", "https://bap.internal/workstation/w", "spiffe://", "spiffe://bap.internal", "spiffe://bap.internal/",
 		"spiffe://bap.internal/workstation", "spiffe://bap.internal/workstation/", "spiffe://bap.internal/workstation//session/s",
 		"spiffe://bap.internal/workstation/w/unknown/x", "spiffe://bap.internal/workstation/w/session/s/extra",
-		"spiffe://bap.internal/host/h/agent/d", "spiffe://bap.internal/host/h/agent/d/", "spiffe://bap.internal/ca/x",
+		"spiffe://bap.internal/role/r", "spiffe://bap.internal/role/r/session/", "spiffe://bap.internal/role/a%2Fb/session/s", "spiffe://bap.internal/role/../session/s", "spiffe://bap.internal/ca/x",
 	} {
 		if p, err := Parse(bad); err == nil {
 			t.Errorf("%q must be refused, parsed as %+v", bad, p)

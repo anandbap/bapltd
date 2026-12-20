@@ -41,6 +41,26 @@ func (s *Store) AgentApproved(name, fingerprint string) bool {
 	return ok && fingerprint != "" && a.Status == "approved" && time.Now().Before(a.Until)
 }
 
+// AssignedAgent returns the name an admin approved for this code. A caller that states a name must
+// have been approved under it; one that states none gets the only approved name.
+func (s *Store) AssignedAgent(name, fingerprint string) (string, bool) {
+	if name != "" {
+		return name, s.AgentApproved(name, fingerprint)
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	found := ""
+	for _, a := range s.agentApprovals {
+		if fingerprint != "" && a.Fingerprint == fingerprint && a.Status == "approved" && time.Now().Before(a.Until) {
+			if found != "" {
+				return "", false
+			}
+			found = a.Name
+		}
+	}
+	return found, found != ""
+}
+
 // RequestAgentApproval records that a program wants an identity and returns the request.
 func (s *Store) RequestAgentApproval(name, fingerprint, program, host string) (AgentApproval, error) {
 	s.mu.Lock()
@@ -61,8 +81,9 @@ func (s *Store) RequestAgentApproval(name, fingerprint, program, host string) (A
 	return a, s.putAgentApprovalLocked(a)
 }
 
-// DecideAgentApproval approves a request for some days, or blocks it.
-func (s *Store) DecideAgentApproval(id, decision string, days int) (AgentApproval, error) {
+// DecideAgentApproval approves a request for some days, or blocks it. A name replaces the one the
+// program asked under; a program that asked under none needs one to be approved.
+func (s *Store) DecideAgentApproval(id, decision string, days int, name string) (AgentApproval, error) {
 	if days == 0 {
 		days = maxAgentApprovalOn
 	}
@@ -72,11 +93,24 @@ func (s *Store) DecideAgentApproval(id, decision string, days int) (AgentApprova
 	if !ok || (decision != "approve" && decision != "block") || days < 1 || days > maxAgentApprovalOn {
 		return a, ErrAgentApproval
 	}
+	if decision == "approve" && name == "" && a.Name == "" {
+		return a, ErrAgentApproval
+	}
 	a.Status, a.Until = "blocked", time.Time{}
 	if decision == "approve" {
 		a.Status, a.Until = "approved", time.Now().UTC().AddDate(0, 0, days)
 	}
-	return a, s.putAgentApprovalLocked(a)
+	if name == "" || name == a.Name {
+		return a, s.putAgentApprovalLocked(a)
+	}
+	old := s.agentApprovals[id]
+	a.ID, a.Name = agentApprovalID(name, a.Fingerprint), name
+	delete(s.agentApprovals, id)
+	if err := s.putAgentApprovalLocked(a); err != nil {
+		s.agentApprovals[id] = old
+		return old, err
+	}
+	return a, nil
 }
 
 func (s *Store) putAgentApprovalLocked(a AgentApproval) error {

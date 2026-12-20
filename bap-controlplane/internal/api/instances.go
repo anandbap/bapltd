@@ -110,24 +110,21 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if reason := s.approvalRefusal(req.Definition, req.Fingerprint, req.Program, agent.AgentID); reason != "" {
+	definition, reason := s.approvalRefusal(req.Definition, req.Fingerprint, req.Program, agent.AgentID)
+	if reason != "" {
 		writeError(w, http.StatusForbidden, reason)
 		return
 	}
-	hostKey := agent.InstanceID
-	if hostKey == "" {
-		hostKey = agent.AgentID
-	}
 	in, err := s.instances.Register(instances.Request{
-		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID, HostKey: hostKey,
-		Definition: req.Definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
+		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID,
+		Definition: definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
 		Claim: req.AssuranceClaim, Fingerprint: req.Fingerprint,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.events.add("instance", agent.InstanceID, "agent instance registered: "+req.Definition)
+	s.events.add("instance", agent.InstanceID, "agent instance registered: "+in.Definition)
 	writeJSON(w, http.StatusOK, in)
 }
 

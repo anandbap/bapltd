@@ -12,24 +12,28 @@ import (
 	"bap-controlplane/internal/policy"
 )
 
-// approvalRefusal returns why this program may not have an identity, or "". A refusal records the
-// request for an admin. The words "agent approval required" tell bapedge to run the program anyway.
-func (s *Server) approvalRefusal(definition, fingerprint, program, host string) string {
+// approvalRefusal returns the name to register this program under, and why it may not have an
+// identity, or "". With approval on the name is the admin's. A refusal records the request for an
+// admin. The words "agent approval required" tell bapedge to run the program anyway.
+func (s *Server) approvalRefusal(definition, fingerprint, program, host string) (string, string) {
 	if !s.policyStore.GrantRules().ApprovalRequired() {
-		return ""
+		if instances.Definition(definition) == "" {
+			return "", "name this agent with --definition: only an admin's approval can name it, and approval is off"
+		}
+		return definition, ""
 	}
 	name := instances.Definition(definition)
 	if fingerprint == "" {
-		return "agent approval required: this program could not be fingerprinted (an interpreter needs the script as its first argument)"
+		return "", "agent approval required: this program could not be fingerprinted (an interpreter needs the script as its first argument)"
 	}
-	if s.policyStore.AgentApproved(name, fingerprint) {
-		return ""
+	if assigned, ok := s.policyStore.AssignedAgent(name, fingerprint); ok {
+		return assigned, ""
 	}
 	a, err := s.policyStore.RequestAgentApproval(name, fingerprint, program, host)
 	if err != nil {
-		return "agent approval required: the request could not be recorded: " + err.Error()
+		return "", "agent approval required: the request could not be recorded: " + err.Error()
 	}
-	return fmt.Sprintf("agent approval required: %q is not approved (request %s is %s)", name, a.ID, a.Status)
+	return "", fmt.Sprintf("agent approval required: %q is not approved (request %s is %s)", name, a.ID, a.Status)
 }
 
 // handleAgentApprovals lists the requests and records an admin's decision.
@@ -42,12 +46,13 @@ func (s *Server) handleAgentApprovals(w http.ResponseWriter, r *http.Request) {
 			ID       string `json:"id"`
 			Decision string `json:"decision"`
 			Days     int    `json:"days"`
+			Name     string `json:"name"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 			return
 		}
-		a, err := s.policyStore.DecideAgentApproval(req.ID, req.Decision, req.Days)
+		a, err := s.policyStore.DecideAgentApproval(req.ID, req.Decision, req.Days, instances.Definition(req.Name))
 		if errors.Is(err, policy.ErrAgentApproval) {
 			writeError(w, http.StatusBadRequest, "needs a known id, decision approve or block, and at most 30 days")
 			return

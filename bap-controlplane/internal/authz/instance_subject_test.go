@@ -11,7 +11,7 @@ import (
 
 func TestInstanceGrantNamesTheInstanceNotTheWorkstation(t *testing.T) {
 	const host = "spiffe://bap.test/app/a/instance/ws"
-	const child = "spiffe://bap.test/host/ws/agent/orders-agent/i-1"
+	const child = "spiffe://bap.test/role/orders-agent/session/1"
 	tm := NewTokenMinter("test-secret-0123456789abcdef", time.Minute)
 	for _, email := range []string{"", "alice@corp.test"} {
 		agent := &types.RegisteredAgent{AgentID: "a1", SPIFFEID: host, AppID: "a", UserEmail: email, PermittedScopes: []string{"*"}}
