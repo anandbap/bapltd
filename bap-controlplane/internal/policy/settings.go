@@ -51,6 +51,7 @@ type persistedSettings struct {
 	WriteApproval   *WriteApprovalSettings            `json:"write_approval,omitempty"`
 	GrantRules      *GrantRules                       `json:"grant_rules,omitempty"`
 	Danger          map[string]map[string]DangerEntry `json:"danger,omitempty"`
+	AgentApprovals  map[string]AgentApproval          `json:"agent_approvals,omitempty"`
 }
 
 // EnrolledAssetFor derives the asset id for an enrolled workstation: the hardware id it
@@ -167,6 +168,7 @@ func (s *Store) EnablePersistence(path string) error {
 	s.writeApproval = ps.WriteApproval
 	s.grantRules = ps.GrantRules
 	s.dangerOn = ps.Danger
+	s.agentApprovals = ps.AgentApprovals
 	if ps.Version >= s.bundle.Version {
 		s.bundle.Version = ps.Version + 1
 	}
@@ -209,7 +211,7 @@ func (s *Store) saveSettingsLocked() error {
 		return nil
 	}
 	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, PermissionTiers: s.bundle.PermissionTiers, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
-		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn}
+		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn, AgentApprovals: s.agentApprovals}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return err

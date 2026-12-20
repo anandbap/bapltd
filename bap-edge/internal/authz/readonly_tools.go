@@ -45,6 +45,8 @@ var harnessOnlyTools = map[string]bool{
 	"skill": true, "askuserquestion": true, "todowrite": true,
 	"taskcreate": true, "taskupdate": true, "tasklist": true, "taskget": true,
 	"mcp__ccd_turn__update_plan": true, "mcp__ccd_turn__wrap_up": true,
+	// Withdraws a task card the agent itself proposed.
+	"mcp__ccd_session__dismiss_task": true,
 }
 
 // IsHarnessOnlyToolCall reports a call with no file, process or network effect, so no permit applies.

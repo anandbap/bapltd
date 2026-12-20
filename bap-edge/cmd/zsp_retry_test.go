@@ -272,6 +272,40 @@ func TestExecPowerShellShellsGetTheSameChecks(t *testing.T) {
 	}
 }
 
+// An approved test run must not come back as "already burned": one approval covers the one run.
+func TestRetryAfterApproval_ExecBapshGoTestSpendsOneUse(t *testing.T) {
+	// The fixture moves HOME, so read where Go keeps its caches first.
+	caches := map[string]string{}
+	for _, key := range []string{"GOCACHE", "GOPATH"} {
+		out, err := exec.Command("go", "env", key).Output()
+		if err != nil {
+			t.Skipf("go is not available: %v", err)
+		}
+		caches[key] = strings.TrimSpace(string(out))
+	}
+	f := newRetryFixture(t)
+	for key, value := range caches {
+		t.Setenv(key, value)
+	}
+	for name, body := range map[string]string{
+		"go.mod":    "module fixture\n\ngo 1.22\n",
+		"a_test.go": "package fixture\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
+	} {
+		path := filepath.Join(f.root, "sub", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const session = "sess-retry-go-test"
+	// The shape that failed in a live session: a cd, then the test run.
+	args := []string{"--shell", "bapsh", "--shell-hint", "bash", "cd sub && go test ./..."}
+	f.approveOnlyRequest(t, f.broker(t, session, args...))
+	f.assertRetryAccepted(t, f.broker(t, session, args...))
+}
+
 // Cause 2: `--shell bapsh` consumes the grant in the broker and again inside bapsh, so one
 // single-use approval cannot run one command. Deleting a fixture file needs approval and
 // resolves to workspace://current, which isolates this from the resource mismatch.

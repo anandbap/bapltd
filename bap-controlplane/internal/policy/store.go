@@ -104,9 +104,10 @@ type Store struct {
 	approvedEffects map[string][]string // asset id -> admin-approved effects
 	recommendations []Recommendation
 
-	writeApproval *WriteApprovalSettings // nil means the defaults
-	grantRules    *GrantRules            // nil means not enforced
-	grantDecider  *compiledGrantRules    // grantRules compiled to Cedar; rebuilt when they change
+	writeApproval  *WriteApprovalSettings // nil means the defaults
+	grantRules     *GrantRules            // nil means not enforced
+	agentApprovals map[string]AgentApproval
+	grantDecider   *compiledGrantRules // grantRules compiled to Cedar; rebuilt when they change
 
 	issuer   string                            // the address machines enrolled with (BAP_PUBLIC_URL); danger grants are bound to it
 	dangerOn map[string]map[string]DangerEntry // asset -> option -> who switched it on, until when

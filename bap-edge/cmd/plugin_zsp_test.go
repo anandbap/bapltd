@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,18 +27,20 @@ func TestPluginAllowsBrokerWrappedZSPAndCommandsButBlocksTampering(t *testing.T)
 
 	sessID := "sess-plugin-zsp-1"
 
-	// 1. Standalone bapedge zsp authorize must be allowed directly.
+	// 1. An agent may not issue its own permit, standalone or broker-wrapped.
 	zspCmd := `bapedge zsp authorize --session-id "` + sessID + `" --mission CODE_INSPECTION --goal "git status --short; git log -n 10" --actions "git:status,git:log" --resources workspace://current --max-uses 2`
-	if resp := evaluateWithBapedgeTool(sessID, "claude-code", "PowerShell", zspCmd, ""); !resp.Allowed {
-		t.Fatalf("expected direct bapedge zsp authorize to be allowed, got reason=%q", resp.Reason)
-	}
-
-	// 2. Broker-wrapped bapedge zsp authorize (as rewritten by cchook PreToolUse) must also be allowed,
-	// even when --caller-binary contains spaces.
 	b64ZSP := base64.StdEncoding.EncodeToString([]byte(zspCmd))
 	wrappedZSP := `bapedge exec --shell powershell --source claude-code --session-id ` + sessID + ` --cmd-b64 ` + b64ZSP + ` --caller-binary "C:\Program Files\PowerShell\7\pwsh.exe"`
-	if resp := evaluateWithBapedgeTool(sessID, "claude-code", "PowerShell", wrappedZSP, ""); !resp.Allowed {
-		t.Fatalf("expected broker-wrapped zsp authorize to be allowed, got reason=%q", resp.Reason)
+	for _, cmd := range []string{zspCmd, wrappedZSP} {
+		if resp := evaluateWithBapedgeTool(sessID, "claude-code", "PowerShell", cmd, ""); resp.Allowed {
+			t.Fatalf("agent must not run zsp authorize: %q", cmd)
+		}
+	}
+
+	// 2. A read-only control command stays allowed, broker-wrapped with a spaced --caller-binary.
+	wrappedStatus := `bapedge exec --shell powershell --source claude-code --session-id ` + sessID + ` --cmd-b64 ` + base64.StdEncoding.EncodeToString([]byte(`bapedge zsp status`)) + ` --caller-binary "C:\Program Files\PowerShell\7\pwsh.exe"`
+	if resp := evaluateWithBapedgeTool(sessID, "claude-code", "PowerShell", wrappedStatus, ""); !resp.Allowed {
+		t.Fatalf("expected broker-wrapped zsp status to be allowed, got reason=%q", resp.Reason)
 	}
 
 	// 3. Ungranted git command denies with ZSP suggestion (NOT false tamper) and allows retry.
@@ -102,7 +105,7 @@ func TestPluginAllowsBrokerWrappedZSPAndCommandsButBlocksTampering(t *testing.T)
 	}
 
 	// 7. Leading PowerShell call operator `& "C:\Program Files\BAP\bapedge.exe"` must also unwrap cleanly.
-	psZSP := `& "C:\Program Files\BAP\bapedge.exe" zsp authorize --session-id "` + sessID + `" --mission CODE_INSPECTION --goal "git status" --actions "git:status" --resources workspace://current`
+	psZSP := `& "C:\Program Files\BAP\bapedge.exe" zsp status`
 	if resp := evaluateWithBapedgeTool(sessID, "claude-code", "PowerShell", psZSP, ""); !resp.Allowed {
 		t.Fatalf("expected PowerShell call-operator ZSP command to be allowed, got reason=%q", resp.Reason)
 	}
@@ -172,20 +175,29 @@ func TestUnreadableWrapperDoesNotHaltAtOnce(t *testing.T) {
 	}
 }
 
-// Agents never request permits: inside a broker `zsp authorize` points at the normal flow, and the
-// manual flow (BAP_ZSP_AUTO_GRANTS=0) is unchanged.
-func TestZSPAuthorizeIsForHumansInsideABroker(t *testing.T) {
+// Agents never request permits, in either grant mode, and the same goes for changing pins.
+func TestZSPAuthorizeAndPinChangesAreForHumans(t *testing.T) {
 	t.Setenv("BAP_ZSP_DIR", t.TempDir())
 	t.Setenv("BAP_IN_BROKER", "1")
-	t.Setenv("BAP_ZSP_AUTO_GRANTS", "1")
-	err := RunZSP([]string{"authorize", "--session-id", "s", "--actions", "git:status"})
-	if err == nil || !strings.Contains(err.Error(), "for humans") {
-		t.Fatalf("authorize inside a broker was not refused with guidance: %v", err)
+	for _, auto := range []string{"1", "0"} {
+		t.Setenv("BAP_ZSP_AUTO_GRANTS", auto)
+		err := RunZSP([]string{"authorize", "--session-id", "s", "--actions", "git:status"})
+		if err == nil || !strings.Contains(err.Error(), "for humans") {
+			t.Fatalf("authorize inside a broker (auto=%s) was not refused with guidance: %v", auto, err)
+		}
 	}
-	t.Setenv("BAP_ZSP_AUTO_GRANTS", "0")
-	err = RunZSP([]string{"authorize", "--session-id", "s", "--actions", "git:status"})
-	if err != nil && strings.Contains(err.Error(), "for humans") {
-		t.Fatalf("manual flow must keep working: %v", err)
+	for _, sub := range []string{"add", "update", "scan", "unpin", "clear", "reset"} {
+		if err := RunPin([]string{sub}); !errors.Is(err, authz.ErrHighRiskApprovalRequired) {
+			t.Errorf("pin %s from an agent must be refused, got %v", sub, err)
+		}
+		if _, ok := humanOnlyBAPCommand("bapedge pin " + sub + " --all"); !ok {
+			t.Errorf("hook must treat pin %s as human-only", sub)
+		}
+	}
+	for _, c := range []string{"bapedge pin list", "bapedge pin verify", "bapedge zsp status"} {
+		if _, ok := humanOnlyBAPCommand(c); ok {
+			t.Errorf("%q must stay available to agents", c)
+		}
 	}
 }
 

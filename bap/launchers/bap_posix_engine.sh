@@ -474,8 +474,11 @@ bap_governed_run() {
     export BAP_SHELL="bapsh"
     if [ -n "$BAP_EDGE_BIN" ]; then
         if [ "$BAP_PRIMARY" -eq 1 ]; then
-            # Re-attest pinned instruction files so they match the governed content.
+            # Pin new assets, then re-attest only the files written above. A scan never accepts a change.
             "$BAP_EDGE_BIN" pin scan >/dev/null 2>&1 || true
+            while IFS="$(printf '\t')" read -r _ target _; do
+                [ -n "$target" ] && "$BAP_EDGE_BIN" pin update "$target" </dev/null >/dev/null 2>&1 || true
+            done < "$BAP_LAUNCH_STATE/manifest"
         fi
         # Enroll the session (also starts the detached watcher), as the Windows launcher does.
         if [ -n "${BAP_SERVER_URL:-}" ]; then

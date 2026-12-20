@@ -79,6 +79,8 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		ParentInstance string `json:"parent_instance,omitempty"`
 		ParentProof    string `json:"parent_proof,omitempty"`
 		AssuranceClaim string `json:"assurance_claim,omitempty"`
+		Fingerprint    string `json:"fingerprint,omitempty"`
+		Program        string `json:"program,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
@@ -108,6 +110,10 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if reason := s.approvalRefusal(req.Definition, req.Fingerprint, req.Program, agent.AgentID); reason != "" {
+		writeError(w, http.StatusForbidden, reason)
+		return
+	}
 	hostKey := agent.InstanceID
 	if hostKey == "" {
 		hostKey = agent.AgentID
@@ -115,13 +121,13 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 	in, err := s.instances.Register(instances.Request{
 		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID, HostKey: hostKey,
 		Definition: req.Definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
-		Claim: req.AssuranceClaim,
+		Claim: req.AssuranceClaim, Fingerprint: req.Fingerprint,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.events.add("instance", agent.InstanceID,"agent instance registered: "+req.Definition)
+	s.events.add("instance", agent.InstanceID, "agent instance registered: "+req.Definition)
 	writeJSON(w, http.StatusOK, in)
 }
 

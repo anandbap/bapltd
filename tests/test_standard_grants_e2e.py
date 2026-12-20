@@ -28,8 +28,10 @@ from _presenter import (dpop_proof, host_proof_headers,jwk_thumbprint, new_prese
                         public_jwk, token_claims, verify_jws)
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-CONTROL_PLANE_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapcontrolplane.exe")
-GATEWAY_BIN = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapgateway.exe")
+# Override to test a fresh build without overwriting dist/.
+BIN_DIR = os.path.join(WORKSPACE_ROOT, os.environ.get("BAP_TEST_BIN_DIR") or os.path.join("dist", "windows-amd64"))
+CONTROL_PLANE_BIN = os.path.join(BIN_DIR, "bapcontrolplane.exe")
+GATEWAY_BIN = os.path.join(BIN_DIR, "bapgateway.exe")
 
 ADMIN_TOKEN = "standard-grants-admin-token-0123456789"
 GATEWAY_TOKEN = "standard-grants-gateway-token-0123456789"
@@ -179,7 +181,10 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         self.assertGreater(claims["exp"], time.time())
         self.assertEqual(claims["cnf"]["jkt"], jwk_thumbprint(public_jwk(self.key_for(token))))  # RFC 9449
         self.assertEqual(claims["sub"], "alice@corp.test")              # the user the agent acts for
-        self.assertEqual(claims["act"]["sub"], self.spiffe_id)          # RFC 8693 actor: the agent
+        context = claims["urn:bap:claims"]                              # RFC 8693 actor: the instance
+        self.assertEqual(claims["act"]["sub"], context["instance"])
+        self.assertNotEqual(claims["act"]["sub"], self.spiffe_id)
+        self.assertEqual(context["host"], self.spiffe_id)               # on this workstation
         detail = claims["authorization_details"][0]                    # RFC 9396
         self.assertEqual((detail["type"], detail["actions"], detail["identifier"]),
                          ("urn:bap:operation:v1", ["financial.records.read"], RECORDS))

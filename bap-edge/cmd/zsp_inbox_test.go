@@ -18,7 +18,7 @@ func TestZSPInboxAgentCommandAliasesAreBlocked(t *testing.T) {
 			t.Errorf("agent approval entry point not blocked: %s", command)
 		}
 	}
-	for _, command := range []string{"bap zsp approvals", "bap zsp authorize --actions fs:file:write", "bap zsp status", "bap zsp autoapprove status"} {
+	for _, command := range []string{"bap zsp approvals","bap zsp status", "bap zsp autoapprove status"} {
 		if _, blocked := humanOnlyBAPCommand(command); blocked {
 			t.Errorf("agent request/inspection was blocked: %s", command)
 		}

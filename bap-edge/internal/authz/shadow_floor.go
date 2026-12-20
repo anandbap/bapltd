@@ -186,7 +186,26 @@ func HumanOnlyBAPCommand(command string) (string, bool) {
 			if i+2 < len(toks) && toks[i+2] == "recommend" {
 				return "review recommend", true
 			}
+		case "scan":
+			// --fix writes content pins; a plain scan only reads.
+			for _, t := range toks[i+2:] {
+				if t == "-fix" || t == "--fix" || strings.HasPrefix(t, "-fix=") || strings.HasPrefix(t, "--fix=") {
+					return "scan --fix", true
+				}
+			}
+		case "pin":
+			// Re-pinning or unpinning decides what counts as tampered; list and verify only read.
+			if i+2 < len(toks) {
+				switch toks[i+2] {
+				case "add", "update", "scan", "unpin", "clear", "reset":
+					return "pin " + toks[i+2], true
+				}
+			}
 		case "zsp":
+			// An agent never writes its own permit: the broker issues one or raises a request.
+			if i+2 < len(toks) && (toks[i+2] == "authorize" || toks[i+2] == "request") {
+				return "zsp " + toks[i+2], true
+			}
 			if i+2 == len(toks) || (i+2 < len(toks) && toks[i+2] == "inbox") {
 				return "zsp inbox", true
 			}
