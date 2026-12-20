@@ -34,6 +34,8 @@
   button:disabled { opacity:.4; cursor:default; }
   input[type=password] { font:inherit; padding:8px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--text); width:100%; margin-bottom:10px; }
   .empty { color:var(--muted); font-size:14px; }
+  form.add { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; border-top:1px solid var(--line); padding-top:10px; }
+  form.add input, form.add select { font:inherit; font-size:13px; padding:6px 8px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--text); }
   #login { max-width:380px; margin:15vh auto; }
   #error { color:var(--no); padding:0 20px; min-height:1.5em; font-size:14px; }
 </style>
@@ -53,13 +55,34 @@
   </header>
   <main>
     <div>
+      <section>
+        <h2>1. Roles</h2>
+        <p><label><input type="checkbox" id="require"> Only approved programs get an identity</label></p>
+        <div id="roles"></div>
+        <form id="addrole" class="add">
+          <input id="rolename" placeholder="Role name, e.g. planner" required>
+          <select id="rolehost" aria-label="Who may ask"></select>
+          <select id="roleparent" aria-label="Parent role"></select>
+          <button class="primary">Create or update role</button>
+        </form>
+      </section>
+      <section><h2>2. Requests</h2><div id="requests"></div></section>
       <section><h2>Agents</h2><div id="agents"></div></section>
       <section>
         <h2>Suggested rules</h2>
         <div id="suggested"></div>
         <p><button id="approve" class="primary">Approve selected and start blocking</button></p>
       </section>
-      <section><h2>Rules</h2><div id="rules"></div></section>
+      <section>
+        <h2>Rules: what a role may do</h2>
+        <div id="rules"></div>
+        <form id="addrule" class="add">
+          <select id="rulerole" aria-label="Role" required></select>
+          <input id="ruleaction" placeholder="Action, e.g. GET" required>
+          <input id="ruleresource" placeholder="Resource, e.g. /orders/*" required>
+          <button>Add rule</button>
+        </form>
+      </section>
     </div>
     <div><section><h2>Calls, newest first</h2><div id="calls"></div></section></div>
   </main>

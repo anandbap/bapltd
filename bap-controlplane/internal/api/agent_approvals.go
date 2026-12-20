@@ -31,6 +31,9 @@ func (s *Server) approvalRefusal(caller policy.RoleCaller, program string) (stri
 		return role, ""
 	}
 	a, err := s.policyStore.RequestAgentApproval(caller, program)
+	if errors.Is(err, policy.ErrNoAgentRole) {
+		return "", fmt.Sprintf("agent approval required: %q: %v", caller.Name, err)
+	}
 	if err != nil {
 		return "", "agent approval required: the request could not be recorded: " + err.Error()
 	}
@@ -62,6 +65,56 @@ func (s *Server) stillTrusted(inst *instances.Instance) bool {
 	return false
 }
 
+// handleAgentRoles lists the roles, and lets an admin create, change or delete one.
+func (s *Server) handleAgentRoles(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"roles": s.policyStore.AgentRoles()})
+	case http.MethodPost:
+		var req struct {
+			policy.AgentRole
+			Delete bool `json:"delete"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+			return
+		}
+		role, verb := req.AgentRole, "save"
+		role.Name = instances.Definition(role.Name)
+		parent := instances.Definition(role.ParentRole)
+		// A name that does not survive cleaning must not quietly remove the condition.
+		if parent == "" && role.ParentRole != "" {
+			writeError(w, http.StatusBadRequest, "parent_role is not a role name")
+			return
+		}
+		role.ParentRole = parent
+		var err error
+		if req.Delete {
+			verb, err = "delete", s.policyStore.DeleteAgentRole(role.Name)
+		} else {
+			err = s.policyStore.PutAgentRole(role)
+		}
+		if errors.Is(err, policy.ErrAgentApproval) {
+			writeError(w, http.StatusBadRequest, "needs a role name; a role cannot be its own parent; only an existing role can be deleted")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Failed to persist the role: "+err.Error())
+			return
+		}
+		if s.auditStore != nil {
+			_, _ = s.auditStore.Ingest([]audit.Event{{
+				Source: "controlplane-grants", Executable: "AGENT_ROLE",
+				FullCommand: fmt.Sprintf("%s %s workstations=%v parent=%s", verb, role.Name, role.Workstations, role.ParentRole),
+				Decision:    "ADMITTED", Reason: "admin changed an agent role", Timestamp: time.Now().UTC().Format(time.RFC3339),
+			}})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"roles": s.policyStore.AgentRoles()})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+	}
+}
+
 // handleAgentApprovals lists the requests and records an admin's decision.
 func (s *Server) handleAgentApprovals(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -73,25 +126,16 @@ func (s *Server) handleAgentApprovals(w http.ResponseWriter, r *http.Request) {
 			Decision string `json:"decision"`
 			Days     int    `json:"days"`
 			Name     string `json:"name"`
-			// Trust conditions. Left out, an entry keeps the one it has; "" removes it.
-			OnlyHost   *string `json:"only_host"`
-			ParentRole *string `json:"parent_role"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 			return
 		}
-		if req.ParentRole != nil {
-			role := instances.Definition(*req.ParentRole)
-			// A name that does not survive cleaning must not quietly remove the condition.
-			if role == "" && *req.ParentRole != "" {
-				writeError(w, http.StatusBadRequest, "parent_role is not a role name")
-				return
-			}
-			req.ParentRole = &role
+		a, err := s.policyStore.DecideAgentApproval(req.ID, req.Decision, req.Days, instances.Definition(req.Name))
+		if errors.Is(err, policy.ErrNoAgentRole) {
+			writeError(w, http.StatusBadRequest, "create the role before approving anything for it")
+			return
 		}
-		a, err := s.policyStore.DecideAgentApproval(req.ID, req.Decision, req.Days, instances.Definition(req.Name),
-			policy.RoleTrust{OnlyHost: req.OnlyHost, ParentRole: req.ParentRole})
 		if errors.Is(err, policy.ErrAgentApproval) {
 			writeError(w, http.StatusBadRequest, "needs a known id, decision approve or block, and at most 30 days")
 			return

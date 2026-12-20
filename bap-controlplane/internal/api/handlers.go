@@ -384,6 +384,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/instances", s.requireAdminViewer(s.handleListInstances))
 	s.mux.HandleFunc("/api/v1/instances/register", s.handleRegisterInstance)
 	s.mux.HandleFunc("/api/v1/admin/agent-approvals", s.requireAdminAuth(s.handleAgentApprovals))
+	s.mux.HandleFunc("/api/v1/admin/agent-roles", s.requireAdminAuth(s.handleAgentRoles))
 	s.mux.HandleFunc("/api/v1/admin/agents/overview", s.requireAdminAuth(s.handleAgentOverview))
 	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
 	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)

@@ -87,18 +87,20 @@ Phases 3, 4 and 6 change IDs or what operators must configure.
 ## Phase 3 design: roles a process assumes (proposed)
 
 A process may ask for a role. The control plane decides from what is known about it, never
-from the name it gives. This reuses the approval list; there is no second role store.
+from the name it gives. An admin creates the role first; approvals then say which code may use
+it.
 
 | IAM | BAP |
 |---|---|
-| Role | An approval entry an admin owns. Its permissions are the grant rules for that `agent_type` |
-| Trust policy | The entry's conditions, below |
+| Role | A name an admin creates. Its permissions are the grant rules for that `agent_type` |
+| Trust policy | The role's conditions, below, plus an approval of the code's fingerprint |
 | AssumeRole | `identity run`, `spawn` and `--workload`, with or without a name |
 | Session | One instance: its own key, short-lived grants and SVIDs, ended when the process exits |
-| Role chaining | An entry may require the parent's role. Delegation still caps what the child gets |
+| Role chaining | A role may require the parent's role. Delegation still caps what the child gets |
 
-**Choosing the role.** Among the entries whose conditions all hold: a stated name must be one
-of them; with no name, one match is assigned, none records a request, several are refused.
+**Choosing the role.** A stated name must be a role that trusts the caller and approves its
+code. With no name, one match is assigned and several are refused. A request is recorded only
+when some role would trust the caller.
 
 **Conditions, by who can prove them.** IAM evaluates signed facts. Most of these are reports.
 
@@ -113,8 +115,7 @@ The publisher condition is rule 1 of the
 [agent approval design](../superpowers/specs/2026-12-19-agent-approval-design.md); its rules
 on interpreters and on who may ask still apply.
 
-Each entry has its own random ID, so renaming it or changing a condition keeps the ID, and
-several entries may trust one role. What is built is listed in ADR-016, "Moving over".
+Each approval has its own random ID. What is built is listed in ADR-016, "Moving over".
 
 **What this does not cover.**
 

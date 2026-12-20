@@ -47,6 +47,11 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 
 	gate(&on)
 	gate(nil) // editing rules without naming the gate must not switch it off
+	for _, role := range []string{"order-demo", "report-tool"} {
+		if err := s.policyStore.PutAgentRole(policy.AgentRole{Name: role}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, fp := range []string{"", "code-v1"} {
 		if code, body := register(fp); code != http.StatusForbidden || !strings.Contains(body, "agent approval required") {
 			t.Fatalf("unapproved %q: %d %s", fp, code, body)
