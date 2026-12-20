@@ -7,8 +7,8 @@ tells the agent what to do next.
 
 **First, finish the open work**
 
-1. Commit the `dismiss_task` fix (`internal/authz/readonly_tools.go`) and its two tests. The developer ran the
-   tests and they were fine.
+1. Done: the `dismiss_task` fix and its two tests are committed (`730dd84e`). The developer ran the tests and they
+   were fine.
 2. In a live session `cd bap-edge && go test ...` used up a fresh approval: the broker accepted it, then bapsh asked
    for `go test` again. The same shape passes against the source, so the old installed `bapedge` is the likely cause.
 3. Start one session with the usual launcher on a new build. The launcher `pin` changes in `88f312c4` have never run.
