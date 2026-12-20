@@ -28,15 +28,23 @@ func CallerPID(client, server *net.TCPAddr) (int, error) {
 	}
 	want := "socket:[" + inode + "]"
 	dirs, _ := filepath.Glob("/proc/[0-9]*/fd/*")
+	holder := 0
 	for _, fd := range dirs {
 		if target, err := os.Readlink(fd); err == nil && target == want {
 			parts := strings.Split(fd, "/")
 			if pid, err := strconv.Atoi(parts[2]); err == nil {
-				return pid, nil
+				// An inherited socket has several holders, and any of them may be the one writing.
+				if holder != 0 && holder != pid {
+					return 0, errors.New("more than one process holds the connection")
+				}
+				holder = pid
 			}
 		}
 	}
-	return 0, errors.New("no process holds the connection")
+	if holder == 0 {
+		return 0, errors.New("no process holds the connection")
+	}
+	return holder, nil
 }
 
 func socketInode(clientPort, serverPort int) (string, error) {
@@ -88,6 +96,8 @@ func ParentOf(pid int) (int, error) {
 	}
 	return strconv.Atoi(f[1])
 }
+
+func processStart(pid int) (string, error) { return startTime(pid) }
 
 // Alive reports whether the process is still running.
 func Alive(pid int) bool {
