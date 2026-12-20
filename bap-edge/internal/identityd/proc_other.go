@@ -15,6 +15,8 @@ func CallerPID(client, server *net.TCPAddr) (int, error) { return 0, errUnsuppor
 // ParentOf is not available here.
 func ParentOf(pid int) (int, error) { return 0, errUnsupported }
 
+func processStart(pid int) (string, error) { return "", errUnsupported }
+
 // Alive is not available here.
 func Alive(pid int) bool { return false }
 

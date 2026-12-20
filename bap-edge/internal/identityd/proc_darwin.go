@@ -66,6 +66,16 @@ func ParentOf(pid int) (int, error) {
 	return ppid, nil
 }
 
+// shortcut: ps reports whole seconds, so a number reused within a second of its owner starting is
+// not told apart; read kp_proc.p_starttime through sysctl if that matters.
+func processStart(pid int) (string, error) {
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if started := strings.TrimSpace(string(out)); err == nil && started != "" {
+		return started, nil
+	}
+	return "", errors.New("no such process")
+}
+
 // Alive reports whether pid is still running.
 func Alive(pid int) bool {
 	if pid <= 0 {

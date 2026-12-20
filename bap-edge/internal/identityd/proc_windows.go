@@ -86,7 +86,8 @@ func parents() (map[int]int, error) {
 	return out, nil
 }
 
-// ParentOf returns the parent process ID, or an error if the process is gone.
+// ParentOf returns the parent process ID, or an error if the process is gone. Windows keeps naming
+// a parent that has exited, so a process started after its "child" only reuses the parent's number.
 func ParentOf(pid int) (int, error) {
 	m, err := parents()
 	if err != nil {
@@ -96,7 +97,34 @@ func ParentOf(pid int) (int, error) {
 	if !ok {
 		return 0, errors.New("no such process")
 	}
+	child, errChild := createdAt(pid)
+	parent, errParent := createdAt(p)
+	if errChild == nil && errParent == nil && parent > child {
+		return 0, errors.New("the parent has exited and its number was reused")
+	}
 	return p, nil
+}
+
+// createdAt is when pid's process started. A variable so tests can stand in.
+var createdAt = func(pid int) (int64, error) {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return 0, err
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if err := syscall.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
+		return 0, err
+	}
+	return created.Nanoseconds(), nil
+}
+
+func processStart(pid int) (string, error) {
+	t, err := createdAt(pid)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprint(t), nil
 }
 
 // Alive reports whether the process is still running.
