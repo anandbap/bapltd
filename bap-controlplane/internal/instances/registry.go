@@ -53,7 +53,7 @@ type Instance struct {
 	PublicKey  string    `json:"public_key"`
 	Assurance  string    `json:"assurance"`
 	Claimed    string    `json:"assurance_claimed,omitempty"`
-	Status     string    `json:"status"` // active | revoked
+	Status     string    `json:"status"` // active | revoked | ended
 	Reason     string    `json:"reason,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	Grants     []string  `json:"grants,omitempty"`
@@ -271,6 +271,15 @@ func (r *Registry) List(host string) []Instance {
 // RevokeSubtree revokes an instance and all its descendants. It returns the instances revoked and the
 // grants that were issued to them.
 func (r *Registry) RevokeSubtree(id, reason string) (instances, grants []string, err error) {
+	return r.closeSubtree(id, "revoked", reason)
+}
+
+// EndSubtree closes an instance whose agent has exited, and everything below it.
+func (r *Registry) EndSubtree(id string) (instances, grants []string, err error) {
+	return r.closeSubtree(id, "ended", "the agent process exited")
+}
+
+func (r *Registry) closeSubtree(id, status, reason string) (instances, grants []string, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.byID[id]; !ok {
@@ -282,8 +291,9 @@ func (r *Registry) RevokeSubtree(id, reason string) (instances, grants []string,
 		if in == nil {
 			return
 		}
-		if in.Status != "revoked" {
-			in.Status, in.Reason = "revoked", reason
+		// An ended instance can still be revoked; a revoked one stays revoked.
+		if in.Status == "active" || (status == "revoked" && in.Status != "revoked") {
+			in.Status, in.Reason = status, reason
 			instances = append(instances, cur)
 			r.save(in)
 		}

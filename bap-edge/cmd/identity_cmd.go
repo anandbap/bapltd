@@ -95,6 +95,8 @@ func identityServe(args []string) error {
 		}
 		if h, isHash := strings.CutPrefix(strings.ToLower(target), "sha256:"); isHash {
 			workloads = append(workloads, identityd.WorkloadRule{Definition: def, BinarySHA256: h})
+		} else if identityd.IsInterpreter(target) {
+			return fmt.Errorf("--workload %q names an interpreter, which would match every script it runs; start the agent with `bapedge identity run`", spec)
 		} else {
 			workloads = append(workloads, identityd.WorkloadRule{Definition: def, BinaryPath: target})
 		}
@@ -136,6 +138,7 @@ func identityServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	go svc.Watch(5 * time.Second)
 	addr := ln.Addr().String()
 	if stop, err := svc.ListenBoxed(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: `bapedge agent` will not work with this service: %v\n", err)
