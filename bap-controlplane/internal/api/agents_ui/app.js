@@ -1,7 +1,7 @@
 "use strict";
 // Everything an agent can influence (types, actions, resources, reasons) is written with textContent.
 const $ = id => document.getElementById(id);
-let token = sessionStorage.getItem("bap-admin-token") || "";
+let token = sessionStorage.getItem("bap_admin_token") || "";
 let state = null, last = "", timer = null;
 const unticked = new Set();
 
@@ -34,7 +34,7 @@ async function api(path, body) {
 function signedOut(message) {
   clearInterval(timer);
   token = "";
-  sessionStorage.removeItem("bap-admin-token");
+  sessionStorage.removeItem("bap_admin_token");
   $("app").hidden = true;
   $("login").hidden = false;
   $("error").textContent = message || "";
@@ -237,7 +237,7 @@ $("login").onsubmit = e => {
   token = $("token").value.trim();
   $("token").value = "";
   if (!token) return;
-  sessionStorage.setItem("bap-admin-token", token);
+  sessionStorage.setItem("bap_admin_token", token);
   start();
 };
 token ? start() : signedOut();

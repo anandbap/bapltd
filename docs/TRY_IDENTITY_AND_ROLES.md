@@ -35,7 +35,9 @@ script with `-NoBuild`, which only copies them.
 
 ## Step 2. Open the admin page
 
-Open <http://127.0.0.1:18080/agents> and paste the admin token the script printed.
+Open <http://127.0.0.1:18080/agents> and paste the admin token the script printed. You can also
+get there from the admin dashboard (<http://127.0.0.1:18080/dashboard/v3/>): click
+**Roles & approvals** in the tabs, and you stay signed in.
 
 ## Step 3. Create the roles
 
