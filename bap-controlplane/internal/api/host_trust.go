@@ -18,5 +18,6 @@ func (s *Server) hostNetworkRefusal(r *http.Request) string {
 		return ""
 	}
 	s.events.add("network", "", fmt.Sprintf("refused %s %s from %s: not on a trusted network", r.Method, r.URL.Path, ip))
-	return "This workstation is not on a trusted network, so the control plane refuses it. An administrator sets the networks."
+	// The caller's own address as seen here, so an admin can tell a wrong range from a missing load balancer.
+	return fmt.Sprintf("This workstation is not on a trusted network (seen as %s), so the control plane refuses it. An administrator sets the networks.", ip)
 }
