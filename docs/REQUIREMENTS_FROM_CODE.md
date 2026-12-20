@@ -1,6 +1,6 @@
 # BAP: requirements reverse-engineered from the code
 
-Source: branch `develop` at `23fe092f` (product version 1.15.25). Derived from code, not from existing docs.
+Source: branch `develop` at `23fe092f` (product version 1.15.25), updated on 2026-12-20 to `5191e3b6` (version 1.15.26) for what those commits changed: agent identity and roles, broker rules, refusal text and the roles page. The rest, including the dead-code appendix, was not rescanned. Derived from code, not from existing docs.
 Excluded: `.claude/worktrees`, `dist`, build output.
 
 **How to read the confidence marks.** Statements without a mark come from reading the code. **[NAMES]** means inferred from declarations, comments or test names without reading the body. **[UNVERIFIED]** means the claim could not be confirmed. Nothing here was built or executed.
@@ -44,7 +44,7 @@ BAP governs what an AI coding agent may do on a developer's machine and at the s
 |---|---|
 | Developer | Enrolls the workstation, approves pending requests in their own terminal |
 | Agent | Untrusted. Never holds keys and may not approve its own requests |
-| Administrator | Publishes policy, approves programs and instances, revokes |
+| Administrator | Publishes policy, creates agent roles, approves programs, revokes |
 | `bapedge` | Local decision point and execution broker (section 3) |
 | Hook binaries and plugins | Intercept the agent's native tool calls (sections 3, 4, 9) |
 | Control plane | Identity issuer, grant issuer, policy distributor, audit sink (section 5) |
@@ -171,7 +171,15 @@ Requirement: every shell command goes through one broker that decides first, the
 
 **Batch auto-grant** (`batch_authorization.go`): a command batch gets one exact-match single-use grant only if every effect is allowed. Unsafe syntax (backticks, `$`, newlines, parentheses outside quotes) falls back to manual. Interpreters are never automatic. A batch is never half allowed.
 
-**Pending approvals** (`pending_approval.go`): an approve-tier request is persisted and de-duplicated; `bapedge zsp approve <id> [--session]` requires a real terminal and a one-time code and re-checks the reviewed snapshot.
+**Redirects:** every redirect that writes a file also needs `fs:file:write` on its target, whatever program it is attached to, so a read permit cannot fill a file. Joining streams (`2>&1`) and null or standard stream devices need none. A receipt still names only the first action of a command.
+
+**Reads outside the workspace:** a file-read tool needs no permit for one file in a sibling project or a dependency cache. Search tools, credential and key file names, BAP state and all writes are unchanged.
+
+**No-effect tools:** tool discovery (`ToolSearch`) and an exact list of tools that change only the agent's own window or loaded text (skills, task lists, questions, withdrawing its own task card) need no permit, unless the machine requires permits for reads.
+
+**Pending approvals** (`pending_approval.go`): an approve-tier request is persisted and de-duplicated; `bapedge zsp approve <id>` requires a real terminal and a one-time code and re-checks the reviewed snapshot. Approving `go test` or `go vet` covers that command in that folder for the rest of the session (4 h); `--once` covers only the one request. Everything else is approved one at a time.
+
+**Refusals nobody can approve** (policy denial, boundary refusal, a refusal that raised no request) say so: there is no command to run, and the agent is told to stop and report.
 
 **Remembered approvals** ("Approval Coach"): a signed rule for one exact command, shell and workspace with script files pinned by SHA-256; no variables, pipes or chains; never for publish, delete, admin, egress, hard denies or outside the workspace; 7 days by default, 30 max; a later deny removes it. `approval_session.go` adds session-scoped rules.
 
@@ -202,6 +210,11 @@ Requirement: every shell command goes through one broker that decides first, the
 - `login`: OIDC device flow (RFC 8628) via control-plane `/api/v1/auth/oidc/*`. `register`: one-time code enrollment at `/api/v1/agents/register`. `logout` deregisters and purges credential files.
 - `proofkey` holds the workstation proof-of-possession key; agents ask `bapedge` to sign. `secretstore` tries the OS credential store, then an environment variable, then a file.
 - `identityd` (`identity serve|run|spawn|whoami|grant|svid|mcp|present`): a loopback service where each agent instance has its own in-memory key. The caller of a connection is found from the OS connection table; callers from another account are refused. It gives "process" assurance, not isolation.
+  - A remembered process is identified by PID and start time, rechecked at attribution, so a reused PID inherits nothing. A Windows parent younger than its child and a Linux connection held by two processes are refused.
+  - Inside a bubblewrap box the one process the box was started to run may use the box's identity; its children, detached processes and nested namespaces may not.
+  - A workload rule (`--workload`: definition plus executable path, hash or container) gives each matching process its own instance. Outside a named container, rules never match interpreters.
+  - When an agent exits the service ends its instance (`/api/v1/instances/end`, proven with the instance key) and its grants are revoked; a parent waits for a running subagent. It gives up after 5 failed tries.
+  - `identity run|spawn` may omit `--definition` when approval is required; the admin's approval then names the role. An agent session is `spiffe://TD/role/<name>/session/<random>`.
 - State lives in the state directory (`BAP_STATE_DIR`): `credentials.json`, `config.json`, `session.json`, `audit.jsonl`, `risk_state.json`, `policy/`, `zsp/`.
 
 ### 3.7 Configuration, policy cache and locks
@@ -266,7 +279,7 @@ Tools: `bap_execute`, `bap_explain_policy`, `bap_status`, `bap_write_file`, `bap
 1. Refuse if the session is revoked (local marker, cached state, then a bounded server query).
 2. If hooks are disabled (prompt-only mode), still refuse credential access, tampering with BAP assets and mutation outside the workspace; allow the rest.
 3. File tools: protected assets (unless dev override), credential paths, then writes outside the workspace (step-up or session trust can allow).
-4. No command: file tools and web fetch go to the broker; inspection and subagent tools are checked or allowed; other non-shell tools are allowed with a note that they were not checked; an empty shell call is denied.
+4. No command: file tools and web fetch go to the broker; inspection tools are checked; only exact subagent tool names skip the broker (their own calls are checked one by one); other non-shell tools are allowed with a note that they were not checked; an empty shell call is denied.
 5. Shell commands: refuse self-recommendation and mode switching; parse a broker wrapper; apply built-in pre-checks (credentials, network exfiltration, and others).
 6. Call `bapedge check --source S --session-id ID --json --cmd-b64 B --reporting-layer hook` with caller binary, hash and prompt, and translate the answer.
 
@@ -327,7 +340,13 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - One physical workstation stays one persistent registry entry across logins (matched by proof key or host+user). Workstations stay enrolled until `deregister`/admin action; ephemeral session agents are purged when idle. Revoked agents are never pruned.
 - **Agent instances** (`internal/instances`): one instance = one process tree of one agent, with its own key. Instances form a tree (max depth enforced); revoking one revokes its subtree and its grants. Assurance levels are ordered and capped at what the server will vouch for. Persisted to SQLite when attached.
   - `POST /api/v1/instances/register` (subagent: the parent key must also prove), `/instances/grants`, `/instances/status`, `/instances/revoke` (admin), `GET /instances`.
-- **Program approval** (`policy/agent_approvals.go`): an admin first creates a role (name, allowed workstations, optional parent role; `/api/v1/admin/agent-roles`). Only a workstation a role allows may ask, and a request for no such role is not recorded. An approval says one code fingerprint may use one role, so changed code is a new request. A block beats an approval. Only an admin decides, for N days or blocks (`/api/v1/admin/agent-approvals`, or the `/agents` page). The refusal text `agent approval required` is a protocol string: `bapedge` runs the program anyway, without an identity.
+- **Program approval** (`policy/agent_approvals.go`): an admin first creates a role (name, allowed workstations, optional parent role; `/api/v1/admin/agent-roles`). Only a workstation a role allows may ask, and a request for no such role is not recorded. An approval says one code fingerprint may use one role, so changed code is a new request. Only an admin decides: approve for up to 30 days, or block (`/api/v1/admin/agent-approvals`, or the `/agents` page). The refusal text `agent approval required` is a protocol string: `bapedge` runs the program anyway, without an identity.
+  - The gate is the grant-rules setting `approve_agents`; without it none of this is required.
+  - A role's name is the `agent_type` that grant rules give permissions to.
+  - A caller that names no role gets the only one that trusts it and approves its code; several is a refusal.
+  - A block beats an approval. Role conditions are rechecked at every grant and SVID, for the instance and every instance above it, so blocking a parent's role also stops its subagents.
+  - Deleting a role removes its approvals. At most 500 approval requests are kept.
+  - The fingerprint is reported by the identity service, so a process holding the workstation credential can report any.
 - **SPIFFE:** IDs `spiffe://<trust-domain>/app/{app}/instance/{instance}`. JWT-SVIDs at `/api/v1/svid/jwt` (ES256 default, also EdDSA, ML-DSA-65) with keys separate from grant keys; bundle at `/.well-known/spiffe-bundle.json`. External SPIFFE bundles (`BAP_FEDERATED_SPIFFE_BUNDLES`) allow a SPIRE JWT-SVID to be exchanged for a grant.
 
 ### 5.4 Grants (bounded authority tokens)
@@ -381,6 +400,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - Endpoint posture (`/api/v1/endpoint/*`): 5-layer definition per OS, compliance evaluation, Intune/Jamf MDM profile generation, step-up challenge verified by Ed25519 signature, offline capability classification.
 - PEP views (`/api/v1/pep/{status,simulate}`), pilot coverage against an operator roster (`/api/v1/pilot/coverage`), onboarding probe (`/api/v1/onboarding/probe`).
 - UI: `/dashboard`, `/dashboard/v1|v2|v3|legacy`, `/agents`; `/inspector*` redirect to the cockpit. Static files embedded from `internal/dashboardui/web` and `internal/api/{web,agents_ui}`.
+- **Roles page (`/agents`):** roles, approval requests, grant rules, rule suggestions, running agents (with kill) and recent calls; data from `/api/v1/admin/agents/overview` with the admin token. The v3 dashboard links to it as **Roles & approvals**; both share the look and the signed-in token. The standalone dashboard forwards `/agents` on its own port. Grant rules can also be edited in the dashboard's admin tab. The page cannot issue enrollment codes.
 
 ### 5.8 Managed workload path (`/api/v1/managed/*`)
 
@@ -516,6 +536,7 @@ The OpenCode plugin fails open: if the adapter cannot start or prints nothing pa
 | Benchmarks | `benchmark_broker.py`, `benchmark_25k_scaling.py`, `benchmark_concurrency_render.py`, `benchmark_ollama.py` |
 | Demos | `identity_demo*.py`, `grant_demo.py`, `db_demo.py`, `codex_demo.py`, `codex_api_demo.py`, `langchain_agent.py`, `mcp_demo.py`, `spiffe_*demo*.py`, `envoy_standard_demo.py`, `quickstart_vision_demo.py`, `demo_actions.py`, `agent_dashboard_demo.py`, `launch_fleet.py`, `Show-BapStory.ps1`; root `demo_*.py`, `a11.py`; `envoy/demo_envoy*` |
 | Spikes | `scripts/spikes/*.ps1` (AppContainer experiments) |
+| Manual trial | `try_identity.ps1`: builds into the repo, copies to `%USERPROFILE%\bap-try` and runs a private control plane, test enrollment and identity service there (`agent`, `stop`); see `docs/TRY_IDENTITY_AND_ROLES.md` |
 
 ## 12. `perf` and `tests`
 
@@ -622,3 +643,6 @@ Compared with code: the defence-layer claims in `CLAUDE.md`, `docs/capability-ma
 - Token minter and used-token state are in memory, so a restart forgets them.
 - The Windows restricted token does not restrict file access (3.5).
 - Runtime configs committed with one developer's absolute paths.
+- Program approval and grant-rule enforcement are both off by default; with enforcement off a role changes an agent's name, not what it may do.
+- `bapedge claude` and hook sessions never call `identity run`, so Claude, Copilot and Codex sessions are labels, not proven identities.
+- A workstation has no role of its own yet, and roles have no publisher-signature condition (ADR-016).
