@@ -12,6 +12,13 @@ import (
 	"bap-edge/internal/pinning"
 )
 
+// sameFile reports whether two paths name the same file on disk.
+func sameFile(a, b string) bool {
+	ai, aErr := os.Stat(a)
+	bi, bErr := os.Stat(b)
+	return aErr == nil && bErr == nil && os.SameFile(ai, bi)
+}
+
 // RunPin handles the 'pin' subcommand for content pinning and dynamic tool attestation (BAP-531).
 func RunPin(args []string) error {
 	if len(args) == 0 {
@@ -25,6 +32,14 @@ func RunPin(args []string) error {
 	manifestPath := pinning.LocalManifestPath()
 	if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
 		manifestPath = pinning.DefaultManifestPath()
+	}
+
+	// The hook matches command text; this also refuses an agent that reaches the binary another way.
+	switch sub {
+	case "add", "update", "scan", "unpin", "clear", "reset":
+		if err := refuseAgentContext("changing content pins is a human-operator action and cannot run inside an agent session"); err != nil {
+			return err
+		}
 	}
 
 	switch sub {
@@ -233,12 +248,27 @@ func runPinUpdate(args []string, manifestPath string) error {
 	}
 
 	updated := 0
-	for _, id := range targetIDs {
-		asset, exists := manifest.Assets[id]
-		if !exists {
-			fmt.Printf("  [!] Asset %q not found in manifest\n", id)
+	// A target that is not an ID is a file path: it re-attests every pin of that file.
+	var ids []string
+	for _, target := range targetIDs {
+		if _, ok := manifest.Assets[target]; ok {
+			ids = append(ids, target)
 			continue
 		}
+		found := false
+		for id, a := range manifest.Assets {
+			if sameFile(a.Path, target) {
+				ids = append(ids, id)
+				found = true
+			}
+		}
+		if !found {
+			fmt.Printf("  [!] Asset %q not found in manifest\n", target)
+		}
+	}
+
+	for _, id := range ids {
+		asset := manifest.Assets[id]
 		newAsset, err := manifest.PinFileWithScope(id, asset.AssetType, asset.Path, "manual_re_attestation", asset.AgentScope, asset.Metadata)
 		if err != nil {
 			fmt.Printf("  [!] Failed to re-attest %s: %v\n", id, err)
@@ -351,8 +381,29 @@ func runPinScan(args []string, manifestPath string) error {
 		return err
 	}
 
-	count := 0
+	root, err := filepath.Abs(workspace)
+	if err != nil {
+		return err
+	}
+	count, drifted := 0, 0
 	for _, a := range discovered {
+		old, exists := manifest.Assets[a.ID]
+		if exists && !sameFile(old.Path, a.Path) {
+			// Two files in this workspace share a name: keep both, so neither replaces the other's pin.
+			// A pin from another workspace is replaced, as before.
+			if rel, relErr := filepath.Rel(root, old.Path); relErr == nil && !strings.HasPrefix(rel, "..") {
+				if own, ownErr := filepath.Rel(root, a.Path); ownErr == nil {
+					a.ID += "@" + filepath.ToSlash(own)
+					old, exists = manifest.Assets[a.ID]
+				}
+			}
+		}
+		// A scan never accepts a change: the launchers run it unattended at every start.
+		if exists && sameFile(old.Path, a.Path) && old.ExpectedHash != a.ExpectedHash {
+			fmt.Printf("  [!] %s changed since it was pinned; left as is. To accept it: bapedge pin update %s\n", a.ID, a.ID)
+			drifted++
+			continue
+		}
 		manifest.Assets[a.ID] = a
 		fmt.Printf("  [+] Pinned %s [scope:%s] -> %s (%s)\n", a.ID, a.AgentScope, a.Path, a.ExpectedHash[:19]+"...")
 		count++
@@ -363,6 +414,9 @@ func runPinScan(args []string, manifestPath string) error {
 	}
 
 	fmt.Printf("\n✅ Successfully discovered and pinned %d asset(s) with agent scoping to %s\n", count, manifestPath)
+	if drifted > 0 {
+		fmt.Printf("  [!] %d changed asset(s) were not re-pinned.\n", drifted)
+	}
 	return nil
 }
 

@@ -72,16 +72,22 @@ func RunSync(args []string) error {
 	fmt.Printf("Kill Switch:      %v\n", bundle.KillSwitch)
 
 	// Reconcile and update workspace policy.cedar and content pins if bundle has policy
+	// --server and --policy-dir choose where the bundle comes from, so only a person may let it
+	// overwrite the workspace policy or move its pin.
 	if !isFallback && bundle.PolicyCedar != "" {
-		if ws := authz.GetWorkspaceRoot(); ws != "" {
-			wsPolicy := filepath.Join(ws, "policy.cedar")
-			if fileExists(wsPolicy) {
-				_ = os.WriteFile(wsPolicy, []byte(bundle.PolicyCedar), 0644)
-				_, _, _ = reconcilePolicyPin(wsPolicy)
+		if err := refuseAgentContext("updating the workspace policy and its pin is a human-operator action"); err != nil {
+			fmt.Fprintf(os.Stderr, "[bapedge sync] Workspace policy and pins left unchanged: %v\n", err)
+		} else {
+			if ws := authz.GetWorkspaceRoot(); ws != "" {
+				wsPolicy := filepath.Join(ws, "policy.cedar")
+				if fileExists(wsPolicy) {
+					_ = os.WriteFile(wsPolicy, []byte(bundle.PolicyCedar), 0644)
+					_, _, _ = reconcilePolicyPin(wsPolicy)
+				}
 			}
+			cachedPolicy := filepath.Join(*policyDir, "policy.cedar")
+			_, _, _ = reconcilePolicyPin(cachedPolicy)
 		}
-		cachedPolicy := filepath.Join(*policyDir, "policy.cedar")
-		_, _, _ = reconcilePolicyPin(cachedPolicy)
 	}
 	if isFallback {
 		fmt.Printf("Telemetry Spool:  Offline (%d event(s) buffered in %s)\n", pendingSpoolCount, auditLogPath)

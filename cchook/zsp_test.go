@@ -106,6 +106,27 @@ func setupZSPHookTestEnv(t *testing.T) (repoRoot, bapOut, interOut string) {
 	return repoRoot, bapOut, interOut
 }
 
+// forgetTestAgentSession lets the test play the developer in their own terminal. The hook runs above
+// registered this test process as an agent, and `zsp authorize` refuses an agent's descendants.
+// Only markers for this file's own test sessions are removed.
+func forgetTestAgentSession(t *testing.T, repoRoot string) {
+	t.Helper()
+	t.Setenv("BAP_IN_BROKER", "")
+	for _, dir := range []string{filepath.Join(os.Getenv("BAP_STATE_DIR"), "sessions"), filepath.Join(repoRoot, ".bap", "sessions")} {
+		markers, err := filepath.Glob(filepath.Join(dir, "pid-*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, marker := range markers {
+			if data, err := os.ReadFile(marker); err == nil && bytes.Contains(data, []byte(`sess-cchook-`)) {
+				if err := os.Remove(marker); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
 func TestInterceptorDevOverrideOmitsGrantGuidance(t *testing.T) {
 	_, _, interceptor := setupZSPHookTestEnv(t)
 	workspace := t.TempDir()
@@ -262,6 +283,7 @@ func TestInterceptorPreToolUseScenario2ZSPAuthorizeAndGitStatus(t *testing.T) {
 	}
 
 	// Mint the grant using the built bapedge.exe just as the rewritten PowerShell tool execution does.
+	forgetTestAgentSession(t, repoRoot)
 	mintCmd := exec.Command(bapOut, "zsp", "authorize",
 		"--client", "claude-code",
 		"--session-id", sessID,
@@ -335,7 +357,7 @@ func TestInterceptorPreToolUseScenario2CompoundGitStatusAndLog(t *testing.T) {
 	if !strings.Contains(outDeny, `"permissionDecision": "deny"`) && !strings.Contains(outDeny, `"permissionDecision":"deny"`) {
 		t.Fatalf("expected deny for ungranted compound git command, got: %s", outDeny)
 	}
-	for _, want := range []string{`git:status,git:log`, `--max-uses 2`, `NOT self-approval`} {
+	for _, want := range []string{`git:status,git:log`, `--max-uses 2`, `Do not issue a permit yourself`} {
 		if !strings.Contains(outDeny, want) {
 			t.Fatalf("expected %q in ZSP denial suggestion, got: %s", want, outDeny)
 		}
@@ -349,6 +371,7 @@ func TestInterceptorPreToolUseScenario2CompoundGitStatusAndLog(t *testing.T) {
 	}
 
 	// Mint the grant with the built bapedge.exe using those exact actions & max-uses.
+	forgetTestAgentSession(t, repoRoot)
 	mintCmd := exec.Command(bapOut, "zsp", "authorize",
 		"--session-id", sessID,
 		"--mission", "TASK_EXECUTION",
@@ -375,7 +398,7 @@ func TestInterceptorPreToolUseScenario2CompoundGitStatusAndLog(t *testing.T) {
 	}
 }
 
-func TestPreToolUseRewrittenZSPAuthorizeBindsSameSessionPrincipal(t *testing.T) {
+func TestPreToolUseRewrittenZSPAuthorizeIsRefusedForAgents(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows binary verification test")
 	}
@@ -432,14 +455,9 @@ func TestPreToolUseRewrittenZSPAuthorizeBindsSameSessionPrincipal(t *testing.T) 
 	}
 	execCmd := exec.Command(bapOut, fields[1:]...)
 	execCmd.Dir = repoRoot
-	if execOut, err := execCmd.CombinedOutput(); err != nil {
-		t.Fatalf("rewritten bapedge exec failed: %v\n%s", err, string(execOut))
-	}
-
-	// 3. Subsequent `git status` under the same sessID MUST now be allowed (proving principal parity).
-	outGit := runPreTool("git status")
-	if !strings.Contains(outGit, `"permissionDecision": "allow"`) && !strings.Contains(outGit, `"permissionDecision":"allow"`) {
-		t.Fatalf("expected allow for git status after rewritten zsp authorize, got: %s", outGit)
+	execOut, err := execCmd.CombinedOutput()
+	if err == nil || !strings.Contains(strings.ToLower(string(execOut)), "human") {
+		t.Fatalf("an agent's rewritten zsp authorize must be refused as human-only: err=%v\n%s", err, string(execOut))
 	}
 }
 

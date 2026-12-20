@@ -38,7 +38,7 @@ func TestE2E_StaleGrantRefusalRaisesARequestInsteadOfSelfAuthorization(t *testin
 			if !strings.Contains(resp.Reason, "HumanApprovalRequired") || !strings.Contains(resp.Suggestion, "Pending Request ID: req-") {
 				t.Fatalf("no request to approve: reason=%q suggestion=%q", resp.Reason, resp.Suggestion)
 			}
-			if strings.Contains(resp.Suggestion, "running this standalone command yourself") {
+			if strings.Contains(resp.Suggestion, "ask the developer to run this in their own terminal, then retry: bapedge zsp authorize") {
 				t.Fatalf("agent told to authorize itself: %q", resp.Suggestion)
 			}
 			list, err := authz.ListPendingApprovals(zspDir)

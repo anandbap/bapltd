@@ -247,8 +247,10 @@ func RunDoctor(args []string) error {
 			}
 
 			// Verify & auto-reconcile content pinning for policy.cedar so AIR attestation passes cleanly
-			if reconciled, pinHash, pinErr := reconcilePolicyPin(policyFound); pinErr == nil && pinHash != "" {
-				if reconciled {
+			if reconciled, pinHash, pinErr := reconcilePolicyPin(policyFound); pinHash != "" {
+				if pinErr != nil {
+					rep.report("Cedar Content Pinning", "WARN", fmt.Sprintf("Pinned hash differs from disk and was not updated: %v", pinErr))
+				} else if reconciled {
 					rep.report("Cedar Content Pinning", "PASS", fmt.Sprintf("Pinned hash verified and reconciled with disk (%s)", truncateDigest(pinHash)))
 				} else {
 					rep.report("Cedar Content Pinning", "PASS", fmt.Sprintf("Pinned hash matches disk (%s)", truncateDigest(pinHash)))
@@ -351,6 +353,9 @@ func reconcilePolicyPin(policyPath string) (bool, string, error) {
 		return false, "", err
 	}
 	if pinAsset.ExpectedHash != currentHash {
+		if err := refuseAgentContext("re-pinning policy.cedar is a human-operator action; run it in your own terminal"); err != nil {
+			return false, currentHash, err
+		}
 		pinAsset.ExpectedHash = currentHash
 		pinAsset.AttestedAt = time.Now().UTC()
 		pinAsset.AttestedBy = "bap_doctor"

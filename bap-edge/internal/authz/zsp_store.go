@@ -879,14 +879,14 @@ func SummarizeZSPActions(checks []ZSPActionCheck) string {
 }
 
 // FormatZSPAgentSuggestion builds an actionable ZSP authorization hint telling the agent
-// to submit a standalone `bapedge zsp authorize` request to the BAP PEP rather than delegating to the user.
+// to ask the developer to run `bapedge zsp authorize`, which is a human-only command.
 func FormatZSPAgentSuggestion(principal, sessionID, goal, actions string, checkCount int) string {
 	maxUsesArg := ""
 	if checkCount > 1 {
 		maxUsesArg = fmt.Sprintf(" --max-uses %d", checkCount)
 	}
 	return fmt.Sprintf(
-		"Agent principal %s has ZERO standing privileges. Declare your task intent and request a policy-evaluated JIT TaskGrant by running this standalone command yourself via your shell tool (without &&, ;, or |) — bapedge zsp authorize submits your envelope to the BAP Policy Enforcement Point for Cedar verification (it is NOT self-approval): bapedge zsp authorize --session-id %q --mission TASK_EXECUTION --goal %q --actions %q --resources workspace://current%s",
+		"Agent principal %s has ZERO standing privileges. Do not issue a permit yourself: stop and ask the developer to run this in their own terminal, then retry: bapedge zsp authorize --session-id %q --mission TASK_EXECUTION --goal %q --actions %q --resources workspace://current%s",
 		principal, sessionID, goal, actions, maxUsesArg,
 	)
 }
