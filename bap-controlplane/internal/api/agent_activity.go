@@ -231,7 +231,7 @@ func (s *Server) handleAgentOverview(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(workstations, func(i, j int) bool { return workstations[i].ID < workstations[j].ID })
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enforce": rules.Enforce, "rules": rules.Rules, "suggested": suggested, "agents": agents, "calls": calls,
-		"approval_required": rules.ApprovalRequired(), "roles": s.policyStore.AgentRoles(),
+		"approval_required": rules.ApprovalRequired(), "host_trust": rules.HostTrust, "roles": s.policyStore.AgentRoles(),
 		"requests": s.policyStore.AgentApprovals(), "workstations": workstations,
 	})
 }
