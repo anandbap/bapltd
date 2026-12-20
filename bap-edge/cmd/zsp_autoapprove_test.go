@@ -12,7 +12,7 @@ func TestAutoApproveOnIsHumanOnlyButOffAndStatusAreNot(t *testing.T) {
 			t.Fatalf("%q must be a human-only command, got (%q, %v)", c, verb, ok)
 		}
 	}
-	for _, c := range []string{`bapedge zsp autoapprove off`, `bapedge zsp autoapprove status`, `bapedge zsp authorize --actions git:status`} {
+	for _, c := range []string{`bapedge zsp autoapprove off`, `bapedge zsp autoapprove status`, `bapedge zsp status`} {
 		if verb, ok := humanOnlyBAPCommand(c); ok {
 			t.Fatalf("%q should not be human-only, got %q", c, verb)
 		}

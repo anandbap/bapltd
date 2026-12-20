@@ -448,15 +448,10 @@ func RunZSP(args []string) error {
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		inBroker := strings.TrimSpace(os.Getenv("BAP_IN_BROKER")) != ""
-		if inBroker && authz.BrokerMediated() {
-			// Agents do not request permits: the broker issues them where policy allows and raises a
-			// numbered approval request where it does not. `zsp authorize` is a human tool, and the
-			// manual flow (BAP_ZSP_AUTO_GRANTS=0) is the only place an agent used it.
-			return fmt.Errorf("%w: `bapedge zsp authorize` is for humans. Run your command normally: BAP issues a permit itself when policy allows it, or raises a request (req-...) that your developer approves with `bapedge zsp approve <request-id>`", authz.ErrHighRiskApprovalRequired)
-		}
-		if *oobApproveFlag && inBroker {
-			return fmt.Errorf("%w: --oob-approve cannot be invoked from inside an agent broker sandbox; a human operator must approve out-of-band", authz.ErrHighRiskApprovalRequired)
+		// Agents do not request permits: the broker issues them where policy allows and raises a
+		// numbered approval request where it does not.
+		if err := refuseAgentContext("`bapedge zsp authorize` is for humans. Run your command normally: BAP issues a permit itself when policy allows it, or raises a request (req-...) that your developer approves with `bapedge zsp approve <request-id>`"); err != nil {
+			return err
 		}
 		maxUsesSet := false
 		fs.Visit(func(f *flag.Flag) {
@@ -488,7 +483,7 @@ func RunZSP(args []string) error {
 			return fmt.Errorf("--max-uses must be at least 1")
 		}
 		delegationType := "human_interactive_prompt"
-		if *oobApproveFlag && !inBroker {
+		if *oobApproveFlag {
 			// BAP-926: the flag alone proves nothing. A human must answer a fresh one-time challenge on a real terminal.
 			if !humanApprovalChallenge(sessionID, actions, resources, *goalFlag) {
 				return fmt.Errorf("%w: interactive human approval challenge failed or no terminal is attached", authz.ErrHighRiskApprovalRequired)
@@ -524,7 +519,7 @@ func RunZSP(args []string) error {
 			*ttlFlag,
 			requestingSessionID,
 		)
-		if err != nil && errors.Is(err, authz.ErrHighRiskApprovalRequired) && !inBroker && isTerminal(os.Stdin) {
+		if err != nil && errors.Is(err, authz.ErrHighRiskApprovalRequired) && isTerminal(os.Stdin) {
 			fmt.Fprintf(os.Stderr, "\n[BAP HITL ESCALATION] %v\n", err)
 			if humanApprovalChallenge(sessionID, actions, resources, *goalFlag) {
 				grant, _, err = authz.SubmitTaskEnvelopeWithDelegation(
@@ -814,7 +809,7 @@ Subcommands:
   init       Initialize cryptographic Agent Principal SVID with 0 standing privileges
   status     Inspect cryptographic principal, standing privilege posture, and JIT permits (alias: permits)
   playback   Replay full chronological permit lifecycle, modes (auto vs HITL) and policy recommendations
-  authorize  Submit a signed 4-Tuple Task Authorization Envelope for a least-privilege permit (humans)
+  authorize  Submit a signed 4-Tuple Task Authorization Envelope for a least-privilege permit (human only)
   check      Verify (or consume) a permit for a specific action & resource
   revoke     Immediately burn one or all permits in a session
   approvals  List pending human-approval requests (alias: requests)

@@ -62,14 +62,15 @@ func TestRaisesApprovalRequest(t *testing.T) {
 }
 
 func TestRefusalGuidanceMatchesGrantMode(t *testing.T) {
-	const selfAuthorize = "running this standalone command yourself"
+	// Manual mode hands the developer the command; neither mode tells the agent to issue a permit.
+	const askDeveloper = "ask the developer to run this"
 	t.Setenv("BAP_ZSP_AUTO_GRANTS", "1")
 	broker := ZSPDenialSuggestion(ErrGrantBurned, "p", "s", "g", "git:commit:write", nil, "C:/ws")
-	if strings.Contains(broker, selfAuthorize) || !strings.Contains(broker, "Do NOT run bapedge zsp authorize") || !strings.Contains(broker, "git:commit:write") {
+	if strings.Contains(broker, askDeveloper) || !strings.Contains(broker, "Do NOT run bapedge zsp authorize") || !strings.Contains(broker, "git:commit:write") {
 		t.Fatalf("broker guidance = %q", broker)
 	}
 	t.Setenv("BAP_ZSP_AUTO_GRANTS", "0")
-	if manual := ZSPDenialSuggestion(ErrGrantBurned, "p", "s", "g", "git:commit:write", nil, "C:/ws"); !strings.Contains(manual, selfAuthorize) {
+	if manual := ZSPDenialSuggestion(ErrGrantBurned, "p", "s", "g", "git:commit:write", nil, "C:/ws"); !strings.Contains(manual, askDeveloper) {
 		t.Fatalf("manual guidance = %q", manual)
 	}
 }

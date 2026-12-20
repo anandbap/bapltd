@@ -1126,9 +1126,13 @@ function Invoke-BapGovernedSession {
 
             Write-RecoveryRecord -Record $RecoveryRecord -ManifestPath $ManifestPath
 
-            # Re-attest pinned instruction files so they match the governed content
+            # Pin new assets, then re-attest only the files written above. A scan never accepts a change.
             if (-not [string]::IsNullOrWhiteSpace($BapEdgeBin) -and (Test-Path -LiteralPath $BapEdgeBin)) {
                 try { & $BapEdgeBin pin scan *> $null } catch { }
+                $written = @($trackedList | ForEach-Object { [string]$_.path })
+                if ($written.Count -gt 0) {
+                    try { & $BapEdgeBin pin update @written *> $null } catch { }
+                }
             }
 
             # Start detached session guard
