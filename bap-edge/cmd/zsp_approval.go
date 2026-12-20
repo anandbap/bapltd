@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,6 +164,7 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	var forSession bool
 	var sessionTTL time.Duration
 	var err error
+	askedForSession := slices.Contains(args, "--session")
 	if approve {
 		if args, forSession, sessionTTL, err = parseSessionFlags(args); err != nil {
 			return err
@@ -193,12 +195,14 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	if approve && forSession {
 		scope, note, err := sessionNote(authz.ResolveZSPDir(), *p, sessionTTL)
 		if err != nil {
-			if errors.Is(err, authz.ErrNotRememberable) {
-				fmt.Fprintf(os.Stderr, "\x1b[31m[BAP] --session dropped (%v) — approving this request once instead.\x1b[0m\n", err)
-				forSession = false
-			} else {
+			if askedForSession && !errors.Is(err, authz.ErrNotRememberable) {
 				return err
 			}
+			// Silent only for the ordinary case: most commands have no session scope.
+			if askedForSession || !errors.Is(err, authz.ErrNotRememberable) {
+				fmt.Fprintf(os.Stderr, "\x1b[31m[BAP] No session approval (%v) — approving this request once instead.\x1b[0m\n", err)
+			}
+			forSession = false
 		} else {
 			fmt.Fprint(os.Stderr, note)
 			goal += fmt.Sprintf("  [AND ALLOW %s for this session, %d hour(s)]", scope, int(sessionTTL.Hours()))

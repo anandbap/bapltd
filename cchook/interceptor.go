@@ -1760,6 +1760,13 @@ func isSafeFileTool(toolLower string) bool {
 		toolLower == "delete_file" || toolLower == "patch" || toolLower == "str_replace_editor"
 }
 
+// subagentTools start a subagent, whose own tool calls are checked one by one. Exact names, so that
+// a tool that merely mentions subagents is checked.
+var subagentTools = map[string]bool{
+	"agent": true, "task": true, "subagent": true, "search_code_subagent": true,
+	"invoke_subagent": true, "run_subagent": true, "runsubagent": true,
+}
+
 func isSafeSubagentOrInspectionTool(toolLower string) bool {
 	if strings.Contains(toolLower, "search") || strings.Contains(toolLower, "subagent") ||
 		strings.Contains(toolLower, "agent") || strings.Contains(toolLower, "task") ||
@@ -3552,7 +3559,7 @@ func main() {
 
 		// Subagents & directory/search tools still require ZSP verification when targeting resources
 		if isSafeSubagentOrInspectionTool(toolLower) {
-			if !strings.HasPrefix(toolLower, "bap_") && toolLower != "agent" && toolLower != "task" && toolLower != "subagent" && !strings.Contains(toolLower, "subagent") {
+			if !strings.HasPrefix(toolLower, "bap_") && !subagentTools[toolLower] {
 				if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, targetFile, payload); !ok {
 					outputDecision("deny", denyReason, ctxMsg)
 					return

@@ -26,22 +26,36 @@ tells the agent what to do next.
 
 **Steps, in order**
 
-1. **Sibling and cache reads.** `CLAUDE.md` permits them, but `internal/authz/native_invocation.go` appears to refuse
-   any file-tool read outside the workspace. Test it first. Keep credential paths and BAP state refused.
+1. **Done (2026-12-20): sibling and cache reads.** A file-read tool needs no permit for one file in a sibling
+   project (not dot folders, credential files or BAP state) or in a dependency cache's artifact folder. There are no
+   siblings when the workspace sits directly in the home folder. Writes, searches and shell commands outside the
+   workspace are unchanged. Key and secret file names (`keyFileRe`) are refused too. Limits: a secret kept in an
+   ordinary-named file (for example `application.properties`) is readable; Windows junctions are not resolved (the
+   workspace check has the same limit).
+
+   **Finding (2026-12-20, not fixed):** a `cat > file <<EOF` heredoc sent through `bapedge exec` was classified as
+   `fs:file:read` on `file://>`, so the receipt shows a write as a read. A `gofmt ...; go test ...` chain was also
+   labelled `fs:file:read`, so this may only be the receipt's summary label. Check whether a read grant can cover
+   either command.
 2. **Test and build approvals.** `--session` approval (`approval_session.go`, `go test` and `go vet` only) and
    project-approved effects such as `dev:go:test` already exist. Make them easy to find, then decide whether build
    and other languages' test runners join them.
 3. **Refusal text.** Every refusal states: can a person approve it, the exact command, and what the agent can still
    do meanwhile.
-4. **Hook tool matching.** `isSafeSubagentOrInspectionTool` in `cchook/interceptor.go` matches any name containing
-   `search`, `task`, `agent`, `list` and so on. Decide by what a tool does, using exact names.
+4. **Partly done (2026-12-20): hook tool matching.** Only the exact names in `subagentTools` (`cchook`) now skip the
+   broker; any other name containing `agent` or `subagent` is checked, and one with no file target is refused with
+   no approval route (add its exact name). Still open: a tool the matcher does not
+   recognise and that is not a shell tool is allowed unchecked (the MCP tools gap below).
 5. **Less noise.** Command output first with a short receipt (`git log -1` returned about 70 lines). Send the permit
    guidance once per session, not twice on every message.
+   (The two copies come from `cchook` and `bapedge plugin`. Either may be absent, so neither can just be removed.
+   Sending it on each prompt was added so the first turn has it.)
 6. **Measure.** Count approvals per session and how many are accepted unchanged. Frequent safe ones become project
    rules.
 
-**Decide before starting:** may an agent's test run be approved for a whole session by default? Tests run code the
-agent wrote, so this trades some safety for speed.
+**Decided (2026-12-20) and done:** approving a test run covers the whole session by default. `zsp approve <id>` on
+`go test` or `go vet` creates the 4 h session rule; `--once` approves only that request. Tests run code the agent
+wrote, so this trades some safety for speed. Step 2's other half (build and other languages' test runners) is open.
 
 This review covers one session. Check a few more before changing default policy.
 

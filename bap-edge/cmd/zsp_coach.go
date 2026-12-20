@@ -16,16 +16,20 @@ import (
 // Approval Coach on the command line: what BAP shows when a request is approved, and
 // `bapedge zsp coach` to see and forget what it has been asked to remember.
 
-const approveUsage = "usage: bapedge zsp approve <request-id> [--session [--hours 1-12] | --remember [--days 1-30]]"
+const approveUsage = "usage: bapedge zsp approve <request-id> [--once | --session] [--hours 1-12] | --remember [--days 1-30]"
 
-// parseSessionFlags takes --session and --hours out of the arguments of `zsp approve`.
+// parseSessionFlags takes --once, --session and --hours out of the arguments of `zsp approve`. Approval
+// covers the session unless --once or --remember says otherwise; only go test and go vet have a session
+// scope, so everything else is still approved one request at a time.
 func parseSessionFlags(args []string) (rest []string, session bool, ttl time.Duration, err error) {
 	ttl = authz.DefaultSessionRuleTTL
-	hoursGiven, remember := false, false
+	hoursGiven, remember, once := false, false, false
 	for i := 0; i < len(args); i++ {
 		switch arg := strings.TrimSpace(args[i]); {
 		case arg == "--session":
 			session = true
+		case arg == "--once":
+			once = true
 		case arg == "--hours" && i+1 < len(args):
 			i++
 			n, convErr := strconv.Atoi(args[i])
@@ -38,9 +42,10 @@ func parseSessionFlags(args []string) (rest []string, session bool, ttl time.Dur
 			rest = append(rest, args[i])
 		}
 	}
-	if (hoursGiven && !session) || (session && remember) {
+	if (hoursGiven && (once || remember)) || (session && (remember || once)) {
 		return nil, false, 0, errors.New(approveUsage)
 	}
+	session = !once && !remember
 	return rest, session, ttl, nil
 }
 
@@ -108,11 +113,6 @@ func coachNote(zspDir string, p authz.PendingApproval, remember bool, ttl time.D
 		}
 	case denied == 0 && approved+1 >= authz.CoachSuggestAfter:
 		fmt.Fprintf(&b, "  Tip: add --remember to stop being asked: bapedge zsp approve %s --remember\n", p.ID)
-	}
-	if !remember {
-		if scope, scopeErr := authz.CheckSessionApprovable(zspDir, p); scopeErr == nil {
-			fmt.Fprintf(&b, "  Tip: to allow %s for the rest of this session: bapedge zsp approve %s --session\n", scope, p.ID)
-		}
 	}
 	return b.String(), nil
 }

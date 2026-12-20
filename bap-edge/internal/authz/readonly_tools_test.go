@@ -8,7 +8,8 @@ import (
 
 func TestIsWorkspaceReadOnlyToolCall(t *testing.T) {
 	t.Setenv("BAP_ZSP_STRICT_READS", "")
-	ws := t.TempDir()
+	// Nested, so that "outside" is not a sibling of the workspace.
+	ws := filepath.Join(t.TempDir(), "projects", "ws")
 	outside := t.TempDir()
 	sep := string(os.PathSeparator)
 
@@ -38,6 +39,59 @@ func TestIsWorkspaceReadOnlyToolCall(t *testing.T) {
 		if got := IsWorkspaceReadOnlyToolCall(tc.tool, tc.target, ws); got != tc.want {
 			t.Errorf("%s: IsWorkspaceReadOnlyToolCall(%q, %q) = %v, want %v", tc.name, tc.tool, tc.target, got, tc.want)
 		}
+	}
+}
+
+func TestSiblingAndCacheFilesCanBeRead(t *testing.T) {
+	t.Setenv("BAP_ZSP_STRICT_READS", "")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	projects := t.TempDir()
+	ws := filepath.Join(projects, "ws")
+	file := func(parts ...string) string {
+		p := filepath.Join(parts...)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	sibling := file(projects, "shared", "schema.json")
+	jar := file(home, ".m2", "repository", "a", "a.jar")
+
+	for _, ok := range []string{sibling, jar} {
+		if !IsWorkspaceReadOnlyToolCall("Read", ok, ws) {
+			t.Errorf("%s should be readable", ok)
+		}
+		if IsWorkspaceReadOnlyToolCall("Write", ok, ws) || IsWorkspaceReadOnlyToolCall("Grep", ok, ws) {
+			t.Errorf("%s: only a single-file read is exempt", ok)
+		}
+	}
+	for _, refused := range []string{
+		file(home, ".m2", "settings.xml"),
+		file(home, ".ssh", "config"),
+		file(home, "notes.txt"),
+		file(projects, "shared", ".env"),
+		file(projects, "shared", "certs", "server.key"),
+		file(projects, "shared", "certs", "private.pem"),
+		file(projects, "shared", "store.p12"),
+		file(projects, "shared", "credentials.json"),
+		file(projects, "shared", "app-secrets.yaml"),
+		file(projects, "shared", ".git", "config"),
+		file(projects, ".npmrc"),
+		file(projects, "loose.txt"),
+		filepath.Join(projects, "shared"),
+	} {
+		if IsWorkspaceReadOnlyToolCall("Read", refused, ws) {
+			t.Errorf("%s must not be readable without a permit", refused)
+		}
+	}
+	// A workspace directly in the home directory has no siblings: everything there would be one.
+	if IsWorkspaceReadOnlyToolCall("Read", file(home, "Documents", "a.txt"), filepath.Join(home, "ws")) {
+		t.Error("the home directory was treated as a folder of sibling projects")
 	}
 }
 
