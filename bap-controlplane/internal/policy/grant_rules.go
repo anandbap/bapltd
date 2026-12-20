@@ -27,6 +27,9 @@ type GrantRules struct {
 	// ApproveAgents refuses an identity to any program an admin has not approved. Like Cedar, leaving
 	// it out of an update keeps it, so editing rules cannot switch the gate off.
 	ApproveAgents *bool `json:"approve_agents,omitempty"`
+	// HostTrust limits enrolled workstations to the networks IT secures. Kept when left out of an
+	// update, like the two above. It is stored here so it shares their endpoint, audit and storage.
+	HostTrust *HostTrust `json:"host_trust,omitempty"`
 }
 
 // ApprovalRequired reports whether programs need an admin's approval to get an identity.
@@ -77,6 +80,10 @@ func (g GrantRules) Narrowed(next GrantRules) []string {
 
 func normalizeGrantRules(in GrantRules) (GrantRules, error) {
 	out := GrantRules{Enforce: in.Enforce, Rules: []GrantRule{}, ApproveAgents: in.ApproveAgents}
+	var err error
+	if out.HostTrust, err = normalizeHostTrust(in.HostTrust); err != nil {
+		return out, err
+	}
 	if text := strings.TrimSpace(in.cedarText()); text != "" {
 		out.Cedar = &text
 	}
@@ -111,6 +118,7 @@ func (s *Store) grantRulesLocked() GrantRules {
 	if s.grantRules != nil {
 		out.Enforce = s.grantRules.Enforce
 		out.ApproveAgents = s.grantRules.ApproveAgents
+		out.HostTrust = s.grantRules.HostTrust
 		out.Rules = append(out.Rules, s.grantRules.Rules...)
 		if s.grantRules.Cedar != nil {
 			text := *s.grantRules.Cedar
@@ -164,6 +172,9 @@ func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
 	}
 	if next.ApproveAgents == nil {
 		next.ApproveAgents = before.ApproveAgents
+	}
+	if next.HostTrust == nil {
+		next.HostTrust = before.HostTrust
 	}
 	// Refused here, while the admin can see why, and not later at the first grant request.
 	if _, err := next.Compile(); err != nil {

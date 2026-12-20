@@ -675,6 +675,11 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "one_time_code is required")
 		return
 	}
+	// Before the code is spent, so a refusal here does not cost the admin a code.
+	if reason := s.hostNetworkRefusal(r); reason != "" {
+		writeError(w, http.StatusForbidden, reason)
+		return
+	}
 
 	// Version compatibility gate
 	if s.minEdgeVersion != "" {
@@ -1136,6 +1141,11 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOIDCDeviceToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	if reason := s.hostNetworkRefusal(r); reason != "" {
+		writeError(w, http.StatusForbidden, reason)
 		return
 	}
 

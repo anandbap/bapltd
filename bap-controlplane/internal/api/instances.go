@@ -17,6 +17,9 @@ import (
 // hostFromBearer authenticates the enrolled host from its workstation credential. The host credential
 // proves which machine is asking; it is not what authorizes work. Each instance proves its own key.
 func (s *Server) hostFromBearer(r *http.Request) (*types.RegisteredAgent, string, int, string) {
+	if reason := s.hostNetworkRefusal(r); reason != "" {
+		return nil, "", http.StatusForbidden, reason
+	}
 	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	claims, err := s.minter.Verify(token)
 	if err != nil || !authz.IsWorkstationCredential(claims) || claims.TokenUse != "workstation" {

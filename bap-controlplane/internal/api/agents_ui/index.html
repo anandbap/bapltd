@@ -75,6 +75,17 @@
   <main>
     <div>
       <section>
+        <h2>Trusted network</h2>
+        <p class="sub">IT secures the laptops on your network, so a laptop on it can be trusted to enroll and ask. Until device certificates (mTLS) are in place, this is the check.</p>
+        <p><label><input type="checkbox" id="neton"> Refuse workstations that are not on these networks</label></p>
+        <form id="netform" class="add">
+          <input id="nets" placeholder="Networks, e.g. 10.0.0.0/8, 172.16.0.0/12" aria-label="Trusted networks" size="34">
+          <input id="proxies" placeholder="Load balancers in front, e.g. 10.9.0.5" aria-label="Load balancer addresses" size="30">
+          <button class="primary">Save network</button>
+        </form>
+        <p class="sub">Name your load balancers only if one sits in front of this server (Render does). It is the only thing whose "forwarded for" is believed.</p>
+      </section>
+      <section>
         <h2>1. Roles</h2>
         <p><label><input type="checkbox" id="require"> Only approved programs get an identity</label></p>
         <div id="roles"></div>

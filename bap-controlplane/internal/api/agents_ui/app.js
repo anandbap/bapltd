@@ -149,6 +149,12 @@ function button(text, cls, fn) {
 
 function renderRoles() {
   $("require").checked = state.approval_required;
+  // Not while the admin is typing: a refresh would throw away what they have not saved.
+  if (!document.activeElement || !["nets", "proxies"].includes(document.activeElement.id)) {
+    $("neton").checked = trust().enforce;
+    $("nets").value = (trust().networks || []).join(", ");
+    $("proxies").value = (trust().proxies || []).join(", ");
+  }
   options("rolehost", [["", "Any workstation may ask"], ...state.workstations.map(w => [w.id, "Only " + hostName(w.id)])]);
   options("roleparent", [["", "No parent needed"], ...state.roles.map(r => [r.name, "Only as a subagent of " + r.name])]);
   options("rulerole", state.roles.map(r => [r.name, r.name]));
@@ -179,6 +185,15 @@ function renderRoles() {
     return row;
   });
 }
+
+const ranges = text => text.split(/[\s,]+/).filter(Boolean);
+const trust = () => state.host_trust || {enforce: false, networks: [], proxies: []};
+const saveTrust = enforce => act(() => api("/api/v1/admin/policy/settings",
+  {grant_rules: {enforce: state.enforce, rules: state.rules.map(plain),
+    host_trust: {enforce, networks: ranges($("nets").value), proxies: ranges($("proxies").value)}}}));
+
+$("neton").onchange = () => saveTrust($("neton").checked);
+$("netform").onsubmit = e => { e.preventDefault(); saveTrust($("neton").checked); };
 
 $("require").onchange = () => act(() =>
   api("/api/v1/admin/policy/settings", {grant_rules: {enforce: state.enforce, rules: state.rules.map(plain), approve_agents: $("require").checked}}));
