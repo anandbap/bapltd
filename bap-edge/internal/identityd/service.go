@@ -25,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -241,7 +242,12 @@ func mayAsk(inst *Instance, pid int) error {
 	if pid == inst.RootPID {
 		return nil
 	}
-	if parent, err := ParentOf(pid); err == nil && parent == inst.RootPID && isBAPClient(pid) {
+	parent, err := ParentOf(pid)
+	if err == nil && parent == inst.RootPID && isBAPClient(pid) {
+		return nil
+	}
+	// A sandboxed agent, or bapedge started directly by it.
+	if boxAgent(inst.RootPID, pid) || (err == nil && isBAPClient(pid) && boxAgent(inst.RootPID, parent)) {
 		return nil
 	}
 	return errInherited
@@ -256,6 +262,10 @@ var isBAPClient = func(pid int) bool {
 	exe, _, err := attestProcessOS(pid)
 	if err != nil {
 		return false
+	}
+	// A sandboxed process's path means nothing outside its mounts; the /proc link reaches the file.
+	if runtime.GOOS == "linux" {
+		exe = fmt.Sprintf("/proc/%d/exe", pid)
 	}
 	a, errA := os.Stat(self)
 	b, errB := os.Stat(exe)
