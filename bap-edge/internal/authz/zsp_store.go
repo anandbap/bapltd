@@ -828,6 +828,7 @@ func ResolveZSPCommandChecks(fullCommand, executable, args, toolName, targetPath
 		act, res, esc := ResolveZSPActionAndResource(fullCommand, executable, args, toolName, targetPath, workspaceRoot)
 		return []ZSPActionCheck{{Action: act, CanonicalResource: res, EscapesWorkspace: esc}}
 	}
+	var writes []ZSPActionCheck
 	if strings.TrimSpace(fullCommand) != "" {
 		if pipe, err := ParseAST(SanitizeCommandForAnalysis(fullCommand)); err == nil && pipe != nil {
 			atomicNodes := collectAtomicZSPNodes(pipe.Nodes)
@@ -850,13 +851,43 @@ func ResolveZSPCommandChecks(fullCommand, executable, args, toolName, targetPath
 					}
 				}
 				if len(checks) > 0 {
-					return checks
+					return append(checks, redirectWriteChecks(pipe.Nodes, workspaceRoot)...)
 				}
 			}
+			writes = redirectWriteChecks(pipe.Nodes, workspaceRoot)
 		}
 	}
 	act, res, esc := ResolveZSPActionAndResource(fullCommand, executable, args, toolName, targetPath, workspaceRoot)
-	return []ZSPActionCheck{{Action: act, CanonicalResource: res, EscapesWorkspace: esc}}
+	return append([]ZSPActionCheck{{Action: act, CanonicalResource: res, EscapesWorkspace: esc}}, writes...)
+}
+
+// redirectWriteChecks returns a write for every redirect that writes a file, whatever program it is
+// attached to: a permit to run `cat` is not a permit to fill a file with its output.
+func redirectWriteChecks(nodes []*ASTNode, workspaceRoot string) []ZSPActionCheck {
+	var checks []ZSPActionCheck
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		for _, r := range node.Redirections {
+			// "2>&1" and ">&2" only join streams. A bare ">&" can name a file.
+			if !strings.Contains(r.Operator, ">") || (strings.Contains(r.Operator, "&") && r.Operator != ">&") {
+				continue
+			}
+			switch strings.ToLower(r.Target) {
+			case "/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "nul", "$null":
+				continue
+			}
+			target := r.Target
+			if target == "" { // the file is named in a way the parser does not follow
+				target = "."
+			}
+			act, res, esc := ResolveZSPActionAndResource("", "", "", "write", target, workspaceRoot)
+			checks = append(checks, ZSPActionCheck{Action: act, CanonicalResource: res, EscapesWorkspace: esc})
+		}
+		checks = append(checks, redirectWriteChecks(node.SubCommands, workspaceRoot)...)
+	}
+	return checks
 }
 
 // SummarizeZSPActions formats a deduplicated comma-separated list of ZSP actions in order.

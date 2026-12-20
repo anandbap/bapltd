@@ -33,10 +33,12 @@ tells the agent what to do next.
    ordinary-named file (for example `application.properties`) is readable; Windows junctions are not resolved (the
    workspace check has the same limit).
 
-   **Finding (2026-12-20, not fixed):** a `cat > file <<EOF` heredoc sent through `bapedge exec` was classified as
-   `fs:file:read` on `file://>`, so the receipt shows a write as a read. A `gofmt ...; go test ...` chain was also
-   labelled `fs:file:read`, so this may only be the receipt's summary label. Check whether a read grant can cover
-   either command.
+   **Fixed (2026-12-20):** the permit checks ignored redirects, so for `cat a > b` the approval request and receipt
+   said `fs:file:read`, and a grant covering reads covered the write. (The read exemption and automatic batch grants
+   already refused redirects.) Every redirect to a file now also needs `fs:file:write` on its target
+   (`redirectWriteChecks`). Receipts still name only the first action of a command; listing all of them is open.
+   Limits: the target is resolved from the workspace folder even after `cd`; writes made by a program's own flags or
+   arguments are not covered by this. A heredoc still adds a junk read of `file://>`.
 2. **Test and build approvals.** `--session` approval (`approval_session.go`, `go test` and `go vet` only) and
    project-approved effects such as `dev:go:test` already exist. Make them easy to find, then decide whether build
    and other languages' test runners join them.
