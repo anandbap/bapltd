@@ -2160,7 +2160,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 						reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, wsRoot, sessionID)
 						if len(decision.Denied) > 0 {
 							reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
-							suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Action(s) %s permanently denied by policy. AGENT: Do NOT retry or request authorization.", authz.FormatPairs(decision.Denied), suggestedActions)
+							suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), "Action(s) "+suggestedActions+" are")
 						} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
 							suggestion = authz.UngrantableNativeSuggestion(zspErr, suggestedActions)
 						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) ||

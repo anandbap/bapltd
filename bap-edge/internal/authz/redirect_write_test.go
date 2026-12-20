@@ -34,7 +34,7 @@ func TestRedirectsNeedAWritePermit(t *testing.T) {
 	if _, escapes := writes("cat a.go > ../outside.go"); !escapes {
 		t.Error("a redirect out of the workspace was not flagged")
 	}
-	for _, cmd := range []string{"cat a.go 2>&1", "cat a.go 2>/dev/null", "cat a.go >&2", "echo x > /dev/stderr",`grep ">" a.go`, "cat < a.go"} {
+	for _, cmd := range []string{"cat a.go 2>&1", "cat a.go 2>/dev/null", "cat a.go >&2", "echo x > /dev/stderr", `grep ">" a.go`, "cat < a.go"} {
 		if got, _ := writes(cmd); len(got) != 0 {
 			t.Errorf("%q writes no file, got %v", cmd, got)
 		}
