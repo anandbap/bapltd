@@ -375,15 +375,12 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 		"proof":           proof,
 		"assurance_claim": "process",
 	}
-	var out struct {
-		ID        string `json:"instance_id"`
-		Assurance string `json:"assurance"`
-	}
+	var out registration
 	if err := s.post(uri, host, "", body, &out); err != nil {
 		return nil, pid, err
 	}
 	inst := &Instance{
-		ID: out.ID, Definition: rule.Definition, Assurance: out.Assurance,
+		ID: out.ID, Definition: out.name(rule.Definition), Assurance: out.Assurance,
 		JKT: proofkey.JKT(key), RootPID: pid, started: started, key: key,
 	}
 	s.mu.Lock()
@@ -489,8 +486,8 @@ type startRequest struct {
 // handleStart registers a new top-level instance for a process the caller has just launched.
 func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 	var req startRequest
-	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 || req.Definition == "" {
-		fail(w, http.StatusBadRequest, "definition and pid are required")
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 {
+		fail(w, http.StatusBadRequest, "pid is required")
 		return
 	}
 	// Only a process outside every instance may start a top-level one. An agent that could would
@@ -519,8 +516,8 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 // handleSpawn registers a subagent under the caller's instance.
 func (s *Service) handleSpawn(w http.ResponseWriter, r *http.Request) {
 	var req startRequest
-	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 || req.Definition == "" {
-		fail(w, http.StatusBadRequest, "definition and pid are required")
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 {
+		fail(w, http.StatusBadRequest, "pid is required")
 		return
 	}
 	parent, caller, err := s.instanceFor(r)
@@ -546,6 +543,21 @@ func (s *Service) hostToken() (string, error) {
 		return "", errors.New("no host credential configured")
 	}
 	return s.cfg.HostToken()
+}
+
+// registration is what the control plane answers to a registration.
+type registration struct {
+	ID         string `json:"instance_id"`
+	Assurance  string `json:"assurance"`
+	Definition string `json:"definition"`
+}
+
+// name is the control plane's name for the agent, which outranks what was asked for.
+func (r registration) name(asked string) string {
+	if r.Definition != "" {
+		return r.Definition
+	}
+	return asked
 }
 
 // register creates a key for a new instance and registers it with the control plane.
@@ -589,14 +601,11 @@ func (s *Service) register(definition string, rootPID int, parent *Instance) (*I
 		}
 		body["parent_instance"], body["parent_proof"] = parent.ID, pp
 	}
-	var out struct {
-		ID        string `json:"instance_id"`
-		Assurance string `json:"assurance"`
-	}
+	var out registration
 	if err := s.post(uri, host, "", body, &out); err != nil {
 		return nil, err
 	}
-	inst := &Instance{ID: out.ID, Definition: definition, Assurance: out.Assurance, JKT: proofkey.JKT(key),
+	inst := &Instance{ID: out.ID, Definition: out.name(definition), Assurance: out.Assurance, JKT: proofkey.JKT(key),
 		RootPID: rootPID, started: started, Parent: parent, key: key, box: contained}
 	registered = true
 	s.mu.Lock()

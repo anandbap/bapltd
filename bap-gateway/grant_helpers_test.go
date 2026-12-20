@@ -150,7 +150,7 @@ func makeTestToken(claims TokenClaims, secret string) string {
 	// Instance to "none".
 	switch w.BAP.Instance {
 	case "":
-		w.BAP.Instance = "spiffe://bap.test/host/test/agent/test/i-0"
+		w.BAP.Instance = "spiffe://bap.test/role/test/session/0"
 	case "none":
 		w.BAP.Instance = ""
 	}

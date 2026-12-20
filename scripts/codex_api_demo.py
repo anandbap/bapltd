@@ -284,7 +284,7 @@ def verify_spiffe_jwt_svid(token, bundle_url, expected_aud):
     """Verify an ES256 SPIFFE JWT-SVID against the control plane's spiffe-bundle.json.
 
     Returns (True, spiffe_id, "ok") only when the signature, expiry, audience, and
-    agent-instance subject (spiffe://bap.internal/host/.../agent/...) all check out.
+    agent-instance subject (spiffe://bap.internal/role/.../session/...) all check out.
     """
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -334,7 +334,7 @@ def verify_spiffe_jwt_svid(token, bundle_url, expected_aud):
     if not aud_ok:
         return False, "", f"audience mismatch (got {aud!r}, expected {expected_aud!r})"
     sub = claims.get("sub", "")
-    if not (sub.startswith("spiffe://bap.internal/host/") and "/agent/" in sub):
+    if not (sub.startswith("spiffe://bap.internal/role/") and "/session/" in sub):
         return False, "", f"subject {sub!r} is not an attested agent instance"
     return True, sub, "ok"
 
@@ -362,7 +362,7 @@ class LLMProxy(http.server.BaseHTTPRequestHandler):
             payload = {
                 "message": f"hello - {now}",
                 "spiffe_id": sub,
-                "checked": ["spiffe-bundle.json ES256 signature", "exp", "aud", "sub=host/*/agent/*"],
+                "checked": ["spiffe-bundle.json ES256 signature", "exp", "aud", "sub=role/*/session/*"],
             }
             code = 200
         else:

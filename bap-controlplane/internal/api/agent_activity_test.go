@@ -108,7 +108,7 @@ func TestWatchThenApproveRefusesWhatWasNeverSeen(t *testing.T) {
 	s.SetAdminSecurity("test-admin", true)
 	s.agentActivity = newAgentActivity(nil)
 	pub, _ := testPresenterKey(t)
-	inst, err := s.instances.Register(instances.Request{Host: "host", HostKey: "test", Definition: "support",
+	inst, err := s.instances.Register(instances.Request{Host: "host", Definition: "support",
 		JKT: authz.PresenterJKT(pub), PublicKey: pub, Claim: instances.AssuranceProcess})
 	if err != nil {
 		t.Fatal(err)

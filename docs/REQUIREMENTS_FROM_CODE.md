@@ -63,9 +63,9 @@ SPIFFE IDs are built only by package `spiffeid` (identical copies in edge and co
 | `spiffe://TD/principal/P` | older short principal form, still read |
 | `spiffe://TD/agent/C` | agent client type |
 | `spiffe://TD/app/A/instance/I` | registered application instance |
-| `spiffe://TD/host/H/agent/D/i-X` | instance run by the identity service |
+| `spiffe://TD/role/R/session/S` | one run of an agent that assumed role R |
 
-Every path segment is escaped so a value cannot add a segment.
+A path holds only letters, digits, `.`, `-` and `_` (SPIFFE-ID standard). Any other value is rewritten with a digest, so it cannot add a segment or share an ID.
 
 ### 1.4 Grant wire format (`jose/grant.go`)
 
