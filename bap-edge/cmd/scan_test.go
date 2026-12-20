@@ -1,9 +1,13 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"bap-edge/internal/authz"
+	"bap-edge/internal/pinning"
 )
 
 func TestRunScan_CLI(t *testing.T) {
@@ -22,6 +26,27 @@ func TestRunScan_CLI(t *testing.T) {
 	err := RunScan([]string{tmpDir, "--fail-on", "high"})
 	if err != nil {
 		t.Fatalf("Expected scan to pass for clean workspace: %v", err)
+	}
+}
+
+func TestScanFixIsForHumansAndNamesPinsApart(t *testing.T) {
+	t.Setenv("BAP_IN_BROKER", "1")
+	if err := RunScan([]string{t.TempDir(), "--fix"}); !errors.Is(err, authz.ErrHighRiskApprovalRequired) {
+		t.Fatalf("scan --fix from an agent must be refused, got %v", err)
+	}
+	if _, ok := humanOnlyBAPCommand("bapedge scan . --fix"); !ok {
+		t.Error("hook must treat scan --fix as human-only")
+	}
+	if _, ok := humanOnlyBAPCommand("bapedge scan ."); ok {
+		t.Error("a plain scan must stay available to agents")
+	}
+
+	assets := map[string]pinning.PinnedAsset{}
+	for _, path := range []string{".claude/skills/a/SKILL.md", ".claude/skills/b/SKILL.md", ".github/skills/a/SKILL.md"} {
+		assets[scanAssetID(assets, path)] = pinning.PinnedAsset{Path: path}
+	}
+	if len(assets) != 3 || assets["skill:a"].Path != ".claude/skills/a/SKILL.md" {
+		t.Fatalf("pins must not overwrite each other: %+v", assets)
 	}
 }
 

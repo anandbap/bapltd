@@ -13,6 +13,10 @@ import (
 // allow it. Every path that gives an agent instance authority must ask.
 func (s *Server) grantRuleRefusal(inst *instances.Instance, action, resource string) string {
 	reason := s.lineageRefusal(s.policyStore.GrantDecider(), inst, action, resource)
+	// Rechecked at every grant, so a block or an expiry also stops an agent already running.
+	if s.policyStore.GrantRules().ApprovalRequired() && !s.policyStore.AgentApproved(inst.Definition, inst.Fingerprint) {
+		reason = "agent approval required: " + inst.Definition + " is not approved"
+	}
 	if reason == "" {
 		return ""
 	}

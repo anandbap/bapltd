@@ -243,7 +243,7 @@ func (s *Server) handleAuthZENEvaluation(w http.ResponseWriter, r *http.Request)
 		deny(err.Error())
 		return
 	}
-	if req.Subject.ID != "" && req.Subject.ID != claims.Sub {
+	if req.Subject.ID != "" && req.Subject.ID != claims.Workload() {
 		deny("subject is not the grant's agent")
 		return
 	}

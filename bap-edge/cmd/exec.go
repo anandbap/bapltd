@@ -2271,36 +2271,8 @@ func checkContentPinning(ec *execContext, skillName string) (string, error) {
 					res := manifest.VerifyAsset(a.ID)
 					ec.observeDefense(3, "edge/content-pinning", pinDecision(res.Matches), res.Error)
 					if !res.Matches {
-						// If the drifted asset is policy.cedar, verify whether the file on disk has valid Cedar syntax
-						// and is an authorized policy update. If valid, auto-reconcile the pin so agents are not blocked.
-						if base == "policy.cedar" {
-							if pData, pErr := os.ReadFile(a.Path); pErr == nil && authz.ValidatePolicySyntax(string(pData)) == nil {
-								a.ExpectedHash = res.CurrentHash
-								a.AttestedAt = time.Now().UTC()
-								a.AttestedBy = "policy_reconciliation"
-								manifest.Assets[a.ID] = a
-								_ = pinning.SaveManifest(manifest, manifestPath)
-								continue
-							}
-						}
-						// If the drifted asset is a primary agent instruction file (gemini.md, claude.md, agents.md, codex.md),
-						// verify whether the file on disk is an authorized BAP zero-trust policy instruction file.
-						// If authentic, auto-reconcile the pin so agents are not blocked.
-						if base == "gemini.md" || base == "claude.md" || base == "agents.md" || base == "codex.md" {
-							if pData, pErr := os.ReadFile(a.Path); pErr == nil {
-								pStr := string(pData)
-								if strings.Contains(pStr, "BAP Zero-Trust Policy") &&
-									(strings.Contains(pStr, "bapedge.exe") || strings.Contains(pStr, "LTD_SOURCE=")) {
-									a.ExpectedHash = res.CurrentHash
-									a.AttestedAt = time.Now().UTC()
-									a.AttestedBy = "prompt_reconciliation"
-									manifest.Assets[a.ID] = a
-									_ = pinning.SaveManifest(manifest, manifestPath)
-									continue
-								}
-							}
-						}
-						return res.CurrentHash, fmt.Errorf("instruction/policy file %s on disk has drifted from pinned hash: %s", a.ID, res.Error)
+						// Never re-pin here: what the file says cannot show that a person changed it.
+						return res.CurrentHash, fmt.Errorf("instruction/policy file %s on disk has drifted from pinned hash: %s. A person can accept it with `bapedge pin update %s` in their own terminal", a.ID, res.Error, a.ID)
 					}
 				}
 			}

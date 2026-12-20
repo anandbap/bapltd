@@ -55,6 +55,17 @@ func TestToolLoadingNeedsNoGrant(t *testing.T) {
 	}
 }
 
+// The hook checks any tool with "task" in its name, so this one reached the permit check, where
+// no permit could cover it.
+func TestWithdrawingATaskCardNeedsNoGrant(t *testing.T) {
+	f := newRetryFixture(t)
+	t.Setenv("BAP_ZSP_STRICT_READS", "")
+	resp := f.broker(t, "sess-dismiss", nativeCheck("mcp__ccd_session__dismiss_task", "toolu_1")...)
+	if !resp.Allowed {
+		t.Fatalf("reason=%q", resp.Reason)
+	}
+}
+
 func TestToolLoadingNeedsApprovalWhenReadsDo(t *testing.T) {
 	f := newRetryFixture(t)
 	t.Setenv("BAP_ZSP_STRICT_READS", "1")

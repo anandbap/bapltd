@@ -378,16 +378,21 @@ func (c *GrantClaims) wire() *jose.GrantToken {
 	// RFC 8693: an execution grant is issued to an agent acting for a person.
 	// The person is the subject and the agent the actor; the delegation chain
 	// nests below it. Workstation enrollment is the agent's own identity.
+	// An instance grant names the instance as the agent; the workstation it runs on is its host.
+	agent := c.Workload()
+	if agent != c.Sub {
+		ctx.Host = c.Sub
+	}
 	if c.TokenUse != "workstation" && c.UserEmail != "" {
 		w.Sub = c.UserEmail
-		w.Act = &jose.Actor{Sub: c.Sub}
+		w.Act = &jose.Actor{Sub: agent}
 		tail := w.Act
 		for i := len(c.Lineage) - 2; i >= 0; i-- {
 			tail.Act = &jose.Actor{Sub: c.Lineage[i]}
 			tail = tail.Act
 		}
 	} else {
-		w.Sub = c.Sub
+		w.Sub = agent
 		ctx.UserEmail = c.UserEmail
 	}
 	w.BAP = ctx
@@ -444,6 +449,10 @@ func fromWire(w *jose.GrantToken) *GrantClaims {
 	if w.Act != nil {
 		c.UserEmail = w.Sub
 		c.Sub = w.Act.Sub
+	}
+	// Inside the control plane Sub stays the registered workstation, which revocation and audit match.
+	if w.BAP != nil && w.BAP.Host != "" {
+		c.Sub = w.BAP.Host
 	}
 	if w.Cnf != nil {
 		c.CnfJKT = w.Cnf.JKT

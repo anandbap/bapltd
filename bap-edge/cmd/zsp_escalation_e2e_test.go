@@ -514,9 +514,9 @@ func TestE2E_RepeatedRefusalsAreStoppedNotSpun(t *testing.T) {
 	if resp.Allowed || !resp.Halt || !strings.Contains(resp.Suggestion, "bapedge zsp approvals") {
 		t.Fatalf("a refused authorize ask re-sent past the limit must halt, got allowed=%v halt=%v %q", resp.Allowed, resp.Halt, resp.Suggestion)
 	}
-	// A different, legitimate ask is unaffected.
-	if resp := evaluateWithBapedgeTool(sess, "claude-code", "PowerShell", `bapedge zsp authorize --session-id sess-e2e-spin --actions "git:status" --resources workspace://current`, ""); resp.Halt || !resp.Allowed {
-		t.Fatalf("an unrelated authorize ask must still work, got allowed=%v halt=%v", resp.Allowed, resp.Halt)
+	// A different ask is refused as human-only, without halting the turn.
+	if resp := evaluateWithBapedgeTool(sess, "claude-code", "PowerShell", `bapedge zsp authorize --session-id sess-e2e-spin --actions "git:status" --resources workspace://current`, ""); resp.Halt || resp.Allowed {
+		t.Fatalf("an unrelated authorize ask must be refused without halting, got allowed=%v halt=%v", resp.Allowed, resp.Halt)
 	}
 }
 

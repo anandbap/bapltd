@@ -75,6 +75,7 @@ static_resources:
                   allowed_upstream_headers:
                     patterns:
                     - exact: "x-bap-verified-workload"
+                    - exact: "x-bap-verified-host"
                     - exact: "x-bap-verified-app"
                     - exact: "x-bap-decision"
                   allowed_client_headers:

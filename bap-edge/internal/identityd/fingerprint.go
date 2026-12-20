@@ -1,0 +1,56 @@
+package identityd
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"path/filepath"
+	"strings"
+)
+
+// A program run by one of these is identified by its script: approving the interpreter would
+// approve every script.
+var interpreters = map[string]bool{"python": true, "pythonw": true, "node": true, "ruby": true, "perl": true,
+	"java": true, "javaw": true, "powershell": true, "pwsh": true, "cmd": true, "bash": true, "sh": true,
+	"zsh": true, "deno": true, "bun": true}
+
+// fingerprint identifies the code a process is running, as the service sees it, not as the caller
+// says. It returns an empty fingerprint when the code cannot be named.
+// shortcut: an interpreter renamed to something else counts as an ordinary program, and a script's
+// imports are not covered; hash a packaged artifact when that matters.
+func fingerprint(pid int) (string, string) {
+	exe, _, err := attestProcessOS(pid)
+	if err != nil {
+		return "", ""
+	}
+	args, _ := commandLine(pid)
+	// On Linux a held agent is still this program, waiting to exec: bapedge PATH ARGV...
+	if len(args) >= 3 && isBAPClient(pid) {
+		exe, args = args[1], args[2:]
+	}
+	// Another bapedge build holding the agent is not the agent: approving it would approve anything.
+	if strings.HasPrefix(strings.ToLower(filepath.Base(exe)), "bapedge") {
+		return "", exe
+	}
+	return fingerprintOf(exe, args)
+}
+
+func fingerprintOf(exe string, args []string) (string, string) {
+	hash, err := hashBinaryFile(exe)
+	if err != nil {
+		return "", exe
+	}
+	name := strings.TrimRight(strings.TrimSuffix(strings.ToLower(filepath.Base(exe)), ".exe"), "0123456789.")
+	if !interpreters[name] {
+		return hash, exe
+	}
+	// An option first (-c, -m) would run code that no file names.
+	if len(args) < 2 || !filepath.IsAbs(args[1]) {
+		return "", exe
+	}
+	script, err := hashBinaryFile(args[1])
+	if err != nil {
+		return "", args[1]
+	}
+	sum := sha256.Sum256([]byte(hash + ":" + script))
+	return hex.EncodeToString(sum[:]), args[1]
+}

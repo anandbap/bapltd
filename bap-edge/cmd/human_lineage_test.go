@@ -75,15 +75,15 @@ func TestHumanOnlyEntryPointsRefuseAgentLineage(t *testing.T) {
 	}
 }
 
-// Usability guard: the read-only and request-side commands an agent legitimately uses keep working
-// from inside an agent lineage.
-func TestAgentLineageStillAllowsRequestAndInspection(t *testing.T) {
+// Usability guard: the read-only commands an agent legitimately uses keep working from inside an
+// agent lineage, while issuing a permit does not.
+func TestAgentLineageAllowsInspectionButNotAuthorize(t *testing.T) {
 	e2eEnv(t)
 	withLineage(t, "sess-agent", true)
 	sess := "sess-lineage-usable"
 
-	if err := authorize(sess, "--actions", "fs:file:write", "--resources", "workspace://current", "--max-uses", "5"); err != nil {
-		t.Fatalf("requesting a routine grant must still work from an agent, got %v", err)
+	if err := authorize(sess, "--actions", "fs:file:write", "--resources", "workspace://current", "--max-uses", "5"); !errors.Is(err, authz.ErrHighRiskApprovalRequired) {
+		t.Fatalf("zsp authorize from an agent descendant must be refused, got %v", err)
 	}
 	if err := RunZSP([]string{"status", "--session-id", sess}); err != nil {
 		t.Fatalf("zsp status must still work from an agent, got %v", err)

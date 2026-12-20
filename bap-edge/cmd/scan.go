@@ -10,6 +10,20 @@ import (
 	"bap-edge/internal/scanner"
 )
 
+// scanAssetID names a pin as `pin scan` does (a skill by its folder), falling back to the path so a
+// second file with the same name never replaces the first.
+func scanAssetID(assets map[string]pinning.PinnedAsset, relPath string) string {
+	name := strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
+	if strings.EqualFold(filepath.Base(relPath), "SKILL.md") {
+		name = filepath.Base(filepath.Dir(relPath))
+	}
+	id := "skill:" + name
+	if _, taken := assets[id]; taken {
+		id = "skill:" + filepath.ToSlash(relPath)
+	}
+	return id
+}
+
 // RunScan implements the 'scan' subcommand for continuous add-on, skill, and configuration scanning (BAP-536).
 func RunScan(args []string) error {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
@@ -34,6 +48,13 @@ func RunScan(args []string) error {
 
 	if err := fs.Parse(flags); err != nil {
 		return err
+	}
+
+	// --fix writes pins; a plain scan only reads and stays open to agents.
+	if *fixFlag {
+		if err := refuseAgentContext("`scan --fix` changes content pins and is a human-operator action; scan without --fix only reads"); err != nil {
+			return err
+		}
 	}
 
 	targetDir := "."
@@ -65,7 +86,7 @@ func RunScan(args []string) error {
 				fullPath := filepath.Join(absDir, v.TargetFile)
 				hash, hErr := pinning.ComputeFileHash(fullPath)
 				if hErr == nil {
-					assetID := fmt.Sprintf("skill:%s", strings.TrimSuffix(filepath.Base(v.TargetFile), filepath.Ext(v.TargetFile)))
+					assetID := scanAssetID(manifest.Assets, v.TargetFile)
 					manifest.Assets[assetID] = pinning.PinnedAsset{
 						ID:           assetID,
 						AssetType:    "skill",

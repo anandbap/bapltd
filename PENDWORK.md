@@ -1,5 +1,50 @@
 # Pending work: where things stand (updated 2026-12-19)
 
+## Next: soften BAP without weakening it (plan from the 2026-12-19 session review)
+
+**Goal:** an agent does ordinary work without stopping, a person is asked only about real risk, and every refusal
+tells the agent what to do next.
+
+**First, finish the open work**
+
+1. Done: the `dismiss_task` fix and its two tests are committed (`730dd84e`). The developer ran the tests and they
+   were fine.
+2. In a live session `cd bap-edge && go test ...` used up a fresh approval: the broker accepted it, then bapsh asked
+   for `go test` again. The same shape passes against the source, so the old installed `bapedge` is the likely cause.
+3. Start one session with the usual launcher on a new build. The launcher `pin` changes in `88f312c4` have never run.
+
+**Target behaviour**
+
+| Action | Treatment |
+|---|---|
+| Read, search, edit inside the workspace | Allow (works today) |
+| Read sibling projects and dependency caches | Allow |
+| Tools that only change the agent's own window | Allow |
+| Test, vet, build inside the workspace | Ask once per session, or pre-approved per project |
+| Push, delete, network access, installs | Ask each time |
+| Credentials, policy files, self-approval | Refuse |
+
+**Steps, in order**
+
+1. **Sibling and cache reads.** `CLAUDE.md` permits them, but `internal/authz/native_invocation.go` appears to refuse
+   any file-tool read outside the workspace. Test it first. Keep credential paths and BAP state refused.
+2. **Test and build approvals.** `--session` approval (`approval_session.go`, `go test` and `go vet` only) and
+   project-approved effects such as `dev:go:test` already exist. Make them easy to find, then decide whether build
+   and other languages' test runners join them.
+3. **Refusal text.** Every refusal states: can a person approve it, the exact command, and what the agent can still
+   do meanwhile.
+4. **Hook tool matching.** `isSafeSubagentOrInspectionTool` in `cchook/interceptor.go` matches any name containing
+   `search`, `task`, `agent`, `list` and so on. Decide by what a tool does, using exact names.
+5. **Less noise.** Command output first with a short receipt (`git log -1` returned about 70 lines). Send the permit
+   guidance once per session, not twice on every message.
+6. **Measure.** Count approvals per session and how many are accepted unchanged. Frequent safe ones become project
+   rules.
+
+**Decide before starting:** may an agent's test run be approved for a whole session by default? Tests run code the
+agent wrote, so this trades some safety for speed.
+
+This review covers one session. Check a few more before changing default policy.
+
 ## 2026-12-19: simpler danger zone and Events tab (BAP-1749)
 
 The danger zone is one form with a risk tick box instead of three pop-ups. A new admin-only **Events** tab
