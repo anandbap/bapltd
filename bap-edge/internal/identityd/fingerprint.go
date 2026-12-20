@@ -13,6 +13,11 @@ var interpreters = map[string]bool{"python": true, "pythonw": true, "node": true
 	"java": true, "javaw": true, "powershell": true, "pwsh": true, "cmd": true, "bash": true, "sh": true,
 	"zsh": true, "deno": true, "bun": true}
 
+// IsInterpreter reports whether the program at path runs whatever script it is given.
+func IsInterpreter(path string) bool {
+	return interpreters[strings.TrimRight(strings.TrimSuffix(strings.ToLower(filepath.Base(path)), ".exe"), "0123456789.")]
+}
+
 // fingerprint identifies the code a process is running, as the service sees it, not as the caller
 // says. It returns an empty fingerprint when the code cannot be named.
 // shortcut: an interpreter renamed to something else counts as an ordinary program, and a script's
@@ -39,8 +44,7 @@ func fingerprintOf(exe string, args []string) (string, string) {
 	if err != nil {
 		return "", exe
 	}
-	name := strings.TrimRight(strings.TrimSuffix(strings.ToLower(filepath.Base(exe)), ".exe"), "0123456789.")
-	if !interpreters[name] {
+	if !IsInterpreter(exe) {
 		return hash, exe
 	}
 	// An option first (-c, -m) would run code that no file names.

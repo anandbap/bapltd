@@ -197,6 +197,46 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleEndInstance closes an instance whose agent has exited. It takes the instance's own proof, so
+// the host credential alone cannot end another agent.
+func (s *Server) handleEndInstance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	agent, hostToken, status, msg := s.hostFromBearer(r)
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var req struct {
+		InstanceID string `json:"instance_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "instance_id is required")
+		return
+	}
+	inst, ok := s.instances.Get(req.InstanceID)
+	if !ok || inst.Host != agent.AgentID {
+		writeError(w, http.StatusForbidden, "Unknown instance for this host")
+		return
+	}
+	if err := s.proveKey(r.Header.Get("DPoP"), "/api/v1/instances/end", hostToken, inst.JKT); err != nil {
+		writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
+		return
+	}
+	ended, grants, err := s.instances.EndSubtree(inst.ID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	for _, g := range grants {
+		s.minter.RevokeGrant(g, "the agent process exited")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ended_instances": ended})
+}
+
 // handleInstanceStatus tells an enrolled host whether one of its own instances may keep running. The
 // host's launcher asks, so that revoking a contained agent also stops its processes.
 func (s *Server) handleInstanceStatus(w http.ResponseWriter, r *http.Request) {

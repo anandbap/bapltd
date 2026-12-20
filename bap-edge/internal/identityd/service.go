@@ -56,6 +56,8 @@ type Instance struct {
 	Parent     *Instance
 	key        ed25519.PrivateKey
 	box        box // nil where the platform has no containment
+
+	endFailures int // only Sweep touches it
 }
 
 // box is an operating-system grouping of an instance's processes that survives re-parenting.
@@ -80,6 +82,7 @@ type Service struct {
 	mu        sync.Mutex
 	byRoot    map[int]*Instance
 	ended     []*Instance          // root process gone, processes it left behind still running
+	dead      []*Instance          // agent exited, control plane not yet told
 	workloads []WorkloadRule       // selector rules for arbitrary OS executables
 	attested  map[string]*Instance // selector-attested cache: key -> *Instance
 	socket    string               // unix socket for boxed agents; "" until ListenBoxed succeeds
@@ -332,13 +335,18 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	if err != nil {
 		return nil, pid, errNotAgent
 	}
+	started, err := procStart(pid)
+	if err != nil {
+		return nil, pid, errNotAgent
+	}
 	s.mu.Lock()
 	rule, matched := s.matchWorkloadLocked(att)
 	if !matched {
 		s.mu.Unlock()
 		return nil, pid, errNotAgent
 	}
-	cacheKey := rule.Definition + "\x00" + att.BinarySHA256 + "\x00" + att.ContainerID
+	// One instance per process: processes that run the same program do not share a key.
+	cacheKey := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%s", rule.Definition, att.BinarySHA256, att.ContainerID, pid, started)
 	if existing, ok := s.attested[cacheKey]; ok {
 		s.mu.Unlock()
 		return existing, pid, nil
@@ -376,7 +384,7 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	}
 	inst := &Instance{
 		ID: out.ID, Definition: rule.Definition, Assurance: out.Assurance,
-		JKT: proofkey.JKT(key), RootPID: pid, key: key,
+		JKT: proofkey.JKT(key), RootPID: pid, started: started, key: key,
 	}
 	s.mu.Lock()
 	if existing, ok := s.attested[cacheKey]; ok {
@@ -392,14 +400,7 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 // because a process can orphan itself or name another process as its parent; the parent walk covers
 // processes started before their root was put in its job. The caller holds s.mu.
 func (s *Service) attribute(pid int) (*Instance, error) {
-	for root, inst := range s.byRoot {
-		if !Alive(root) || (inst.started != "" && !sameProcess(root, inst.started)) {
-			delete(s.byRoot, root)
-			if inst.box != nil {
-				s.ended = append(s.ended, inst)
-			}
-		}
-	}
+	s.reapLocked()
 	kept := s.ended[:0]
 	for _, inst := range s.ended {
 		if inst.box.Active() {

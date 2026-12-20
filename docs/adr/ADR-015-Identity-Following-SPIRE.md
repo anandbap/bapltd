@@ -2,7 +2,8 @@
 
 Date: December 20, 2026
 
-Status: **Proposed.** Phase 1 is implemented. Phases 2 to 6 need sign-off.
+Status: **Proposed.** Phases 1 and 2 are implemented. Phases 3 to 6 need sign-off.
+The table below records BAP as it was before those two phases.
 
 Amends [ADR-013](ADR-013-Agent-Instance-Identity.md) (how callers are identified, how
 definitions and hosts are named). Keeps [ADR-014](ADR-014-SPIRE-As-Upstream-Attestor.md):
@@ -60,9 +61,12 @@ audits single runs, which a shared workload ID cannot express.
    younger than its child is refused. On Linux a connection held by two processes is
    refused. Run and tested on Windows only; Linux and macOS were compiled and vetted, and
    the macOS start-time read has never run.
-2. **Close the delegation hole.** Apply the interpreter guard to `--workload` rules, give a
-   workload instance a liveness check, and end instances on the control plane when their
-   agent exits. Add an expiry that the service renews.
+2. **Close the shared-identity hole (done).** `--workload` rules refuse interpreters and give
+   each process its own instance. When an agent exits, the service ends its instance on the
+   control plane (`/api/v1/instances/end`, proven with the instance's key) and its grants
+   are revoked; a parent waits for a running subagent. No expiry was added: the key lives
+   only in the service, and every control-plane route that acts for an instance requires a
+   proof from that key, so a record it never ends cannot be used. Run on Windows only.
 3. **Server-assigned definitions.** Turn the approval list into registration entries
    (selectors to definition) and require them by default. `identity run` asks for no name,
    or its name must match the entry.
@@ -89,7 +93,8 @@ policy that restricts by subagent would fail open when the field is missing.
 
 ## Known limits after phase 1
 
-- macOS start times are whole seconds.
+- macOS start times are whole seconds, and reading one runs `ps` once per live instance on
+  each request.
 - On Linux, a connection briefly shared while a program forks is refused and must be retried.
 - Processes of one user can read each other's memory. The ceiling stays `process` until
   agents are boxed away from the service's key.

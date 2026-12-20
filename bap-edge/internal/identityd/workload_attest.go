@@ -65,6 +65,10 @@ func (r WorkloadRule) matches(att ProcessAttestation) bool {
 	if r.BinaryPath == "" && r.BinarySHA256 == "" && r.ContainerID == "" {
 		return false
 	}
+	// Outside a named container, a rule on an interpreter would match every script it runs.
+	if r.ContainerID == "" && IsInterpreter(att.Executable) {
+		return false
+	}
 	if r.BinaryPath != "" {
 		want := filepath.Clean(r.BinaryPath)
 		if realWant, err := filepath.EvalSymlinks(want); err == nil && realWant != "" {
