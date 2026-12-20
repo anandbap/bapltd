@@ -180,7 +180,7 @@ func TestAgentOverviewNeedsTheAdministrator(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agents", nil))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BAP agents") || w.Header().Get("Content-Security-Policy") == "" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Roles &amp; approvals") || w.Header().Get("Content-Security-Policy") == "" {
 		t.Fatalf("dashboard page: %d", w.Code)
 	}
 }
