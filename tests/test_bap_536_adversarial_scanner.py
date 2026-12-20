@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BAPEDGE_SRC_DIR = os.path.join(WORKSPACE_ROOT, "bap-edge")
@@ -171,14 +172,16 @@ class TestBAP536AdversarialScanner(unittest.TestCase):
         vulns = data.get("vulnerabilities", [])
         self.assertTrue(any(v.get("category") == "UNPINNED_ASSET" for v in vulns))
 
-        # Run with --fix
-        proc_fix = self.run_bapedge(["scan", self.tmp_dir, "--manifest", manifest_file, "--fix", "--json"])
+        # Run with --fix. It is for a person, and other tests record this process as an agent session
+        # in the shared state folder, so use this test's own.
+        with mock.patch.dict(os.environ, {"BAP_STATE_DIR": bap_dir, "BAP_IN_BROKER": ""}):
+            proc_fix = self.run_bapedge(["scan", self.tmp_dir, "--manifest", manifest_file, "--fix", "--json"])
         data_fix = json.loads(proc_fix.stdout)
         self.assertTrue(data_fix.get("passed"))
         # Verify pins.json now has the skill
         with open(manifest_file, "r", encoding="utf-8") as f:
             saved = json.load(f)
-        self.assertIn("skill:SKILL", saved.get("assets", {}))
+        self.assertIn("skill:doc", saved.get("assets", {}))
 
 
 if __name__ == "__main__":

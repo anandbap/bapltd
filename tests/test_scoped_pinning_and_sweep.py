@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 class TestScopedPinningAndSweep(unittest.TestCase):
@@ -15,6 +16,13 @@ class TestScopedPinningAndSweep(unittest.TestCase):
         cls.bapedge = os.path.abspath("bapedge.exe")
         assert os.path.exists(cls.bapedge), f"bapedge.exe not found at {cls.bapedge}"
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # Changing pins is for a person. Other tests in the suite run `bapedge exec` as an agent, which
+        # records this process as an agent session in the shared state folder, so use a fresh one.
+        state = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(state.cleanup)
+        env = mock.patch.dict(os.environ, {"BAP_STATE_DIR": state.name, "BAP_IN_BROKER": ""})
+        env.start()
+        cls.addClassCleanup(env.stop)
         # Pre-scan and pin workspace assets so scoped prompts and policies are registered in pins manifest
         subprocess.run(
             [cls.bapedge, "pin", "scan", "--dir", repo_root],
