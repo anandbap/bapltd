@@ -183,6 +183,9 @@ def main():
             {"agent_type": AGENT, "action": "GET", "resource": "/orders/*"},
             {"agent_type": AGENT, "action": "GET", "resource": "/payroll/*"}]}}, admin)
         assert status == 200, f"grant rules: {status} {out}"
+        for role in (AGENT, OTHER):  # nothing can ask for a role that does not exist
+            status, out = g.call(cp + "/api/v1/admin/agent-roles", "POST", {"name": role}, admin)
+            assert status == 200, f"role: {status} {out}"
 
         state = os.path.join(tmp, "edge-state")
         os.makedirs(state)

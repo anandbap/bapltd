@@ -2,6 +2,8 @@ package authz
 
 import (
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -96,7 +98,7 @@ func IsLocalReadOnlyCommand(command, executable, args, workspaceRoot string, she
 //
 // It is deliberately narrow. It is false (grant or override still required) for:
 //   - any mutating tool (Edit, Write, delete, patch, shell commands);
-//   - targets outside the workspace, including filesystem/drive roots;
+//   - targets outside the workspace, except one file in a sibling project or dependency cache;
 //   - credential stores (.env, .aws, .ssh, private keys), which stay hard-denied.
 //
 // Set BAP_ZSP_STRICT_READS=1 to require grants for reads as well.
@@ -127,5 +129,67 @@ func IsWorkspaceReadOnlyToolCall(toolName, target, workspaceRoot string) bool {
 	if isCredentialStorePath(canonical) || isCredentialStorePath(target) {
 		return false
 	}
-	return !IsPathOutsideWorkspaceCanonical(workspaceRoot, canonical)
+	if !IsPathOutsideWorkspaceCanonical(workspaceRoot, canonical) {
+		return true
+	}
+	return fileReadTools[strings.ToLower(strings.TrimSpace(toolName))] && isSharedDependencyFile(canonical, workspaceRoot)
+}
+
+// fileReadTools return one named file. Search tools are left out: outside the workspace they would
+// print whatever a folder holds.
+var fileReadTools = map[string]bool{
+	"read": true, "view": true, "read_file": true, "view_file": true, "show_file": true, "get_file": true,
+}
+
+// dependencyCaches hold downloaded artifacts, under the home directory. The settings files beside
+// them can hold passwords, so only the artifact folders are listed.
+var dependencyCaches = []string{
+	".m2/repository", ".gradle/caches", "go/pkg/mod", ".cargo/registry/src", ".nuget/packages",
+}
+
+// keyFileRe matches names that usually hold a private key or password and that LooksLikeCredentialPath
+// does not list.
+var keyFileRe = regexp.MustCompile(`(?i)\.(key|pem|p12|pfx|p8|jks|keystore|ppk|kdbx|tfstate|tfvars)$|(credentials?|secrets?)[^/\\]*\.(json|ya?ml|properties|toml|xml|txt|ini)$`)
+
+// isSharedDependencyFile reports a file in a sibling project or a dependency cache. There are no
+// siblings when the workspace sits directly in the home directory or a drive root.
+func isSharedDependencyFile(file, workspaceRoot string) bool {
+	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || LooksLikeCredentialPath(file) || keyFileRe.MatchString(file) {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	home = ResolveCanonicalPath(home, "")
+	for _, cache := range dependencyCaches {
+		if _, ok := pathBelow(filepath.Join(home, cache), file); ok {
+			return true
+		}
+	}
+	parent := filepath.Dir(ResolveCanonicalPath(workspaceRoot, ""))
+	if _, holdsHome := pathBelow(parent, home); holdsHome || filepath.Dir(parent) == parent {
+		return false
+	}
+	parts, ok := pathBelow(parent, file)
+	if !ok || len(parts) < 2 {
+		return false
+	}
+	// Dot folders and files (.git, .npmrc) are where tokens are kept.
+	for _, part := range parts {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	return true
+}
+
+// pathBelow splits path into its parts below dir, and reports whether it is dir or inside it.
+func pathBelow(dir, path string) ([]string, bool) {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return nil, false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	return parts, parts[0] != ".."
 }

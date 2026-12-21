@@ -9,6 +9,7 @@ import (
 
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/instances"
+	"bap-controlplane/internal/policy"
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
@@ -16,6 +17,9 @@ import (
 // hostFromBearer authenticates the enrolled host from its workstation credential. The host credential
 // proves which machine is asking; it is not what authorizes work. Each instance proves its own key.
 func (s *Server) hostFromBearer(r *http.Request) (*types.RegisteredAgent, string, int, string) {
+	if reason := s.hostNetworkRefusal(r); reason != "" {
+		return nil, "", http.StatusForbidden, reason
+	}
 	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	claims, err := s.minter.Verify(token)
 	if err != nil || !authz.IsWorkstationCredential(claims) || claims.TokenUse != "workstation" {
@@ -95,6 +99,7 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
 		return
 	}
+	caller := policy.RoleCaller{Name: req.Definition, Fingerprint: req.Fingerprint, Host: agent.AgentID}
 	if req.ParentInstance != "" {
 		parent, ok := s.instances.Get(req.ParentInstance)
 		if !ok || parent.Host != agent.AgentID {
@@ -109,25 +114,27 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusUnauthorized, "The parent does not prove possession of its key: "+err.Error())
 			return
 		}
+		if s.policyStore.GrantRules().ApprovalRequired() && !s.stillTrusted(parent) {
+			writeError(w, http.StatusForbidden, "agent approval required: the parent's role no longer trusts it, so it can start no subagents")
+			return
+		}
+		caller.ParentRole = parent.Definition
 	}
-	if reason := s.approvalRefusal(req.Definition, req.Fingerprint, req.Program, agent.AgentID); reason != "" {
+	definition, reason := s.approvalRefusal(caller, req.Program)
+	if reason != "" {
 		writeError(w, http.StatusForbidden, reason)
 		return
 	}
-	hostKey := agent.InstanceID
-	if hostKey == "" {
-		hostKey = agent.AgentID
-	}
 	in, err := s.instances.Register(instances.Request{
-		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID, HostKey: hostKey,
-		Definition: req.Definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
+		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID,
+		Definition: definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
 		Claim: req.AssuranceClaim, Fingerprint: req.Fingerprint,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.events.add("instance", agent.InstanceID, "agent instance registered: "+req.Definition)
+	s.events.add("instance", agent.InstanceID, "agent instance registered: "+in.Definition)
 	writeJSON(w, http.StatusOK, in)
 }
 
@@ -195,6 +202,46 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"grant": resp, "instance_id": inst.ID, "assurance": inst.Assurance,
 	})
+}
+
+// handleEndInstance closes an instance whose agent has exited. It takes the instance's own proof, so
+// the host credential alone cannot end another agent.
+func (s *Server) handleEndInstance(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+	agent, hostToken, status, msg := s.hostFromBearer(r)
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	var req struct {
+		InstanceID string `json:"instance_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.InstanceID == "" {
+		writeError(w, http.StatusBadRequest, "instance_id is required")
+		return
+	}
+	inst, ok := s.instances.Get(req.InstanceID)
+	if !ok || inst.Host != agent.AgentID {
+		writeError(w, http.StatusForbidden, "Unknown instance for this host")
+		return
+	}
+	if err := s.proveKey(r.Header.Get("DPoP"), "/api/v1/instances/end", hostToken, inst.JKT); err != nil {
+		writeError(w, http.StatusUnauthorized, "The instance does not prove possession of its key: "+err.Error())
+		return
+	}
+	ended, grants, err := s.instances.EndSubtree(inst.ID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	for _, g := range grants {
+		s.minter.RevokeGrant(g, "the agent process exited")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ended_instances": ended})
 }
 
 // handleInstanceStatus tells an enrolled host whether one of its own instances may keep running. The

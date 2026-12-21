@@ -1408,7 +1408,7 @@ func RunExec(args []string) {
 								reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy,
 									[]authz.ZSPActionCheck{{Action: action, CanonicalResource: res, EscapesWorkspace: escapes}}, wsRoot, ec.sessionID)
 								if len(decision.Denied) > 0 {
-									suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Native tool action %s on %s is permanently denied by policy. AGENT: Do not retry or request authorization.", authz.FormatPairs(decision.Denied), action, *targetFlag)
+									suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), fmt.Sprintf("Native tool action %s on %s is", action, *targetFlag))
 								} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
 									suggestion = authz.UngrantableNativeSuggestion(zspErr, action)
 								} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
@@ -1738,7 +1738,7 @@ func RunExec(args []string) {
 							reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, workspaceRoot, ec.sessionID)
 							if len(decision.Denied) > 0 {
 								reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
-								suggestion = fmt.Sprintf("BAP POLICY DENIAL: %s. Action(s) %s permanently denied by policy. AGENT: Do NOT retry or request authorization.", authz.FormatPairs(decision.Denied), suggestedActions)
+								suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), "Action(s) "+suggestedActions+" are")
 							} else if authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr) {
 								if pending := raiseShellHITLRequest(fullCommand, workspaceRoot, ec.shell, ec.sessionID, ec.source, reqActions, reqResources, zspErr); pending != nil {
 									reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)

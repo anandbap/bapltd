@@ -2,6 +2,7 @@ package session
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"bap-controlplane/internal/spiffeid"
@@ -21,7 +22,7 @@ func TestSessionPrincipalIsNamedBeneathItsWorkstation(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	id, err := spiffeid.Parse(sess.PrincipalSVID)
-	if err != nil || id.Kind != spiffeid.KindWorkstationPrincipal || id.Segments[0] != "wkstn-7" || id.Segments[1] != sess.PrincipalID {
+	if err != nil || id.Kind != spiffeid.KindWorkstationPrincipal || id.Segments[0] != "wkstn-7" || id.Segments[1] != strings.ReplaceAll(strings.TrimPrefix(sess.PrincipalID, "urn:bap:principal:"), ":", "-") {
 		t.Fatalf("session principal %q parsed as %+v, %v", sess.PrincipalSVID, id, err)
 	}
 	// Records written before the merge hold the short form and still match.

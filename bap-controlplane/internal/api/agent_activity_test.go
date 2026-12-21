@@ -108,7 +108,7 @@ func TestWatchThenApproveRefusesWhatWasNeverSeen(t *testing.T) {
 	s.SetAdminSecurity("test-admin", true)
 	s.agentActivity = newAgentActivity(nil)
 	pub, _ := testPresenterKey(t)
-	inst, err := s.instances.Register(instances.Request{Host: "host", HostKey: "test", Definition: "support",
+	inst, err := s.instances.Register(instances.Request{Host: "host", Definition: "support",
 		JKT: authz.PresenterJKT(pub), PublicKey: pub, Claim: instances.AssuranceProcess})
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestAgentOverviewNeedsTheAdministrator(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agents", nil))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BAP agents") || w.Header().Get("Content-Security-Policy") == "" {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Roles &amp; approvals") || w.Header().Get("Content-Security-Policy") == "" {
 		t.Fatalf("dashboard page: %d", w.Code)
 	}
 }

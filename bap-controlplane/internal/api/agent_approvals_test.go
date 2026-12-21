@@ -28,13 +28,14 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 		s.Handler().ServeHTTP(w, r)
 		return w.Code, w.Body.String()
 	}
+	name := "order-demo"
 	register := func(fingerprint string) (int, string) {
 		pub, key, _ := ed25519.GenerateKey(rand.Reader)
 		proof, err := jose.NewDPoP(key, http.MethodPost, s.minter.Issuer()+"/api/v1/instances/register", hostToken, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return call(http.MethodPost, "/api/v1/instances/register", hostToken, map[string]any{"definition": "order-demo",
+		return call(http.MethodPost, "/api/v1/instances/register", hostToken, map[string]any{"definition": name,
 			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "fingerprint": fingerprint, "program": "order.py"})
 	}
 	on, off := true, false
@@ -46,6 +47,11 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 
 	gate(&on)
 	gate(nil) // editing rules without naming the gate must not switch it off
+	for _, role := range []string{"order-demo", "report-tool"} {
+		if err := s.policyStore.PutAgentRole(policy.AgentRole{Name: role}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, fp := range []string{"", "code-v1"} {
 		if code, body := register(fp); code != http.StatusForbidden || !strings.Contains(body, "agent approval required") {
 			t.Fatalf("unapproved %q: %d %s", fp, code, body)
@@ -82,7 +88,36 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 	if !ok {
 		t.Fatal("instance not found")
 	}
-	if _, err := s.policyStore.DecideAgentApproval(pending[0].ID, "block", 0); err != nil {
+	// A program that names itself nothing gets the admin's name.
+	name = ""
+	if code, body := register("code-v1"); code != http.StatusOK || !strings.Contains(body, `"definition":"order-demo"`) {
+		t.Fatalf("no name stated: %d %s", code, body)
+	}
+	if code, body := register("tool-v1"); code != http.StatusForbidden {
+		t.Fatalf("unapproved, no name: %d %s", code, body)
+	}
+	var blank string
+	for _, a := range s.policyStore.AgentApprovals() {
+		if a.Fingerprint == "tool-v1" {
+			blank = a.ID
+		}
+	}
+	if _, err := s.policyStore.DecideAgentApproval(blank, "approve", 0, ""); err == nil {
+		t.Fatal("approved with no name at all")
+	}
+	if code, body := call(http.MethodPost, "/api/v1/admin/agent-approvals", "admin-secret-test",
+		map[string]any{"id": blank, "decision": "approve", "name": "Report Tool"}); code != http.StatusOK {
+		t.Fatalf("approve with a name: %d %s", code, body)
+	}
+	if code, body := register("tool-v1"); code != http.StatusOK || !strings.Contains(body, `"definition":"report-tool"`) {
+		t.Fatalf("assigned name: %d %s", code, body)
+	}
+	name = "something-else"
+	if code, body := register("tool-v1"); code != http.StatusForbidden {
+		t.Fatalf("a self-chosen name was accepted: %d %s", code, body)
+	}
+	name = "order-demo"
+	if _, err := s.policyStore.DecideAgentApproval(pending[0].ID, "block", 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	if reason := s.grantRuleRefusal(inst, "HTTP:GET", "/orders/1"); !strings.Contains(reason, "not approved") {
@@ -91,5 +126,9 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 	gate(&off)
 	if code, body := register(""); code != http.StatusOK {
 		t.Fatalf("gate off: %d %s", code, body)
+	}
+	name = ""
+	if code, body := register("code-v1"); code != http.StatusForbidden || !strings.Contains(body, "--definition") {
+		t.Fatalf("gate off, no name: %d %s", code, body)
 	}
 }

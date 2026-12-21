@@ -48,7 +48,7 @@ func TestGatewayVerifiesAnMLDSAGrant(t *testing.T) {
 		Iss: "https://pq.issuer.test", Aud: defaultAudience, Iat: now.Unix(), Nbf: now.Unix(), Exp: now.Add(time.Minute).Unix(),
 		Jti: "pq-grant", Sub: "agent",
 		Cnf: &jose.Confirmation{JKT: proofJWK.Kid},
-		BAP: &jose.BAPContext{Instance: "spiffe://test/host/h/agent/a/i-1", Assurance: "process"},
+		BAP: &jose.BAPContext{Instance: "spiffe://test/role/a/session/1", Assurance: "process"},
 	})
 	if err != nil {
 		t.Fatal(err)

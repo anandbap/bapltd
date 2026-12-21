@@ -23,11 +23,11 @@ func TestInstancesSurviveARestart(t *testing.T) {
 		return r
 	}
 	r1 := open()
-	root, err := r1.Register(Request{Host: "h", HostKey: "h", Definition: "claude-code", JKT: "k1", PublicKey: "p1", Claim: AssuranceProcess})
+	root, err := r1.Register(Request{Host: "h", Definition: "claude-code", JKT: "k1", PublicKey: "p1", Claim: AssuranceProcess})
 	if err != nil {
 		t.Fatal(err)
 	}
-	kid, err := r1.Register(Request{Host: "h", HostKey: "h", Definition: "sub", Parent: root.ID, JKT: "k2", PublicKey: "p2", Claim: AssuranceProcess})
+	kid, err := r1.Register(Request{Host: "h", Definition: "sub", Parent: root.ID, JKT: "k2", PublicKey: "p2", Claim: AssuranceProcess})
 	if err != nil {
 		t.Fatal(err)
 	}

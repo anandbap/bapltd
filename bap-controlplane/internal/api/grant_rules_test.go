@@ -148,7 +148,7 @@ func TestASubagentCannotNameItselfIntoAnotherTypesAccess(t *testing.T) {
 	s.SetAdminSecurity("test-admin", true)
 	register := func(definition, parent string) *instances.Instance {
 		pub, _ := testPresenterKey(t)
-		in, err := s.instances.Register(instances.Request{Host: "host", HostKey: "test", Definition: definition, Parent: parent,
+		in, err := s.instances.Register(instances.Request{Host: "host", Definition: definition, Parent: parent,
 			JKT: authz.PresenterJKT(pub), PublicKey: pub, Claim: instances.AssuranceProcess})
 		if err != nil {
 			t.Fatal(err)

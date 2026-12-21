@@ -14,7 +14,7 @@ func TestApprovalNoticeLeadsWithRequestIDAndCommand(t *testing.T) {
 	if len(first) > 120 {
 		t.Fatalf("first line should stay short, got %d chars", len(first))
 	}
-	for _, want := range []string{"Pending Request ID: req-1a2b3c4d", "cli:bash:exec", "Do NOT run bapedge zsp authorize", "bapedge zsp approve req-1a2b3c4d --session"} {
+	for _, want := range []string{"Pending Request ID: req-1a2b3c4d", "cli:bash:exec", "Do NOT run bapedge zsp authorize", "bapedge zsp approve req-1a2b3c4d --once"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("missing %q in %q", want, msg)
 		}
@@ -24,8 +24,8 @@ func TestApprovalNoticeLeadsWithRequestIDAndCommand(t *testing.T) {
 func TestApprovalNoticeForSessionHintOnlyWhenEligible(t *testing.T) {
 	eligible := &PendingApproval{ID: "req-sess1111", Command: "cd bap-edge; go test ./internal/authz"}
 	msg := ApprovalNoticeFor(eligible, "Action(s) cli:go:test require verified human approval.", "retry once approved.")
-	if !strings.Contains(msg, "bapedge zsp approve req-sess1111 --session") {
-		t.Fatalf("expected --session tip for eligible command, got %q", msg)
+	if !strings.Contains(msg, "bapedge zsp approve req-sess1111 --once") {
+		t.Fatalf("expected the session tip for eligible command, got %q", msg)
 	}
 	if !strings.Contains(msg, "go test in bap-edge") {
 		t.Fatalf("expected scope in tip, got %q", msg)
@@ -41,8 +41,8 @@ func TestApprovalNoticeForSessionHintOnlyWhenEligible(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := ApprovalNoticeFor(tc.p, "Action(s) require verified human approval.", "retry once approved.")
-			if strings.Contains(got, "--session") {
-				t.Errorf("did not expect --session tip for %s, got %q", tc.name, got)
+			if strings.Contains(got, "rest of this session") {
+				t.Errorf("did not expect a session tip for %s, got %q", tc.name, got)
 			}
 			if !strings.Contains(got, "bapedge zsp approve "+tc.p.ID) {
 				t.Errorf("missing base approve command for %s, got %q", tc.name, got)
