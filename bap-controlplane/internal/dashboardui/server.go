@@ -162,6 +162,9 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 		}
 		proxy.ServeHTTP(w, r)
 	}))
+	// The control plane serves the roles page; forward it so the dashboard's own port has it too.
+	mux.Handle("/agents", proxy)
+	mux.Handle("/agents/app.js", proxy)
 	mux.HandleFunc("/dashboard-version", VersionHandler)
 	mux.HandleFunc("/dashboard-health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

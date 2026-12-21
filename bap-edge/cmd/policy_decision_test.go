@@ -109,11 +109,14 @@ func TestParseSessionFlags(t *testing.T) {
 		session bool
 		hours   int
 	}{
-		{"req-1", true, false, 4},
+		{"req-1", true, true, 4},
+		{"req-1 --once", true, false, 4},
+		{"req-1 --hours 2", true, true, 2},
+		{"req-1 --once --hours 2", false, false, 0},
+		{"req-1 --once --session", false, false, 0},
 		{"req-1 --session", true, true, 4},
 		{"--session --hours 2 req-1", true, true, 2},
 		{"req-1 --remember", true, false, 4},
-		{"req-1 --hours 2", false, false, 0},
 		{"req-1 --session --hours 13", false, false, 0},
 		{"req-1 --session --remember", false, false, 0},
 	} {

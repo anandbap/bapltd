@@ -384,11 +384,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/instances", s.requireAdminViewer(s.handleListInstances))
 	s.mux.HandleFunc("/api/v1/instances/register", s.handleRegisterInstance)
 	s.mux.HandleFunc("/api/v1/admin/agent-approvals", s.requireAdminAuth(s.handleAgentApprovals))
+	s.mux.HandleFunc("/api/v1/admin/agent-roles", s.requireAdminAuth(s.handleAgentRoles))
 	s.mux.HandleFunc("/api/v1/admin/agents/overview", s.requireAdminAuth(s.handleAgentOverview))
 	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
 	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)
 	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
 	s.mux.HandleFunc("/api/v1/instances/status", s.handleInstanceStatus)
+	s.mux.HandleFunc("/api/v1/instances/end", s.handleEndInstance)
 	s.mux.HandleFunc("/api/v1/instances/db-certificate", s.handleDatabaseCertificate)
 	s.mux.HandleFunc("/api/v1/db/ca", s.handleDatabaseCA)
 	s.mux.HandleFunc("/api/v1/db/sessions", s.requireGatewayOrAdmin(s.handleDatabaseSessions))
@@ -671,6 +673,11 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 	code := strings.TrimSpace(req.Code)
 	if code == "" {
 		writeError(w, http.StatusBadRequest, "one_time_code is required")
+		return
+	}
+	// Before the code is spent, so a refusal here does not cost the admin a code.
+	if reason := s.hostNetworkRefusal(r); reason != "" {
+		writeError(w, http.StatusForbidden, reason)
 		return
 	}
 
@@ -1134,6 +1141,11 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleOIDCDeviceToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	if reason := s.hostNetworkRefusal(r); reason != "" {
+		writeError(w, http.StatusForbidden, reason)
 		return
 	}
 

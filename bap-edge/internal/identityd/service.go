@@ -13,6 +13,7 @@ package identityd
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -51,9 +52,12 @@ type Instance struct {
 	Assurance  string
 	JKT        string
 	RootPID    int
+	started    string // when RootPID's process started
 	Parent     *Instance
 	key        ed25519.PrivateKey
 	box        box // nil where the platform has no containment
+
+	endFailures int // only Sweep touches it
 }
 
 // box is an operating-system grouping of an instance's processes that survives re-parenting.
@@ -78,6 +82,7 @@ type Service struct {
 	mu        sync.Mutex
 	byRoot    map[int]*Instance
 	ended     []*Instance          // root process gone, processes it left behind still running
+	dead      []*Instance          // agent exited, control plane not yet told
 	workloads []WorkloadRule       // selector rules for arbitrary OS executables
 	attested  map[string]*Instance // selector-attested cache: key -> *Instance
 	socket    string               // unix socket for boxed agents; "" until ListenBoxed succeeds
@@ -171,8 +176,27 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]bool{"usable": *out.Usable})
 }
 
-// peerKey holds the process ID the kernel reported for the other end of a unix socket connection.
+// peerKey holds the process the kernel reported for the other end of a unix socket connection.
 type peerKey struct{}
+
+type peer struct {
+	pid     int
+	started string
+}
+
+// withPeer pins the caller as it connects: the connection outlives it, and its number can be reused.
+func withPeer(ctx context.Context, pid int) context.Context {
+	started, _ := procStart(pid)
+	return context.WithValue(ctx, peerKey{}, peer{pid, started})
+}
+
+// procStart is when pid's process started, which tells two holders of one number apart.
+var procStart = processStart
+
+func sameProcess(pid int, started string) bool {
+	now, err := procStart(pid)
+	return err == nil && now == started
+}
 
 var errNotAgent = errors.New("the caller is not inside a registered agent instance")
 
@@ -193,12 +217,12 @@ func fail(w http.ResponseWriter, status int, msg string) {
 
 // callerPID is the operating system's answer to "which process is on the other end of this connection".
 func callerPID(r *http.Request) (int, error) {
-	if pid, ok := r.Context().Value(peerKey{}).(int); ok {
+	if p, ok := r.Context().Value(peerKey{}).(peer); ok {
 		// From the unix socket. The listener already checked the peer's user.
-		if pid <= 0 {
+		if p.pid <= 0 || !sameProcess(p.pid, p.started) {
 			return 0, errors.New("cannot resolve the connection")
 		}
-		return pid, nil
+		return p.pid, nil
 	}
 	server, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	sa, ok1 := server.(*net.TCPAddr)
@@ -278,6 +302,10 @@ func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	started, err := procStart(pid)
+	if err != nil {
+		return nil, pid, errors.New("the caller is gone")
+	}
 	s.mu.Lock()
 	inst, err := s.attribute(pid)
 	hasRules := len(s.workloads) > 0
@@ -286,16 +314,28 @@ func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 		if err := mayAsk(inst, pid); err != nil {
 			return nil, pid, err
 		}
+		// The checks above looked pid up again and again; it must still be the same process.
+		if !sameProcess(pid, started) {
+			return nil, pid, errors.New("the caller is gone")
+		}
 		return inst, pid, nil
 	}
 	if !errors.Is(err, errNotAgent) || !hasRules {
 		return nil, pid, err
 	}
-	return s.attestCaller(pid)
+	inst, _, err = s.attestCaller(pid)
+	if err == nil && !sameProcess(pid, started) {
+		return nil, pid, errors.New("the caller is gone")
+	}
+	return inst, pid, err
 }
 
 func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	att, err := AttestProcess(pid)
+	if err != nil {
+		return nil, pid, errNotAgent
+	}
+	started, err := procStart(pid)
 	if err != nil {
 		return nil, pid, errNotAgent
 	}
@@ -305,7 +345,8 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 		s.mu.Unlock()
 		return nil, pid, errNotAgent
 	}
-	cacheKey := rule.Definition + "\x00" + att.BinarySHA256 + "\x00" + att.ContainerID
+	// One instance per process: processes that run the same program do not share a key.
+	cacheKey := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%s", rule.Definition, att.BinarySHA256, att.ContainerID, pid, started)
 	if existing, ok := s.attested[cacheKey]; ok {
 		s.mu.Unlock()
 		return existing, pid, nil
@@ -334,16 +375,13 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 		"proof":           proof,
 		"assurance_claim": "process",
 	}
-	var out struct {
-		ID        string `json:"instance_id"`
-		Assurance string `json:"assurance"`
-	}
+	var out registration
 	if err := s.post(uri, host, "", body, &out); err != nil {
 		return nil, pid, err
 	}
 	inst := &Instance{
-		ID: out.ID, Definition: rule.Definition, Assurance: out.Assurance,
-		JKT: proofkey.JKT(key), RootPID: pid, key: key,
+		ID: out.ID, Definition: out.name(rule.Definition), Assurance: out.Assurance,
+		JKT: proofkey.JKT(key), RootPID: pid, started: started, key: key,
 	}
 	s.mu.Lock()
 	if existing, ok := s.attested[cacheKey]; ok {
@@ -359,14 +397,7 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 // because a process can orphan itself or name another process as its parent; the parent walk covers
 // processes started before their root was put in its job. The caller holds s.mu.
 func (s *Service) attribute(pid int) (*Instance, error) {
-	for root, inst := range s.byRoot {
-		if !Alive(root) {
-			delete(s.byRoot, root)
-			if inst.box != nil {
-				s.ended = append(s.ended, inst)
-			}
-		}
-	}
+	s.reapLocked()
 	kept := s.ended[:0]
 	for _, inst := range s.ended {
 		if inst.box.Active() {
@@ -455,8 +486,8 @@ type startRequest struct {
 // handleStart registers a new top-level instance for a process the caller has just launched.
 func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 	var req startRequest
-	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 || req.Definition == "" {
-		fail(w, http.StatusBadRequest, "definition and pid are required")
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 {
+		fail(w, http.StatusBadRequest, "pid is required")
 		return
 	}
 	// Only a process outside every instance may start a top-level one. An agent that could would
@@ -485,8 +516,8 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 // handleSpawn registers a subagent under the caller's instance.
 func (s *Service) handleSpawn(w http.ResponseWriter, r *http.Request) {
 	var req startRequest
-	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 || req.Definition == "" {
-		fail(w, http.StatusBadRequest, "definition and pid are required")
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil || req.PID <= 0 {
+		fail(w, http.StatusBadRequest, "pid is required")
 		return
 	}
 	parent, caller, err := s.instanceFor(r)
@@ -514,6 +545,21 @@ func (s *Service) hostToken() (string, error) {
 	return s.cfg.HostToken()
 }
 
+// registration is what the control plane answers to a registration.
+type registration struct {
+	ID         string `json:"instance_id"`
+	Assurance  string `json:"assurance"`
+	Definition string `json:"definition"`
+}
+
+// name is the control plane's name for the agent, which outranks what was asked for.
+func (r registration) name(asked string) string {
+	if r.Definition != "" {
+		return r.Definition
+	}
+	return asked
+}
+
 // register creates a key for a new instance and registers it with the control plane.
 func (s *Service) register(definition string, rootPID int, parent *Instance) (*Instance, error) {
 	host, err := s.hostToken()
@@ -522,6 +568,10 @@ func (s *Service) register(definition string, rootPID int, parent *Instance) (*I
 	}
 	// Before the control plane is asked: an instance whose processes cannot be contained is not
 	// created at all.
+	started, err := procStart(rootPID)
+	if err != nil {
+		return nil, fmt.Errorf("the agent's process cannot be identified: %w", err)
+	}
 	contained, err := newBox(rootPID)
 	if err != nil {
 		return nil, fmt.Errorf("the agent's processes cannot be tracked: %w", err)
@@ -551,15 +601,12 @@ func (s *Service) register(definition string, rootPID int, parent *Instance) (*I
 		}
 		body["parent_instance"], body["parent_proof"] = parent.ID, pp
 	}
-	var out struct {
-		ID        string `json:"instance_id"`
-		Assurance string `json:"assurance"`
-	}
+	var out registration
 	if err := s.post(uri, host, "", body, &out); err != nil {
 		return nil, err
 	}
-	inst := &Instance{ID: out.ID, Definition: definition, Assurance: out.Assurance, JKT: proofkey.JKT(key),
-		RootPID: rootPID, Parent: parent, key: key, box: contained}
+	inst := &Instance{ID: out.ID, Definition: out.name(definition), Assurance: out.Assurance, JKT: proofkey.JKT(key),
+		RootPID: rootPID, started: started, Parent: parent, key: key, box: contained}
 	registered = true
 	s.mu.Lock()
 	s.byRoot[rootPID] = inst

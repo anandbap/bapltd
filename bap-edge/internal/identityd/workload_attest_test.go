@@ -26,8 +26,9 @@ func TestSelectorWorkloadAttestationAndSVID(t *testing.T) {
 		case "/api/v1/instances/register":
 			gotInstanceReg = true
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"instance_id": "spiffe://bap.internal/host/h1/agent/worker/i-deadbeef",
+				"instance_id": "spiffe://bap.internal/role/worker/session/deadbeef",
 				"assurance":   "process",
+				"definition":  "assigned-by-admin",
 			})
 		case "/api/v1/svid/jwt":
 			gotSVIDReq = true
@@ -36,7 +37,7 @@ func TestSelectorWorkloadAttestationAndSVID(t *testing.T) {
 				InstanceID string   `json:"instance_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body.InstanceID != "spiffe://bap.internal/host/h1/agent/worker/i-deadbeef" {
+			if body.InstanceID != "spiffe://bap.internal/role/worker/session/deadbeef" {
 				http.Error(w, "wrong instance_id", http.StatusBadRequest)
 				return
 			}
@@ -77,7 +78,7 @@ func TestSelectorWorkloadAttestationAndSVID(t *testing.T) {
 	if !gotInstanceReg {
 		t.Fatal("expected control plane /api/v1/instances/register call")
 	}
-	if !strings.Contains(string(who), `"definition":"worker"`) {
+	if !strings.Contains(string(who), `"definition":"assigned-by-admin"`) {
 		t.Fatalf("unexpected whoami response: %s", who)
 	}
 

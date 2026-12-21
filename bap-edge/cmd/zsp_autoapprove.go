@@ -64,7 +64,7 @@ func runZSPAutoApprove(args []string) error {
 			okGrant, why = config.DangerGate(policystore.DangerAutoApprove)
 		}
 		if !okGrant {
-			return fmt.Errorf("auto-approve is a danger-zone option: %s. For go test and go vet, approve a request once with 'bapedge zsp approve <id> --session' instead", why)
+			return fmt.Errorf("auto-approve is a danger-zone option: %s. For go test and go vet, approve a request with 'bapedge zsp approve <id>' instead, which covers the session", why)
 		}
 		fs := flag.NewFlagSet("zsp autoapprove on", flag.ContinueOnError)
 		dur := fs.Duration("duration", authz.DefaultAutoApproveWindow, "Window length (maximum 8h)")

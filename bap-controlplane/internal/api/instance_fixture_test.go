@@ -28,7 +28,7 @@ func testInstance(t *testing.T, s *Server, agent *types.RegisteredAgent, pub, pa
 		}
 	}
 	in, err := s.instances.Register(instances.Request{
-		Host: agent.AgentID, HostKey: "test", Definition: "test", Parent: parent,
+		Host: agent.AgentID, Definition: "test", Parent: parent,
 		JKT: jkt, PublicKey: pub, Claim: instances.AssuranceProcess,
 	})
 	if err != nil {

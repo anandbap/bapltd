@@ -36,7 +36,7 @@ func (s *Service) ListenBoxed() (func(), error) {
 		Handler:           s.boxedHandler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			return context.WithValue(ctx, peerKey{}, peerPID(c))
+			return withPeer(ctx, peerPID(c))
 		},
 	}
 	go func() { _ = srv.Serve(ln) }()

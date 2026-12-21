@@ -12,7 +12,7 @@ import (
 // handleSVIDIssue gives an enrolled workstation—or one of its registered agent instances—a
 // short-lived JWT-SVID good for one audience. By default the subject is the calling workstation's
 // SPIFFE ID; when instance_id is provided alongside a DPoP proof from that instance's key, the
-// subject is the instance's own SPIFFE ID (spiffe://<td >/host/<h>/agent/<d>/i-<x>). A request
+// subject is the instance's own SPIFFE ID (spiffe://<td>/role/<d>/session/<x>). A request
 // cannot name an arbitrary subject.
 func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -70,7 +70,7 @@ func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
 			return
 		}
-		if s.policyStore != nil && s.policyStore.GrantRules().ApprovalRequired() && !s.policyStore.AgentApproved(inst.Definition, inst.Fingerprint) {
+		if s.policyStore != nil && s.policyStore.GrantRules().ApprovalRequired() && !s.stillTrusted(inst) {
 			writeError(w, http.StatusForbidden, "agent approval required: "+inst.Definition+" is not approved")
 			return
 		}

@@ -52,6 +52,18 @@ func TestDashboardServesAssetsAndProxiesAPI(t *testing.T) {
 		t.Fatalf("v3 dashboard asset response: %d", v3Page.Code)
 	}
 
+	if !strings.Contains(v3Page.Body.String(), `href="/agents"`) {
+		t.Fatal("the admin dashboard must link to the roles page")
+	}
+	// The roles page comes from the control plane, on the dashboard's own port.
+	for _, path := range []string{"/agents", "/agents/app.js"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+		if response.Code != 200 || !strings.Contains(response.Body.String(), "upstream") {
+			t.Fatalf("%s was not forwarded: %d", path, response.Code)
+		}
+	}
+
 	v2Query := httptest.NewRecorder()
 	handler.ServeHTTP(v2Query, httptest.NewRequest("GET", "/dashboard/?v=v2", nil))
 	if v2Query.Code != 200 || !strings.Contains(v2Query.Body.String(), "Agent Watch V2") {

@@ -1,7 +1,7 @@
 "use strict";
 // Everything an agent can influence (types, actions, resources, reasons) is written with textContent.
 const $ = id => document.getElementById(id);
-let token = sessionStorage.getItem("bap-admin-token") || "";
+let token = sessionStorage.getItem("bap_admin_token") || "";
 let state = null, last = "", timer = null;
 const unticked = new Set();
 
@@ -34,7 +34,7 @@ async function api(path, body) {
 function signedOut(message) {
   clearInterval(timer);
   token = "";
-  sessionStorage.removeItem("bap-admin-token");
+  sessionStorage.removeItem("bap_admin_token");
   $("app").hidden = true;
   $("login").hidden = false;
   $("error").textContent = message || "";
@@ -111,6 +111,8 @@ function render() {
   });
   $("approve").disabled = !state.suggested.length;
 
+  renderRoles();
+
   fill("rules", state.rules, "No rules yet.", r => {
     const row = el("div", "row");
     const del = el("button", "", "Remove");
@@ -122,6 +124,97 @@ function render() {
 
 const setRules = (enforce, rules) =>
   api("/api/v1/admin/policy/settings", {grant_rules: {enforce, rules: rules.map(plain)}});
+
+const hostName = id => {
+  const w = state.workstations.find(x => x.id === id);
+  return w && w.name ? w.name + " (" + id + ")" : id;
+};
+
+// Refills a dropdown without losing what the admin had picked.
+function options(id, items) {
+  const box = $(id), chosen = box.value;
+  box.replaceChildren(...items.map(([value, text]) => {
+    const o = el("option", "", text);
+    o.value = value;
+    return o;
+  }));
+  if (items.some(([value]) => value === chosen)) box.value = chosen;
+}
+
+function button(text, cls, fn) {
+  const b = el("button", cls, text);
+  b.onclick = () => act(fn);
+  return b;
+}
+
+function renderRoles() {
+  $("require").checked = state.approval_required;
+  // Not while the admin is typing: a refresh would throw away what they have not saved.
+  if (!document.activeElement || !["nets", "proxies"].includes(document.activeElement.id)) {
+    $("neton").checked = trust().enforce;
+    $("nets").value = (trust().networks || []).join(", ");
+    $("proxies").value = (trust().proxies || []).join(", ");
+  }
+  options("rolehost", [["", "Any workstation may ask"], ...state.workstations.map(w => [w.id, "Only " + hostName(w.id)])]);
+  options("roleparent", [["", "No parent needed"], ...state.roles.map(r => [r.name, "Only as a subagent of " + r.name])]);
+  options("rulerole", state.roles.map(r => [r.name, r.name]));
+
+  fill("roles", state.roles, "No roles yet. Nothing can be requested until you create one.", r => {
+    const row = el("div", "row");
+    const info = el("div", "grow");
+    const who = r.workstations ? r.workstations.map(hostName).join(", ") : "any workstation";
+    info.append(el("strong", "", r.name),
+      el("div", "sub", "may be asked for by " + who + (r.parent_role ? ", only as a subagent of " + r.parent_role : "")));
+    row.append(info, button("Delete", "danger", () =>
+      confirm("Delete role " + r.name + " and its approvals? Running " + r.name + " agents lose access.")
+        ? api("/api/v1/admin/agent-roles", {name: r.name, delete: true}) : null));
+    return row;
+  });
+
+  const waiting = r => r.status === "pending" ? 0 : 1;
+  fill("requests", [...state.requests].sort((a, b) => waiting(a) - waiting(b)), "No program has asked yet.", q => {
+    const row = el("div", "row");
+    const info = el("div", "grow");
+    info.append(el("strong", "", q.name || "(no role named)"),
+      el("div", "sub", q.program + "  on  " + hostName(q.host)),
+      el("div", "sub", "code " + q.fingerprint.slice(0, 16) + (q.status === "approved" ? "  ·  until " + new Date(q.until).toLocaleDateString() : "")));
+    row.append(info, el("span", "pill " + (q.status === "approved" ? "ok" : "no"), q.status));
+    const decide = decision => api("/api/v1/admin/agent-approvals", {id: q.id, decision});
+    if (q.status !== "approved" && q.name) row.appendChild(button("Approve", "primary", () => decide("approve")));
+    if (q.status !== "blocked") row.appendChild(button("Block", "danger", () => decide("block")));
+    return row;
+  });
+}
+
+const ranges = text => text.split(/[\s,]+/).filter(Boolean);
+const trust = () => state.host_trust || {enforce: false, networks: [], proxies: []};
+const saveTrust = enforce => act(() => api("/api/v1/admin/policy/settings",
+  {grant_rules: {enforce: state.enforce, rules: state.rules.map(plain),
+    host_trust: {enforce, networks: ranges($("nets").value), proxies: ranges($("proxies").value)}}}));
+
+$("neton").onchange = () => saveTrust($("neton").checked);
+$("netform").onsubmit = e => { e.preventDefault(); saveTrust($("neton").checked); };
+
+$("require").onchange = () => act(() =>
+  api("/api/v1/admin/policy/settings", {grant_rules: {enforce: state.enforce, rules: state.rules.map(plain), approve_agents: $("require").checked}}));
+
+$("addrole").onsubmit = e => {
+  e.preventDefault();
+  act(async () => {
+    const host = $("rolehost").value;
+    await api("/api/v1/admin/agent-roles", {name: $("rolename").value.trim(), workstations: host ? [host] : [], parent_role: $("roleparent").value});
+    e.target.reset(); // a parent left selected would silently apply to the next role
+  });
+};
+
+$("addrule").onsubmit = e => {
+  e.preventDefault();
+  act(async () => {
+    const rule = {agent_type: $("rulerole").value, action: $("ruleaction").value.trim(), resource: $("ruleresource").value.trim()};
+    await setRules(state.enforce, state.rules.concat([rule]));
+    $("ruleresource").value = "";
+  });
+};
 
 async function act(fn) {
   $("error").textContent = "";
@@ -159,7 +252,7 @@ $("login").onsubmit = e => {
   token = $("token").value.trim();
   $("token").value = "";
   if (!token) return;
-  sessionStorage.setItem("bap-admin-token", token);
+  sessionStorage.setItem("bap_admin_token", token);
   start();
 };
 token ? start() : signedOut();

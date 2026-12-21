@@ -9,12 +9,15 @@
 //	spiffe://TD/principal/P                          an agent principal, as the control plane names it
 //	spiffe://TD/agent/C                              an agent client type (claude-code, ...)
 //	spiffe://TD/app/A/instance/I                     a registered application instance
-//	spiffe://TD/host/H/agent/D/i-X                   an agent instance run by the identity service
+//	spiffe://TD/role/R/session/S                     one run of an agent that assumed role R
 //
 // An agent principal has one canonical shape, beneath its workstation, built by ForPrincipal. The short
 // form (spiffe://TD/principal/P) was what the control plane issued before the two were merged; it is
-// still read, and still built when no workstation is known, and SamePrincipal compares either. Every path
-// segment is escaped so a value cannot add a segment or change what an ID means.
+// still read, and still built when no workstation is known, and SamePrincipal compares either.
+//
+// IDs follow the SPIFFE-ID standard: a path holds only letters, digits, ".", "-" and "_", with no
+// percent-encoding. A value outside that is rewritten by seg, so it cannot add a segment or share an
+// ID with another value.
 //
 // This file is identical in bap-edge and bap-controlplane, which are separate Go modules. A test in
 // bap-edge fails when the two copies differ, and another fails when production code builds an ID without
@@ -22,9 +25,9 @@
 package spiffeid
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net/url"
 	"strings"
 )
 
@@ -39,12 +42,56 @@ const (
 	KindPrincipal            Kind = "principal"
 	KindAgentClient          Kind = "agent-client"
 	KindAppInstance          Kind = "app-instance"
-	KindHostAgentInstance    Kind = "host-agent-instance"
+	KindRoleSession          Kind = "role-session"
 )
 
 const scheme = "spiffe://"
 
-func seg(s string) string { return url.PathEscape(s) }
+// The limits the standard puts on an ID.
+const (
+	maxID          = 2048
+	maxTrustDomain = 255
+)
+
+// rewritten marks a segment seg had to rewrite. A value that contains it is rewritten too, so nobody can
+// pick a value that lands on another's segment.
+const rewritten = "..h"
+
+func allowed(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_'
+}
+
+// validSegment reports whether the standard allows s as one path segment.
+func validSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && strings.IndexFunc(s, func(r rune) bool { return !allowed(r) }) < 0
+}
+
+// seg makes a value one path segment. A value the standard allows is kept; any other is cleaned and
+// given a digest of the original. An empty value stays empty, so Parse refuses the ID.
+func seg(s string) string {
+	if s == "" || validSegment(s) && !strings.Contains(s, rewritten) {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	clean := strings.Map(func(r rune) rune {
+		if allowed(r) {
+			return r
+		}
+		return '-'
+	}, s)
+	if len(clean) > 64 {
+		clean = clean[:64]
+	}
+	return clean + rewritten + hex.EncodeToString(sum[:8])
+}
+
+// principalSeg is a principal's segment: a principal URN is named by what follows its prefix.
+func principalSeg(principal string) string {
+	if name, ok := strings.CutPrefix(principal, "urn:bap:principal:"); ok {
+		principal = strings.ReplaceAll(name, ":", "-")
+	}
+	return seg(principal)
+}
 
 // CA is the issuing authority.
 func CA(td string) string { return scheme + td + "/ca" }
@@ -64,11 +111,13 @@ func WithSession(workstationID, session string) string {
 
 // WorkstationPrincipal names an agent principal beneath its workstation.
 func WorkstationPrincipal(td, instance, principal string) string {
-	return Workstation(td, instance) + "/principal/" + seg(principal)
+	return Workstation(td, instance) + "/principal/" + principalSeg(principal)
 }
 
 // Principal names an agent principal without its workstation.
-func Principal(td, principal string) string { return scheme + td + "/principal/" + seg(principal) }
+func Principal(td, principal string) string {
+	return scheme + td + "/principal/" + principalSeg(principal)
+}
 
 // ForPrincipal is how an agent principal is named: beneath its workstation, which every session knows.
 // The short form is used only when no workstation is known.
@@ -114,35 +163,39 @@ func AppInstance(td, app, instance string) string {
 	return scheme + td + "/app/" + seg(app) + "/instance/" + seg(instance)
 }
 
-// HostAgentInstance names an agent instance started by the identity service. unique is the random part.
-func HostAgentInstance(td, hostKey, definition string, unique []byte) string {
-	return scheme + td + "/host/" + seg(hostKey) + "/agent/" + seg(definition) + "/i-" + hex.EncodeToString(unique)
+// RoleSession names one run of an agent under a role. unique is the random part.
+func RoleSession(td, role string, unique []byte) string {
+	return scheme + td + "/role/" + seg(role) + "/session/" + hex.EncodeToString(unique)
 }
 
 // Parsed is an ID taken apart.
 type Parsed struct {
 	Kind        Kind
 	TrustDomain string
-	Segments    []string // the values, unescaped, in the order they appear
+	Segments    []string // the values as written in the ID, in the order they appear
 }
 
-// Parse reads any ID BAP issues. It refuses anything else, including an empty segment.
+// Parse reads any ID BAP issues. It refuses anything else, including an ID the standard does not allow.
 func Parse(id string) (Parsed, error) {
-	if !strings.HasPrefix(id, scheme) {
+	if !strings.HasPrefix(id, scheme) || len(id) > maxID {
 		return Parsed{}, fmt.Errorf("not a SPIFFE ID: %q", id)
 	}
 	parts := strings.Split(strings.TrimPrefix(id, scheme), "/")
-	if len(parts) < 2 || parts[0] == "" {
+	if len(parts) < 2 {
 		return Parsed{}, fmt.Errorf("SPIFFE ID has no path: %q", id)
 	}
 	td, path := parts[0], parts[1:]
-	vals := make([]string, 0, len(path))
-	for i := 1; i < len(path); i += 2 {
-		v, err := url.PathUnescape(path[i])
-		if err != nil || v == "" {
+	if !validSegment(td) || td != strings.ToLower(td) || len(td) > maxTrustDomain {
+		return Parsed{}, fmt.Errorf("invalid trust domain in %q", id)
+	}
+	for _, p := range path {
+		if !validSegment(p) {
 			return Parsed{}, fmt.Errorf("empty or invalid segment in %q", id)
 		}
-		vals = append(vals, v)
+	}
+	var vals []string
+	for i := 1; i < len(path); i += 2 {
+		vals = append(vals, path[i])
 	}
 	is := func(want ...string) bool {
 		if len(path) != len(want) {
@@ -171,18 +224,10 @@ func Parse(id string) (Parsed, error) {
 		kind = KindAgentClient
 	case is("app", "", "instance", ""):
 		kind = KindAppInstance
-	case is("host", "", "agent", "", ""):
-		kind = KindHostAgentInstance
+	case is("role", "", "session", ""):
+		kind = KindRoleSession
 	default:
 		return Parsed{}, fmt.Errorf("not a SPIFFE ID shape BAP issues: %q", id)
-	}
-	if kind == KindHostAgentInstance {
-		// host/H/agent/D/i-X: the last segment has no label before it.
-		v, err := url.PathUnescape(path[4])
-		if err != nil || v == "" {
-			return Parsed{}, fmt.Errorf("empty or invalid segment in %q", id)
-		}
-		vals = append(vals, v)
 	}
 	return Parsed{Kind: kind, TrustDomain: td, Segments: vals}, nil
 }
