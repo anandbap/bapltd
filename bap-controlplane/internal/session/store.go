@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/pgdb"
 	"bap-controlplane/pkg/types"
 
 	_ "modernc.org/sqlite"
@@ -196,11 +197,7 @@ func NewStore() *Store {
 	}
 }
 
-// NewStoreWithDB creates an initialized Store with SQLite persistence.
-func NewStoreWithDB(dbPath string) (*Store, error) {
-	if dbPath == "" || dbPath == ":memory:" || dbPath == "memory" {
-		return NewStore(), nil
-	}
+func openSQLite(dbPath string) (*sql.DB, error) {
 	// Authority checkpoints include enrollment codes and security state. Create the database
 	// owner-only before SQLite opens it; keep its directory on protected persistent storage.
 	file, err := os.OpenFile(dbPath, os.O_CREATE|os.O_RDWR, 0600)
@@ -225,6 +222,26 @@ func NewStoreWithDB(dbPath string) (*Store, error) {
 	if _, err := db.Exec("PRAGMA synchronous=FULL;"); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	return db, nil
+}
+
+// NewStoreWithDB creates an initialized Store persisted in a SQLite file or a PostgreSQL URL.
+func NewStoreWithDB(dbPath string) (*Store, error) {
+	if dbPath == "" || dbPath == ":memory:" || dbPath == "memory" {
+		return NewStore(), nil
+	}
+	var db *sql.DB
+	if pgdb.IsURL(dbPath) {
+		var err error
+		if db, err = pgdb.Open(dbPath); err != nil {
+			return nil, fmt.Errorf("failed to open PostgreSQL: %w", err)
+		}
+	} else {
+		var err error
+		if db, err = openSQLite(dbPath); err != nil {
+			return nil, err
+		}
 	}
 
 	createTableSQL := `
@@ -1137,7 +1154,7 @@ func (s *Store) recordIntentLocked(sessionID, category string, ts time.Time) {
 	if s.db != nil {
 		_, _ = s.db.Exec(`
 		INSERT INTO intent_stats (category, count) VALUES (?, 1)
-		ON CONFLICT(category) DO UPDATE SET count = count + 1`, cat)
+		ON CONFLICT(category) DO UPDATE SET count = intent_stats.count + 1`, cat)
 		_, _ = s.db.Exec(`
 		INSERT INTO prompt_history (session_id, category, timestamp) VALUES (?, ?, ?)`,
 			sessionID, cat, ts.Format(time.RFC3339Nano))

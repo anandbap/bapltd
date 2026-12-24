@@ -307,17 +307,10 @@ func jwtClaims(token string) (map[string]any, error) {
 	return out, json.Unmarshal(raw, &out)
 }
 
-// knownGap records something a cluster must do that the control plane cannot do yet. got is nil when
-// the property holds. The test is skipped while it fails for the stated reason, and fails as soon as
-// it passes (remove the marker) or fails for any other reason.
-func knownGap(t *testing.T, phase int, reason string, got error) {
+// holds fails the test when a property a cluster must have does not hold.
+func holds(t *testing.T, got error) {
 	t.Helper()
-	switch {
-	case got == nil:
-		t.Fatalf("this now works: remove the knownGap marker (expected until phase %d)", phase)
-	case !strings.Contains(got.Error(), reason):
-		t.Fatalf("failed for an unexpected reason (wanted %q): %v", reason, got)
-	default:
-		t.Skipf("KNOWN GAP until phase %d: %v", phase, got)
+	if got != nil {
+		t.Fatal(got)
 	}
 }
