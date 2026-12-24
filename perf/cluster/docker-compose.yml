@@ -1,0 +1,113 @@
+# Three control-plane nodes behind a round-robin load balancer, plus the gateway and its fake backend.
+#
+#   agents --> lb --> cp1 cp2 cp3
+#   agents --> gateway --> dbapi + db (the protected backend, not control-plane state)
+#
+# Driven by run.sh, which generates the secrets into .env. Each node still has its own SQLite file:
+# shared state arrives in phase 1.
+name: bap-cluster
+
+x-node: &node
+  image: bap-cluster:local
+  build:
+    context: ../..
+    dockerfile: perf/cluster/Dockerfile
+    args:
+      GO_IMAGE: ${CLUSTER_GO_IMAGE:-golang:1.27-alpine}
+      BASE: ${CLUSTER_BASE_IMAGE:-alpine:3.20}
+      GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+  command: >
+    bapcontrolplane -port 8080 -mode dev -allow-remote-admin -durable -initialize-authority
+    -db /tmp/controlplane.db
+  environment:
+    BAP_SECRET_KEY: ${CLUSTER_SECRET}
+    BAP_ADMIN_TOKEN: ${CLUSTER_ADMIN_TOKEN}
+    BAP_GATEWAY_TOKEN: ${CLUSTER_GATEWAY_TOKEN}
+    BAP_POLICY_SIGNING_SEED: ${CLUSTER_POLICY_SEED}
+    BAP_WORKLOAD_ISSUER_KEY: ${CLUSTER_WORKLOAD_KEY}
+    BAP_STATE_DIR: /tmp/state
+    BAP_ISSUER_URL: ${CLUSTER_ISSUER:-http://lb:8080}
+    BAP_ENFORCEMENT_MODE: enforce
+  cpus: ${CLUSTER_NODE_CPUS:-0.5}
+  networks: [front]
+
+services:
+  # The ports are for looking at each node's dashboard; they listen on this machine only.
+  cp1:
+    <<: *node
+    ports: ["127.0.0.1:18081:8080"]
+  cp2:
+    <<: *node
+    ports: ["127.0.0.1:18082:8080"]
+  cp3:
+    <<: *node
+    ports: ["127.0.0.1:18083:8080"]
+
+  lb:
+    image: ${CLUSTER_LB_IMAGE:-nginx:1.27-alpine}
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [cp1, cp2, cp3]
+    networks: [front]
+
+  db:
+    image: ${PERF_IMAGE_POSTGRES:-postgres:16-alpine}
+    environment:
+      POSTGRES_PASSWORD: ${CLUSTER_DB_PASSWORD}
+    volumes:
+      - ../../packaging/pypi-server/bap_ltd_server/perf/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks: [back]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  dbapi:
+    image: ${PERF_IMAGE_POSTGREST:-postgrest/postgrest:v12.2.3}
+    environment:
+      PGRST_DB_URI: postgres://postgres:${CLUSTER_DB_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_POOL: "50"
+      PGRST_JWT_SECRET: ${CLUSTER_JWT_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [back]
+
+  gateway:
+    image: bap-cluster:local
+    pull_policy: never
+    command: >
+      bapgateway -port 8081 -controlplane ${CLUSTER_GATEWAY_CP:-http://lb:8080} -consume=true
+      -apis /perf/apis.json -public-url http://gateway:8081
+    volumes:
+      - ../../packaging/pypi-server/bap_ltd_server/perf/apis.json:/perf/apis.json:ro
+    environment:
+      BAP_SECRET_KEY: ${CLUSTER_SECRET}
+      BAP_GATEWAY_TOKEN: ${CLUSTER_GATEWAY_TOKEN}
+      BAP_STATE_DIR: /tmp/state
+      BAP_ENFORCEMENT_MODE: enforce
+      PERF_BACKEND_TOKEN: ${CLUSTER_BACKEND_TOKEN}
+    cpus: ${CLUSTER_GATEWAY_CPUS:-0.75}
+    networks: [front, back]
+
+  agents:
+    image: bap-cluster:local
+    pull_policy: never
+    profiles: [run]
+    volumes:
+      - ./results:/results
+    environment:
+      BAP_ADMIN_TOKEN: ${CLUSTER_ADMIN_TOKEN}
+      BAP_GATEWAY_TOKEN: ${CLUSTER_GATEWAY_TOKEN}
+      BAP_NODES: http://cp1:8080,http://cp2:8080,http://cp3:8080
+      BAP_LB: http://lb:8080
+      BAP_ISSUER_URL: ${CLUSTER_ISSUER:-http://lb:8080}
+    cpus: ${CLUSTER_AGENT_CPUS:-1.5}
+    networks: [front]
+
+networks:
+  front: {}
+  back:
+    internal: true
