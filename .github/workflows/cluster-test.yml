@@ -1,0 +1,52 @@
+name: Cluster Test
+
+# Builds the control plane from this branch and tests it as several nodes. See perf/cluster/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      agents:
+        description: Agents in the baseline load
+        default: "200"
+      duration:
+        description: How long each load stage runs
+        default: 30s
+  pull_request:
+    paths:
+      - "perf/cluster/**"
+      - ".github/workflows/cluster-test.yml"
+
+permissions:
+  contents: read
+
+env:
+  # Point these at an approved mirror through repository variables.
+  CLUSTER_GO_IMAGE: ${{ vars.BAP_CLUSTER_GO_IMAGE }}
+  CLUSTER_BASE_IMAGE: ${{ vars.BAP_CLUSTER_BASE_IMAGE }}
+  CLUSTER_LB_IMAGE: ${{ vars.BAP_CLUSTER_LB_IMAGE }}
+  PERF_IMAGE_POSTGRES: ${{ vars.BAP_PERF_IMAGE_POSTGRES }}
+  PERF_IMAGE_POSTGREST: ${{ vars.BAP_PERF_IMAGE_POSTGREST }}
+  GOPROXY: ${{ vars.BAP_GOPROXY }}
+
+jobs:
+  cluster:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Correctness (several nodes)
+        run: bash perf/cluster/run.sh correctness
+      - name: Baseline (one node)
+        if: ${{ !cancelled() }}
+        env:
+          AGENTS: ${{ inputs.agents || '50' }}
+          DURATION: ${{ inputs.duration || '10s' }}
+        run: bash perf/cluster/run.sh baseline
+      - name: Summary
+        if: ${{ always() }}
+        run: cat perf/cluster/results/summary.md perf/cluster/results/report.md >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: cluster-test-results
+          path: perf/cluster/results/
+          if-no-files-found: warn
