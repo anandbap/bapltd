@@ -254,6 +254,7 @@ func (tm *TokenMinter) assignStatusLocked(c *GrantClaims) {
 	c.StatusIdx = tm.nextStatusIdx
 	c.StatusURI = tm.issuer + "/oauth2/status/" + tm.authorityEpoch
 	tm.statusIdx[c.GrantID] = tm.nextStatusIdx
+	tm.touchLocked(c.GrantID)
 	if c.Exp > 0 {
 		tm.grantExpiry[c.GrantID] = c.Exp
 	}

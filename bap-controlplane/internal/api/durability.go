@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +36,8 @@ type durableState struct {
 	auditCount int
 	lastDigest string
 	failure    error
+	// stale says memory may differ from the database and must all be read again (shared mode only).
+	stale bool
 
 	queueMu    sync.Mutex
 	pending    []*durableRequest
@@ -53,6 +56,8 @@ type authorityCheckpoint struct {
 	PolicyPublic  string                     `json:"policy_public"`
 	Stores        map[string]json.RawMessage `json:"stores"`
 	Restorations  map[string]bool            `json:"restorations"`
+	// ServerEpoch is the same on every node that shares the database.
+	ServerEpoch string `json:"server_epoch,omitempty"`
 }
 
 func (s *Server) checkpointStores() map[string]checkpointCodec {
@@ -126,6 +131,20 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 			}
 		}
 		s.recoveryRestores = checkpoint.Restorations
+		if s.shared && checkpoint.ServerEpoch != "" {
+			s.serverEpoch = checkpoint.ServerEpoch
+		}
+		if s.shared {
+			tx, err := db.Begin()
+			if err != nil {
+				return err
+			}
+			err = s.loadGrants(tx, 0)
+			_ = tx.Rollback()
+			if err != nil {
+				return err
+			}
+		}
 	}
 	rows, err := db.Query(`SELECT sequence, payload FROM authority_audit ORDER BY sequence`)
 	if err != nil {
@@ -170,9 +189,16 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	return s.commitAuthority()
 }
 
-func (s *Server) commitAuthority() error {
+func (s *Server) commitAuthority() error { return s.commitAuthorityIn(nil, false) }
+
+// commitAuthorityIn commits what changed. In shared mode the caller passes the transaction that holds
+// the authority lock, and mutated when tables outside the checkpoint may have been written.
+func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	d := s.durable
 	checkpoint := authorityCheckpoint{Schema: 1, TokenIdentity: s.minter.CheckpointIdentity(), Stores: map[string]json.RawMessage{}}
+	if s.shared {
+		checkpoint.ServerEpoch = s.serverEpoch
+	}
 	if signer := s.policyStore.Signer(); signer != nil {
 		checkpoint.PolicyKey = signer.KeyID()
 		checkpoint.PolicyPublic = signer.PublicKeyB64()
@@ -201,7 +227,11 @@ func (s *Server) commitAuthority() error {
 	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
 	// Fast path: when nothing in any checkpointed store changed and no new audit events were
 	// recorded, verify writer fencing with a lightweight read instead of rewriting and fsyncing.
-	if d.generation > 0 && digest == d.lastDigest && len(events) == 0 {
+	grants := s.minter.ChangedGrants()
+	if d.generation > 0 && digest == d.lastDigest && len(events) == 0 && len(grants) == 0 && !mutated {
+		if tx != nil {
+			return nil // the lock is held and the generation was just read
+		}
 		var dbGen int64
 		if err := d.db.QueryRow(`SELECT generation FROM authority_checkpoint WHERE id=1`).Scan(&dbGen); err != nil {
 			return err
@@ -211,11 +241,12 @@ func (s *Server) commitAuthority() error {
 		}
 		return nil
 	}
-	tx, err := d.db.Begin()
-	if err != nil {
-		return err
+	if tx == nil {
+		if tx, err = d.db.Begin(); err != nil {
+			return err
+		}
+		defer tx.Rollback()
 	}
-	defer tx.Rollback()
 	var result sql.Result
 	if d.generation == 0 {
 		result, err = tx.Exec(`INSERT INTO authority_checkpoint(id,generation,payload,digest) VALUES(1,1,?,?)`, raw, digest)
@@ -253,9 +284,13 @@ func (s *Server) commitAuthority() error {
 			return err
 		}
 	}
+	if err := saveGrants(tx, grants, d.generation+1); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.minter.ClearChanged()
 	d.generation++
 	d.auditCount = count
 	d.lastDigest = digest
@@ -268,7 +303,14 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
-	if !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" {
+	// Shared mode puts every route through the lock: /oauth2/ and /access/ issue and spend grants,
+	// which other nodes must see before the answer goes out. /health stays outside so that a busy
+	// database does not get a healthy node restarted.
+	if s.shared && r.URL.Path == "/health" {
+		s.serveAuthorized(w, r)
+		return
+	}
+	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
@@ -278,7 +320,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// Approver sign-in calls the identity provider and changes nothing durable. Holding the lock
 	// there would let anyone stall the control plane.
 	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) {
-		s.mux.ServeHTTP(w, r)
+		s.serveAuthorized(w, r)
 		return
 	}
 	req := &durableRequest{
@@ -310,6 +352,16 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(req.recorded.Body.Bytes())
 }
 
+// serveAuthorized serves one request. In shared mode the host proof is checked here, after the node
+// has taken over what others committed: checked earlier, a credential this node had not heard of
+// yet would pass without proof.
+func (s *Server) serveAuthorized(w http.ResponseWriter, r *http.Request) {
+	if s.shared && !s.requireHostProof(w, r) {
+		return
+	}
+	s.mux.ServeHTTP(w, r)
+}
+
 // drainDurableBatches executes queued API requests in bounded batches under d.mu and commits each
 // batch with a single synchronous SQLite transaction before releasing any response in that batch.
 func (s *Server) drainDurableBatches(d *durableState) {
@@ -335,21 +387,36 @@ func (s *Server) drainDurableBatches(d *durableState) {
 		d.queueMu.Unlock()
 
 		var batchErr error
-		d.mu.Lock()
-		if d.failure != nil {
-			batchErr = fmt.Errorf("Durable authority unavailable; operator must restore storage and restart")
-		} else {
+		if s.shared {
+			mutated := false
 			for _, req := range batch {
-				s.mux.ServeHTTP(req.recorded, req.r)
+				mutated = mutated || (req.r.Method != http.MethodGet && req.r.Method != http.MethodHead)
 			}
-			// Some GET routes consume login state, so commit all API responses rather than guessing
-			// mutation from the HTTP method. Even a rejected request can have security audit evidence.
-			if err := s.commitAuthority(); err != nil {
-				d.failure = err
-				batchErr = fmt.Errorf("Authority change was not durably confirmed; operator must restore storage and restart")
+			if err := s.withAuthority(mutated, func() {
+				for _, req := range batch {
+					s.serveAuthorized(req.recorded, req.r)
+				}
+			}); err != nil {
+				log.Printf("[bapcontrolplane] shared authority: %v", err)
+				batchErr = fmt.Errorf("Authority change was not durably confirmed; retry")
 			}
+		} else {
+			d.mu.Lock()
+			if d.failure != nil {
+				batchErr = fmt.Errorf("Durable authority unavailable; operator must restore storage and restart")
+			} else {
+				for _, req := range batch {
+					s.mux.ServeHTTP(req.recorded, req.r)
+				}
+				// Some GET routes consume login state, so commit all API responses rather than guessing
+				// mutation from the HTTP method. Even a rejected request can have security audit evidence.
+				if err := s.commitAuthority(); err != nil {
+					d.failure = err
+					batchErr = fmt.Errorf("Authority change was not durably confirmed; operator must restore storage and restart")
+				}
+			}
+			d.mu.Unlock()
 		}
-		d.mu.Unlock()
 
 		for _, req := range batch {
 			req.done <- batchErr

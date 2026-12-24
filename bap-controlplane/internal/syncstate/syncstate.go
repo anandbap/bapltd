@@ -134,6 +134,8 @@ func (s *Store) Persist(db *sql.DB) error {
 	defer rows.Close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Called again to reload what other nodes wrote.
+	s.byInstance = map[string]*state{}
 	for rows.Next() {
 		var id, body string
 		if err := rows.Scan(&id, &body); err != nil {

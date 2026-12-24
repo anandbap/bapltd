@@ -23,6 +23,7 @@ import (
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/otc"
+	"bap-controlplane/internal/pgdb"
 	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/registry"
 	"bap-controlplane/internal/session"
@@ -426,7 +427,19 @@ func runStart(args []string) {
 	if resolvedDB == "" {
 		resolvedDB = "bap-controlplane.db"
 	}
-	if production && (!filepath.IsAbs(resolvedDB) || resolvedDB == ":memory:" || resolvedDB == "memory") {
+	// BAP_DB_URL names a PostgreSQL database that several nodes share. It is read from the
+	// environment only, because it holds a password.
+	shared := false
+	if u := os.Getenv("BAP_DB_URL"); u != "" {
+		if !pgdb.IsURL(u) {
+			log.Fatal("BAP_DB_URL must be a postgres:// URL")
+		}
+		if !*durable || os.Getenv("BAP_STATE_DIR") == "" || os.Getenv("BAP_POLICY_SIGNING_SEED") == "" {
+			log.Fatal("BAP_DB_URL requires -durable, BAP_STATE_DIR and BAP_POLICY_SIGNING_SEED (the same on every node)")
+		}
+		resolvedDB, shared = u, true
+	}
+	if production && !shared && (!filepath.IsAbs(resolvedDB) || resolvedDB == ":memory:" || resolvedDB == "memory") {
 		log.Fatal("Production requires an absolute --db/BAP_DB_PATH on approved persistent storage; in-memory/relative authority is refused")
 	}
 
@@ -470,14 +483,35 @@ func runStart(args []string) {
 	// Never derive rollback-protection versions from wall time. The durable checkpoint owns
 	// the counter; a clock jump must not strand the fleet on an unreachable future version.
 
+	// Nodes starting together would otherwise race to create the tables and the first checkpoint.
+	unlockStartup := func() {}
+	if shared {
+		lockDB, err := pgdb.Open(resolvedDB)
+		if err != nil {
+			log.Fatalf("[bapcontrolplane] database unavailable: %v", err)
+		}
+		unlock, err := pgdb.Lock(context.Background(), lockDB)
+		if err != nil {
+			log.Fatalf("[bapcontrolplane] database unavailable: %v", err)
+		}
+		unlockStartup = func() { unlock(); lockDB.Close() }
+	}
+
 	sessionStore, err := session.NewStoreWithDB(resolvedDB)
 	if err != nil {
 		log.Fatalf("[bapcontrolplane] database unavailable (%v); refusing in-memory fallback", err)
+	} else if shared {
+		log.Print("[bapcontrolplane] PostgreSQL state persistence active")
 	} else if resolvedDB != ":memory:" && resolvedDB != "memory" {
 		log.Printf("[bapcontrolplane] SQLite state persistence active: %s", resolvedDB)
 	}
 
 	server := api.NewServer(regStore, otcStore, minter, policyStore, auditStore, sessionStore)
+	if shared {
+		if err := server.EnableSharedAuthority(); err != nil {
+			log.Fatalf("Shared authority unavailable: %v", err)
+		}
+	}
 	if *durable {
 		// BAP_EPHEMERAL_AUTHORITY=acknowledged is a documented, non-production opt-in for hosts without
 		// persistent storage (for example free-tier demos). It only allows initializing a NEW authority when
@@ -493,6 +527,7 @@ func runStart(args []string) {
 			log.Print("Durable single-node authority enabled; keep this database on persistent storage and run one replica")
 		}
 	}
+	unlockStartup()
 	server.SetPolicyKeyDir(signerDir)
 	if *pilotRoster != "" {
 		f, err := os.Open(*pilotRoster)

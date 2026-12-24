@@ -12,6 +12,7 @@ on:
         default: 30s
   pull_request:
     paths:
+      - "bap-controlplane/**"
       - "perf/cluster/**"
       - ".github/workflows/cluster-test.yml"
 

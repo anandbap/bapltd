@@ -46,6 +46,9 @@ func (tm *TokenMinter) MarkDPoPUsed(jkt, jti string, iat int64) error {
 
 // markDPoPUsed records a proof's jti; a second use is a replay.
 func (tm *TokenMinter) markDPoPUsed(jkt, jti string, _ int64) error {
+	if tm.shared != nil {
+		return tm.shared.markProof(jkt, jti, time.Now())
+	}
 	return tm.proofs.mark(jkt, jti, time.Now())
 }
 
