@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -109,6 +111,17 @@ func (c connector) Connect(ctx context.Context) (driver.Conn, error) {
 
 type conn struct{ *stdlib.Conn }
 
+var statements, waited atomic.Int64
+
+// Usage reports how many statements this process has run directly (not prepared ones) and the
+// nanoseconds spent waiting for them to answer. It is for finding where time goes.
+func Usage() (count, nanos int64) { return statements.Load(), waited.Load() }
+
+func counted(start time.Time) {
+	statements.Add(1)
+	waited.Add(int64(time.Since(start)))
+}
+
 // report logs a failed statement. Several callers discard write errors, which would otherwise make a
 // statement PostgreSQL rejects disappear without a trace.
 func report(query string, err error) {
@@ -122,6 +135,7 @@ func report(query string, err error) {
 
 func (c *conn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	q := Rewrite(query)
+	defer counted(time.Now())
 	result, err := c.Conn.ExecContext(ctx, q, args)
 	report(q, err)
 	return result, err
@@ -129,6 +143,7 @@ func (c *conn) ExecContext(ctx context.Context, query string, args []driver.Name
 
 func (c *conn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	q := Rewrite(query)
+	defer counted(time.Now())
 	rows, err := c.Conn.QueryContext(ctx, q, args)
 	report(q, err)
 	return rows, err

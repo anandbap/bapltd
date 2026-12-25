@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
@@ -462,7 +463,10 @@ func (s *Server) drainDurableBatches(d *durableState) {
 			}
 			if err := s.withAuthority(mutated, len(batch), func() {
 				for _, req := range batch {
+					_, pattern := s.mux.Handler(req.r)
+					start := time.Now()
 					s.serveAuthorized(req.recorded, req.r)
+					s.stats.addRoute(pattern, time.Since(start))
 				}
 			}); err != nil {
 				log.Printf("[bapcontrolplane] shared authority: %v", err)
