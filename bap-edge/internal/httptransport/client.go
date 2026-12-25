@@ -25,6 +25,10 @@ func New(timeout time.Duration) *http.Client {
 	return &http.Client{Timeout: timeout, Transport: &identityTransport{next: &caTransport{}}, CheckRedirect: identityRedirect}
 }
 
+// Trust is New's certificate and transport-mode handling without the workstation identity that New
+// adds to requests, for a caller that authenticates its own.
+func Trust() http.RoundTripper { return &caTransport{} }
+
 type caTransport struct {
 	once      sync.Once
 	transport *http.Transport

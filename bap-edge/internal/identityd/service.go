@@ -91,7 +91,7 @@ type Service struct {
 // New returns a Service.
 func New(cfg Config) *Service {
 	if cfg.HTTP == nil {
-		cfg.HTTP = &http.Client{Timeout: 15 * time.Second, Transport: httptransport.Hybrid(nil)}
+		cfg.HTTP = &http.Client{Timeout: 15 * time.Second, Transport: httptransport.Trust()}
 	}
 	cfg.ControlPlane = strings.TrimRight(cfg.ControlPlane, "/")
 	return &Service{
