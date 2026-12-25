@@ -98,7 +98,7 @@ func (a *agentActivity) observe(rule policy.GrantRule) {
 	}
 	a.observed[rule]++
 	if a.db != nil {
-		if _, err := a.db.Exec(`INSERT INTO agent_observations VALUES (?, ?, ?, ?) ON CONFLICT(agent_type, action, resource) DO UPDATE SET seen = excluded.seen`, rule.AgentType, rule.Action, rule.Resource, a.observed[rule]); err != nil {
+		if _, err := a.db.Exec(`INSERT INTO agent_observations VALUES (?, ?, ?, 1) ON CONFLICT(agent_type, action, resource) DO UPDATE SET seen = agent_observations.seen + 1`, rule.AgentType, rule.Action, rule.Resource); err != nil {
 			log.Printf("[WARN] a watch-mode observation was not saved: %v", err)
 		}
 	}
@@ -116,6 +116,12 @@ func (a *agentActivity) snapshot(current []policy.GrantRule) ([]agentCall, []sug
 		have[r] = true
 	}
 	suggested := []suggestedRule{}
+	// The table holds what every node on the database has seen.
+	if a.db != nil {
+		if err := a.load(a.db); err != nil {
+			log.Printf("[WARN] read watch-mode observations: %v", err)
+		}
+	}
 	for r, seen := range a.observed {
 		if !have[r] {
 			suggested = append(suggested, suggestedRule{r, seen})

@@ -62,6 +62,8 @@ type Instance struct {
 	pruneAt int
 	// Fingerprint of the code the identity service saw, kept so an approval can be rechecked.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// AttestedBy is the SPIFFE ID SPIRE vouched for when this instance registered.
+	AttestedBy string `json:"attested_by,omitempty"`
 }
 
 // Definition is an agent's name as the registry records it.
@@ -174,6 +176,8 @@ type Request struct {
 	PublicKey   string
 	Claim       string
 	Fingerprint string
+	// AttestedBy is the SPIFFE ID of an attestation the server has verified. Never from the caller.
+	AttestedBy string
 }
 
 // Register adds an instance. The claimed assurance is recorded but capped at Cap.
@@ -195,6 +199,10 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	granted := claim
 	if rank[granted] > rank[Cap] {
 		granted = Cap
+	}
+	// Only verified evidence raises an instance above the cap.
+	if q.AttestedBy != "" {
+		granted = AssuranceAttested
 	}
 
 	r.mu.Lock()
@@ -237,9 +245,9 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	in := &Instance{
 		ID: id, Host: q.Host, Definition: def, Parent: q.Parent, Depth: depth, JKT: q.JKT,
 		PublicKey: q.PublicKey, Assurance: granted, Status: "active", CreatedAt: time.Now().UTC(),
-		Fingerprint: q.Fingerprint,
+		Fingerprint: q.Fingerprint, AttestedBy: q.AttestedBy,
 	}
-	if claim != granted {
+	if claim != granted && q.AttestedBy == "" {
 		in.Claimed = claim
 	}
 	r.byID[id] = in

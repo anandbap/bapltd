@@ -1,0 +1,17 @@
+{
+  "resources": [
+    {
+      "resource": "http://localhost:8090/mcp",
+      "name": "Sample tools",
+      "token_minutes": 15,
+      "allow": [{ "groups": ["developers"], "tools": ["get_time", "read_note"] }]
+    }
+  ],
+  "clients": [
+    {
+      "client_id": "demo",
+      "client_name": "BAP demo client",
+      "redirect_uris": ["http://127.0.0.1/callback", "http://localhost/callback"]
+    }
+  ]
+}

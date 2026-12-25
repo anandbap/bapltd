@@ -168,7 +168,25 @@ func TestFederatedSPIRETokenExchange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exchanged BAP grant failed verification: %v", err)
 	}
-	if claims.Instance != "spiffe://spire.corp.internal/ns/prod/sa/payments-worker" {
-		t.Fatalf("grant instance = %q, want SPIRE SPIFFE ID", claims.Instance)
+	inst, ok := s.instances.Get(claims.Instance)
+	if !ok || len(inst.Grants) != 1 || inst.Grants[0] != claims.GrantID {
+		t.Fatalf("the grant is not held by an instance that can be revoked: %q", claims.Instance)
+	}
+
+	// Revoking that instance stops the same key from getting another grant.
+	if _, _, err := s.instances.RevokeSubtree(inst.ID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := jose.NewDPoP(clientKey, http.MethodPost, s.minter.Issuer()+"/oauth2/token", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("DPoP", again)
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("a revoked federated workload got %d: %s", w.Code, w.Body.String())
 	}
 }

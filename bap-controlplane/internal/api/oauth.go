@@ -27,6 +27,8 @@ const tokenTypeJWT = "urn:ietf:params:oauth:token-type:jwt"
 
 func (s *Server) registerOAuthRoutes() {
 	s.mux.HandleFunc("/.well-known/oauth-authorization-server", s.handleASMetadata)
+	s.mux.HandleFunc("/oauth2/authorize", s.ifMCP(s.handleMCPAuthorize))
+	s.mux.HandleFunc("/oauth2/callback", s.ifMCP(s.handleMCPCallback))
 	s.mux.HandleFunc("/.well-known/authzen-configuration", s.handleAuthZENMetadata)
 	s.mux.HandleFunc("/oauth2/token", s.handleOAuthToken)
 	s.mux.HandleFunc("/oauth2/introspect", s.requireGatewayOrAdmin(s.handleIntrospect))
@@ -41,7 +43,7 @@ func (s *Server) handleASMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	iss := s.minter.Issuer()
-	writeJSON(w, http.StatusOK, map[string]any{
+	meta := map[string]any{
 		"issuer":                                iss,
 		"jwks_uri":                              iss + "/.well-known/jwks.json",
 		"token_endpoint":                        iss + "/oauth2/token",
@@ -55,7 +57,28 @@ func (s *Server) handleASMetadata(w http.ResponseWriter, r *http.Request) {
 		"bap_default_grant_audience":                    s.minter.DefaultAudience(),
 		"bap_status_list_uri":                           s.minter.StatusListURI(),
 		"bap_access_evaluation_endpoint":                iss + "/access/v1/evaluation",
-	})
+	}
+	if s.mcp != nil {
+		meta["authorization_endpoint"] = iss + "/oauth2/authorize"
+		meta["response_types_supported"] = []string{"code"}
+		meta["grant_types_supported"] = []string{"authorization_code", types.RFC8693GrantTypeTokenExchange}
+		meta["code_challenge_methods_supported"] = []string{"S256"}
+		meta["token_endpoint_auth_methods_supported"] = []string{"none", "private_key_jwt"}
+		meta["client_id_metadata_document_supported"] = len(s.mcp.ClientMetadataHosts) > 0
+		meta["authorization_response_iss_parameter_supported"] = true
+	}
+	writeJSON(w, http.StatusOK, meta)
+}
+
+// ifMCP hides a route until MCP sign-in is configured.
+func (s *Server) ifMCP(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.mcp == nil {
+			http.NotFound(w, r)
+			return
+		}
+		next(w, r)
+	}
 }
 
 // handleGrantJWKS publishes the keys that verify grants (RFC 7517).
@@ -151,6 +174,10 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 	}
 	f := r.PostForm
 	token := f.Get("token")
+	if strings.HasPrefix(token, mcpTokenPrefix) {
+		s.introspectMCP(w, token, f.Get("bap_action"))
+		return
+	}
 	if f.Get("bap_use") != "true" {
 		claims, err := s.activeGrantClaims(token)
 		if err != nil {
@@ -289,6 +316,10 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := r.ParseForm(); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "Failed to parse form: "+err.Error())
+		return
+	}
+	if s.mcp != nil && r.PostForm.Get("grant_type") == "authorization_code" {
+		s.handleMCPToken(w, r)
 		return
 	}
 	if r.PostForm.Get("authorization_details") == "" {
