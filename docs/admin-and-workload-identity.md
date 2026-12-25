@@ -95,6 +95,17 @@ calls and hook receipts are still labels, not proven identity, and its shells ca
 instance: `bapedge identity run` and `bapedge agent` cannot be started from inside it. Without SPIRE,
 Claude starts even when no instance can be registered, with a warning.
 
+## `bapedge mysessions` (this machine's sessions)
+
+Opens a one-time link, good for one minute, to a read-only page of this machine's sessions: actions and
+outcomes, never prompts or replies. No identity provider is needed. It works only while the identity
+service is running (`bapedge identity serve`); it does not start one, and the control plane refuses
+the workstation credential alone. Where agents need approval, approve it once.
+
+It proves the machine, not the person: another program running as you can run it too, which is why
+prompts stay hidden. An open page lasts 15 minutes, and closes sooner if the machine or its owner is
+blocked. Stopping the identity service does not close it.
+
 ## My history (every person, their own sessions)
 
 `<control plane>/my`, or `bapedge history --mine`. A person signs in and sees their own sessions, with

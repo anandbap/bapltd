@@ -125,6 +125,7 @@ func (s *Server) registerControlPlaneRoutes() {
 			"environment":       mode,
 			"demo_mode":         s.demoMode,
 			"admin_signin":      adminSignInOn() && len(s.signInProviders()) > 0,
+			"my_history":        len(s.signInProviders()) > 0, // /my is not found without one
 		})
 	})
 

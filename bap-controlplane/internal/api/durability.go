@@ -358,7 +358,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	}
 	// MCP sign-in records used codes and audits tool calls there, and /my audits each session read, so
 	// those must be committed too.
-	writes := r.URL.Path == "/my" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
+	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
 	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !writes {
 		s.mux.ServeHTTP(w, r)
 		return
