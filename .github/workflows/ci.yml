@@ -223,6 +223,8 @@ jobs:
   # Informational: publishing does not wait for this job, because hosted Mac runners are often unavailable.
   test-macos:
     name: Tests (macos-latest, not required to publish)
+    # Not on pushes: GitHub sometimes cannot supply a Mac runner, which turned main red.
+    if: ${{ github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -355,9 +357,29 @@ jobs:
             dist/*.tar.gz
           retention-days: 14
 
+  # The control plane over a real PostgreSQL: the other tests use SQLite, which cannot show a lock or
+  # connection problem. Pull requests get this from the Cluster Test workflow.
+  test-cluster:
+    name: Control plane on PostgreSQL
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLUSTER_GO_IMAGE: ${{ vars.BAP_CLUSTER_GO_IMAGE }}
+      CLUSTER_BASE_IMAGE: ${{ vars.BAP_CLUSTER_BASE_IMAGE }}
+      CLUSTER_LB_IMAGE: ${{ vars.BAP_CLUSTER_LB_IMAGE }}
+      PERF_IMAGE_POSTGRES: ${{ vars.BAP_PERF_IMAGE_POSTGRES }}
+      PERF_IMAGE_POSTGREST: ${{ vars.BAP_PERF_IMAGE_POSTGREST }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Several nodes over one database
+        run: bash perf/cluster/run.sh correctness
+
   publish-pypi:
     name: Publish to PyPI
-    needs: [test-go, test-launchers-posix, test-linux-agent-box, test-linux-identity, test-python]
+    needs: [test-go, test-launchers-posix, test-linux-agent-box, test-linux-identity, test-python, test-cluster]
     runs-on: ubuntu-latest
     if: ${{ !inputs.validation_only && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') }}
     environment:

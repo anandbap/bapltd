@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"time"
 
 	"bap-controlplane/internal/audit"
@@ -78,7 +79,10 @@ func (s *Server) withAuthority(mutated bool, fn func()) error {
 		d.stale = true
 		return fmt.Errorf("sync from the database: %w", err)
 	}
-	fn()
+	if err := recovered(fn); err != nil {
+		d.stale = true
+		return err
+	}
 	if err := s.commitAuthorityIn(tx, mutated); err != nil {
 		// Memory now holds changes the database refused. Load it all again before the next batch.
 		d.stale = true
@@ -217,5 +221,17 @@ func saveGrants(tx *sql.Tx, records []authz.GrantRecord, generation int64) error
 			return err
 		}
 	}
+	return nil
+}
+
+// recovered runs fn and returns a panic as an error, so that the batch is rolled back.
+func recovered(fn func()) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("[bapcontrolplane] panic: %v\n%s", p, debug.Stack())
+			err = fmt.Errorf("handler panic: %v", p)
+		}
+	}()
+	fn()
 	return nil
 }

@@ -1,13 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"strings"
 	"sync"
 
@@ -16,6 +19,9 @@ import (
 )
 
 const maxDurableBatch = 128
+
+// maxDurableBody is above the largest limit any route sets for itself.
+const maxDurableBody = 17 << 20
 
 type durableRequest struct {
 	r        *http.Request
@@ -302,6 +308,7 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 }
 
 func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
+	r = withProviderIdentity(r)
 	if s.durable == nil {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -326,6 +333,15 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 		s.serveAuthorized(w, r)
 		return
 	}
+	// Read the body before queueing: a slow sender must not hold everyone behind the lock.
+	if r.Body != nil {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxDurableBody))
+		if err != nil {
+			writeError(w, http.StatusRequestEntityTooLarge, "Request body could not be read in full")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	req := &durableRequest{
 		r:        r,
 		recorded: httptest.NewRecorder(),
@@ -340,7 +356,9 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	d.queueMu.Unlock()
 
 	if leader {
-		s.drainDurableBatches(d)
+		// In its own goroutine: draining goes on for as long as requests arrive, and this request
+		// has its own answer to send.
+		go s.drainDurableBatches(d)
 	}
 
 	if err := <-req.done; err != nil {
@@ -368,11 +386,6 @@ func (s *Server) serveAuthorized(w http.ResponseWriter, r *http.Request) {
 // drainDurableBatches executes queued API requests in bounded batches under d.mu and commits each
 // batch with a single synchronous SQLite transaction before releasing any response in that batch.
 func (s *Server) drainDurableBatches(d *durableState) {
-	defer func() {
-		d.queueMu.Lock()
-		d.committing = false
-		d.queueMu.Unlock()
-	}()
 	for {
 		d.queueMu.Lock()
 		if len(d.pending) == 0 {
@@ -409,7 +422,7 @@ func (s *Server) drainDurableBatches(d *durableState) {
 				batchErr = fmt.Errorf("Durable authority unavailable; operator must restore storage and restart")
 			} else {
 				for _, req := range batch {
-					s.mux.ServeHTTP(req.recorded, req.r)
+					s.serveRecovered(req)
 				}
 				// Some GET routes consume login state, so commit all API responses rather than guessing
 				// mutation from the HTTP method. Even a rejected request can have security audit evidence.
@@ -425,4 +438,17 @@ func (s *Server) drainDurableBatches(d *durableState) {
 			req.done <- batchErr
 		}
 	}
+}
+
+// serveRecovered turns a handler panic into an error for that request. Outside net/http's own
+// goroutine a panic would end the process.
+func (s *Server) serveRecovered(req *durableRequest) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("[bapcontrolplane] panic serving %s: %v\n%s", req.r.URL.Path, p, debug.Stack())
+			req.recorded = httptest.NewRecorder()
+			writeError(req.recorded, http.StatusInternalServerError, "Internal error")
+		}
+	}()
+	s.mux.ServeHTTP(req.recorded, req.r)
 }

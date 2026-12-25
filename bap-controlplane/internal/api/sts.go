@@ -258,7 +258,7 @@ func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 	// 9. Audit Event Ingestion
 	if s.auditStore != nil {
 		s.auditStore.Ingest([]audit.Event{{
-			EventID:     fmt.Sprintf("evt-sts-%d", time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("evt-sts-%s", audit.UniqueSuffix()),
 			AgentID:     appID,
 			SessionID:   sessionID,
 			UserEmail:   userEmail,
@@ -353,7 +353,7 @@ func (s *Server) recordSTSRejection(req types.RFC8693TokenExchangeRequest, sessi
 
 	if s.auditStore != nil {
 		s.auditStore.Ingest([]audit.Event{{
-			EventID:     fmt.Sprintf("evt-sts-deny-%d", time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("evt-sts-deny-%s", audit.UniqueSuffix()),
 			SessionID:   sessionID,
 			UserEmail:   userEmail,
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),

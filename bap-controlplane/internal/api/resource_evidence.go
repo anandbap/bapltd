@@ -13,7 +13,7 @@ func (s *Server) recordResourceAuthorization(claims *authz.GrantClaims, action, 
 	if s.auditStore == nil {
 		return fmt.Errorf("audit store unavailable")
 	}
-	event := audit.Event{EventID: fmt.Sprintf("resource-auth-%d", time.Now().UnixNano()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+	event := audit.Event{EventID: fmt.Sprintf("resource-auth-%s", audit.UniqueSuffix()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 		Source: "resource_authorization", ReportingLayer: "control-plane", Executable: "resource_authorization",
 		CanonicalAction: bounded(action), CanonicalResource: bounded(recordedResource(resource)), Decision: "ADMITTED",
 		Reason: "Verified presenter and grant; backend outcome is recorded separately", EvidenceGrade: "mediated"}

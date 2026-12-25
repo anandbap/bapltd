@@ -69,6 +69,13 @@ func (m *IntentManager) AttestIntent(taskID, sessionID, email, goal string, envs
 		return nil, errors.New("sessionID is required for intent attestation")
 	}
 
+	// Old ones go, a week after they expired: until then the task cannot be attested again.
+	for id, old := range m.attestations {
+		if time.Since(old.ExpiresAt) > 7*24*time.Hour {
+			delete(m.attestations, id)
+		}
+	}
+
 	// Replacing one would let a later caller widen what the task may do.
 	if _, exists := m.attestations[taskID]; exists {
 		return nil, ErrTaskAttested

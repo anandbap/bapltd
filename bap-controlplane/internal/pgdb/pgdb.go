@@ -24,14 +24,15 @@ func IsURL(s string) bool {
 	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
 }
 
-// Open connects to PostgreSQL. A node that freezes inside a transaction is disconnected after 30s so
-// that it cannot keep the authority lock from the others.
+// Open connects to PostgreSQL. A node that freezes inside a transaction is disconnected after 5s, so
+// that it cannot keep the authority lock from the others and they can still answer within their 10s
+// write timeout.
 func Open(url string) (*sql.DB, error) {
 	config, err := pgx.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("invalid PostgreSQL URL") // the parse error can echo the password
 	}
-	config.RuntimeParams["idle_in_transaction_session_timeout"] = "30000"
+	config.RuntimeParams["idle_in_transaction_session_timeout"] = "5000"
 	db := sql.OpenDB(connector{stdlib.GetConnector(*config)})
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(25)

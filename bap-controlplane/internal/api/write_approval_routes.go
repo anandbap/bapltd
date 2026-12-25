@@ -625,7 +625,7 @@ func (s *Server) handleWriteApprovalDecision(w http.ResponseWriter, r *http.Requ
 			decisionLabel = "APPROVED"
 		}
 		_, _ = s.auditStore.Ingest([]audit.Event{{
-			EventID:     fmt.Sprintf("evt-wa-%s-%d", decided.ID, time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("evt-wa-%s-%s", decided.ID, audit.UniqueSuffix()),
 			SessionID:   decided.Operation.SessionID,
 			AgentID:     decided.Operation.Subject,
 			UserEmail:   decided.Operation.UserEmail,
