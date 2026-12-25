@@ -44,8 +44,6 @@ func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 	// The generation columns say which batch last wrote a row, so that a node reads only newer ones.
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS authority_grant (grant_id TEXT PRIMARY KEY, body TEXT NOT NULL, expires INTEGER NOT NULL, generation INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS authority_grant_generation ON authority_grant (generation);
- CREATE TABLE IF NOT EXISTS authority_proof (key BLOB PRIMARY KEY, expires INTEGER NOT NULL);
- CREATE INDEX IF NOT EXISTS authority_proof_expires ON authority_proof (expires);
  ALTER TABLE agent_instances ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0;
  CREATE INDEX IF NOT EXISTS agent_instances_generation ON agent_instances (generation);
  ALTER TABLE audit_sync_state ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0;
@@ -59,7 +57,6 @@ func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 	s.mux.HandleFunc(authorityStatsPath, s.requireAdminAuth(s.handleAuthorityStats))
 	s.shared = true
 	s.lockDB = lockDB
-	go s.pruneShared(db)
 	return nil
 }
 
@@ -113,11 +110,14 @@ func (s *Server) writeRow(table, keyColumn, key, body string) {
 	}
 }
 
+// pruneShared removes rows that have expired.
 func (s *Server) pruneShared(db *sql.DB) {
 	for range time.Tick(time.Minute) {
 		_, _ = db.Exec(`DELETE FROM authority_proof WHERE expires < ?`, time.Now().Unix())
 		// Expired grants are refused on their own; the margin matches the minter's.
-		_, _ = db.Exec(`DELETE FROM authority_grant WHERE expires > 0 AND expires < ?`, time.Now().Add(-10*time.Minute).Unix())
+		if s.shared {
+			_, _ = db.Exec(`DELETE FROM authority_grant WHERE expires > 0 AND expires < ?`, time.Now().Add(-10*time.Minute).Unix())
+		}
 	}
 }
 

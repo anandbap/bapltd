@@ -84,13 +84,18 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	if db == nil {
 		return fmt.Errorf("durable authority requires a persistent database")
 	}
+	// authority_proof holds used request proofs (several nodes) and used single-use tokens.
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS authority_checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), generation INTEGER NOT NULL, payload BLOB NOT NULL, digest TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS authority_audit (sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, session_id TEXT NOT NULL DEFAULT '');`); err != nil {
+ CREATE TABLE IF NOT EXISTS authority_audit (sequence INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, payload BLOB NOT NULL, session_id TEXT NOT NULL DEFAULT '');
+ CREATE TABLE IF NOT EXISTS authority_proof (key BLOB PRIMARY KEY, expires INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS authority_proof_expires ON authority_proof (expires);`); err != nil {
 		return err
 	}
 	// Migrate pre-existing authority_audit tables that predate the indexed session_id column.
 	_, _ = db.Exec(`ALTER TABLE authority_audit ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_authority_audit_session_id ON authority_audit(session_id, sequence)`)
+	s.saasTokenMgr.RecordUse = s.recordProof
+	go s.pruneShared(db)
 	d := &durableState{db: db}
 	if s.shared {
 		d.db = s.lockDB // the authority transaction must not take the handlers' connection
