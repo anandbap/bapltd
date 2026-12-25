@@ -89,6 +89,7 @@ type ReviewTotals struct {
 	Events          int `json:"events"`
 	Allowed         int `json:"allowed"`
 	Blocked         int `json:"blocked"`
+	HandedOff       int `json:"handed_off"`
 	RealSessions    int `json:"real_sessions"`
 	FixtureSessions int `json:"fixture_sessions"`
 }
@@ -248,6 +249,8 @@ func Review(rows []Row, opts ReviewOptions) *Report {
 			c := ClassifyReason(r.Reason)
 			rep.ByReason[c]++
 			blockedReasons[r.SessionID+"|"+c]++
+		case r.Decision == "handed_off":
+			rep.Totals.HandedOff++
 		case isAllowed(r.Decision):
 			s.Allowed++
 			rep.Totals.Allowed++

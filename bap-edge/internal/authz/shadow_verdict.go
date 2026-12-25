@@ -23,6 +23,8 @@ func ShadowVerdict(zspDir, sessionID, client, workspaceRoot string, checks []ZSP
 	switch {
 	case len(decision.Denied) > 0:
 		return fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", FormatPairs(decision.Denied))
+	case errors.Is(err, ErrHandoff):
+		return fmt.Sprintf("BAP HANDOFF: would hand to a person (HumanApprovalRequired): %s", SummarizeZSPActions(checks))
 	case errors.Is(err, ErrNativeUngrantable):
 		return fmt.Sprintf("ZeroStandingPrivilegeViolation: no approval could authorize this: %v", err)
 	case RaisesApprovalRequest(policy, checks, resources, decision, err):

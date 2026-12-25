@@ -123,6 +123,7 @@ authority and enrollment failures are not converted into permission to run.
 | `bap sync` | `[--server <url>] [--policy-dir <path>] [--agent-id <id>]` | Synchronize the signed policy cache. |
 | `bap config` | `show` | Display resolved control plane, API gateway, trust domain, and enforcement mode. |
 | `bap config` | `set [--server <url>] [--gateway <url>] [--envoy <url>] [--mode enforce\|audit] [--global]` | Update endpoints and mode. Endpoints may be set in a local file. The **mode** is honoured only from workstation-level config (state config, `~/.bap`, `ProgramData`/`/etc/bap`, managed lock); a repository `bap-config.json` that asks for `audit` is ignored and shown under `ignored_sources` in `bap status`. |
+| `bap config` | `set [--global] approval handoff\|ask` | Who runs a command that needs approval. `handoff` (default): the agent does not run it; it lists the commands for a person. `ask`: a pending request is raised and the agent retries once approved. Under `handoff`, `git add`, `commit` and `stash` are handed over too. Only a person can change it; it is read from workstation-level config only. |
 | `bap policy` | `show` · `test "<command>"` | **Read only on a workstation, no administrator token.** `show` prints the signed permission toggles in force here (after a sync). `test` explains which rule decides each part of a command. `set`, `preset`, `reset` and `suggest` are refused here: they are control plane matters. |
 
 #### Policy administration (`bapcontrolplane policy`)
@@ -195,7 +196,7 @@ A quoted command with no unquoted operator runs directly with an exact argument 
 2. **Authority & Credential Shielding:** Arguments referencing `.bap`, `.bapstate`, cryptographic pins, `.env`, `.aws/credentials`, or private keys are denied fail-closed with zero policy evaluation.
 3. **Read-Only Exemption:** Workspace inspection (`git status`, `git log`, `git diff`, directory listing) executes without burning grants.
 4. **Broker-Mediated ZSP Evaluation:** For mutating or privileged actions, `bapsh` queries `authz.AuthorizeSessionCommandBatch`. If an active JIT grant exists or the batch qualifies for an automatic grant under Cedar policy, it consumes/executes without agent friction.
-5. **HITL Escalation:** If human approval is required, `bapsh` automatically registers a pending approval in the ZSP inbox (`req-xxxx`) and exits with instructions for the human operator (`bapedge zsp approve <id>`). Agents do not mint grants or approve requests directly.
+5. **HITL Escalation** (`approval ask`; under the default `handoff` the command is handed to a person and no request is raised)**:** If human approval is required, `bapsh` automatically registers a pending approval in the ZSP inbox (`req-xxxx`) and exits with instructions for the human operator (`bapedge zsp approve <id>`). Agents do not mint grants or approve requests directly.
 
 | Flag / Command | Usage | Description |
 |---|---|---|

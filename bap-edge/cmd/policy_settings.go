@@ -104,6 +104,7 @@ func managedPermissionTiers() map[string]string {
 
 func init() {
 	authz.PermissionTierOverrides = managedPermissionTiers
+	authz.HandoffEnabled = func() bool { return config.ResolveEndpoints().Handoff() }
 	authz.ReadExemptProvider = managedReadExempt
 	authz.ApprovedEffectsProvider = managedApprovedEffects
 	httptransport.PromptContentProvider = func() bool { return cachedPromptCaptureMode() != PromptCaptureOff }

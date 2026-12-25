@@ -17,6 +17,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Unsetenv("BAP_POLICY_DIR")
 	os.Unsetenv("BAP_CREDENTIALS")
+	HandoffEnabled = func() bool { return false }
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

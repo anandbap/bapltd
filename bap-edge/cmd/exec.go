@@ -94,6 +94,11 @@ func awaitingHumanApproval(resp types.ExecResponse) bool {
 		strings.Contains(resp.Suggestion, "Pending Request ID: req-")
 }
 
+// handedOff reports a refusal that only asks a person to run the command.
+func handedOff(resp types.ExecResponse) bool {
+	return !resp.Allowed && strings.HasPrefix(resp.Suggestion, "BAP HANDOFF")
+}
+
 // readSessionRisk reports what the risk engine already knows about this session without changing it: how
 // many commands were refused and the threat level that follows. A session with no recorded refusals is LOW.
 // It never creates the risk file or its folder, so an allowed command leaves no trace beyond the
@@ -568,6 +573,15 @@ func isTamperingAttempt(cmdStr string) (bool, string) {
 	stripped := stripHeredocs(cmdStr)
 	lower := strings.ToLower(filepath.ToSlash(stripped))
 
+	// Instruction files and other protected targets, judged on each command in the line, so that one
+	// cannot be changed, or handed to a person to change, beside another command.
+	cwd, _ := os.Getwd()
+	for _, sub := range splitSubCommands(stripped) {
+		if target, found := authz.ProtectedCommandTarget(splitShellWords(sub), cwd, authz.GetWorkspaceRoot()); found {
+			return true, fmt.Sprintf("Security Invariant Violation: Direct modification, deletion, or tampering with BAP protected asset %q is strictly forbidden.", target)
+		}
+	}
+
 	protectedAssets := []string{
 		"policy.cedar",
 		".claude/settings.json",
@@ -833,6 +847,8 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		result = "DECISION_ONLY"
 	} else if ec.shadowDenied {
 		result = "AUDIT_PERMITTED"
+	} else if handedOff(resp) {
+		result = "HANDED_OFF" // a person runs it: not misbehaviour either
 	} else if awaitingHumanApproval(resp) {
 		result = "PENDING_APPROVAL" // waiting for a person is not misbehaviour: it must not raise session risk
 	} else if !resp.Allowed {
@@ -876,6 +892,8 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	}
 	if ec.shadowDenied {
 		decision = "shadow_deny"
+	} else if handedOff(resp) {
+		decision = "handed_off"
 	} else if awaitingHumanApproval(resp) {
 		decision = "pending_approval" // waiting for a person, not a refusal: the control plane reports it separately
 	}
@@ -1725,6 +1743,14 @@ func RunExec(args []string) {
 			if ec.shadow() {
 				ec.recordShadow(authz.ShadowVerdict(authz.ResolveZSPDir(), ec.sessionID, ec.source, workspaceRoot, zspChecks, zspErr))
 				allowed = true
+			} else if errors.Is(zspErr, authz.ErrHandoff) {
+				ec.exit(types.ExecResponse{
+					Allowed:    false,
+					Reason:     "ZeroStandingPrivilegeViolation: BAP HANDOFF: a person runs " + authz.SummarizeZSPActions(zspChecks),
+					Suggestion: authz.HandOverNotice(fullCommand),
+					Mode:       ec.enforcementMode,
+				}, 1)
+				return
 			} else {
 				suggestedActions := authz.SummarizeZSPActions(zspChecks)
 				suggestion := authz.ZSPDenialSuggestion(zspErr, ec.zspPrincipal, ec.sessionID, fullCommand, suggestedActions, zspChecks, workspaceRoot)
@@ -1935,6 +1961,11 @@ func RunExec(args []string) {
 		if ec.shadow() && isBAPRefusal(execErr) {
 			resp.Allowed, resp.Reason = false, execErr.Error()
 			resp.Warning, resp.Suggestion = "", ""
+		}
+		// bapsh handed a command inside the script to a person: it did not run and was not allowed.
+		if i := strings.Index(execErr.Error(), "BAP HANDOFF"); i >= 0 && !ec.shadow() {
+			resp.Allowed, resp.Suggestion = false, execErr.Error()[i:]
+			resp.Reason = "ZeroStandingPrivilegeViolation: BAP HANDOFF: a person runs this"
 		}
 		ec.exit(resp, exitCode)
 		return

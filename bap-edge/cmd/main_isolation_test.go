@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bap-edge/internal/authz"
 	"bap-edge/internal/config"
 	"os"
 	"os/exec"
@@ -9,12 +10,18 @@ import (
 	"testing"
 )
 
+// registeredHandoff is what the program itself wired up, before tests replace it.
+var registeredHandoff func() bool
+
 // isolateFromWorkstation gives the tests their own home directory and pins enforce, so that
 // `bap config set --mode audit` on a developer's machine cannot change their results. Pinning the
 // environment variable alone is not enough: tests that clear it would read the real config files.
 func isolateFromWorkstation() (cleanup func()) {
 	os.Setenv("BAP_ENFORCEMENT_MODE", "enforce")
 	os.Unsetenv("BAP_MODE")
+	// Most tests cover the `ask` flow; handoff tests switch it on themselves.
+	registeredHandoff = authz.HandoffEnabled
+	authz.HandoffEnabled = func() bool { return false }
 	// Test binaries re-run as helper processes keep the home directory their test chose for them.
 	if os.Getenv("BAP_TEST_ISOLATED") != "" {
 		return func() {}

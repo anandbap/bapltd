@@ -424,6 +424,10 @@ try:
     with open(dummy_key, "w") as fh:
         fh.write("this-is-not-a-real-key")
     edge_env = {**clean_env, "BAP_STATE_DIR": state}
+    # This check covers the approve-then-run flow, which is `approval ask`; handoff is the default.
+    os.makedirs(state, exist_ok=True)
+    with open(f"{state}/config.json", "w") as fh:
+        json.dump({"approval": "ask"}, fh)
     addr_file = f"{tmp}/identity.addr"
     p = start("identity", [edge, "identity", "serve", "--controlplane", cp, "--credentials", creds,
               "--binary-hash", "0" * 64, "--addr-file", addr_file], edge_env, tmp)

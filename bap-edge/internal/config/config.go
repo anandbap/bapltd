@@ -30,6 +30,8 @@ type EndpointsConfig struct {
 	TrustDomain     string `json:"trust_domain"`
 	Environment     string `json:"environment,omitempty"`
 	EnforcementMode string `json:"enforcement_mode,omitempty"`
+	// Approval is how a command needing approval is handled: "ask", or anything else for handoff.
+	Approval string `json:"approval,omitempty"`
 	// IgnoredModeSources are repository files that asked for a mode other than enforce and were ignored.
 	IgnoredModeSources []string `json:"-"`
 	// RefusedMode is a non-enforce mode that was asked for locally and refused because the control
@@ -172,6 +174,9 @@ func ResolveEndpoints() EndpointsConfig {
 
 	return cfg
 }
+
+// Handoff says whether a person runs what would otherwise need approval. It is the default.
+func (c EndpointsConfig) Handoff() bool { return c.Approval != "ask" }
 
 // DangerGate says whether a danger-zone option (see policystore) is switched on for this machine
 // by its control plane, and why not when it is not. cmd registers it; with nothing registered
@@ -389,6 +394,17 @@ func applyTrustedMode(cfg *EndpointsConfig) {
 		cfg.EnforcementMode = strings.ToLower(strings.TrimSpace(f.EnforcementMode))
 		cfg.ModeSource = path
 		break
+	}
+	// How approval is handled comes from the same files, never from a repository or the environment.
+	named := os.Getenv("BAP_CONFIG")
+	for _, path := range append([]string{filepath.Join(state.Dir(), "config.json")}, trusted...) {
+		if named != "" && path == named {
+			continue
+		}
+		if f, err := loadConfigFile(path); err == nil && strings.TrimSpace(f.Approval) != "" {
+			cfg.Approval = strings.ToLower(strings.TrimSpace(f.Approval))
+			break
+		}
 	}
 	isTrusted := map[string]bool{}
 	for _, path := range trusted {

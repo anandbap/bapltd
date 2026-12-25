@@ -115,6 +115,7 @@ func resolveLocked(m *EndpointsConfig, path string) EndpointsConfig {
 		EnforcementMode: strings.ToLower(strings.TrimSpace(m.EnforcementMode)),
 		ConfigSource:    path,
 		ModeSource:      "managed config (locked): " + path,
+		Approval:        strings.ToLower(strings.TrimSpace(m.Approval)),
 		OIDC:            m.OIDC,
 		LockEndpoints:   true,
 		Locked:          true,
