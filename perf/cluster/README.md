@@ -5,7 +5,8 @@ Design: [2026-12-24-controlplane-ha-design.md](../../docs/superpowers/specs/2026
 
 ## On a GitHub runner
 
-Actions, "Cluster Test". It also runs on pull requests that change this folder or the control plane. The run page shows the
+Actions, "Cluster Test". Pull requests that change this folder or the control plane run only the
+correctness checks; failover and the load report need a manual run. The run page shows the
 test results and the load report; both are in the `cluster-test-results` artifact with the service logs.
 A runner accepts no incoming connections, so there is no live dashboard there.
 
