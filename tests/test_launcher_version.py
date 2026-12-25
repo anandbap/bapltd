@@ -38,6 +38,13 @@ class LauncherVersionTests(unittest.TestCase):
             staging.mkdir()
             with mock.patch.object(builder, 'BAP_PKG_DIR', str(staging)):
                 builder.copy_installer_script()
+            # The governed macOS / Linux launcher, not the older one the root used to hold.
+            self.assertIn(b"bap_posix_engine.sh", (staging / "run_claude_cli_bap.sh").read_bytes())
+            for name in builder.STAGED_TOOLS:
+                self.assertTrue((staging / name).is_file(), name)
+            for name in builder.STAGED_LAUNCHERS:
+                for folder in (staging, staging / "launchers"):
+                    self.assertTrue((folder / name).is_file(), name)
             for name in ('claude-code.cmd', 'claude.cmd', 'agy.cmd', 'agy.bat'):
                 (workspace / name).write_text('@echo off\necho fixture-cli-1.0\nexit /b 0\n')
             environment = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'],

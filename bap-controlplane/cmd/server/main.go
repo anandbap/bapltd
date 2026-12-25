@@ -597,6 +597,8 @@ func runStart(args []string) {
 		Handler:      server.Handler(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
+		// Without it idle connections close after ReadTimeout, under clients that are about to reuse them.
+		IdleTimeout: 120 * time.Second,
 	}
 	// Observe leaves TLSConfig nil, as before.
 	if transport == tlsutil.RequireHybrid {

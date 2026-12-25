@@ -155,58 +155,57 @@ def stage_binaries(platforms: list):
     print(f"[*] Staged {staged_count} official clients across {len(platforms)} platforms")
 
 
-def copy_installer_script():
-    # 1. Scripts & Debugging tools
-    for sname in [
-        "bap_install.py", "bap_startup.py", "bap_doctor.py", "bap_release.py", "bap_launch.py", "bap_harness.py", "bap_launcher_engine.ps1",
-        "review_session.ps1", "review_session.bat", "review_session.sh",
-        "watch_session.ps1", "watch_session.bat", "watch_session.sh",
-        "verify_sts_obo_exchange.py", "verify_sts.bat", "verify_sts.sh",
-        "check_stale_copies.ps1", "check_stale_copies.bat", "check_stale_copies.sh",
-        "supervise_controlplane.ps1", "supervise_controlplane.sh"
-    ]:
-        src = os.path.join(REPO_ROOT, "scripts", sname)
-        if not os.path.isfile(src):
-            src = os.path.join(REPO_ROOT, sname)
-        if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(BAP_PKG_DIR, sname))
+# The package's copies of these are not committed: they are staged from scripts/, copilot/ and the
+# repository root, so each file has one source.
+STAGED_TOOLS = (
+    "bap_install.py", "bap_startup.py", "bap_doctor.py", "bap_release.py", "bap_launch.py", "bap_harness.py", "bap_launcher_engine.ps1",
+    "review_session.ps1", "review_session.bat", "review_session.sh",
+    "watch_session.ps1", "watch_session.bat", "watch_session.sh",
+    "verify_sts_obo_exchange.py", "verify_sts.bat", "verify_sts.sh",
+    "check_stale_copies.ps1", "check_stale_copies.bat", "check_stale_copies.sh",
+    "supervise_controlplane.ps1", "supervise_controlplane.sh",
+)
+STAGED_LAUNCHERS = tuple(
+    f"run_{agent}_bap.{ext}"
+    for agent in ("antigravity_cli", "antigravity_ide", "copilot_cli", "copilot_ide", "claude_cli", "claude_ide",
+                  "claude", "cursor", "gemini_cli", "codex_cli")
+    for ext in ("bat", "ps1", "sh")
+) + ("run_opencode_cli_bap.bat", "run_opencode_cli_bap.ps1", "run_opencode_cli_bap.sh",
+     "copilot-wrap.bat", "copilot-wrap.ps1", "copilot-wrap.sh", "bap_launcher_engine.ps1")
 
-    # 2. Configs
+
+def _source(name, folders):
+    for folder in folders:
+        candidate = os.path.join(REPO_ROOT, folder, name)
+        if os.path.isfile(candidate):
+            return candidate
+    raise RuntimeError(f"Missing source for the packaged file: {name}")
+
+
+def stage_copies():
+    """Copy the tools and launchers into the package. These targets are not committed."""
+    # 1. Scripts & Debugging tools
+    for sname in STAGED_TOOLS:
+        shutil.copy2(_source(sname, ("scripts", "")), os.path.join(BAP_PKG_DIR, sname))
+
+    # 2. Launchers
+    launchers_dir = os.path.join(BAP_PKG_DIR, "launchers")
+    os.makedirs(launchers_dir, exist_ok=True)
+    for lf in STAGED_LAUNCHERS:
+        src = _source(lf, ("", "copilot", "scripts"))
+        shutil.copy2(src, os.path.join(launchers_dir, lf))
+        shutil.copy2(src, os.path.join(BAP_PKG_DIR, lf))
+
+
+def copy_installer_script():
+    """Everything the wheel needs, including the configs and plugins."""
+    stage_copies()
+
+    # 3. Configs
     for cname in ["policy.cedar", "schema.json", "bap-config.json"]:
         src = os.path.join(REPO_ROOT, cname)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(BAP_PKG_DIR, cname))
-
-    # 3. Launchers
-    launchers_dir = os.path.join(BAP_PKG_DIR, "launchers")
-    os.makedirs(launchers_dir, exist_ok=True)
-    all_launchers = [
-        "run_antigravity_cli_bap.bat", "run_antigravity_cli_bap.ps1", "run_antigravity_cli_bap.sh",
-        "run_antigravity_ide_bap.bat", "run_antigravity_ide_bap.ps1", "run_antigravity_ide_bap.sh",
-        "run_copilot_cli_bap.bat", "run_copilot_cli_bap.ps1", "run_copilot_cli_bap.sh",
-        "run_copilot_ide_bap.bat", "run_copilot_ide_bap.ps1", "run_copilot_ide_bap.sh",
-        "run_claude_cli_bap.bat", "run_claude_cli_bap.ps1", "run_claude_cli_bap.sh",
-        "run_claude_ide_bap.bat", "run_claude_ide_bap.ps1", "run_claude_ide_bap.sh",
-        "run_claude_bap.bat", "run_claude_bap.ps1", "run_claude_bap.sh",
-        "run_cursor_bap.bat", "run_cursor_bap.ps1", "run_cursor_bap.sh",
-        "run_gemini_cli_bap.bat", "run_gemini_cli_bap.ps1", "run_gemini_cli_bap.sh",
-        "copilot-wrap.bat", "copilot-wrap.ps1", "copilot-wrap.sh",
-        "bap_launcher_engine.ps1", "bap_posix_engine.sh",
-        "run_codex_cli_bap.bat", "run_codex_cli_bap.ps1", "run_codex_cli_bap.sh",
-    ]
-    for lf in all_launchers:
-        candidates = [
-            os.path.join(REPO_ROOT, lf),
-            os.path.join(REPO_ROOT, "copilot", lf),
-            os.path.join(REPO_ROOT, "scripts", lf),
-            os.path.join(REPO_ROOT, "dist", "windows-amd64", "claude-client", lf),
-            os.path.join(REPO_ROOT, "dist", "linux-amd64", "claude-client", lf),
-        ]
-        for cand in candidates:
-            if os.path.isfile(cand):
-                shutil.copy2(cand, os.path.join(launchers_dir, lf))
-                shutil.copy2(cand, os.path.join(BAP_PKG_DIR, lf))
-                break
 
     # 4. Native Agent Plugins (including hidden folders like .claude-plugin)
     plugins_src = os.path.join(REPO_ROOT, "plugins")
@@ -214,6 +213,7 @@ def copy_installer_script():
         plugins_dst = os.path.join(BAP_PKG_DIR, "plugins")
         shutil.rmtree(plugins_dst, ignore_errors=True)
         shutil.copytree(plugins_src, plugins_dst, dirs_exist_ok=True)
+
 
 def clean_build_artifacts():
     directory = _safe_build_directory(os.path.join(REPO_ROOT, "build"))
@@ -312,7 +312,12 @@ def main():
     parser.add_argument("--single-platform", action="store_true", help="Build single platform-specific wheel for the current host")
     parser.add_argument("--sdist", action="store_true", default=True, help="Build source distribution (.tar.gz) [Default]")
     parser.add_argument("--no-sdist", action="store_true", help="Skip building source distribution")
+    parser.add_argument("--stage-only", action="store_true", help="Only copy the packaged scripts and launchers into bap/")
     args = parser.parse_args()
+
+    if args.stage_only:
+        stage_copies()
+        return
 
     if args.platform_wheels:
         print("[*] Building all platform-specific wheels...")

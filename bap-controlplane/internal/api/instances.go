@@ -197,7 +197,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, st, m)
 		return
 	}
-	s.instances.RecordGrant(inst.ID, resp.GrantID)
+	s.instances.RecordGrant(inst.ID, resp.GrantID, resp.ExpiresAt)
 	s.recordAgentCall(inst, req.Action, req.Resource, "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"grant": resp, "instance_id": inst.ID, "assurance": inst.Assurance,

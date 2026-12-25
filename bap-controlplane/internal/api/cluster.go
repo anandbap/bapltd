@@ -6,21 +6,30 @@ package api
 // and only then releases the responses. Writes therefore do not scale with nodes; they are correct
 // and survive the loss of a node.
 //
-// Not shared yet: device and approver sign-ins in progress, the discovery inventory, watch-mode
-// observations, and escalation and intent keys.
+// What the batch changes is written through that one transaction, so a batch that fails leaves
+// nothing behind for another node to read. (The session store's own tables are the exception: they are
+// written as they were before.)
+//
+// Not shared yet: approver sign-ins in progress, stream tickets, the discovery inventory, watch-mode
+// observations, and endpoint step-up challenges.
 
 import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/pgdb"
 )
+
+const authorityStatsPath = "/api/v1/admin/authority/stats"
 
 // EnableSharedAuthority makes EnableDurability share its state with other nodes. Call it first, and
 // hold pgdb.Lock until EnableDurability returns.
@@ -32,24 +41,76 @@ func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 	if db == nil || lockDB == nil || lockDB == db {
 		return fmt.Errorf("shared authority requires PostgreSQL")
 	}
+	// The generation columns say which batch last wrote a row, so that a node reads only newer ones.
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS authority_grant (grant_id TEXT PRIMARY KEY, body TEXT NOT NULL, expires INTEGER NOT NULL, generation INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS authority_grant_generation ON authority_grant (generation);
  CREATE TABLE IF NOT EXISTS authority_proof (key BLOB PRIMARY KEY, expires INTEGER NOT NULL);
- CREATE INDEX IF NOT EXISTS authority_proof_expires ON authority_proof (expires);`); err != nil {
+ CREATE INDEX IF NOT EXISTS authority_proof_expires ON authority_proof (expires);
+ ALTER TABLE agent_instances ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0;
+ CREATE INDEX IF NOT EXISTS agent_instances_generation ON agent_instances (generation);
+ ALTER TABLE audit_sync_state ADD COLUMN IF NOT EXISTS generation INTEGER NOT NULL DEFAULT 0;
+ CREATE INDEX IF NOT EXISTS audit_sync_state_generation ON audit_sync_state (generation);
+ CREATE SEQUENCE IF NOT EXISTS authority_status_idx MINVALUE 0 START WITH 0;`); err != nil {
 		return err
 	}
-	s.minter.Share(func(key []byte, expires time.Time) (bool, error) {
-		result, err := db.Exec(`INSERT INTO authority_proof (key, expires) VALUES (?, ?) ON CONFLICT (key) DO NOTHING`, key, expires.Unix())
-		if err != nil {
-			return false, err
-		}
-		n, err := result.RowsAffected()
-		return n == 1, err
-	})
+	s.minter.Share(s.recordProof, s.nextStatusIndex)
+	s.instances.Write = func(id, body string) { s.writeRow("agent_instances", "id", id, body) }
+	s.auditSync.Write = func(id, body string) { s.writeRow("audit_sync_state", "instance", id, body) }
+	s.mux.HandleFunc(authorityStatsPath, s.requireAdminAuth(s.handleAuthorityStats))
 	s.shared = true
 	s.lockDB = lockDB
 	go s.pruneShared(db)
 	return nil
+}
+
+// batchDB is where a change belonging to the running batch goes. Only code that holds the authority
+// lock writes (serveUnlocked sees to that), so s.batch needs no lock of its own.
+func (s *Server) batchDB() interface {
+	Exec(string, ...any) (sql.Result, error)
+	QueryRow(string, ...any) *sql.Row
+} {
+	if s.batch != nil {
+		return s.batch
+	}
+	return s.sessionStore.PersistenceDB()
+}
+
+// writeFailure fails the running batch: answering as if the change were recorded would be untrue.
+func (s *Server) writeFailure(what string, err error) {
+	log.Printf("[bapcontrolplane] record %s: %v", what, err)
+	s.writeFailed.Store(true)
+}
+
+func (s *Server) recordProof(key []byte, expires time.Time) (bool, error) {
+	result, err := s.batchDB().Exec(`INSERT INTO authority_proof (key, expires) VALUES (?, ?) ON CONFLICT (key) DO NOTHING`, key, expires.Unix())
+	if err != nil {
+		// The caller reports this to the client, so the database says nothing in it.
+		s.writeFailure("proof", err)
+		return false, errors.New("proof could not be recorded; retry")
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+// nextStatusIndex gives a new grant a place in the status list that no other node will give out, and
+// that is at least floor, the first place this node knows to be free.
+func (s *Server) nextStatusIndex(floor int) int {
+	var index int
+	if err := s.batchDB().QueryRow(`SELECT setval('authority_status_idx', GREATEST(nextval('authority_status_idx'), ?))`, floor).Scan(&index); err != nil {
+		s.writeFailure("status list entry", err)
+		return floor
+	}
+	return index
+}
+
+func (s *Server) writeRow(table, keyColumn, key, body string) {
+	s.wrote.Store(true)
+	// table and keyColumn are the two constant pairs in EnableSharedAuthority.
+	if _, err := s.batchDB().Exec(`INSERT INTO `+table+` (`+keyColumn+`, body, generation)
+ VALUES (?, ?, COALESCE((SELECT generation+1 FROM authority_checkpoint WHERE id=1), 1))
+ ON CONFLICT (`+keyColumn+`) DO UPDATE SET body = excluded.body, generation = excluded.generation`, key, body); err != nil {
+		s.writeFailure(table, err)
+	}
 }
 
 func (s *Server) pruneShared(db *sql.DB) {
@@ -61,11 +122,19 @@ func (s *Server) pruneShared(db *sql.DB) {
 }
 
 // withAuthority runs fn as the only node changing authority, on the latest state, and commits what
-// it changed. mutated says fn may have written tables of its own that other nodes must reload.
-func (s *Server) withAuthority(mutated bool, fn func()) error {
+// it changed. mutated says fn may have changed something that only a new generation would show.
+func (s *Server) withAuthority(mutated bool, requests int, fn func()) error {
 	d := s.durable
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	s.stats.batches.Add(1)
+	s.stats.requests.Add(int64(requests))
+	started := time.Now()
+	lap := func(into *atomic.Int64) {
+		now := time.Now()
+		into.Add(int64(now.Sub(started)))
+		started = now
+	}
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
@@ -74,12 +143,28 @@ func (s *Server) withAuthority(mutated bool, fn func()) error {
 	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, pgdb.AuthorityLock); err != nil {
 		return err
 	}
+	lap(&s.stats.lockWait)
 	if err := s.syncShared(tx); err != nil {
 		d.stale = true
 		return fmt.Errorf("sync from the database: %w", err)
 	}
-	fn()
-	if err := s.commitAuthorityIn(tx, mutated); err != nil {
+	lap(&s.stats.syncTime)
+	s.writeFailed.Store(false)
+	s.wrote.Store(false)
+	s.batch = tx
+	defer func() { s.batch = nil }()
+	if err := recovered(fn); err != nil {
+		d.stale = true
+		return err
+	}
+	lap(&s.stats.handlers)
+	// A request answered without its change recorded would be an answer that is not true.
+	if s.writeFailed.Load() {
+		d.stale = true
+		return errors.New("a change could not be recorded")
+	}
+	defer lap(&s.stats.commit)
+	if err := s.commitAuthorityIn(tx, mutated || s.wrote.Load()); err != nil {
 		// Memory now holds changes the database refused. Load it all again before the next batch.
 		d.stale = true
 		return err
@@ -87,106 +172,171 @@ func (s *Server) withAuthority(mutated bool, fn func()) error {
 	return nil
 }
 
-// syncShared takes over what other nodes committed since this node's generation.
+// syncShared takes over what other nodes committed since this node's generation. Usually that is a few
+// audit events, grants and rows; the whole checkpoint is read only when another node changed it.
 func (s *Server) syncShared(tx *sql.Tx) error {
 	d := s.durable
 	var generation int64
-	if err := tx.QueryRow(`SELECT generation FROM authority_checkpoint WHERE id=1`).Scan(&generation); err != nil {
+	var digest string
+	if err := tx.QueryRow(`SELECT generation, digest FROM authority_checkpoint WHERE id=1`).Scan(&generation, &digest); err != nil {
 		return err
 	}
 	if generation == d.generation && !d.stale {
 		return nil
 	}
-	var raw []byte
-	var digest string
-	if err := tx.QueryRow(`SELECT payload, digest FROM authority_checkpoint WHERE id=1`).Scan(&raw, &digest); err != nil {
-		return err
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
-		return fmt.Errorf("authority checkpoint integrity mismatch")
-	}
-	var checkpoint authorityCheckpoint
-	if err := json.Unmarshal(raw, &checkpoint); err != nil {
-		return err
-	}
+	s.stats.reloads.Add(1)
 
-	rows, err := tx.Query(`SELECT payload FROM authority_audit WHERE sequence > ? ORDER BY sequence`, d.auditCount)
-	if err != nil {
-		return err
+	// Read everything before changing anything in memory.
+	var checkpoint *authorityCheckpoint
+	if d.stale || digest != d.lastDigest {
+		s.stats.fullReloads.Add(1)
+		var raw []byte
+		if err := tx.QueryRow(`SELECT payload FROM authority_checkpoint WHERE id=1`).Scan(&raw); err != nil {
+			return err
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(raw)) != digest {
+			return fmt.Errorf("authority checkpoint integrity mismatch")
+		}
+		checkpoint = new(authorityCheckpoint)
+		if err := json.Unmarshal(raw, checkpoint); err != nil {
+			return err
+		}
 	}
 	var events []audit.Event
-	for rows.Next() {
+	err := eachRow(tx, `SELECT payload FROM authority_audit WHERE sequence > ? ORDER BY sequence`, d.auditCount, func(rows *sql.Rows) error {
 		var payload []byte
 		var event audit.Event
 		if err := rows.Scan(&payload); err != nil {
-			rows.Close()
 			return err
 		}
 		if err := json.Unmarshal(payload, &event); err != nil {
-			rows.Close()
 			return err
 		}
 		events = append(events, event)
-	}
-	if err := rows.Close(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	for name, codec := range s.checkpointStores() {
-		if len(checkpoint.Stores[name]) == 0 {
-			if addedStores[name] {
-				continue
-			}
-			return fmt.Errorf("authority checkpoint missing %s", name)
-		}
-		if name == "sessions" {
-			err = s.sessionStore.ReplaceFromCheckpoint(checkpoint.Stores[name], events)
-		} else {
-			err = codec.RestoreCheckpoint(checkpoint.Stores[name])
-		}
-		if err != nil {
-			return fmt.Errorf("restore %s: %w", name, err)
-		}
-	}
-	s.recoveryMu.Lock()
-	s.recoveryRestores = checkpoint.Restorations
-	s.recoveryMu.Unlock()
-
+	var instanceRows []string
+	var syncRows [][2]string
 	since := d.generation
 	if d.stale {
-		s.minter.ForgetGrants()
 		since = 0
+	} else { // a stale node reads these tables whole, below
+		if err := eachRow(tx, `SELECT body FROM agent_instances WHERE generation > ?`, since, func(rows *sql.Rows) error {
+			var body string
+			err := rows.Scan(&body)
+			instanceRows = append(instanceRows, body)
+			return err
+		}); err != nil {
+			return err
+		}
+		if err := eachRow(tx, `SELECT instance, body FROM audit_sync_state WHERE generation > ?`, since, func(rows *sql.Rows) error {
+			var row [2]string
+			err := rows.Scan(&row[0], &row[1])
+			syncRows = append(syncRows, row)
+			return err
+		}); err != nil {
+			return err
+		}
 	}
-	if err := s.loadGrants(tx, since); err != nil {
+	grants, err := readGrants(tx, since)
+	if err != nil {
 		return err
+	}
+	if d.stale {
+		// These replace what is held, so doing it again after a later failure is safe.
+		db := s.sessionStore.PersistenceDB() // not the lock pool: these stores keep what they are given
+		if err := s.instances.Persist(db); err != nil {
+			return err
+		}
+		if err := s.auditSync.Persist(db); err != nil {
+			return err
+		}
+	}
+
+	// From here on nothing reads the database: a read that failed halfway would leave events added
+	// twice by the next attempt.
+	if checkpoint != nil {
+		for name, codec := range s.checkpointStores() {
+			if len(checkpoint.Stores[name]) == 0 {
+				if addedStores[name] {
+					continue
+				}
+				return fmt.Errorf("authority checkpoint missing %s", name)
+			}
+			if name == "sessions" {
+				err = s.sessionStore.ReplaceFromCheckpoint(checkpoint.Stores[name], events)
+			} else {
+				err = codec.RestoreCheckpoint(checkpoint.Stores[name])
+			}
+			if err != nil {
+				return fmt.Errorf("restore %s: %w", name, err)
+			}
+		}
+		s.recoveryMu.Lock()
+		s.recoveryRestores = checkpoint.Restorations
+		s.recoveryMu.Unlock()
+	} else {
+		s.sessionStore.AddCommittedEvents(events)
+	}
+	if d.stale {
+		s.minter.ForgetGrants()
+	}
+	for _, body := range instanceRows {
+		if err := s.instances.Apply(body); err != nil {
+			return err
+		}
+	}
+	s.applyGrants(grants)
+	for _, row := range syncRows {
+		s.auditSync.Apply(row[0], row[1])
 	}
 	if err := s.auditStore.Rebase(d.auditCount, events, d.stale); err != nil {
 		return err
 	}
 	d.auditCount += len(events)
 	d.generation, d.lastDigest, d.stale = generation, digest, false
-
-	db := s.sessionStore.PersistenceDB() // not the lock pool: these stores keep what they are given
-	if err := s.instances.Persist(db); err != nil {
-		return err
-	}
-	if err := s.auditSync.Persist(db); err != nil {
-		return err
-	}
 	return nil
 }
 
-func (s *Server) loadGrants(tx *sql.Tx, since int64) error {
-	rows, err := tx.Query(`SELECT body FROM authority_grant WHERE generation > ?`, since)
+func eachRow(tx *sql.Tx, query string, since any, row func(*sql.Rows) error) error {
+	rows, err := tx.Query(query, since)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var records []authz.GrantRecord
 	for rows.Next() {
+		if err := row(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Server) loadGrants(tx *sql.Tx, since int64) error {
+	records, err := readGrants(tx, since)
+	if err != nil {
+		return err
+	}
+	s.applyGrants(records)
+	return nil
+}
+
+// applyGrants takes over grant records, including which agent instance holds each grant.
+func (s *Server) applyGrants(records []authz.GrantRecord) {
+	s.minter.ApplyGrants(records)
+	for _, g := range records {
+		if g.Instance != "" {
+			s.instances.RecordGrant(g.Instance, g.ID, time.Unix(g.Exp, 0))
+		}
+	}
+}
+
+func readGrants(tx *sql.Tx, since int64) ([]authz.GrantRecord, error) {
+	var records []authz.GrantRecord
+	err := eachRow(tx, `SELECT body FROM authority_grant WHERE generation > ?`, since, func(rows *sql.Rows) error {
 		var body string
 		var record authz.GrantRecord
 		if err := rows.Scan(&body); err != nil {
@@ -196,12 +346,9 @@ func (s *Server) loadGrants(tx *sql.Tx, since int64) error {
 			return err
 		}
 		records = append(records, record)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	s.minter.ApplyGrants(records)
-	return nil
+		return nil
+	})
+	return records, err
 }
 
 func saveGrants(tx *sql.Tx, records []authz.GrantRecord, generation int64) error {
@@ -217,5 +364,17 @@ func saveGrants(tx *sql.Tx, records []authz.GrantRecord, generation int64) error
 			return err
 		}
 	}
+	return nil
+}
+
+// recovered runs fn and returns a panic as an error, so that the batch is rolled back.
+func recovered(fn func()) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("[bapcontrolplane] panic: %v\n%s", p, debug.Stack())
+			err = fmt.Errorf("handler panic: %v", p)
+		}
+	}()
+	fn()
 	return nil
 }

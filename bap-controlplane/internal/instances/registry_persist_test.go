@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -31,13 +32,15 @@ func TestInstancesSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r1.RecordGrant(root.ID, "grant-1")
+	r1.RecordGrant(root.ID, "grant-1", time.Now().Add(time.Hour))
 
 	r2 := open() // the control plane restarted
 	if got, ok := r2.Get(kid.ID); !ok || got.Parent != root.ID || !r2.Usable(kid.ID) {
 		t.Fatalf("child after restart: %+v ok=%v", got, ok)
 	}
-	if got, _ := r2.Get(root.ID); len(got.Grants) != 1 {
+	// Not in the row: a grant stops working when a single node restarts, and nodes that share a database
+	// keep each grant in a record of its own.
+	if got, _ := r2.Get(root.ID); len(got.Grants) != 0 {
 		t.Fatalf("grants after restart: %v", got.Grants)
 	}
 	if _, _, err := r2.RevokeSubtree(root.ID, "test"); err != nil {

@@ -28,7 +28,8 @@ func (s *TokenMinter) MarshalCheckpoint() ([]byte, error) {
 		Workstations: s.workstationGrants,
 	}
 	if s.shared != nil {
-		state.Epoch, state.NextStatusIdx = s.authorityEpoch, s.nextStatusIdx
+		// Not the status list counter: it changes with every grant, and the database holds it.
+		state.Epoch = s.authorityEpoch
 	}
 	return json.Marshal(state)
 }
@@ -55,7 +56,8 @@ func (s *TokenMinter) RestoreCheckpoint(raw []byte) error {
 		if s.authorityEpoch != state.Epoch {
 			s.authorityEpoch = state.Epoch
 		}
-		s.nextStatusIdx = state.NextStatusIdx
+		// Written by earlier versions. Never lowered.
+		s.nextStatusIdx = max(s.nextStatusIdx, state.NextStatusIdx)
 	}
 
 	return nil

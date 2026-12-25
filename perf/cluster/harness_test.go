@@ -230,12 +230,14 @@ func (c cluster) allow(t *testing.T, node string) {
 }
 
 type grant struct {
+	instance       string // the agent instance the grant belongs to
 	token, session string
 	key            key
 }
 
-// issue registers a fresh agent instance on a node and gets it a grant there.
-func (c cluster) issue(t *testing.T, node string, ws workstation, uses int) grant {
+// request registers a fresh agent instance on a node and asks it for a grant there. The reply is the
+// token endpoint's: the caller decides whether a refusal is a failure.
+func (c cluster) request(t *testing.T, node string, ws workstation, uses int) (grant, reply) {
 	t.Helper()
 	g := grant{key: newKey(t), session: unique("sess")}
 	registerURL := c.issuer.String() + "/api/v1/instances/register"
@@ -246,6 +248,7 @@ func (c cluster) issue(t *testing.T, node string, ws workstation, uses int) gran
 	if r.status != http.StatusOK {
 		t.Fatalf("register instance on %s: %s", node, r)
 	}
+	g.instance, _ = r.json()["instance_id"].(string)
 	tokenURL := c.issuer.String() + "/oauth2/token"
 	form := url.Values{
 		"grant_type":            {"urn:ietf:params:oauth:grant-type:token-exchange"},
@@ -258,6 +261,12 @@ func (c cluster) issue(t *testing.T, node string, ws workstation, uses int) gran
 	r = c.call(t, node, "POST", "/oauth2/token", map[string]string{"Content-Type": "application/x-www-form-urlencoded",
 		"DPoP": g.key.proof("POST", tokenURL, ""), "X-BAP-Host-Proof": ws.key.proof("POST", tokenURL, ws.credential)}, form.Encode())
 	g.token, _ = r.json()["access_token"].(string)
+	return g, r
+}
+
+func (c cluster) issue(t *testing.T, node string, ws workstation, uses int) grant {
+	t.Helper()
+	g, r := c.request(t, node, ws, uses)
 	if r.status != http.StatusOK || g.token == "" {
 		t.Fatalf("token on %s: %s", node, r)
 	}

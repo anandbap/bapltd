@@ -2,7 +2,9 @@
 # Runs the cluster harness with Docker Compose.
 #
 #   run.sh correctness   the two-node tests, against cp1-cp3 behind the load balancer
+#   run.sh failover      kill a node and restart the database while the cluster is in use
 #   run.sh baseline      the load generator against one node (AGENTS, DURATION)
+#   run.sh three         the same load against three nodes behind the load balancer
 #   run.sh up            a small load, then leave everything running to look at the dashboards
 #   run.sh down          remove it all
 #
@@ -38,8 +40,8 @@ single_node() {
 load() { # agents duration extra-flags...
   local agents=$1 duration=$2; shift 2
   compose --profile run run --rm --no-deps agents bap-loadtest \
-    -cp http://cp1:8080 -gateway http://gateway:8081 -agents "$agents" -duration "$duration" \
-    -setup "$setup" -version "branch $(git rev-parse --short HEAD)" -out /results "$@"
+    -cp "${cp:-http://cp1:8080}" -nodes "${nodes:-${cp:-http://cp1:8080}}" -gateway http://gateway:8081 -agents "$agents" -duration "$duration" \
+    -setup "$setup" -version "branch $(git rev-parse --short HEAD)" -out "${out:-/results}" "$@"
 }
 
 if [ "$mode" = down ]; then down; exit 0; fi
@@ -51,9 +53,9 @@ correctness)
   trap 'collect; down' EXIT
   compose up -d --no-build db dbapi cp1 cp2 cp3 lb gateway
   status=0
-  compose --profile run run --rm agents cluster.test -test.v -test.timeout 10m 2>&1 | tee "$results/correctness.log" || status=$?
+  compose --profile run run --rm agents cluster.test -test.v -test.timeout 10m -test.skip '^TestFailover' 2>&1 | tee "$results/correctness.log" || status=$?
   # A run that tested nothing must not pass.
-  total=$(compose --profile run run --rm --no-deps agents cluster.test -test.list '.*' | grep -c '^Test')
+  total=$(compose --profile run run --rm --no-deps agents cluster.test -test.list '.*' | grep '^Test' | grep -vc '^TestFailover')
   passed=$(grep -c '^--- PASS' "$results/correctness.log" || true)
   gaps=$(grep -c 'KNOWN GAP' "$results/correctness.log" || true)
   {
@@ -74,22 +76,58 @@ correctness)
     exit 1
   fi
   ;;
+failover)
+  trap 'collect; down' EXIT
+  dir=$results/failover
+  rm -rf "$dir"; mkdir -p "$dir"; chmod 777 "$dir"
+  compose up -d --no-build db dbapi cp1 cp2 cp3 lb gateway
+  compose --profile run run --rm -T -e BAP_FAILOVER_DIR=/results/failover agents \
+    cluster.test -test.v -test.timeout 10m -test.run '^TestFailover' >"$results/failover.log" 2>&1 &
+  test=$!
+  # The test asks for each step in turn by creating a file of that name.
+  for step in kill-cp1 start-cp1 restart-cpdb; do
+    while [ ! -e "$dir/$step" ] && kill -0 "$test" 2>/dev/null; do sleep 0.2; done
+    [ -e "$dir/$step" ] || break
+    case $step in
+    kill-cp1) compose kill cp1 ;;
+    start-cp1) compose start cp1 ;;
+    restart-cpdb) compose restart cpdb ;;
+    esac
+    touch "$dir/$step.done"
+  done
+  status=0
+  wait "$test" || status=$?
+  cat "$results/failover.log"
+  {
+    echo "## Failover"
+    echo
+    echo '```'
+    grep -E '^ *--- |failover_test.go' "$results/failover.log" || true
+    echo '```'
+  } >"$results/failover.md"
+  if [ "$status" -ne 0 ] || ! grep -q '^--- PASS: TestFailover' "$results/failover.log"; then
+    echo "failover test failed, or did not run" >&2
+    exit 1
+  fi
+  ;;
+three)
+  trap 'collect; down' EXIT
+  single_node # the same size for each node as in the one-node baseline
+  export CLUSTER_ISSUER=http://lb:8080 CLUSTER_GATEWAY_CP=http://lb:8080
+  setup="Docker on $(nproc) cores: three control-plane nodes (${CLUSTER_NODE_CPUS} CPU each), gateway ${CLUSTER_GATEWAY_CPUS}, load ${CLUSTER_AGENT_CPUS}"
+  mkdir -p "$results/three"; chmod 777 "$results/three"; rm -f "$results/three/report.md"
+  compose up -d --no-build db dbapi cp1 cp2 cp3 lb gateway
+  # A measurement, not a verdict: some checks cover state that is still per node.
+  cp=http://lb:8080 nodes=http://cp1:8080,http://cp2:8080,http://cp3:8080 out=/results/three load "${AGENTS:-200}" "${DURATION:-30s}" ||
+    echo "::warning::Some checks failed against three nodes; see the three-node report"
+  [ -f "$results/three/report.md" ]
+  ;;
 baseline)
   trap 'collect; down' EXIT
   single_node
   compose up -d --no-build db dbapi cp1 gateway
   rm -f "$results/report.md"
-  status=0
-  load "${AGENTS:-200}" "${DURATION:-30s}" || status=$?
-  # A baseline is a measurement: requests that fail under load are recorded, not judged. Any other
-  # failed check, or a load generator that did not finish, still fails the run.
-  if [ "$status" -ne 0 ]; then
-    if [ "$status" -ne 1 ] || [ ! -f "$results/report.md" ] ||
-      grep -F '| FAIL |' "$results/report.md" | grep -qv 'under load'; then
-      exit "$status"
-    fi
-    echo "::warning::Some requests failed under load; see the baseline report"
-  fi
+  load "${AGENTS:-200}" "${DURATION:-30s}"
   ;;
 up)
   if [ -n "${CI:-}" ] && [ -z "${CODESPACES:-}" ]; then echo "up is for a Codespace or your own machine, not CI" >&2; exit 1; fi
@@ -106,7 +144,7 @@ Stop with: bash perf/cluster/run.sh down
 EOF
   ;;
 *)
-  echo "usage: run.sh correctness|baseline|up|down" >&2
+  echo "usage: run.sh correctness|failover|baseline|three|up|down" >&2
   exit 2
   ;;
 esac

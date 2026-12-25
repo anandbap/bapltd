@@ -16,6 +16,12 @@ type checkpointState struct {
 	Recommendations []Recommendation
 	// WriteApproval is absent from older checkpoints, which means the defaults.
 	WriteApproval *WriteApprovalSettings
+	// The rest are absent from older checkpoints, which means: keep what the settings file held. They
+	// are written empty rather than omitted, so that removing the last entry is not read as absent.
+	GrantRules     *GrantRules
+	Danger         map[string]map[string]DangerEntry
+	AgentApprovals map[string]AgentApproval
+	AgentRoles     map[string]AgentRole
 }
 
 // UseCheckpointPersistence disables legacy per-setting file writes once the server's atomic
@@ -42,6 +48,16 @@ func (s *Store) MarshalCheckpoint() ([]byte, error) {
 	if effects == nil {
 		effects = map[string][]string{}
 	}
+	danger, approvals, roles := s.dangerOn, s.agentApprovals, s.agentRoles
+	if danger == nil {
+		danger = map[string]map[string]DangerEntry{}
+	}
+	if approvals == nil {
+		approvals = map[string]AgentApproval{}
+	}
+	if roles == nil {
+		roles = map[string]AgentRole{}
+	}
 	return json.Marshal(checkpointState{
 		Bundle:          s.bundle,
 		Tiers:           s.tierBundles,
@@ -50,6 +66,10 @@ func (s *Store) MarshalCheckpoint() ([]byte, error) {
 		Effects:         effects,
 		Recommendations: s.recommendations,
 		WriteApproval:   s.writeApproval,
+		GrantRules:      s.grantRules,
+		Danger:          danger,
+		AgentApprovals:  approvals,
+		AgentRoles:      roles,
 	})
 }
 
@@ -79,6 +99,10 @@ func (s *Store) RestoreCheckpoint(raw []byte) error {
 	s.approvedEffects = state.Effects
 	s.recommendations = state.Recommendations
 	s.writeApproval = state.WriteApproval
-
+	// Older checkpoints have none of these: keep what the settings file held. Newer ones always write
+	// Danger, so there a missing rule set really is "no rules".
+	if state.Danger != nil {
+		s.grantRules, s.dangerOn, s.agentApprovals, s.agentRoles = state.GrantRules, state.Danger, state.AgentApprovals, state.AgentRoles
+	}
 	return nil
 }
