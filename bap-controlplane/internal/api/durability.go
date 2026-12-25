@@ -85,6 +85,9 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	_, _ = db.Exec(`ALTER TABLE authority_audit ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_authority_audit_session_id ON authority_audit(session_id, sequence)`)
 	d := &durableState{db: db}
+	if s.shared {
+		d.db = s.lockDB // the authority transaction must not take the handlers' connection
+	}
 	var raw []byte
 	var digest string
 	err := db.QueryRow(`SELECT generation, payload, digest FROM authority_checkpoint WHERE id=1`).Scan(&d.generation, &raw, &digest)

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -65,6 +66,7 @@ type Server struct {
 	dbCA                dbAuthority
 	durable             *durableState
 	shared              bool // several nodes share one PostgreSQL database (cluster.go)
+	lockDB              *sql.DB
 	pilotRoster         *pilot.Roster
 	pilotRosterRevision string
 	registry            *registry.Store

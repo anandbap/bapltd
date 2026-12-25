@@ -24,9 +24,12 @@ import (
 
 // EnableSharedAuthority makes EnableDurability share its state with other nodes. Call it first, and
 // hold pgdb.Lock until EnableDurability returns.
-func (s *Server) EnableSharedAuthority() error {
+//
+// lockDB is a pool of its own for the transaction that holds the authority lock. Handlers write
+// through the session pool while that transaction is open, and that pool has a single connection.
+func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 	db := s.sessionStore.PersistenceDB()
-	if db == nil {
+	if db == nil || lockDB == nil || lockDB == db {
 		return fmt.Errorf("shared authority requires PostgreSQL")
 	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS authority_grant (grant_id TEXT PRIMARY KEY, body TEXT NOT NULL, expires INTEGER NOT NULL, generation INTEGER NOT NULL);
@@ -44,6 +47,7 @@ func (s *Server) EnableSharedAuthority() error {
 		return n == 1, err
 	})
 	s.shared = true
+	s.lockDB = lockDB
 	go s.pruneShared(db)
 	return nil
 }
@@ -165,7 +169,7 @@ func (s *Server) syncShared(tx *sql.Tx) error {
 	d.auditCount += len(events)
 	d.generation, d.lastDigest, d.stale = generation, digest, false
 
-	db := d.db
+	db := s.sessionStore.PersistenceDB() // not the lock pool: these stores keep what they are given
 	if err := s.instances.Persist(db); err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -485,8 +486,10 @@ func runStart(args []string) {
 
 	// Nodes starting together would otherwise race to create the tables and the first checkpoint.
 	unlockStartup := func() {}
+	var lockDB *sql.DB // kept open: each batch of requests holds the authority lock on it
 	if shared {
-		lockDB, err := pgdb.Open(resolvedDB)
+		var err error
+		lockDB, err = pgdb.Open(resolvedDB)
 		if err != nil {
 			log.Fatalf("[bapcontrolplane] database unavailable: %v", err)
 		}
@@ -494,7 +497,7 @@ func runStart(args []string) {
 		if err != nil {
 			log.Fatalf("[bapcontrolplane] database unavailable: %v", err)
 		}
-		unlockStartup = func() { unlock(); lockDB.Close() }
+		unlockStartup = unlock
 	}
 
 	sessionStore, err := session.NewStoreWithDB(resolvedDB)
@@ -508,7 +511,7 @@ func runStart(args []string) {
 
 	server := api.NewServer(regStore, otcStore, minter, policyStore, auditStore, sessionStore)
 	if shared {
-		if err := server.EnableSharedAuthority(); err != nil {
+		if err := server.EnableSharedAuthority(lockDB); err != nil {
 			log.Fatalf("Shared authority unavailable: %v", err)
 		}
 	}
