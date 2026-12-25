@@ -6,8 +6,7 @@ on:
   pull_request:
     paths:
       - "bap-controlplane/**"
-      - "bap-edge/internal/spireapi/**"
-      - "bap-edge/go.mod"
+      - "bap-edge/**"
       - "perf/spire/**"
       - ".github/workflows/spire-interop.yml"
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -569,15 +570,26 @@ func (s *Server) IngestActivity(event *types.AgentActivityEvent) {
 		}
 	}
 
+	s.recordActivity(event)
+	s.broadcastActivity(event)
+}
+
+// recordActivity adds an event seen on this node, and shares it with the others.
+func (s *Server) recordActivity(event *types.AgentActivityEvent) {
+	s.appendActivity(event)
+	if s.feed != nil {
+		s.feed.add(feedActivity, event)
+	}
+}
+
+// appendActivity keeps the newest 1,000 events.
+func (s *Server) appendActivity(event *types.AgentActivityEvent) {
 	s.activityMu.Lock()
+	defer s.activityMu.Unlock()
 	s.activities = append(s.activities, event)
-	// Cap in-memory history at 1,000 events
 	if len(s.activities) > 1000 {
 		s.activities = s.activities[len(s.activities)-1000:]
 	}
-	s.activityMu.Unlock()
-
-	s.broadcastActivity(event)
 }
 
 func (s *Server) broadcastActivity(event *types.AgentActivityEvent) {
@@ -823,7 +835,7 @@ func (s *Server) handleActivityCategories(w http.ResponseWriter, r *http.Request
 			return
 		}
 		s.categoriesMu.Lock()
-		s.customCategories = append(s.customCategories, req)
+		s.customCategories = append(slices.DeleteFunc(s.customCategories, func(c types.WorkCategoryMeta) bool { return c.ID == req.ID }), req)
 		s.categoriesMu.Unlock()
 
 		writeJSON(w, http.StatusCreated, map[string]any{
@@ -1510,12 +1522,7 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 	recent := s.activities[start:]
 	s.activityMu.RUnlock()
 
-	var payload any = recent
-	if !s.isAdminViewer(r) && (s.adminToken != "" || !isLoopbackAddress(r.RemoteAddr)) {
-		payload = redactedTelemetry(recent)
-	}
-
-	snapData, _ := json.Marshal(payload)
+	snapData := s.streamData(r, recent)
 	_, _ = fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", snapData)
 	flusher.Flush()
 
@@ -1528,11 +1535,7 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 			return
 		case ev := <-subChan:
 			if ev != nil {
-				var outEv any = ev
-				if !s.isAdminViewer(r) && (s.adminToken != "" || !isLoopbackAddress(r.RemoteAddr)) {
-					outEv = redactedTelemetry(ev)
-				}
-				data, _ := json.Marshal(outEv)
+				data := s.streamData(r, ev)
 				_, _ = fmt.Fprintf(w, "event: activity\ndata: %s\n\n", data)
 				flusher.Flush()
 			}
@@ -1542,6 +1545,20 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// streamData is what the activity stream sends this reader.
+func (s *Server) streamData(r *http.Request, value any) []byte {
+	// Asked first: a session expiring between the two checks must not let an event through unfiltered.
+	email, viewer := s.viewerEmail(r)
+	if !s.isAdminViewer(r) && (s.adminToken != "" || !isLoopbackAddress(r.RemoteAddr)) {
+		value = redactedTelemetry(value)
+	}
+	data, _ := json.Marshal(value)
+	if viewer {
+		data, _ = filterPrompts(data, email) // nil when unreadable: nothing is sent
+	}
+	return data
 }
 
 // POST /api/activity/ingest & /api/v1/activity/ingest

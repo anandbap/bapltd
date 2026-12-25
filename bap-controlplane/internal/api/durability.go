@@ -70,12 +70,13 @@ type authorityCheckpoint struct {
 func (s *Server) checkpointStores() map[string]checkpointCodec {
 	return map[string]checkpointCodec{"registry": s.registry, "policy": s.policyStore, "sessions": s.sessionStore,
 		"tokens": s.minter, "otc": s.otcStore, "governance": s.govStore, "escalations": s.escalationMgr,
-		"write_approvals": s.writeApprovals, "intents": s.intentMgr, "device_sign_ins": deviceSignIns{s}}
+		"write_approvals": s.writeApprovals, "intents": s.intentMgr, "device_sign_ins": deviceSignIns{s},
+		"saas_bindings": s.saasTokenMgr, "step_ups": s.endpointMgr, "work_categories": customWorkCategories{s}}
 }
 
 // Stores added after checkpoints were first written. An older checkpoint lacks them, and they start
 // empty. Every other store must be present.
-var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true}
+var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true, "saas_bindings": true, "step_ups": true, "work_categories": true}
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.
@@ -330,7 +331,7 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 var sharedUnlocked = map[string]bool{"/.well-known/jwks.json": true, "/.well-known/spiffe-bundle.json": true, authorityStatsPath: true}
 
 func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
-	r = withProviderIdentity(r)
+	r = s.withProviderIdentity(r)
 	if s.durable == nil {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -342,9 +343,10 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 		s.serveUnlocked(w, r)
 		return
 	}
-	// MCP sign-in records used codes and audits tool calls there, so those two must be committed too.
-	mcpWrites := s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
-	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !mcpWrites {
+	// MCP sign-in records used codes and audits tool calls there, and /my audits each session read, so
+	// those must be committed too.
+	writes := r.URL.Path == "/my" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
+	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !writes {
 		s.mux.ServeHTTP(w, r)
 		return
 	}

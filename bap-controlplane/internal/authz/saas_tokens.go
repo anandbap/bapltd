@@ -39,6 +39,9 @@ type SaaSTokenBinding struct {
 	RevokeReason   string    `json:"revoke_reason,omitempty"`
 }
 
+// maxBindings keeps one caller from growing the checkpoint without limit. They live 15 minutes at most.
+const maxBindings = 10000
+
 // SaaSTokenManager governs the issuance, session-binding, and verification of SaaS OAuth tokens
 type SaaSTokenManager struct {
 	mu           sync.RWMutex
@@ -139,6 +142,16 @@ func (m *SaaSTokenManager) BindToken(provider, customTokenID, sessionID, agentID
 	// Binding an ID again would replace its session and undo a revocation or a spent use.
 	if _, exists := m.tokens[tokenID]; exists {
 		return nil, ErrTokenExists
+	}
+	if len(m.tokens) >= maxBindings {
+		for id, b := range m.tokens {
+			if time.Now().After(b.ExpiresAt) {
+				delete(m.tokens, id)
+			}
+		}
+		if len(m.tokens) >= maxBindings {
+			return nil, errors.New("too many live SaaS token bindings; retry when some have expired")
+		}
 	}
 
 	if ttl <= 0 {

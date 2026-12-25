@@ -44,6 +44,8 @@ type agentActivity struct {
 	recent   []agentCall
 	observed map[policy.GrantRule]int
 	db       *sql.DB
+	// publish, when set, sends a new call to the other nodes.
+	publish func(agentCall)
 }
 
 func newAgentActivity(db *sql.DB) *agentActivity {
@@ -82,6 +84,13 @@ func (a *agentActivity) load(db *sql.DB) error {
 }
 
 func (a *agentActivity) record(c agentCall) {
+	if a.publish != nil {
+		a.publish(c)
+	}
+	a.keep(c)
+}
+
+func (a *agentActivity) keep(c agentCall) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.recent = append(a.recent, c)

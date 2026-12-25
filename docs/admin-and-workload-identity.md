@@ -7,7 +7,8 @@ Set `BAP_OIDC_ISSUER_URL`, `BAP_OIDC_CLIENT_ID` (and `BAP_OIDC_CLIENT_SECRET`), 
 
 - `BAP_ADMIN_GROUPS`: comma-separated groups that may change things.
 - `BAP_VIEWER_GROUPS`: groups that may only read the dashboard and lists. Not the
-  SaaS and STS token lists, which hold live credentials.
+  SaaS and STS token lists, which hold live credentials. A viewer sees
+  prompts and replies only in their own sessions.
 
 Then open `<issuer>/admin/signin`. A sign-in lasts an hour, so removing someone from a group takes
 effect within the hour. Each change an administrator makes is written to the audit trail with their
@@ -18,6 +19,11 @@ keep it in a safe and rotate it.
 
 **Upgrading:** workloads that already exchange a federated SVID for grants are now held to your grant
 rules, and can be revoked like any other instance.
+
+**With only Google or GitHub**, name administrators by address: `BAP_ADMIN_EMAILS=you@example.com`. Open
+`<control plane>/admin/signin`. The provider's client settings and callback addresses are those of machine
+enrollment. Changes are recorded under that address. With a company provider the list is ignored:
+use `BAP_ADMIN_GROUPS`. Keep the admin token set, as the emergency key.
 
 ## Tenants
 
@@ -57,3 +63,17 @@ matching `BAP_SPIRE_AGENTS` entry, or `BAP_SPIRE=off`.
 
 A JWT-SVID is not bound to a key, so it is accepted once; `bapedge` asks for a new one at each
 launch. Someone who steals one before it is used gets the attested instance instead.
+
+## My history (every person, their own sessions)
+
+`<control plane>/my`, or `bapedge history --mine`. A person signs in and sees their own sessions, with
+prompts and replies where capture was on. It is read-only and lasts 15 minutes. No group or role is needed, and the workstation's credential does not open it.
+
+Which sign-ins it offers follows what is configured: the company provider (`BAP_OIDC_ISSUER_URL`,
+with `<issuer>/admin/callback` registered), Google and GitHub (the same client settings and callback
+addresses as machine enrollment). Sessions are matched by email, so sign in with the address your
+machine was enrolled with. When a company provider is configured it is the only one offered, so that a
+personal account cannot outlive the company one. Each session opened is recorded in the audit log.
+
+The company provider must control or verify email addresses, since BAP matches people by them. For
+Microsoft Entra, use your single-tenant issuer.

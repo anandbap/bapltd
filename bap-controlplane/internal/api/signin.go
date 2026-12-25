@@ -45,18 +45,22 @@ func deviceStateCode(r *http.Request) (string, bool) {
 
 // withProviderIdentity asks the identity provider who signed in, before the request takes its turn
 // for the authority lock: a slow provider must not stop the control plane.
-func withProviderIdentity(r *http.Request) *http.Request {
+func (s *Server) withProviderIdentity(r *http.Request) *http.Request {
 	var lookup func(r *http.Request, code string) string
 	switch r.URL.Path {
 	case "/api/v1/auth/callback/google":
 		lookup = googleEmail
 	case "/api/v1/auth/callback/github":
 		lookup = githubEmail
+		if state := r.URL.Query().Get("state"); strings.HasPrefix(state, myStatePrefix) || strings.HasPrefix(state, adminStatePrefix) {
+			lookup = githubVerifiedEmail
+		}
 	default:
 		return r
 	}
 	code := r.URL.Query().Get("code")
-	if _, ok := deviceStateCode(r); !ok || code == "" {
+	_, device := deviceStateCode(r)
+	if (!device && !s.mySignInState(r) && !s.adminSignInState(r)) || code == "" {
 		return r
 	}
 	return r.WithContext(context.WithValue(r.Context(), providerEmailKey{}, lookup(r, code)))
@@ -161,4 +165,50 @@ func githubEmail(_ *http.Request, code string) string {
 		return user.Login + "@users.noreply.github.com"
 	}
 	return ""
+}
+
+type githubAddress struct {
+	Email    string `json:"email"`
+	Primary  bool   `json:"primary"`
+	Verified bool   `json:"verified"`
+}
+
+// githubVerifiedEmail is githubEmail for reading one's own history: only an address GitHub says it
+// has verified, never the profile's text or a made-up one.
+func githubVerifiedEmail(_ *http.Request, code string) string {
+	id, secret := providerSetting("GITHUB_CLIENT_ID"), providerSetting("GITHUB_CLIENT_SECRET")
+	if id == "" || secret == "" {
+		return ""
+	}
+	var token providerToken
+	form := url.Values{"code": {code}, "client_id": {id}, "client_secret": {secret}}
+	if !providerJSON(http.MethodPost, "https://github.com/login/oauth/access_token", "", form, &token) || token.AccessToken == "" {
+		return ""
+	}
+	var user struct {
+		Email string `json:"email"`
+	}
+	var emails []githubAddress
+	if !providerJSON(http.MethodGet, "https://api.github.com/user", token.AccessToken, nil, &user) ||
+		!providerJSON(http.MethodGet, "https://api.github.com/user/emails", token.AccessToken, nil, &emails) {
+		return ""
+	}
+	return pickVerified(user.Email, emails)
+}
+
+// pickVerified prefers the public address, which enrollment uses, and else the primary one.
+func pickVerified(public string, emails []githubAddress) string {
+	primary := ""
+	for _, e := range emails {
+		if !e.Verified {
+			continue
+		}
+		if strings.EqualFold(e.Email, public) {
+			return e.Email
+		}
+		if e.Primary {
+			primary = e.Email
+		}
+	}
+	return primary
 }

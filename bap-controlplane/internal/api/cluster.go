@@ -56,8 +56,17 @@ func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 	s.instances.Write = func(id, body string) { s.writeRow("agent_instances", "id", id, body) }
 	s.auditSync.Write = func(id, body string) { s.writeRow("audit_sync_state", "instance", id, body) }
 	s.mux.HandleFunc(authorityStatsPath, s.requireAdminAuth(s.handleAuthorityStats))
+	feed, err := newNodeFeed(db, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, int64(feedLockKey))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.shareFeeds(feed)
 	s.shared = true
 	s.lockDB = lockDB
+	go s.runFeeds()
 	return nil
 }
 
