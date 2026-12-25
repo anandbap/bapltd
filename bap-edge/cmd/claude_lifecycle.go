@@ -454,6 +454,10 @@ func RunClaude(args []string) (result error) {
 	if err != nil {
 		return fmt.Errorf("corporate mirror settings: %w", err)
 	}
+	shellEnv, err := claudeShellEnv()
+	if err != nil {
+		return err
+	}
 	child, err := startClaude(func() (*exec.Cmd, error) {
 		child, err := claudeCLICommand(ctx, bin, append(launchArgs, downstream...)...)
 		if err != nil {
@@ -463,7 +467,7 @@ func RunClaude(args []string) (result error) {
 		child.Env = append(os.Environ(), "LTD_SOURCE=claude-code", "BAP_SESSION_ID="+session, "BAP_SERVER_URL="+server, "BAP_CONTROL_PLANE_URL="+server, "BAP_BOUNDARY_GUIDANCE="+coverage.Guidance,
 			// Last, so that nothing already on PATH is replaced by what is beside bapedge.
 			"PATH="+os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(exe))
-		child.Env = append(child.Env, mirrors...)
+		child.Env = append(append(child.Env, mirrors...), shellEnv...)
 		return child, nil
 	})
 	if err != nil {
