@@ -15,6 +15,7 @@ import (
 var (
 	modadvapi32 = syscall.NewLazyDLL("advapi32.dll")
 	modkernel32 = syscall.NewLazyDLL("kernel32.dll")
+	modntdll    = syscall.NewLazyDLL("ntdll.dll")
 
 	procOpenProcessToken       = modadvapi32.NewProc("OpenProcessToken")
 	procCreateRestrictedToken  = modadvapi32.NewProc("CreateRestrictedToken")
@@ -27,6 +28,7 @@ var (
 	procAssignProcessToJobObject = modkernel32.NewProc("AssignProcessToJobObject")
 	procOpenProcess              = modkernel32.NewProc("OpenProcess")
 	procLocalFree                = modkernel32.NewProc("LocalFree")
+	procNtResumeProcess          = modntdll.NewProc("NtResumeProcess")
 )
 
 const (
@@ -47,8 +49,10 @@ const (
 	JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE          = 0x2000
 	JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION = 0x0400
 
-	PROCESS_SET_QUOTA = 0x0100
-	PROCESS_TERMINATE = 0x0001
+	PROCESS_SET_QUOTA      = 0x0100
+	PROCESS_TERMINATE      = 0x0001
+	PROCESS_SUSPEND_RESUME = 0x0800
+	createSuspended        = 0x00000004
 )
 
 type sidAndAttributes struct {
@@ -222,12 +226,13 @@ func AssignProcessToJob(hJob syscall.Handle, pid int) error {
 
 // ConfigureSandbox configures sandbox attributes for Windows.
 // It isolates process groups, hides console windows, applies the restricted token,
-// and preserves raw command line formatting.
+// and preserves raw command line formatting. The process is created suspended, so that it cannot run or
+// start others before it is in the job: whoever starts it must call PostStartProcess, which resumes it.
 func ConfigureSandbox(cmd *exec.Cmd) func() {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.CreationFlags = syscall.CREATE_NEW_PROCESS_GROUP
+	cmd.SysProcAttr.CreationFlags = syscall.CREATE_NEW_PROCESS_GROUP | createSuspended
 	cmd.SysProcAttr.HideWindow = true
 
 	// Apply Windows Restricted Token (strips all admin and debug privileges)
@@ -257,13 +262,19 @@ func ConfigureSandbox(cmd *exec.Cmd) func() {
 	}
 }
 
-// PostStartProcess assigns the started process to a Windows Job Object. It returns the cleanup and the
+// PostStartProcess assigns the started process to a Windows Job Object and lets it run. It returns the cleanup and the
 // name of what was actually applied to this process.
 func PostStartProcess(cmd *exec.Cmd) (func(), string) {
 	token := cmd.SysProcAttr != nil && cmd.SysProcAttr.Token != 0
 	if cmd.Process == nil || cmd.Process.Pid <= 0 {
 		return func() {}, appliedProfile(token, false)
 	}
+	// Whether or not the job can be had. A process that cannot be resumed is ended: it would hang.
+	defer func() {
+		if resumeProcess(cmd.Process.Pid) != nil {
+			_ = cmd.Process.Kill()
+		}
+	}()
 	hJob, err := CreateRestrictedJob()
 	if err != nil {
 		return func() {}, appliedProfile(token, false)
@@ -273,4 +284,17 @@ func PostStartProcess(cmd *exec.Cmd) (func(), string) {
 	return func() {
 		once.Do(func() { syscall.CloseHandle(hJob) })
 	}, appliedProfile(token, assigned)
+}
+
+// resumeProcess lets a suspended process run. It does nothing to one that is already running.
+func resumeProcess(pid int) error {
+	h, _, err := procOpenProcess.Call(uintptr(PROCESS_SUSPEND_RESUME), 0, uintptr(pid))
+	if h == 0 {
+		return err
+	}
+	defer syscall.CloseHandle(syscall.Handle(h))
+	if status, _, _ := procNtResumeProcess.Call(h); status != 0 {
+		return fmt.Errorf("NtResumeProcess: status %#x", status)
+	}
+	return nil
 }

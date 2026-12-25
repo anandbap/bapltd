@@ -86,3 +86,23 @@ func TestRestrictedTokenPrivileges(t *testing.T) {
 		}
 	}
 }
+
+// A command that ends at once must still be in the job. The process is held until it is assigned, so
+// being slow to assign it changes nothing.
+func TestAProcessWaitsForTheJob(t *testing.T) {
+	cmd := exec.Command("cmd.exe", "/d", "/c", "exit 0")
+	done := ConfigureSandbox(cmd)
+	defer done()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	cleanup, applied := PostStartProcess(cmd)
+	defer cleanup()
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if applied != "windows-restricted-token" {
+		t.Errorf("reported %q", applied)
+	}
+}
