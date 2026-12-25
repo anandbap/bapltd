@@ -86,6 +86,9 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		Fingerprint    string `json:"fingerprint,omitempty"`
 		Program        string `json:"program,omitempty"`
 		SPIRESVID      string `json:"spire_jwt_svid,omitempty"`
+		// RequestApproval asks for a request to be filed when this program has none.
+		RequestApproval bool   `json:"request_approval,omitempty"`
+		LocalID         string `json:"local_id,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
@@ -121,9 +124,14 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		}
 		caller.ParentRole = parent.Definition
 	}
-	definition, reason := s.approvalRefusal(caller, req.Program)
-	if reason != "" {
-		writeError(w, http.StatusForbidden, reason)
+	if req.LocalID != "" && (!strings.HasPrefix(req.LocalID, "local:") || len(req.LocalID) > 300) {
+		writeError(w, http.StatusBadRequest, "local_id must be a local: ID of at most 300 characters")
+		return
+	}
+	caller.LocalID = req.LocalID
+	definition, refused := s.approvalRefusal(caller, req.Program, req.RequestApproval)
+	if refused != nil {
+		writeJSON(w, http.StatusForbidden, refused)
 		return
 	}
 	// A SPIRE identity that does not check out refuses the registration; it never registers the

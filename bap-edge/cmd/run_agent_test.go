@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -12,6 +13,14 @@ func TestGovernedAgentName(t *testing.T) {
 	} {
 		if got, ok := GovernedAgentName(arg); got != want || ok != (want != "") {
 			t.Errorf("%q = %q, %v; want %q", arg, got, ok, want)
+		}
+	}
+}
+
+func TestAnAgentNamedByItsFileIsNotRunAsAPlainProgram(t *testing.T) {
+	for _, program := range []string{"claude.exe", filepath.Join("some", "Claude.EXE"), "codex.cmd"} {
+		if err := RunRun([]string{program}); err == nil || !strings.Contains(err.Error(), "is started with `bap run ") {
+			t.Errorf("%s: %v", program, err)
 		}
 	}
 }

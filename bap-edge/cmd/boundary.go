@@ -174,11 +174,16 @@ func RunLearn(args []string) error {
 
 // RunRun implements `bap run <agent> [args...]` and `bap run [--provider P] [--print] -- cmd args...`.
 func RunRun(args []string) error {
-	// An agent name launches it under governance; after `--` the same name is only sandboxed.
-	if len(args) > 0 {
-		if agent, ok := GovernedAgentName(args[0]); ok {
-			return runAgentLaunch(agent, args[1:])
-		}
+	// A program name launches it under governance; after `--` the same name is only sandboxed.
+	request := len(args) > 0 && args[0] == "--request-registration"
+	if request {
+		args = args[1:]
+	}
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		return runGoverned(args[0], args[1:], request)
+	}
+	if request {
+		return fmt.Errorf("usage: bap run --request-registration <program> [args...]")
 	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	provider := fs.String("provider", "auto", "auto|bwrap|seatbelt|docker")
@@ -195,7 +200,7 @@ func RunRun(args []string) error {
 	}
 	argv := fs.Args()
 	if len(argv) == 0 {
-		return fmt.Errorf("usage: bap run [--provider P] [--print] -- command args...")
+		return fmt.Errorf("usage: bap run [--request-registration] <program> [args...]  or  bap run [--provider P] [--print] -- command args...")
 	}
 	p, _, err := loadProfile()
 	if err != nil {

@@ -67,15 +67,15 @@ This runs a tiny test program that asks for the role `planner`. At its `planner>
 | `child` | starts a `builder` subagent | the prompt becomes `builder>`; `quit` goes back |
 | `quit` | | ends the agent, and its ID with it |
 
-The first time, it says `running without an identity` and `grant` fails. That is correct: nobody
+The first time, it says the program is not approved and does not start. That is correct: nobody
 has approved it.
 
 ## Step 5. Approve, then watch it work
 
 1. On the page, under **2. Requests**, `planner` is `pending`. Click **Approve**.
 2. At the prompt: `quit`, then run the agent again. `whoami` and `grant` now work.
-3. Type `child`. The builder has no identity yet. Approve `builder` on the page.
-4. Type `quit`, then `child`, then `grant`. It works, with its own ID.
+3. Type `child`. The builder is not approved yet, so it is not started. Approve `builder` on the page.
+4. Type `child`, then `grant`. It works, with its own ID.
 
 ## Step 6. Try to break it
 
@@ -84,9 +84,9 @@ Keep the builder open for the first two.
 | Try this | Expect |
 |---|---|
 | Click **Block** on `planner`, then `grant` at `builder>` | Refused: blocking a parent stops its children |
-| `quit` to `planner>`, then `child` and `grant` | The new builder gets no identity. Click **Approve** on `planner` afterwards |
-| **Delete** the `builder` role, then `child` and `grant` | The builder gets nothing, and its approval is gone too |
-| Quit, run `.\scripts\try_identity.ps1 agent reviewer` | No role `reviewer` exists, so nothing even appears under Requests |
+| `quit` to `planner>`, then `child` and `grant` | The new builder is not started. Click **Approve** on `planner` afterwards |
+| **Delete** the `builder` role, then `child` and `grant` | The builder is refused, and its approval is gone too |
+| Quit, run `.\scripts\try_identity.ps1 agent reviewer` | It is refused and appears under Requests; approving it offers to create the role |
 | Quit, run `Add-Content $env:USERPROFILE\bap-try\agent.py "# changed"`, run the agent | Changed code: a new `pending` request |
 
 Under **Agents**, **Kill** ends a running agent and everything it started.

@@ -36,7 +36,8 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		return call(http.MethodPost, "/api/v1/instances/register", hostToken, map[string]any{"definition": name,
-			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "fingerprint": fingerprint, "program": "order.py"})
+			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "fingerprint": fingerprint, "program": "order.py",
+			"request_approval": true})
 	}
 	on, off := true, false
 	gate := func(v *bool) {
@@ -66,8 +67,8 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 		t.Fatalf("a workstation approved itself: %d", code)
 	}
 	if code, body := call(http.MethodPost, "/api/v1/admin/agent-approvals", "admin-secret-test",
-		map[string]any{"id": pending[0].ID, "decision": "approve", "days": 31}); code != http.StatusBadRequest {
-		t.Fatalf("over 30 days: %d %s", code, body)
+		map[string]any{"id": pending[0].ID, "decision": "approve", "months": 2}); code != http.StatusBadRequest {
+		t.Fatalf("a length that is not offered: %d %s", code, body)
 	}
 	if code, body := call(http.MethodPost, "/api/v1/admin/agent-approvals", "admin-secret-test", decide); code != http.StatusOK {
 		t.Fatalf("approve: %d %s", code, body)
@@ -102,7 +103,7 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 			blank = a.ID
 		}
 	}
-	if _, err := s.policyStore.DecideAgentApproval(blank, "approve", 0, ""); err == nil {
+	if _, err := s.policyStore.DecideAgentApproval(blank, "approve", 0, "", false); err == nil {
 		t.Fatal("approved with no name at all")
 	}
 	if code, body := call(http.MethodPost, "/api/v1/admin/agent-approvals", "admin-secret-test",
@@ -117,7 +118,7 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 		t.Fatalf("a self-chosen name was accepted: %d %s", code, body)
 	}
 	name = "order-demo"
-	if _, err := s.policyStore.DecideAgentApproval(pending[0].ID, "block", 0, ""); err != nil {
+	if _, err := s.policyStore.DecideAgentApproval(pending[0].ID, "block", 0, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if reason := s.grantRuleRefusal(inst, "HTTP:GET", "/orders/1"); !strings.Contains(reason, "not approved") {

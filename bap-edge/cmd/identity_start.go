@@ -12,12 +12,18 @@ import (
 // startAgent asks the identity service to register a new top-level agent. Where SPIRE is present the
 // request carries this process's identity: the launcher runs as the workload, and the identity
 // service does not.
-func startAgent(addr, definition string, pid int) ([]byte, error) {
+func startAgent(addr, definition string, pid int, ask identityd.Ask) ([]byte, error) {
 	svid, err := spireapi.Evidence(config.ResolveEndpoints().ControlPlaneURL)
 	if err != nil {
 		return nil, err
 	}
 	req := map[string]any{"definition": definition, "pid": pid}
+	if ask.RequestApproval {
+		req["request_approval"] = true
+	}
+	if ask.LocalID != "" {
+		req["local_id"] = ask.LocalID
+	}
 	if svid != "" {
 		req["spire_jwt_svid"] = svid
 	}
