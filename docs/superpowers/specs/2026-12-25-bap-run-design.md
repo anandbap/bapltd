@@ -152,7 +152,16 @@ On macOS the sandbox is unverified, so restricted runs are refused there.
 **Proof outcome (Windows): shell commands do not work.** Sign-in and file edits do. In Claude's
 PowerShell, changing into the project folder is denied and `git` prints nothing and exits with code
 8, also with the real Git program first on PATH. Git Bash cannot start there (ADR-010). The cause of
-the PowerShell failure is not established. Awaiting the owner's decision.
+the PowerShell failure is not established.
+
+**Decided by the owner: a restricted run on Windows is files only.** It reads and edits the project
+and runs no shell commands. This must be enforced and tested, not left to the failure above: a
+direct `git.exe` did run in the sandbox, so the sandbox alone does not stop programs being started.
+
+**Spike result, 2026-12-25 (Windows):** with `bapedge agent --no-children`, Claude reads, searches
+and edits, and its shell fails to start (`EUNKNOWN ... uv_spawn`). The unit test shows Windows
+refuses the child. Files-only restricted runs can be enforced this way. An npm-installed agent
+(`.cmd`) cannot run restricted.
 
 ### Order
 
