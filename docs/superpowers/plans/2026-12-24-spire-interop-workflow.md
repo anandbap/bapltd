@@ -60,7 +60,7 @@ Follows ADR-014: SPIRE is evidence at registration, and BAP's IDs, grants and re
 So "use SPIRE when present" means the instance is `attested`, not that SPIRE replaces BAP's identity.
 
 - `SPIFFE_ENDPOINT_SOCKET` turns it on; unreachable fails closed.
-- The control plane follows the agent's bundles. Key rotation is tested against a stand-in Workload
-  API, not by rotating the real SPIRE server.
+- The control plane follows the agent's bundles. `run.sh` rotates the real server's JWT key under a
+  running control plane, and launches an agent with `bapedge identity run`.
 - `BAP_SPIFFE_GRANT_IDS` lists who may get grants.
 - Settings and behaviour: `docs/admin-and-workload-identity.md`.
