@@ -465,7 +465,7 @@
   <section class="panel" id="signInGate" hidden>
     <h1>Sign in to see this control plane</h1>
     <p>Administrators and viewers: use <b>Admin</b> at the top to enter the admin token, or sign in with your identity provider if one is set up there.</p>
-    <p><a href="/my">See your own sessions</a></p>
+    <p id="myHistoryLink" hidden><a href="/my">See your own sessions</a></p>
   </section>
 
   <main id="mainViews">
@@ -3208,6 +3208,7 @@
   (function initAdminAuth() {
     fetch('/dashboard-config').then(function (r) { return r.json(); }).then(function (c) {
       $('adminSignIn').hidden = !c.admin_signin;
+      $('myHistoryLink').hidden = !c.my_history;
     }).catch(function () {});
     var q = new URLSearchParams(location.search);
     var qToken = q.get('token') || q.get('admin_token');

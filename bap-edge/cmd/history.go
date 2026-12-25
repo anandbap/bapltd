@@ -145,12 +145,17 @@ func openMyHistory(out io.Writer) error {
 		return fmt.Errorf("the control plane address %q is not a web address", creds.ServerURL)
 	}
 	fmt.Fprintf(out, "Sign in to see your history: %s\n", address)
+	openBrowser(address)
+	return nil
+}
+
+// openBrowser is replaceable in tests. Callers print the address, in case this fails.
+var openBrowser = func(address string) {
 	opener := map[string][]string{"windows": {"rundll32", "url.dll,FileProtocolHandler"}, "darwin": {"open"}}[runtime.GOOS]
 	if opener == nil {
 		opener = []string{"xdg-open"}
 	}
-	_ = exec.Command(opener[0], append(opener[1:], address)...).Start() // the address is printed if this fails
-	return nil
+	_ = exec.Command(opener[0], append(opener[1:], address)...).Start()
 }
 
 func localSources(auditLog string) history.LocalSources {

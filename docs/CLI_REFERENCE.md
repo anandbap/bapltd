@@ -528,6 +528,12 @@ Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes
 
 `--since` takes a Go duration or days (`24h`, `7d`). The control plane serves the same review for the whole fleet at `GET /api/v1/admin/history/review?since=24h` (administrator view).
 
+#### `bapedge mysessions`
+
+| Command | Arguments / Flags | Description |
+|---|---|---|
+| `bapedge mysessions` | | Opens a one-time link, good for one minute, to a read-only page of this machine's sessions: actions and outcomes, never prompts or replies. Needs `bapedge identity serve` running; it does not start it. It proves the machine, not the person. |
+
 #### `bapedge heal`
 
 Repairs what BAP itself left broken. Other components print `HEAL-nnn: <problem>` and tell you to run it.

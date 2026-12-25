@@ -35,6 +35,8 @@ type mySession struct {
 func (s *Server) registerMyHistory() {
 	s.mux.HandleFunc("/my", s.handleMyHistory)
 	s.mux.HandleFunc("/my/signin", s.handleMySignIn)
+	s.mux.HandleFunc("/api/v1/my/link", s.handleMyLink)
+	s.mux.HandleFunc("/my/machine", s.handleMyMachine)
 }
 
 // signInProviders lists who may vouch for a person. A company provider, once set up, is the only one: a

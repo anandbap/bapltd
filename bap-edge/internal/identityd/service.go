@@ -111,6 +111,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/v1/grant", s.handleGrant)
 	mux.HandleFunc("/v1/svid", s.handleSVID)
 	mux.HandleFunc("/v1/present", s.handlePresent)
+	mux.HandleFunc("/v1/my-link", s.handleMyLink)
 	mux.HandleFunc("/v1/socket", s.handleSocket)
 	mux.HandleFunc("/v1/status", s.handleStatus)
 	return mux
@@ -686,6 +687,34 @@ func (s *Service) handleGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	var out json.RawMessage
 	if err := s.post(uri, host, proof, body, &out); err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
+}
+
+// handleMyLink asks for a one-time link to this machine's sessions. The request is signed with the
+// calling instance's key, so there is no link without this service.
+func (s *Service) handleMyLink(w http.ResponseWriter, r *http.Request) {
+	inst, _, err := s.instanceFor(r)
+	if err != nil {
+		fail(w, http.StatusForbidden, err.Error())
+		return
+	}
+	host, err := s.hostToken()
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	uri := s.cfg.ControlPlane + "/api/v1/my/link"
+	proof, err := jose.NewDPoP(inst.key, http.MethodPost, uri, host, time.Now())
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var out json.RawMessage
+	if err := s.post(uri, host, proof, map[string]string{"instance_id": inst.ID}, &out); err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
