@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/authz"
 	"bap-controlplane/pkg/types"
 )
 
@@ -218,6 +220,10 @@ func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 	// 6. Single-Use Replay Attack Protection
 	if req.MaxUses == 1 || strings.HasPrefix(trimmedSubject, "grant-") {
 		if burned, status, err := s.saasTokenMgr.BurnGrantOnce(trimmedSubject); !burned || err != nil {
+			if !errors.Is(err, authz.ErrGrantAlreadyBurned) {
+				writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "Single use could not be recorded; retry")
+				return
+			}
 			s.recordSTSRejection(req, sessionID, userEmail, "invalid_grant", "Replay attack detected: "+status)
 			writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "Grant token already consumed: "+err.Error())
 			return
