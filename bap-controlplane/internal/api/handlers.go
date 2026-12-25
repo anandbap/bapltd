@@ -192,7 +192,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		inventoryErr:    inventoryErr,
 		endpointMgr:     endpointMgr,
 		saasTokenMgr:    authz.NewSaaSTokenManager(),
-		intentMgr:       intent.NewIntentManager(""),
+		intentMgr:       intent.NewIntentManager(minter.DeriveKey("bap/intent-attestation/v1")),
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
 		writeApprovals:  writeapproval.NewStore(),
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),

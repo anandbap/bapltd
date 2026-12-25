@@ -27,6 +27,7 @@ The baseline caps the node at an eighth of the machine's cores. Whether the load
 gateway saturates before the node is not measured yet, so check that before comparing node counts.
 
 The nodes share one PostgreSQL database and take turns under one lock, so more nodes do not add write
-throughput. Failover is not tested yet. Device and approver sign-in, discovery, watch-mode observations,
-and escalation and intent keys are
-still per node.
+throughput; the run reports one node and three so that the cost is visible. `run.sh failover` kills a
+node and restarts the database. A lost network, as opposed to a killed process, is not tested. Device
+and approver sign-in, discovery, watch-mode observations and endpoint step-up challenges are still per
+node.

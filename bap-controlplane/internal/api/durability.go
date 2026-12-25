@@ -63,12 +63,12 @@ type authorityCheckpoint struct {
 func (s *Server) checkpointStores() map[string]checkpointCodec {
 	return map[string]checkpointCodec{"registry": s.registry, "policy": s.policyStore, "sessions": s.sessionStore,
 		"tokens": s.minter, "otc": s.otcStore, "governance": s.govStore, "escalations": s.escalationMgr,
-		"write_approvals": s.writeApprovals}
+		"write_approvals": s.writeApprovals, "intents": s.intentMgr}
 }
 
 // Stores added after checkpoints were first written. An older checkpoint lacks them, and they start
 // empty. Every other store must be present.
-var addedStores = map[string]bool{"write_approvals": true}
+var addedStores = map[string]bool{"write_approvals": true, "intents": true}
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.

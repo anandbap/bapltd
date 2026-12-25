@@ -36,15 +36,24 @@ jobs:
       - uses: actions/checkout@v4
       - name: Correctness (several nodes)
         run: bash perf/cluster/run.sh correctness
+      - name: Failover
+        if: ${{ !cancelled() }}
+        run: bash perf/cluster/run.sh failover
       - name: Baseline (one node)
         if: ${{ !cancelled() }}
         env:
           AGENTS: ${{ inputs.agents || '50' }}
           DURATION: ${{ inputs.duration || '10s' }}
         run: bash perf/cluster/run.sh baseline
+      - name: Baseline (three nodes)
+        if: ${{ !cancelled() }}
+        env:
+          AGENTS: ${{ inputs.agents || '50' }}
+          DURATION: ${{ inputs.duration || '10s' }}
+        run: bash perf/cluster/run.sh three
       - name: Summary
         if: ${{ always() }}
-        run: cat perf/cluster/results/summary.md perf/cluster/results/report.md >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        run: cd perf/cluster/results && cat summary.md failover.md report.md three/report.md >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
