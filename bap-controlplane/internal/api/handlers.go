@@ -115,6 +115,7 @@ type Server struct {
 	activitySubs     map[chan *types.AgentActivityEvent]struct{}
 	categoriesMu     sync.RWMutex
 	customCategories []types.WorkCategoryMeta
+	feed             *nodeFeed // shared mode only
 	minEdgeVersion   string
 	saasTokenMgr     *authz.SaaSTokenManager
 	intentMgr        *intent.IntentManager
@@ -183,7 +184,12 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 	ebpfProbe := sandbox.NewEBPFProbe()
 	scanner := discovery.NewScanner()
 	inventory, inventoryErr := discovery.NewInventory(sessStore.PersistenceDB())
-	endpointMgr := endpoint.NewManager(os.Getenv("BAP_ENDPOINT_SIGNING_KEY"))
+	// Derived when unset, so that every node, and a restarted one, signs step-up tokens alike.
+	stepUpKey := os.Getenv("BAP_ENDPOINT_SIGNING_KEY")
+	if stepUpKey == "" {
+		stepUpKey = minter.DeriveKey("bap/endpoint-step-up")
+	}
+	endpointMgr := endpoint.NewManager(stepUpKey)
 	s := &Server{
 		registry:        reg,
 		otcStore:        otcStore,
@@ -364,7 +370,7 @@ func (s *Server) Handler() http.Handler {
 		if !s.shared && !s.requireHostProof(w, r) {
 			return
 		}
-		s.serveDurably(w, r)
+		s.serveFiltered(w, r)
 	})
 }
 
@@ -383,6 +389,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
 	s.registerOAuthRoutes()
 	s.registerAdminSignIn()
+	s.registerMyHistory()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
 	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
@@ -1644,6 +1651,16 @@ func (s *Server) handleGitHubComplete(w http.ResponseWriter, r *http.Request) {
 
 // handleGoogleCallback handles the redirect callback from accounts.google.com.
 func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Query().Get("state"), adminStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishAdminSignIn(w, r, email, "google", nil)
+		return
+	}
+	if strings.HasPrefix(r.URL.Query().Get("state"), myStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishMySignIn(w, r, email, "google")
+		return
+	}
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
 	if code == "" || state == "" {
@@ -1676,6 +1693,16 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 
 // handleGitHubCallback handles the redirect callback from github.com.
 func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Query().Get("state"), adminStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishAdminSignIn(w, r, email, "github", nil)
+		return
+	}
+	if strings.HasPrefix(r.URL.Query().Get("state"), myStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishMySignIn(w, r, email, "github")
+		return
+	}
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
 	if code == "" || state == "" {
@@ -2324,8 +2351,7 @@ func (s *Server) handleDeregisterAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.activityMu.Lock()
-	s.activities = append(s.activities, &types.AgentActivityEvent{
+	s.recordActivity(&types.AgentActivityEvent{
 		Timestamp:       time.Now().UTC().Format(time.RFC3339),
 		AgentID:         agent.AgentID,
 		Application:     agent.AppID,
@@ -2336,10 +2362,6 @@ func (s *Server) handleDeregisterAgent(w http.ResponseWriter, r *http.Request) {
 		UserID:          agent.OwnerEmail,
 		BusinessUnit:    agent.Department,
 	})
-	if len(s.activities) > 1000 {
-		s.activities = s.activities[len(s.activities)-1000:]
-	}
-	s.activityMu.Unlock()
 	s.events.add("deregister", agent.InstanceID, "logged out")
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -4331,6 +4353,12 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 		"grants":     sessionGrants,
 		"unlocked":   isAdmin,
 	}
+	// Who the session belongs to, so that a viewer is shown their own prompts (serveFiltered).
+	if isAdmin && s.sessionStore != nil {
+		if sess, err := s.sessionStore.Get(sessionID); err == nil && sess != nil {
+			out["user_email"] = sess.UserEmail
+		}
+	}
 	for k, v := range callCounts {
 		out[k] = v
 	}
@@ -6239,7 +6267,7 @@ func (s *Server) handleBindSaaSToken(w http.ResponseWriter, r *http.Request) {
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "saas_token_governance",
 			Executable:  "saas_binding",
-			FullCommand: fmt.Sprintf("saas bind provider=%s token=%s scopes=%v", binding.SaaSProvider, binding.TokenID, binding.Scopes),
+			FullCommand: fmt.Sprintf("saas bind provider=%s token=%s scopes=%v", binding.SaaSProvider, tokenRef(binding.TokenID), binding.Scopes),
 			Decision:    "ALLOW",
 			Reason:      "SaaS token bound to attested session",
 		}})
@@ -6296,7 +6324,7 @@ func (s *Server) handleVerifySaaSToken(w http.ResponseWriter, r *http.Request) {
 				Timestamp:   time.Now().UTC().Format(time.RFC3339),
 				Source:      "saas_token_governance",
 				Executable:  "saas_verify",
-				FullCommand: fmt.Sprintf("saas verify token=%s caller_session=%s scope=%s", req.TokenID, req.CallerSessionID, req.RequestedScope),
+				FullCommand: fmt.Sprintf("saas verify token=%s caller_session=%s scope=%s", tokenRef(req.TokenID), req.CallerSessionID, req.RequestedScope),
 				Decision:    "DENY",
 				Reason:      err.Error(),
 			}})

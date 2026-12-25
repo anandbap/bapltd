@@ -33,7 +33,10 @@ retry() {
 mkdir -p bin
 (cd ../../bap-edge && CGO_ENABLED=0 GOOS=linux go test -c -o ../perf/spire/bin/edge.test ./internal/spireapi)
 (cd ../../bap-controlplane && CGO_ENABLED=0 GOOS=linux go test -c -o ../perf/spire/bin/controlplane.test ./internal/api)
+(cd ../../bap-edge && CGO_ENABLED=0 GOOS=linux go build -o ../perf/spire/bin/bapedge .)
+rm -f bin/rotated.svid
 
+compose down -v --remove-orphans # a run that was cut off leaves a server that already has the entry
 compose up -d spire-server
 retry server healthcheck
 token=$(server token generate -spiffeID spiffe://spire.test/agent | awk '/^Token:/ {print $2}' | tr -d '\r')
@@ -63,6 +66,27 @@ launches=$(sed -n 's/^SVID=//p' "$log" | tr '\n' ' ')
 inside -e BAP_REQUIRE_SPIRE=1 -e "BAP_SPIRE_LAUNCH_SVIDS=$launches" spire-agent \
   /bap/controlplane.test -test.run '^TestSPIRELive$' -test.v | tr -d '\r' | tee "$log"
 grep -q '^--- PASS: TestSPIRELive' "$log"
+
+# bapedge launching an agent, end to end.
+inside -e BAP_REQUIRE_SPIRE=1 -e BAP_SPIRE_EDGE=/bap/bapedge spire-agent \
+  /bap/controlplane.test -test.run '^TestSPIRELiveLaunch$' -test.v -test.timeout 3m | tr -d '\r' | tee "$log"
+grep -q '^--- PASS: TestSPIRELiveLaunch' "$log"
+
+# Rotate SPIRE's JWT key under a running control plane.
+inside -e BAP_REQUIRE_SPIRE=1 -e "BAP_SPIRE_SVID=$BAP_SPIRE_SVID" -e BAP_SPIRE_ROTATED_FILE=/bap/rotated.svid spire-agent \
+  /bap/controlplane.test -test.run '^TestSPIRELiveRotation$' -test.v -test.timeout 4m >"$log" 2>&1 &
+rotation=$!
+retry grep -q '^READY' "$log" || { cat "$log" >&2; exit 1; }
+prepared=$(server localauthority jwt prepare)
+authority=$(echo "$prepared" | tr -d '\r' | awk '/Authority ID:/ {print $NF; exit}')
+[ -n "$authority" ] || { echo "no authority ID in: $prepared" >&2; exit 1; }
+server localauthority jwt activate -authorityID "$authority"
+# A new second audience, so that the agent asks the server to sign again instead of using its cache.
+fetch "$audience,urn:bap:rotated" >bin/rotated.tmp
+mv bin/rotated.tmp bin/rotated.svid
+wait "$rotation" || { cat "$log" >&2; exit 1; }
+cat "$log"
+grep -q '^--- PASS: TestSPIRELiveRotation' "$log"
 
 cd ../../bap-controlplane
 # TestInstanceSVIDIssue is BAP issuing an identity of its own, with no SPIRE involved.

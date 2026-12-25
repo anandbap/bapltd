@@ -111,7 +111,7 @@ Upsert inserts 1 and on conflict does `seen = agent_observations.seen + 1`. The 
 
 ## Push 2: dashboard and unused routes
 
-### Task 5: What the dashboard shows
+### Task 5: What the dashboard shows — DONE
 
 **Files:** create `internal/api/node_events.go` and its test; modify `activity.go`, `machine_events.go`, `agent_activity.go`, the deploy doc.
 
@@ -124,7 +124,10 @@ Trade-off: other nodes show an event about a second late, and a crash can lose t
 - [ ] Write `TestNodeEventsReachTheOtherNodeAndAreCapped`; see it fail; implement; see it pass.
 - [ ] Cluster test (polling): an activity ingested on node 1 is listed by node 2 and reaches node 3's stream.
 
-### Task 6: SaaS bindings and step-up challenges
+### Task 6: SaaS bindings and step-up challenges — DONE
+
+Endpoint reports are not shared: nothing reads them back. The token exchange history stays per node
+because it holds the submitted tokens.
 
 **Files:** create `internal/authz/saas_checkpoint.go`, `internal/endpoint/checkpoint.go`; modify `durability.go`, `handlers.go`.
 

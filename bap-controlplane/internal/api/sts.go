@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -295,7 +296,7 @@ func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "sts_token_exchange",
 			Executable:  "sts_token",
-			FullCommand: fmt.Sprintf("rfc8693 token exchange audience=%s requested_scope=%q attenuated_scope=%q token=%s", audience, req.Scope, exchangeRecord.AttenuatedScope, binding.TokenID),
+			FullCommand: fmt.Sprintf("rfc8693 token exchange audience=%s requested_scope=%q attenuated_scope=%q token=%s", audience, req.Scope, exchangeRecord.AttenuatedScope, tokenRef(binding.TokenID)),
 			Decision:    "ALLOW",
 			Reason:      "RFC 8693 OBO Token Exchange successfully evaluated and bound to active session",
 		}})
@@ -553,4 +554,10 @@ func writeOAuthError(w http.ResponseWriter, status int, errorCode, description s
 		"error":             errorCode,
 		"error_description": description,
 	})
+}
+
+// tokenRef names a token in the audit log without giving it away: the ID is the credential.
+func tokenRef(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return "sha256:" + hex.EncodeToString(sum[:8])
 }
