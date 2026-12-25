@@ -10,8 +10,7 @@ package api
 // nothing behind for another node to read. (The session store's own tables are the exception: they are
 // written as they were before.)
 //
-// Not shared yet: approver sign-ins in progress, stream tickets, the discovery inventory, watch-mode
-// observations, and endpoint step-up challenges.
+// Not shared yet: approver sign-ins in progress, the discovery inventory and watch-mode observations.
 
 import (
 	"crypto/sha256"

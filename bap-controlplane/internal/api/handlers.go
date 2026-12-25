@@ -463,9 +463,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/saas/tokens", s.requireAdminViewer(s.handleListSaaSTokens))
 
 	// RFC 8693 OAuth 2.0 Security Token Service & OBO Exchange (BAP-810)
-	s.mux.HandleFunc("/api/v1/sts/token", s.handleSTSToken)
-	s.mux.HandleFunc("/api/v1/oauth/token", s.handleSTSToken)
-	s.mux.HandleFunc("/oauth/token", s.handleSTSToken)
 	s.mux.HandleFunc("/api/v1/sts/tokens", s.requireAdminViewer(s.handleSTSInspector))
 	s.mux.HandleFunc("/api/v1/sts/inspector", s.requireAdminViewer(s.handleSTSInspector))
 	s.mux.HandleFunc("/api/v1/intent/attest", s.handleAttestIntent)

@@ -36,7 +36,8 @@ A workload on an enrolled host can show a SPIRE JWT-SVID while registering its i
 instance is marked `attested` (ADR-014, option A). A gateway can require that with `--min-assurance`.
 
 - `BAP_FEDERATED_SPIFFE_BUNDLES`: the SPIRE trust bundles, as `{"<trust domain>": <JWKS>}`.
-  A trust domain listed here can also exchange its SVIDs for grants, within your grant rules.
+  The identities in it that you list in `BAP_SPIFFE_GRANT_IDS` can also exchange their SVIDs for
+  grants, within your grant rules.
 - `BAP_SPIRE_AGENTS`: which SPIRE identity may register which agent, as
   `{"spiffe://<td>/ns/x/sa/y": "<agent definition>"}`.
 - The registration request carries it as `spire_jwt_svid`; its audience is the control plane's issuer.
@@ -50,9 +51,19 @@ Set `SPIFFE_ENDPOINT_SOCKET=unix:///...` (only `unix:` sockets; not Windows name
   rotation needs no restart. If SPIRE stops answering, the last keys are trusted for one hour.
   It needs a SPIRE registration entry of its own.
 - **Who may get grants:** `BAP_SPIFFE_GRANT_IDS`, a comma-separated list of SPIFFE IDs. It is
-  required for trust domains learned from the socket. For `BAP_FEDERATED_SPIFFE_BUNDLES` domains it
-  is optional; once set it limits them too. Attestation is limited by `BAP_SPIRE_AGENTS`, as above.
-- **Edge:** `bapedge agent` and `bapedge identity run` send the launcher's own JWT-SVID, so the
+  required, whether the trust bundle comes from the socket or from `BAP_FEDERATED_SPIFFE_BUNDLES`.
+  Attestation is limited by `BAP_SPIRE_AGENTS`, as above.
+- **What a federated grant covers:** one action on one identifier, both named in
+  `authorization_details`; neither may be `*`. The form's `scope` is ignored. The control plane needs
+  a database (`--durable`).
+- **One key per SVID:** the exchange has a JWT-SVID stay with the first key that shows it, so a stolen
+  copy gets nothing. SPIRE caches a JWT-SVID per audience, so a restarted workload or a second replica
+  with a new key must ask for one with an extra audience of its own (the control plane's issuer plus
+  a random one), or wait for SPIRE to rotate it.
+
+**Upgrading:** list your federated workloads in `BAP_SPIFFE_GRANT_IDS`, and have them name an action
+and an identifier, before you deploy this version.
+- **Edge:** `bapedge agent`, `bapedge identity run` and `bapedge claude` send the launcher's own JWT-SVID, so the
   instance is `attested`. SPIRE attests the launcher process, so write its selectors for the user,
   pod or `bapedge` binary that launches. Subagents and `--workload` matches stay `process`.
 - **It fails closed:** with the variable set, an agent is not started if SPIRE gives no identity,
@@ -63,6 +74,13 @@ matching `BAP_SPIRE_AGENTS` entry, or `BAP_SPIRE=off`.
 
 A JWT-SVID is not bound to a key, so it is accepted once; `bapedge` asks for a new one at each
 launch. Someone who steals one before it is used gets the attested instance instead.
+
+## `bapedge claude`
+
+It registers an instance for Claude itself, which you can see under agents and revoke. Claude's tool
+calls and hook receipts are still labels, not proven identity, and its shells cannot use the
+instance: `bapedge identity run` and `bapedge agent` cannot be started from inside it. Without SPIRE,
+Claude starts even when no instance can be registered, with a warning.
 
 ## My history (every person, their own sessions)
 

@@ -100,8 +100,99 @@ func TestInstanceSVIDIssue(t *testing.T) {
 	}
 }
 
+// A JWT-SVID is not bound to a key, so it stays with the first key that presents it: a stolen copy
+// gets nothing.
+func TestFederatedSVIDIsBoundToItsFirstKey(t *testing.T) {
+	const id = "spiffe://corp.test/worker"
+	sign, key := workloadKey(t)
+	key.Use = svid.KeyUse
+	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
+	s := durableFixture(t, t.TempDir())
+	s.SetFederatedBundles(map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}})
+	first := sign(id, s.minter.Issuer())
+	owner, thief := proofKey(t), proofKey(t)
+
+	want := func(step, token string, key ed25519.PrivateKey, code int) {
+		t.Helper()
+		if w := exchangeAs(t, s, token, key, ordersRead, ""); w.Code != code {
+			t.Fatalf("%s: got %d, want %d: %s", step, w.Code, code, w.Body.String())
+		}
+	}
+	want("first use", first, owner, http.StatusOK)
+	want("same key again", first, owner, http.StatusOK)
+	want("another key", first, thief, http.StatusUnauthorized)
+	want("another key again", first, thief, http.StatusUnauthorized)
+}
+
+// A token first shown by a key that is already known is bound to it as well.
+func TestFederatedSVIDRenewedByAKnownKeyIsBoundToo(t *testing.T) {
+	const id = "spiffe://corp.test/worker"
+	sign, key := workloadKey(t)
+	key.Use = svid.KeyUse
+	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
+	s := durableFixture(t, t.TempDir())
+	s.SetFederatedBundles(map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}})
+	owner := proofKey(t)
+	first := sign(id, s.minter.Issuer())
+	time.Sleep(1100 * time.Millisecond) // a later iat, so the signed part differs
+	second := sign(id, s.minter.Issuer())
+
+	for _, token := range []string{first, second} {
+		if w := exchangeAs(t, s, token, owner, ordersRead, ""); w.Code != http.StatusOK {
+			t.Fatalf("got %d: %s", w.Code, w.Body.String())
+		}
+	}
+	if w := exchangeAs(t, s, second, proofKey(t), ordersRead, ""); w.Code != http.StatusUnauthorized {
+		t.Fatalf("a stolen renewal got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// A federated grant names one action on one resource, and nothing wider.
+func TestFederatedExchangeNamesItsOperation(t *testing.T) {
+	const id = "spiffe://corp.test/worker"
+	sign, key := workloadKey(t)
+	key.Use = svid.KeyUse
+	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
+	s := durableFixture(t, t.TempDir())
+	s.SetFederatedBundles(map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}})
+	detail := func(action, identifier string) string {
+		return `[{"type":"urn:bap:operation:v1","actions":["` + action + `"],"identifier":"` + identifier + `"}]`
+	}
+
+	for name, details := range map[string]string{
+		"no action":       `[{"type":"urn:bap:operation:v1","identifier":"/orders/1"}]`,
+		"no identifier":   detail("orders:read", ""),
+		"any action":      detail("*", "/orders/1"),
+		"any identifier":  detail("orders:read", "*"),
+		"root identifier": detail("orders:read", "/*"),
+	} {
+		if w := exchangeAs(t, s, sign(id, s.minter.Issuer()), proofKey(t), details, ""); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: got %d: %s", name, w.Code, w.Body.String())
+		}
+	}
+
+	w := exchangeAs(t, s, sign(id, s.minter.Issuer()), proofKey(t), ordersRead, "*")
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := s.minter.Verify(out.AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims.Scopes) != 1 || claims.Scopes[0] != "orders:read" {
+		t.Fatalf("scopes = %v, want only orders:read", claims.Scopes)
+	}
+}
+
 func TestFederatedSPIRETokenExchange(t *testing.T) {
-	s := setupTestServer()
+	t.Setenv("BAP_SPIFFE_GRANT_IDS", "spiffe://spire.corp.internal/ns/prod/sa/payments-worker")
+	s := durableFixture(t, t.TempDir())
 
 	// Simulate an external SPIRE server keypair for trust domain "spire.corp.internal".
 	spireIssuer, err := svid.NewIssuer("external-spire-server-signing-secret-32b")

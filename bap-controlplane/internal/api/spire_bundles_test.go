@@ -129,10 +129,22 @@ func TestSPIREBundlesFollowKeyRotation(t *testing.T) {
 // exchangeSVID asks for a grant with a JWT-SVID and a new proof key.
 func exchangeSVID(t *testing.T, s *Server, subject string) *httptest.ResponseRecorder {
 	t.Helper()
+	return exchangeAs(t, s, subject, proofKey(t), ordersRead, "")
+}
+
+const ordersRead = `[{"type":"urn:bap:operation:v1","actions":["orders:read"],"identifier":"/orders/1"}]`
+
+func proofKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return key
+}
+
+func exchangeAs(t *testing.T, s *Server, subject string, key ed25519.PrivateKey, details, scope string) *httptest.ResponseRecorder {
+	t.Helper()
 	dpop, err := jose.NewDPoP(key, http.MethodPost, s.minter.Issuer()+"/oauth2/token", "", time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -142,7 +154,8 @@ func exchangeSVID(t *testing.T, s *Server, subject string) *httptest.ResponseRec
 		"subject_token":         {subject},
 		"subject_token_type":    {tokenTypeJWT},
 		"resource":              {"urn:bap:gateway"},
-		"authorization_details": {`[{"type":"urn:bap:operation:v1","actions":["orders:read"],"identifier":"/orders/1"}]`},
+		"authorization_details": {details},
+		"scope":                 {scope},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/oauth2/token", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -196,7 +209,7 @@ func TestSPIFFEGrantAllowlist(t *testing.T) {
 		sub          string
 		want         bool
 	}{
-		"static, no list":      {static: true, sub: unlisted, want: true},
+		"static, no list":      {static: true, sub: unlisted},
 		"static, listed":       {static: true, list: listed, sub: listed, want: true},
 		"static, unlisted":     {static: true, list: listed, sub: unlisted},
 		"from SPIRE, no list":  {live: true, sub: listed},
@@ -205,7 +218,7 @@ func TestSPIFFEGrantAllowlist(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("BAP_SPIFFE_GRANT_IDS", c.list)
-			s := setupTestServer()
+			s := durableFixture(t, t.TempDir())
 			bundles := map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}}
 			if c.static {
 				s.SetFederatedBundles(bundles)

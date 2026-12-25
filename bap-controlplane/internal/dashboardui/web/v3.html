@@ -431,6 +431,7 @@
             </div>
             <div class="admin-error" id="adminError" hidden>Incorrect admin token</div>
             <div class="admin-hint">Unlocks policies, approvals, fleet controls and unmasked telemetry.</div>
+            <div class="admin-hint" id="adminSignIn" hidden><a href="/admin/signin">Or sign in with your identity provider</a></div>
             <div id="adminStudioLink" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)" hidden>
               <a href="#admin" style="font-weight:700;font-size:12px;color:var(--accent);text-decoration:none;display:inline-flex;align-items:center;gap:4px">
                 Open Cedar Policy Studio &amp; What-If Simulator &rarr;
@@ -831,7 +832,7 @@
           <div style="background:#faf9f6;border:1.5px solid var(--line);border-radius:10px;padding:12px;text-align:center">
             <div style="font-size:22px;margin-bottom:4px">🔄</div>
             <div style="font-weight:700;font-size:13px">3. RFC 8693 STS Exchange</div>
-            <div style="color:var(--ink-3);font-size:11.5px;margin-top:4px">POST /api/v1/sts/token with Target Audience</div>
+            <div style="color:var(--ink-3);font-size:11.5px;margin-top:4px">POST /oauth2/token: one operation per grant</div>
           </div>
           <div style="background:#faf9f6;border:1.5px solid var(--line);border-radius:10px;padding:12px;text-align:center">
             <div style="font-size:22px;margin-bottom:4px">🛡️</div>
@@ -1024,7 +1025,8 @@
   /* ---------- transport & admin auth ---------- */
   function getAdminToken() { return S.adminToken || ''; }
   function isVerifiedAdmin() {
-    return Boolean(S.adminActive && S.adminToken && typeof S.adminToken === 'string' && S.adminToken.trim().length >= 8);
+    // adminActive is set only after the server confirmed a token or a signed-in administrator.
+    return S.adminActive;
   }
   function authHeaders(extra) {
     var h = Object.assign({}, extra || {});
@@ -3113,7 +3115,9 @@
 
   $('adminToggle').addEventListener('click', function (e) {
     e.stopPropagation();
-    if (S.adminActive) {
+    if (S.adminActive && S.signedIn) {
+      location.href = '/admin/signout'; // the cookie would keep authorizing requests
+    } else if (S.adminActive) {
       deactivateAdmin();
     } else {
       if ($('adminPopover').hidden) {
@@ -3160,19 +3164,31 @@
     }
   });
 
-  // Check URL query, localStorage, sessionStorage, or meta-tag for admin token on startup
+  // An administrator signed in through the identity provider has a cookie the page cannot read.
+  // Viewers stay locked. No token is stored for this session.
+  function unlockSignedIn() {
+    fetch('/admin/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
+      if (!me || me.role !== 'admin') { updateAdminUI(false); return; }
+      S.signedIn = true;
+      updateAdminUI(true);
+      if (S.mode === 'live') loadLive(true);
+    }).catch(function () { updateAdminUI(false); });
+  }
+
+  // Check URL query or this tab's sessionStorage for an admin token on startup
   (function initAdminAuth() {
+    fetch('/dashboard-config').then(function (r) { return r.json(); }).then(function (c) {
+      $('adminSignIn').hidden = !c.admin_signin;
+    }).catch(function () {});
     var q = new URLSearchParams(location.search);
     var qToken = q.get('token') || q.get('admin_token');
-    var meta = document.querySelector('meta[name="bap-admin-token"]');
-    var metaToken = meta ? (meta.getAttribute('content') || '') : '';
-    // Only an explicit token (URL query, loopback meta-tag) or this tab's own verified session may unlock admin.
+    // Only an explicit token (URL query), this tab's own verified session or a named sign-in may unlock admin.
     // Never trust ambient cookies/localStorage: a server-set cookie once made admin look active without a password.
     try {
       localStorage.removeItem('bap_admin_token');
       document.cookie = 'bap_admin_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
     } catch (_) {}
-    var saved = qToken || sessionStorage.getItem('bap_admin_token') || metaToken || '';
+    var saved = qToken || sessionStorage.getItem('bap_admin_token') || '';
     if (saved) {
       S.adminToken = saved;
       verifyAdminToken(saved).then(function (ok) {
@@ -3180,6 +3196,7 @@
           activateAdmin(saved);
         } else {
           deactivateAdmin();
+          unlockSignedIn();
         }
       });
       if (qToken) {
@@ -3189,7 +3206,7 @@
         history.replaceState(null, '', location.pathname + newSearch + location.hash);
       }
     } else {
-      updateAdminUI(false);
+      unlockSignedIn();
     }
   })();
 
