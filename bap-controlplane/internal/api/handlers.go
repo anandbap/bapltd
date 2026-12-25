@@ -2067,7 +2067,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Recorded against the subagent, so that revoking it or narrowing its type's rules reaches this grant.
-	s.instances.RecordGrant(childInst.ID, childGrantID)
+	s.instances.RecordGrant(childInst.ID, childGrantID, expiresAt)
 	s.recordAgentCall(childInst, childClaims.Action, childClaims.Resource, "")
 
 	// An existing session keeps its record; delegation only creates the child's.

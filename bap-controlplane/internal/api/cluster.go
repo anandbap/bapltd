@@ -284,12 +284,12 @@ func (s *Server) syncShared(tx *sql.Tx) error {
 	if d.stale {
 		s.minter.ForgetGrants()
 	}
-	s.minter.ApplyGrants(grants)
 	for _, body := range instanceRows {
 		if err := s.instances.Apply(body); err != nil {
 			return err
 		}
 	}
+	s.applyGrants(grants)
 	for _, row := range syncRows {
 		s.auditSync.Apply(row[0], row[1])
 	}
@@ -320,8 +320,18 @@ func (s *Server) loadGrants(tx *sql.Tx, since int64) error {
 	if err != nil {
 		return err
 	}
-	s.minter.ApplyGrants(records)
+	s.applyGrants(records)
 	return nil
+}
+
+// applyGrants takes over grant records, including which agent instance holds each grant.
+func (s *Server) applyGrants(records []authz.GrantRecord) {
+	s.minter.ApplyGrants(records)
+	for _, g := range records {
+		if g.Instance != "" {
+			s.instances.RecordGrant(g.Instance, g.ID, time.Unix(g.Exp, 0))
+		}
+	}
 }
 
 func readGrants(tx *sql.Tx, since int64) ([]authz.GrantRecord, error) {

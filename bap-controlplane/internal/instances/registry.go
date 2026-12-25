@@ -57,6 +57,9 @@ type Instance struct {
 	Reason     string    `json:"reason,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	Grants     []string  `json:"grants,omitempty"`
+	// held has the expiry of each grant added while running; a grant loaded from a row has none.
+	held    map[string]int64
+	pruneAt int
 	// Fingerprint of the code the identity service saw, kept so an approval can be rechecked.
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
@@ -91,6 +94,7 @@ func (r *Registry) Persist(db *sql.DB) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Called again to reload what other nodes wrote.
+	held := r.byID
 	r.byID, r.kids = map[string]*Instance{}, map[string][]string{}
 	for rows.Next() {
 		var body string
@@ -101,6 +105,7 @@ func (r *Registry) Persist(db *sql.DB) error {
 		if err := json.Unmarshal([]byte(body), &in); err != nil {
 			return err
 		}
+		keepGrants(&in, held[in.ID])
 		r.byID[in.ID] = &in
 	}
 	if err := rows.Err(); err != nil {
@@ -126,6 +131,7 @@ func (r *Registry) Apply(body string) error {
 	if _, known := r.byID[in.ID]; !known && in.Parent != "" {
 		r.kids[in.Parent] = append(r.kids[in.Parent], in.ID)
 	}
+	keepGrants(&in, r.byID[in.ID])
 	r.byID[in.ID] = &in
 	return nil
 }
@@ -135,7 +141,14 @@ func (r *Registry) save(in *Instance) {
 	if r.db == nil || in == nil {
 		return
 	}
-	body, err := json.Marshal(in)
+	row := *in
+	row.Grants = nil
+	for _, g := range in.Grants {
+		if _, timed := in.held[g]; !timed {
+			row.Grants = append(row.Grants, g)
+		}
+	}
+	body, err := json.Marshal(row)
 	if err != nil {
 		return
 	}
@@ -265,13 +278,48 @@ func (r *Registry) Usable(id string) bool {
 	return true
 }
 
-// RecordGrant remembers that a grant was issued to an instance, so revoking the instance can revoke it.
-func (r *Registry) RecordGrant(id, grantID string) {
+// RecordGrant remembers that a grant was issued to an instance, so revoking the instance can revoke
+// it. The row is not written: a grant stops working when a single node restarts, and nodes that share
+// a database each learn of it from the grant's own record. Grants past their expiry are dropped.
+func (r *Registry) RecordGrant(id, grantID string, expires time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if in, ok := r.byID[id]; ok {
-		in.Grants = append(in.Grants, grantID)
-		r.save(in)
+	in, ok := r.byID[id]
+	if !ok {
+		return
+	}
+	if _, known := in.held[grantID]; known {
+		return
+	}
+	if in.held == nil {
+		in.held = map[string]int64{}
+	}
+	in.held[grantID] = expires.Unix()
+	in.Grants = append(in.Grants, grantID)
+	// Only now and then, so that adding a grant costs the same however many there are.
+	if len(in.Grants) < in.pruneAt {
+		return
+	}
+	cutoff := expiredBefore()
+	kept := make([]string, 0, len(in.Grants))
+	for _, g := range in.Grants {
+		if exp, timed := in.held[g]; timed && exp < cutoff {
+			delete(in.held, g)
+			continue
+		}
+		kept = append(kept, g)
+	}
+	in.Grants = kept
+	in.pruneAt = max(64, 2*len(kept))
+}
+
+// A grant is expired a little after its time, to allow for clocks that differ, as the minter does.
+func expiredBefore() int64 { return time.Now().Add(-5 * time.Minute).Unix() }
+
+// keepGrants carries what this node knows of an instance's grants over to a row just read.
+func keepGrants(in, held *Instance) {
+	if held != nil {
+		in.Grants, in.held, in.pruneAt = held.Grants, held.held, held.pruneAt
 	}
 }
 
@@ -307,6 +355,7 @@ func (r *Registry) closeSubtree(id, status, reason string) (instances, grants []
 	if _, ok := r.byID[id]; !ok {
 		return nil, nil, errors.New("unknown instance")
 	}
+	cutoff := expiredBefore()
 	var walk func(string)
 	walk = func(cur string) {
 		in := r.byID[cur]
@@ -319,7 +368,12 @@ func (r *Registry) closeSubtree(id, status, reason string) (instances, grants []
 			instances = append(instances, cur)
 			r.save(in)
 		}
-		grants = append(grants, in.Grants...)
+		// Not the expired ones: the minter has forgotten their expiry and would keep the revocation for good.
+		for _, g := range in.Grants {
+			if exp, timed := in.held[g]; !timed || exp >= cutoff {
+				grants = append(grants, g)
+			}
+		}
 		for _, k := range r.kids[cur] {
 			walk(k)
 		}

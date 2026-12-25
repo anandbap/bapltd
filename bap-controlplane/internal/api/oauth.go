@@ -382,7 +382,7 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, status, "access_denied", msg)
 		return
 	}
-	s.instances.RecordGrant(inst.ID, resp.GrantID)
+	s.instances.RecordGrant(inst.ID, resp.GrantID, resp.ExpiresAt)
 	s.recordAgentCall(inst, req.Action, req.Resource, "")
 	issued, _ := s.minter.Verify(resp.Token)
 	out := map[string]any{

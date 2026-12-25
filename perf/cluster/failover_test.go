@@ -75,6 +75,7 @@ func TestFailover(t *testing.T) {
 		grants[i] = c.issue(t, a, ws, 1)
 	}
 	unspent, revoked := c.issue(t, a, ws, 1), c.issue(t, a, ws, 3)
+	held := c.issue(t, a, ws, 10) // its instance is revoked after the node that issued it has restarted
 	claims, err := jwtClaims(revoked.token)
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +166,14 @@ func TestFailover(t *testing.T) {
 		t.Fatalf("after the restart the load balancer reaches %d of %d nodes: %v", len(seen), len(c.nodes), seen)
 	}
 	c.refusesSpent(t, a, whileDown)
+	if r := c.admin(t, a, "POST", "/api/v1/instances/revoke", map[string]any{"instance_id": held.instance}); r.status != http.StatusOK {
+		t.Fatalf("revoke an instance on the restarted node: %s", r)
+	}
+	for _, node := range c.nodes {
+		if c.mustSpend(t, node, held) == nil {
+			t.Fatalf("%s allowed a grant whose instance the restarted node revoked", node)
+		}
+	}
 	if got := c.epoch(t, a); got != epoch {
 		t.Fatalf("the restarted node changed the server epoch from %q to %q", epoch, got)
 	}
