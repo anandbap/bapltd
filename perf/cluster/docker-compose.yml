@@ -40,12 +40,15 @@ services:
   cp1:
     <<: *node
     ports: ["127.0.0.1:18081:8080"]
+    networks: {front: {ipv4_address: 172.28.57.101}, state: {}}
   cp2:
     <<: *node
     ports: ["127.0.0.1:18082:8080"]
+    networks: {front: {ipv4_address: 172.28.57.102}, state: {}}
   cp3:
     <<: *node
     ports: ["127.0.0.1:18083:8080"]
+    networks: {front: {ipv4_address: 172.28.57.103}, state: {}}
 
   lb:
     image: ${CLUSTER_LB_IMAGE:-nginx:1.27-alpine}
@@ -123,7 +126,10 @@ services:
     networks: [front]
 
 networks:
-  front: {}
+  # Fixed addresses for the nodes: nginx looks their names up only once.
+  front:
+    ipam:
+      config: [{subnet: 172.28.57.0/24}]
   state:
     internal: true
   back:

@@ -201,3 +201,38 @@ func TestEveryNodeReportsOneServerEpoch(t *testing.T) {
 	}
 	holds(t, got)
 }
+
+func TestEscalationRaisedOnOneNodeIsResolvedOnAnother(t *testing.T) {
+	c := connect(t)
+	r := c.admin(t, c.nodes[0], "POST", "/api/v1/escalation/request", map[string]any{"task_id": unique("task"),
+		"session_id": unique("sess"), "agent_id": "perf-agent", "resource": resource, "action": action, "reason": "cluster test"})
+	id, _ := r.json()["escalation_id"].(string)
+	if id == "" {
+		t.Fatalf("request: %s", r)
+	}
+	if r := c.admin(t, c.nodes[1], "POST", "/api/v1/escalation/resolve", map[string]any{"escalation_id": id,
+		"decision": "approve", "reviewer_email": "reviewer@example.test"}); r.status != http.StatusOK {
+		t.Fatalf("resolve on the second node: %s", r)
+	}
+	r = c.admin(t, c.nodes[2], "GET", "/api/v1/escalation/"+id, nil)
+	if signed, _ := r.json()["ephemeral_grant"].(string); r.status != http.StatusOK || signed == "" {
+		t.Fatalf("read on the third node: %s", r)
+	}
+}
+
+func TestIntentAttestedOnOneNodeIsVerifiedOnAnother(t *testing.T) {
+	c := connect(t)
+	task, sess := unique("task"), unique("sess")
+	// An attestation is bound to a session that exists.
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/sessions/start", map[string]any{"session_id": sess, "app_id": "claude-code", "instance_id": "perf"}); r.status >= 300 {
+		t.Fatalf("start session: %s", r)
+	}
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/intent/attest", map[string]any{"task_id": task,
+		"session_id": sess, "goal_description": "cluster test", "permitted_envs": []string{"staging"}}); r.status >= 300 {
+		t.Fatalf("attest: %s", r)
+	}
+	r := c.admin(t, c.nodes[1], "POST", "/api/v1/intent/verify", map[string]any{"task_id": task, "attempted_action": "read", "target_env": "staging"})
+	if allowed, _ := r.json()["allowed"].(bool); !allowed {
+		t.Fatalf("verify on the second node: %s", r)
+	}
+}

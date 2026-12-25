@@ -7,7 +7,7 @@ package api
 // and survive the loss of a node.
 //
 // Not shared yet: device and approver sign-ins in progress, the discovery inventory, watch-mode
-// observations, and escalation and intent keys.
+// observations, and endpoint step-up challenges.
 
 import (
 	"crypto/sha256"
