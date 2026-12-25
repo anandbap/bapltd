@@ -17,12 +17,15 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/pgdb"
 )
+
+const authorityStatsPath = "/api/v1/admin/authority/stats"
 
 // EnableSharedAuthority makes EnableDurability share its state with other nodes. Call it first, and
 // hold pgdb.Lock until EnableDurability returns.
@@ -51,6 +54,7 @@ func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 		n, err := result.RowsAffected()
 		return n == 1, err
 	})
+	s.mux.HandleFunc(authorityStatsPath, s.requireAdminAuth(s.handleAuthorityStats))
 	s.shared = true
 	s.lockDB = lockDB
 	go s.pruneShared(db)
@@ -67,10 +71,18 @@ func (s *Server) pruneShared(db *sql.DB) {
 
 // withAuthority runs fn as the only node changing authority, on the latest state, and commits what
 // it changed. mutated says fn may have written tables of its own that other nodes must reload.
-func (s *Server) withAuthority(mutated bool, fn func()) error {
+func (s *Server) withAuthority(mutated bool, requests int, fn func()) error {
 	d := s.durable
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	s.stats.batches.Add(1)
+	s.stats.requests.Add(int64(requests))
+	started := time.Now()
+	lap := func(into *atomic.Int64) {
+		now := time.Now()
+		into.Add(int64(now.Sub(started)))
+		started = now
+	}
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
@@ -79,20 +91,24 @@ func (s *Server) withAuthority(mutated bool, fn func()) error {
 	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, pgdb.AuthorityLock); err != nil {
 		return err
 	}
+	lap(&s.stats.lockWait)
 	if err := s.syncShared(tx); err != nil {
 		d.stale = true
 		return fmt.Errorf("sync from the database: %w", err)
 	}
+	lap(&s.stats.syncTime)
 	s.proofFailed.Store(false)
 	if err := recovered(fn); err != nil {
 		d.stale = true
 		return err
 	}
+	lap(&s.stats.handlers)
 	// A request answered without its proof recorded would be a refusal that is not true: fail the batch.
 	if s.proofFailed.Load() {
 		d.stale = true
 		return errors.New("a proof could not be recorded")
 	}
+	defer lap(&s.stats.commit)
 	if err := s.commitAuthorityIn(tx, mutated); err != nil {
 		// Memory now holds changes the database refused. Load it all again before the next batch.
 		d.stale = true
@@ -111,6 +127,8 @@ func (s *Server) syncShared(tx *sql.Tx) error {
 	if generation == d.generation && !d.stale {
 		return nil
 	}
+	s.stats.reloads.Add(1)
+	s.stats.fullReloads.Add(1)
 	var raw []byte
 	var digest string
 	if err := tx.QueryRow(`SELECT payload, digest FROM authority_checkpoint WHERE id=1`).Scan(&raw, &digest); err != nil {

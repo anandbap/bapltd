@@ -101,6 +101,7 @@ type Server struct {
 	deviceSessionsMu    sync.RWMutex
 	deviceSessions      map[string]*deviceAuthSession
 	proofFailed         atomic.Bool // a proof could not be recorded during this batch
+	stats               authorityStats
 	deviceUserCodes     map[string]*deviceAuthSession
 	oidcConfigMu        sync.RWMutex
 	oidcConfig          types.OIDCConfig
