@@ -7,7 +7,8 @@ Set `BAP_OIDC_ISSUER_URL`, `BAP_OIDC_CLIENT_ID` (and `BAP_OIDC_CLIENT_SECRET`), 
 
 - `BAP_ADMIN_GROUPS`: comma-separated groups that may change things.
 - `BAP_VIEWER_GROUPS`: groups that may only read the dashboard and lists. Not the
-  SaaS and STS token lists, which hold live credentials.
+  SaaS and STS token lists, which hold live credentials. A viewer sees
+  prompts and replies only in their own sessions.
 
 Then open `<issuer>/admin/signin`. A sign-in lasts an hour, so removing someone from a group takes
 effect within the hour. Each change an administrator makes is written to the audit trail with their
