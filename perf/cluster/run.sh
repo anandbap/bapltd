@@ -127,17 +127,7 @@ baseline)
   single_node
   compose up -d --no-build db dbapi cp1 gateway
   rm -f "$results/report.md"
-  status=0
-  load "${AGENTS:-200}" "${DURATION:-30s}" || status=$?
-  # A baseline is a measurement: requests that fail under load are recorded, not judged. Any other
-  # failed check, or a load generator that did not finish, still fails the run.
-  if [ "$status" -ne 0 ]; then
-    if [ "$status" -ne 1 ] || [ ! -f "$results/report.md" ] ||
-      grep -F '| FAIL |' "$results/report.md" | grep -qv 'under load'; then
-      exit "$status"
-    fi
-    echo "::warning::Some requests failed under load; see the baseline report"
-  fi
+  load "${AGENTS:-200}" "${DURATION:-30s}"
   ;;
 up)
   if [ -n "${CI:-}" ] && [ -z "${CODESPACES:-}" ]; then echo "up is for a Codespace or your own machine, not CI" >&2; exit 1; fi

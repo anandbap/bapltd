@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bap-controlplane/internal/attestation"
@@ -99,6 +100,7 @@ type Server struct {
 	envMode             string
 	deviceSessionsMu    sync.RWMutex
 	deviceSessions      map[string]*deviceAuthSession
+	proofFailed         atomic.Bool // a proof could not be recorded during this batch
 	deviceUserCodes     map[string]*deviceAuthSession
 	oidcConfigMu        sync.RWMutex
 	oidcConfig          types.OIDCConfig
@@ -1126,6 +1128,7 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.deviceSessionsMu.Lock()
+	s.pruneDeviceSessionsLocked(time.Now())
 	s.deviceSessions[deviceCode] = session
 	s.deviceUserCodes[userCode] = session
 	s.deviceSessionsMu.Unlock()

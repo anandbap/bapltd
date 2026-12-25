@@ -36,8 +36,11 @@ func (c cluster) refusesSpent(t *testing.T, node string, spent grant) {
 	start := time.Now()
 	for {
 		refusal, failure := c.spend(node, spent)
-		// A refusal that carries a database error is not an answer about the grant yet.
-		if failure == nil && (refusal == nil || strings.Contains(refusal.Error(), "maximum allowed uses")) {
+		// A node that cannot reach the database must fail the request, never refuse for that reason.
+		if failure == nil && refusal != nil && !strings.Contains(refusal.Error(), "maximum allowed uses") {
+			t.Fatalf("%s refused for another reason: %v", node, refusal)
+		}
+		if failure == nil {
 			if refusal == nil {
 				t.Fatalf("%s allowed a spent single-use grant again", node)
 			}
@@ -45,7 +48,7 @@ func (c cluster) refusesSpent(t *testing.T, node string, spent grant) {
 			return
 		}
 		if time.Since(start) > 90*time.Second {
-			t.Fatalf("%s did not recover: %v %v", node, failure, refusal)
+			t.Fatalf("%s did not recover: %v", node, failure)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
