@@ -521,6 +521,11 @@ func runStart(args []string) {
 	}
 
 	server := api.NewServer(regStore, otcStore, minter, policyStore, auditStore, sessionStore)
+	// Trust bundles come from a SPIRE agent beside us when one is named (ADR-014).
+	if socket := os.Getenv("SPIFFE_ENDPOINT_SOCKET"); socket != "" && os.Getenv("BAP_SPIRE") != "off" {
+		log.Printf("[bapcontrolplane] Following SPIRE trust bundles from %s", socket)
+		go server.FollowSPIREBundles(context.Background(), socket, 30*time.Second)
+	}
 	if shared {
 		if err := server.EnableSharedAuthority(lockDB); err != nil {
 			log.Fatalf("Shared authority unavailable: %v", err)

@@ -33,7 +33,19 @@ func (s *Server) SetFederatedBundles(bundles map[string]jose.JWKS) {
 	s.federatedBundles = cp
 }
 
+// federatedBundleFor prefers what SPIRE last said over what the operator configured.
 func (s *Server) federatedBundleFor(trustDomain string) (jose.JWKS, bool) {
+	s.federatedMu.RLock()
+	live, ok := s.liveBundles[trustDomain]
+	fresh := time.Since(s.liveAt) < maxBundleAge
+	s.federatedMu.RUnlock()
+	if ok && fresh {
+		return live, true
+	}
+	return s.staticBundleFor(trustDomain)
+}
+
+func (s *Server) staticBundleFor(trustDomain string) (jose.JWKS, bool) {
 	s.federatedMu.RLock()
 	b, ok := s.federatedBundles[trustDomain]
 	s.federatedMu.RUnlock()
@@ -88,6 +100,11 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 	}
 	if s.policyStore != nil && s.policyStore.GetBundle().KillSwitch {
 		writeOAuthError(w, http.StatusForbidden, "access_denied", "Fleet is frozen")
+		return true
+	}
+
+	if !s.mayExchange(td, svidClaims.Sub) {
+		writeOAuthError(w, http.StatusForbidden, "access_denied", "this SPIFFE ID may not get grants (BAP_SPIFFE_GRANT_IDS)")
 		return true
 	}
 
