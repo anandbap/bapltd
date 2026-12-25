@@ -16,6 +16,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"log"
 	"net/http"
 	"net/url"
@@ -74,26 +75,47 @@ func (s *Server) handleAdminSignIn(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	disc, err := discoverOIDC(cfg.IssuerURL)
-	if err != nil || disc.AuthorizationEndpoint == "" {
+	state := newSignedState(s.mcpKey("admin-signin"))
+	to, err := s.adminAuthorizeURL(state)
+	if err != nil {
 		writeError(w, http.StatusBadGateway, "The identity provider could not be reached")
 		return
 	}
-	state := newSignedState(s.mcpKey("admin-signin"))
 	s.adminCookie(w, adminStateCookie, state, http.SameSiteLaxMode, 600)
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
+// adminAuthorizeURL is where the company provider signs someone in, returning to /admin/callback.
+func (s *Server) adminAuthorizeURL(state string) (string, error) {
+	cfg := s.GetOIDCConfig()
+	disc, err := discoverOIDC(cfg.IssuerURL)
+	if err != nil || disc.AuthorizationEndpoint == "" {
+		return "", errors.New("the identity provider could not be reached")
+	}
 	challenge := sha256.Sum256([]byte(keyed(s.mcpKey("admin-verifier"), state)))
 	sep := "?"
 	if strings.Contains(disc.AuthorizationEndpoint, "?") {
 		sep = "&"
 	}
-	http.Redirect(w, r, disc.AuthorizationEndpoint+sep+url.Values{
+	return disc.AuthorizationEndpoint + sep + url.Values{
 		"response_type": {"code"}, "client_id": {cfg.ClientID}, "redirect_uri": {s.minter.Issuer() + "/admin/callback"},
 		"scope": {"openid profile email"}, "state": {state}, "nonce": {keyed(s.mcpKey("admin-nonce"), state)},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
-	}.Encode(), http.StatusFound)
+	}.Encode(), nil
 }
 
 func (s *Server) handleAdminCallback(w http.ResponseWriter, r *http.Request) {
+	if state := r.URL.Query().Get("state"); strings.HasPrefix(state, myStatePrefix) {
+		email := ""
+		if s.mySignInState(r) {
+			if who, err := s.oidcUser(r.URL.Query().Get("code"), s.minter.Issuer()+"/admin/callback",
+				keyed(s.mcpKey("admin-verifier"), state), keyed(s.mcpKey("admin-nonce"), state)); err == nil {
+				email = who.Email
+			}
+		}
+		s.finishMySignIn(w, r, email, "company")
+		return
+	}
 	if !adminSignInOn() {
 		http.NotFound(w, r)
 		return

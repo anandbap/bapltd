@@ -58,3 +58,17 @@ matching `BAP_SPIRE_AGENTS` entry, or `BAP_SPIRE=off`.
 
 A JWT-SVID is not bound to a key, so it is accepted once; `bapedge` asks for a new one at each
 launch. Someone who steals one before it is used gets the attested instance instead.
+
+## My history (every person, their own sessions)
+
+`<control plane>/my`, or `bapedge history --mine`. A person signs in and sees their own sessions, with
+prompts and replies where capture was on. It is read-only and lasts 15 minutes. No group or role is needed, and the workstation's credential does not open it.
+
+Which sign-ins it offers follows what is configured: the company provider (`BAP_OIDC_ISSUER_URL`,
+with `<issuer>/admin/callback` registered), Google and GitHub (the same client settings and callback
+addresses as machine enrollment). Sessions are matched by email, so sign in with the address your
+machine was enrolled with. When a company provider is configured it is the only one offered, so that a
+personal account cannot outlive the company one. Each session opened is recorded in the audit log.
+
+The company provider must control or verify email addresses, since BAP matches people by them. For
+Microsoft Entra, use your single-tenant issuer.

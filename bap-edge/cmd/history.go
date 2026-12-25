@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"bap-edge/internal/audit"
@@ -56,9 +58,13 @@ func runHistory(args []string, out io.Writer) error {
 	limit := fs.Int("limit", 20, "how many sessions to list")
 	logPath := fs.String("audit-log", "", "audit log to read (defaults to this machine's BAP audit log)")
 	review := fs.Bool("review", false, "review every session on this machine and flag suspected BAP misses (no prompts; works without a terminal)")
+	mine := fs.Bool("mine", false, "open your own history on the control plane; you sign in in the browser")
 	since := fs.String("since", "", "with --review: only events newer than this age, for example 24h or 7d")
 	if err := fs.Parse(flagArgs); err != nil {
-		return fmt.Errorf("usage: bapedge history [<session-id>] [--suggest] [--no-suggest] [--json] [--remote] [--limit N] [--review [--since 24h]]: %w", err)
+		return fmt.Errorf("usage: bapedge history [<session-id>] [--suggest] [--no-suggest] [--json] [--remote] [--mine] [--limit N] [--review [--since 24h]]: %w", err)
+	}
+	if *mine {
+		return openMyHistory(out)
 	}
 	if *review {
 		return runHistoryReview(out, *logPath, *since, *asJSON)
@@ -124,6 +130,26 @@ func runHistory(args []string, out io.Writer) error {
 		return nil
 	}
 	history.RenderTimeline(out, t, !*noSuggest)
+	return nil
+}
+
+// openMyHistory sends the person to sign in. The workstation's credential is not used: it would let
+// any program running as them read their history.
+func openMyHistory(out io.Writer) error {
+	creds, err := loadEnrolledCredentials()
+	if err != nil {
+		return err
+	}
+	address := strings.TrimRight(creds.ServerURL, "/") + "/my"
+	if u, err := url.Parse(address); err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("the control plane address %q is not a web address", creds.ServerURL)
+	}
+	fmt.Fprintf(out, "Sign in to see your history: %s\n", address)
+	opener := map[string][]string{"windows": {"rundll32", "url.dll,FileProtocolHandler"}, "darwin": {"open"}}[runtime.GOOS]
+	if opener == nil {
+		opener = []string{"xdg-open"}
+	}
+	_ = exec.Command(opener[0], append(opener[1:], address)...).Start() // the address is printed if this fails
 	return nil
 }
 

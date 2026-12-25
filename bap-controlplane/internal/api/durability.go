@@ -331,7 +331,7 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 var sharedUnlocked = map[string]bool{"/.well-known/jwks.json": true, "/.well-known/spiffe-bundle.json": true, authorityStatsPath: true}
 
 func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
-	r = withProviderIdentity(r)
+	r = s.withProviderIdentity(r)
 	if s.durable == nil {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -343,9 +343,10 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 		s.serveUnlocked(w, r)
 		return
 	}
-	// MCP sign-in records used codes and audits tool calls there, so those two must be committed too.
-	mcpWrites := s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
-	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !mcpWrites {
+	// MCP sign-in records used codes and audits tool calls there, and /my audits each session read, so
+	// those must be committed too.
+	writes := r.URL.Path == "/my" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
+	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !writes {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
