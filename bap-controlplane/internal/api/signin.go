@@ -52,7 +52,7 @@ func (s *Server) withProviderIdentity(r *http.Request) *http.Request {
 		lookup = googleEmail
 	case "/api/v1/auth/callback/github":
 		lookup = githubEmail
-		if strings.HasPrefix(r.URL.Query().Get("state"), myStatePrefix) {
+		if state := r.URL.Query().Get("state"); strings.HasPrefix(state, myStatePrefix) || strings.HasPrefix(state, adminStatePrefix) {
 			lookup = githubVerifiedEmail
 		}
 	default:
@@ -60,7 +60,7 @@ func (s *Server) withProviderIdentity(r *http.Request) *http.Request {
 	}
 	code := r.URL.Query().Get("code")
 	_, device := deviceStateCode(r)
-	if (!device && !s.mySignInState(r)) || code == "" {
+	if (!device && !s.mySignInState(r) && !s.adminSignInState(r)) || code == "" {
 		return r
 	}
 	return r.WithContext(context.WithValue(r.Context(), providerEmailKey{}, lookup(r, code)))

@@ -20,6 +20,11 @@ keep it in a safe and rotate it.
 **Upgrading:** workloads that already exchange a federated SVID for grants are now held to your grant
 rules, and can be revoked like any other instance.
 
+**With only Google or GitHub**, name administrators by address: `BAP_ADMIN_EMAILS=you@example.com`. Open
+`<control plane>/admin/signin`. The provider's client settings and callback addresses are those of machine
+enrollment. Changes are recorded under that address. With a company provider the list is ignored:
+use `BAP_ADMIN_GROUPS`. Keep the admin token set, as the emergency key.
+
 ## Tenants
 
 There is no tenant inside one control plane. Run one deployment per tenant, each with its own
