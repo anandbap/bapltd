@@ -16,7 +16,7 @@ func (i *Issuer) EnrollResourceKey(observer string, key crypto.PublicKey) error 
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	_, err = i.config.DB.Exec(`INSERT OR REPLACE INTO wl_resource_keys (observer, public_key) VALUES (?, ?)`, observer, encoded)
+	_, err = i.config.DB.Exec(`INSERT INTO wl_resource_keys (observer, public_key) VALUES (?, ?) ON CONFLICT(observer) DO UPDATE SET public_key = excluded.public_key`, observer, encoded)
 	return err
 }
 

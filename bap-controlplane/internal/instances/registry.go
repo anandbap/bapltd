@@ -88,6 +88,8 @@ func (r *Registry) Persist(db *sql.DB) error {
 	defer rows.Close()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Called again to reload what other nodes wrote.
+	r.byID, r.kids = map[string]*Instance{}, map[string][]string{}
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {

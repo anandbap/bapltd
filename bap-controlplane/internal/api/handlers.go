@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -64,6 +65,8 @@ const demoIntentClassifierVersion = "bap-intent-rules-v1"
 type Server struct {
 	dbCA                dbAuthority
 	durable             *durableState
+	shared              bool // several nodes share one PostgreSQL database (cluster.go)
+	lockDB              *sql.DB
 	pilotRoster         *pilot.Roster
 	pilotRosterRevision string
 	registry            *registry.Store
@@ -348,7 +351,8 @@ func (s *Server) Handler() http.Handler {
 			}
 			r = filtered
 		}
-		if !s.requireHostProof(w, r) {
+		// In shared mode serveDurably checks the proof under the lock.
+		if !s.shared && !s.requireHostProof(w, r) {
 			return
 		}
 		s.serveDurably(w, r)

@@ -64,6 +64,11 @@ correctness)
     echo '```'
   } >"$results/summary.md"
   cat "$results/summary.md"
+  # Several writes discard their errors, so a statement PostgreSQL rejects shows up only in the logs.
+  if compose logs --no-color cp1 cp2 cp3 | grep -F "[pgdb] SQL error"; then
+    echo "a control-plane node logged an SQL error" >&2
+    exit 1
+  fi
   if [ "$status" -ne 0 ] || [ "$total" -eq 0 ] || [ "$((passed + gaps))" -ne "$total" ]; then
     echo "cluster tests failed, or did not all run" >&2
     exit 1
@@ -95,7 +100,7 @@ up)
 
 Dashboards (keep these ports private):
   node 1, which took the load:  port 18081, path /dashboard/
-  node 2, which saw none of it: port 18082, path /dashboard/
+  node 2, sharing its database: port 18082, path /dashboard/
 Admin token for this run: $CLUSTER_ADMIN_TOKEN
 Stop with: bash perf/cluster/run.sh down
 EOF

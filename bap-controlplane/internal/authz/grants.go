@@ -48,6 +48,7 @@ type TokenMinter struct {
 	grantRoot         map[string]string   // childGrantID -> rootGrantID
 	workstationGrants map[string]string   // app/instance -> current login grant
 	proofs            *replayCache
+	shared            *sharedState       // nil unless several nodes share one database
 	svid              *svid.Issuer // JWT-SVIDs; nil only if its keys could not be derived
 	prevGrantJWKs     []jose.JWK   // verification-only keys from BAP_PREVIOUS_SECRET_KEY during rotation
 }
@@ -510,6 +511,7 @@ func (tm *TokenMinter) ConsumeWithDetails(tokenStr, action, resource, sessionID 
 
 	// 5. Atomic state recording
 	for _, budget := range budgets {
+		tm.touchLocked(budget.GrantID)
 		if usage := tm.consumedGrants[budget.GrantID]; usage != nil {
 			usage.usesCount++
 		} else {
@@ -871,6 +873,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 	tm.grantChildren[parentClaims.GrantID] = append(tm.grantChildren[parentClaims.GrantID], childGrantID)
 	tm.grantParent[childGrantID] = parentClaims.GrantID
 	tm.grantRoot[childGrantID] = rootGrantID
+	tm.touchLocked(childGrantID)
 	tm.mu.Unlock()
 
 	return jwtToken, expiresAt, childGrantID, &claims, nil
