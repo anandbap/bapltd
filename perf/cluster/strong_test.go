@@ -304,3 +304,70 @@ func TestLockFiguresCountWhatANodeServed(t *testing.T) {
 		}
 	}
 }
+
+// Nodes read each other's agent instances row by row. A node that already holds an instance must take
+// over a later change to it.
+func TestAnInstanceRevokedOnOneNodeIsRefusedByNodesThatKnewIt(t *testing.T) {
+	c := connect(t)
+	ws := c.enroll(t, c.nodes[0])
+	parent := c.issue(t, c.nodes[0], ws, 100)
+	for _, node := range c.nodes[1:] {
+		c.spawn(t, node, node, ws, parent) // the node now holds the parent
+	}
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/instances/revoke", map[string]any{"instance_id": parent.instance}); r.status != http.StatusOK {
+		t.Fatalf("revoke instance: %s", r)
+	}
+	registerURL := c.issuer.String() + "/api/v1/instances/register"
+	for _, node := range c.nodes {
+		if c.mustSpend(t, node, parent) == nil {
+			t.Errorf("%s allowed the grant of a revoked instance", node)
+		}
+		k := newKey(t)
+		raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": k.std(), "assurance_claim": "process",
+			"proof": k.proof("POST", registerURL, ws.credential), "parent_instance": parent.instance,
+			"parent_proof": parent.key.proof("POST", registerURL, ws.credential)})
+		r := c.call(t, node, "POST", "/api/v1/instances/register", map[string]string{"Content-Type": "application/json",
+			"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", registerURL, ws.credential)}, string(raw))
+		if r.status == http.StatusOK || r.status >= http.StatusInternalServerError {
+			t.Errorf("%s did not refuse a subagent of a revoked instance: %s", node, r)
+		}
+	}
+}
+
+// Check-in state is read row by row as well.
+func TestASweepDemandedOnOneNodeReachesACheckInOnAnother(t *testing.T) {
+	c := connect(t)
+	ws := c.enroll(t, c.nodes[0])
+	signed := func(node, path string, body map[string]any) reply {
+		u := c.issuer.String() + path
+		raw, _ := json.Marshal(body)
+		return c.call(t, node, "POST", path, map[string]string{"Content-Type": "application/json",
+			"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", u, ws.credential)}, string(raw))
+	}
+	checkIn := func(node string) (action, demand string) {
+		r := signed(node, "/api/v1/audit/sync/hello", map[string]any{"unsent": 0, "version": "cluster"})
+		if r.status != http.StatusOK {
+			t.Fatalf("check in on %s: %s", node, r)
+		}
+		action, _ = r.json()["action"].(string)
+		demand, _ = r.json()["demand_id"].(string)
+		return action, demand
+	}
+	// Both nodes know the workstation, and any sweep it already owed is done.
+	for _, node := range c.nodes[:2] {
+		if action, demand := checkIn(node); action == "sweep" {
+			if r := signed(node, "/api/v1/audit/sync/result", map[string]any{"demand_id": demand, "sent": 0, "remaining": 0}); r.status != http.StatusOK {
+				t.Fatalf("report on %s: %s", node, r)
+			}
+		}
+	}
+	if action, _ := checkIn(c.nodes[1]); action == "sweep" {
+		t.Fatal("a sweep is still owed before one was demanded")
+	}
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/admin/sync/request", map[string]any{"all": true}); r.status != http.StatusAccepted {
+		t.Fatalf("demand a sweep: %s", r)
+	}
+	if action, _ := checkIn(c.nodes[1]); action != "sweep" {
+		t.Fatalf("the second node answered the check-in with %q, not the sweep demanded on the first", action)
+	}
+}

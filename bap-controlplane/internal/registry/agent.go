@@ -415,8 +415,10 @@ func (s *Store) RecordGrant(agentID string) {
 	defer s.mu.Unlock()
 
 	if agent, exists := s.agents[agentID]; exists {
-		now := time.Now()
-		agent.LastGrantAt = &now
+		// To the minute: the checkpoint holds this, and a change on every grant would rewrite it every time.
+		if now := time.Now(); agent.LastGrantAt == nil || now.Sub(*agent.LastGrantAt) >= time.Minute {
+			agent.LastGrantAt = &now
+		}
 	}
 }
 

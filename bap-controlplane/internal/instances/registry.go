@@ -70,6 +70,8 @@ type Registry struct {
 	byID map[string]*Instance
 	kids map[string][]string
 	db   *sql.DB
+	// Write, when set, records a row in place of the database. Set it before serving.
+	Write func(id, body string)
 }
 
 // Persist attaches a database: it creates the table, loads every stored instance, and from then on
@@ -113,6 +115,21 @@ func (r *Registry) Persist(db *sql.DB) error {
 	return nil
 }
 
+// Apply takes over a row another node wrote.
+func (r *Registry) Apply(body string) error {
+	var in Instance
+	if err := json.Unmarshal([]byte(body), &in); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, known := r.byID[in.ID]; !known && in.Parent != "" {
+		r.kids[in.Parent] = append(r.kids[in.Parent], in.ID)
+	}
+	r.byID[in.ID] = &in
+	return nil
+}
+
 // save writes one instance through to the database. The caller holds r.mu.
 func (r *Registry) save(in *Instance) {
 	if r.db == nil || in == nil {
@@ -120,6 +137,10 @@ func (r *Registry) save(in *Instance) {
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
+		return
+	}
+	if r.Write != nil {
+		r.Write(in.ID, string(body))
 		return
 	}
 	_, _ = r.db.Exec(`INSERT INTO agent_instances (id, body) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body`, in.ID, string(body))

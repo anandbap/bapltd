@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/policy"
 )
 
@@ -153,6 +154,14 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 			if err != nil {
 				return err
 			}
+			// A node may have written rows since these were loaded, and only later generations are read
+			// from here on, so load them again now that this generation is known.
+			if err := s.instances.Persist(db); err != nil {
+				return err
+			}
+			if err := s.auditSync.Persist(db); err != nil {
+				return err
+			}
 		}
 	}
 	rows, err := db.Query(`SELECT sequence, payload FROM authority_audit ORDER BY sequence`)
@@ -239,7 +248,7 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	grants := s.minter.ChangedGrants()
 	if d.generation > 0 && digest == d.lastDigest && len(events) == 0 && len(grants) == 0 && !mutated {
 		if tx != nil {
-			return nil // the lock is held and the generation was just read
+			return tx.Commit() // proofs are written through it, so it is committed even now
 		}
 		var dbGen int64
 		if err := d.db.QueryRow(`SELECT generation FROM authority_checkpoint WHERE id=1`).Scan(&dbGen); err != nil {
@@ -309,6 +318,11 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	return nil
 }
 
+// sharedUnlocked are served without the authority lock: the public keys, which come from the signing
+// secret alone and never change while a node runs, and the lock figures, so that reading them does not
+// add to them.
+var sharedUnlocked = map[string]bool{"/.well-known/jwks.json": true, "/.well-known/spiffe-bundle.json": true, authorityStatsPath: true}
+
 func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	r = withProviderIdentity(r)
 	if s.durable == nil {
@@ -319,7 +333,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// which other nodes must see before the answer goes out. /health stays outside so that a busy
 	// database does not get a healthy node restarted.
 	if s.shared && r.URL.Path == "/health" {
-		s.serveAuthorized(w, r)
+		s.serveUnlocked(w, r)
 		return
 	}
 	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" {
@@ -331,9 +345,9 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// or acknowledge mutations. Every ordinary API read is serialized with writes.
 	// Approver sign-in calls the identity provider and changes nothing durable. Holding the lock
 	// there would let anyone stall the control plane.
-	// The lock figures are read without the lock, so that reading them does not add to them.
-	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) || (s.shared && r.URL.Path == authorityStatsPath) {
-		s.serveAuthorized(w, r)
+	// sharedUnlocked: see there.
+	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) || (s.shared && sharedUnlocked[r.URL.Path]) {
+		s.serveUnlocked(w, r)
 		return
 	}
 	// Read the body before queueing: a slow sender must not hold everyone behind the lock.
@@ -374,6 +388,18 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-BAP-Durability", "committed")
 	w.WriteHeader(req.recorded.Code)
 	_, _ = w.Write(req.recorded.Body.Bytes())
+}
+
+// serveUnlocked serves a request that does not wait for the authority lock. In shared mode it must
+// record nothing, and checking a host proof records it, inside whatever batch is running. No route
+// served this way accepts a workstation credential, so one that is bound to a key is simply dropped.
+func (s *Server) serveUnlocked(w http.ResponseWriter, r *http.Request) {
+	if s.shared {
+		if claims, err := s.minter.Verify(authorizationToken(r)); err == nil && authz.IsWorkstationCredential(claims) && claims.CnfJKT != "" {
+			r.Header.Del("Authorization")
+		}
+	}
+	s.mux.ServeHTTP(w, r)
 }
 
 // serveAuthorized serves one request. In shared mode the host proof is checked here, after the node

@@ -100,7 +100,9 @@ type Server struct {
 	envMode             string
 	deviceSessionsMu    sync.RWMutex
 	deviceSessions      map[string]*deviceAuthSession
-	proofFailed         atomic.Bool // a proof could not be recorded during this batch
+	writeFailed         atomic.Bool // a change of this batch could not be recorded
+	wrote               atomic.Bool // this batch wrote rows other nodes must read
+	batch               *sql.Tx     // the running batch, while it holds the authority lock
 	stats               authorityStats
 	deviceUserCodes     map[string]*deviceAuthSession
 	oidcConfigMu        sync.RWMutex
