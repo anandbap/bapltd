@@ -396,7 +396,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - Degraded-session write approval (ADR-011, `/write-approvals`, `BAP_ENFORCE_DEGRADED_WRITE_APPROVAL`): an unapproved degraded write needs a request digest and a matching single-use human approval before the grant is consumed.
 - Governance proposals (`/api/v1/governance/*`): immutable proposals, child remediation proposals, lifecycle state machine, no self-approval, admin actions, orphan reconciliation, simulation, timeline.
 - Intent attestation (`/api/v1/intent/{attest,verify,{id}}`): detects environment drift and destructive-action drift. Session prompts are classified by `session.ClassifyIntent` (rule set `bap-intent-rules-v1`, `internal/session/intent.go`).
-- SaaS token binding and STS (`/api/v1/saas/tokens*`, `/api/v1/sts/*`, `/oauth/token`): tokens bound to a live attested session; one-time burn; rejections audited.
+- SaaS token binding (`/api/v1/saas/tokens*`): tokens bound to a live attested session; rejections audited. Token exchange is `/oauth2/token` only; `/api/v1/sts/tokens` lists bindings and permits.
 - Shadow-IT discovery (`/api/v1/discovery/shadow-it/*`): findings for unmanaged MCP configs, secrets in environment and `.env` files, unsupervised agent processes; metadata only; disposition workflow and fleet scan epoch.
 - Endpoint posture (`/api/v1/endpoint/*`): 5-layer definition per OS, compliance evaluation, Intune/Jamf MDM profile generation, step-up challenge verified by Ed25519 signature, offline capability classification.
 - PEP views (`/api/v1/pep/{status,simulate}`), pilot coverage against an operator roster (`/api/v1/pilot/coverage`), onboarding probe (`/api/v1/onboarding/probe`).

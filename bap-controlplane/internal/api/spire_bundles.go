@@ -14,7 +14,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -142,19 +141,8 @@ func pbFields(msg []byte, n uint64) (out [][]byte) {
 	return out
 }
 
-// mayExchange says whether this SPIFFE ID may get grants. A socket brings every trust domain SPIRE
-// knows, so its identities must be listed; a bundle the operator configured by hand allows its
-// whole trust domain unless a list is set.
-func (s *Server) mayExchange(trustDomain, id string) bool {
-	var listed []string
-	for _, v := range strings.Split(os.Getenv("BAP_SPIFFE_GRANT_IDS"), ",") {
-		if v = strings.TrimSpace(v); v != "" {
-			listed = append(listed, v)
-		}
-	}
-	if len(listed) > 0 {
-		return slices.Contains(listed, id)
-	}
-	_, configured := s.staticBundleFor(trustDomain)
-	return configured
+// mayExchange says whether this SPIFFE ID may get grants. Trusting a bundle is not enough: the
+// identity must be listed.
+func mayExchange(id string) bool {
+	return slices.ContainsFunc(envList("BAP_SPIFFE_GRANT_IDS"), func(v string) bool { return v == id })
 }

@@ -5,6 +5,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -112,6 +113,9 @@ func TestClaudeLaunchesChildWithDuplicateHooksAndUserPreferences(t *testing.T) {
 	oldResolver := claudeExecutableResolver
 	claudeExecutableResolver = func() string { return os.Args[0] }
 	defer func() { claudeExecutableResolver = oldResolver }()
+	oldService := claudeIdentityService
+	claudeIdentityService = func() (string, error) { return "", errors.New("no identity service in this test") }
+	defer func() { claudeIdentityService = oldService }()
 	oldTransport := httptransport.MockTransport
 	httptransport.MockTransport = mockRoundTripper(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"active"}`))}, nil
