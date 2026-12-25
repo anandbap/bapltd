@@ -28,7 +28,7 @@ func keyExchange(r *http.Request) string {
 // reaches a handler, so this runs outside serveDurably and commits by itself.
 func (s *Server) RecordTransportRefusal(remote, offered string) {
 	if s.durable != nil && s.shared {
-		if err := s.withAuthority(false, func() { s.ingestTransportRefusal(remote, offered) }); err != nil {
+		if err := s.withAuthority(false, 1, func() { s.ingestTransportRefusal(remote, offered) }); err != nil {
 			log.Printf("[transport] refusal not durably committed: %v", err)
 		}
 		return

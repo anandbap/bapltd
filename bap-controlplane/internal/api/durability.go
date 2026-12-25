@@ -264,6 +264,8 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 		// while avoiding rewriting the full checkpoint blob on audit-only commits.
 		result, err = tx.Exec(`UPDATE authority_checkpoint SET generation=generation+1 WHERE id=1 AND generation=?`, d.generation)
 	} else {
+		s.stats.checkpointWrites.Add(1)
+		s.stats.checkpointBytes.Store(int64(len(raw)))
 		result, err = tx.Exec(`UPDATE authority_checkpoint SET generation=generation+1,payload=?,digest=? WHERE id=1 AND generation=?`, raw, digest, d.generation)
 	}
 	if err != nil {
@@ -329,7 +331,8 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// or acknowledge mutations. Every ordinary API read is serialized with writes.
 	// Approver sign-in calls the identity provider and changes nothing durable. Holding the lock
 	// there would let anyone stall the control plane.
-	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) {
+	// The lock figures are read without the lock, so that reading them does not add to them.
+	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) || (s.shared && r.URL.Path == authorityStatsPath) {
 		s.serveAuthorized(w, r)
 		return
 	}
@@ -408,7 +411,7 @@ func (s *Server) drainDurableBatches(d *durableState) {
 			for _, req := range batch {
 				mutated = mutated || (req.r.Method != http.MethodGet && req.r.Method != http.MethodHead)
 			}
-			if err := s.withAuthority(mutated, func() {
+			if err := s.withAuthority(mutated, len(batch), func() {
 				for _, req := range batch {
 					s.serveAuthorized(req.recorded, req.r)
 				}

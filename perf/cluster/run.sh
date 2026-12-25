@@ -40,7 +40,7 @@ single_node() {
 load() { # agents duration extra-flags...
   local agents=$1 duration=$2; shift 2
   compose --profile run run --rm --no-deps agents bap-loadtest \
-    -cp "${cp:-http://cp1:8080}" -gateway http://gateway:8081 -agents "$agents" -duration "$duration" \
+    -cp "${cp:-http://cp1:8080}" -nodes "${nodes:-${cp:-http://cp1:8080}}" -gateway http://gateway:8081 -agents "$agents" -duration "$duration" \
     -setup "$setup" -version "branch $(git rev-parse --short HEAD)" -out "${out:-/results}" "$@"
 }
 
@@ -118,7 +118,7 @@ three)
   mkdir -p "$results/three"; chmod 777 "$results/three"; rm -f "$results/three/report.md"
   compose up -d --no-build db dbapi cp1 cp2 cp3 lb gateway
   # A measurement, not a verdict: some checks cover state that is still per node.
-  cp=http://lb:8080 out=/results/three load "${AGENTS:-200}" "${DURATION:-30s}" ||
+  cp=http://lb:8080 nodes=http://cp1:8080,http://cp2:8080,http://cp3:8080 out=/results/three load "${AGENTS:-200}" "${DURATION:-30s}" ||
     echo "::warning::Some checks failed against three nodes; see the three-node report"
   [ -f "$results/three/report.md" ]
   ;;
