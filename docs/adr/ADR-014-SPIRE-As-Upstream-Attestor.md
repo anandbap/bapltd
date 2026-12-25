@@ -2,7 +2,9 @@
 
 Date: December 15, 2026
 
-Status: **Proposed.** Not implemented. Builds on
+Status: **Proposed.** Option A is implemented (see
+[the guide](../admin-and-workload-identity.md#spire-attested-instances)); the acceptance run on a real
+cluster is still open. Builds on
 [ADR-013](ADR-013-Agent-Instance-Identity.md).
 
 ## Context

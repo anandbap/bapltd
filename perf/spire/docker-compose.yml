@@ -13,3 +13,6 @@ services:
     command: ["-config", "/etc/spire/agent.conf", "-joinToken", "${SPIRE_JOIN_TOKEN:-unset}"]
     volumes:
       - ./agent.conf:/etc/spire/agent.conf:ro
+      - ./bin:/bap:ro # test binaries that run.sh builds
+    tmpfs:
+      - /scratch:mode=1777

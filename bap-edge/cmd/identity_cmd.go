@@ -191,7 +191,12 @@ func identityStart(path string, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = identityd.Do(addr, path, map[string]any{"definition": *definition, "pid": child.Process.Pid})
+	// A subagent shares its parent's workload, so only a new agent carries SPIRE evidence.
+	if path == "/v1/start" {
+		_, err = startAgent(addr, *definition, child.Process.Pid)
+	} else {
+		_, err = identityd.Do(addr, path, map[string]any{"definition": *definition, "pid": child.Process.Pid})
+	}
 	// Not approved is not forbidden to run: it runs with no identity, so protected APIs refuse it.
 	if err != nil && strings.Contains(err.Error(), "agent approval required") {
 		fmt.Fprintf(os.Stderr, "bap: running without an identity: %v\n", err)

@@ -54,9 +54,13 @@ The last row is a different code path from the SPIRE one (BAP issues the SVID it
 
 To verify while building (not checked yet): the current SPIRE image tag, the config key for the JWT key type, the agent image's UID, and whether the image has a shell.
 
-## Phase 2: real plug and play (product code, separate approval)
+## Phase 2: real plug and play (built 2026-12-25)
 
-- Look for the Workload API (`SPIFFE_ENDPOINT_SOCKET`): use SPIRE's identity if present, BAP's if not.
-- Refresh the bundle from SPIRE, with a test that forces a key rotation.
-- If SPIRE is configured but unreachable, fail closed. Silently switching issuer would let an outage downgrade identity.
-- Decide which SPIFFE IDs may get grants. Today any SVID from a configured trust domain can ask, subject only to the grant rules.
+Follows ADR-014: SPIRE is evidence at registration, and BAP's IDs, grants and revocation stay its own.
+So "use SPIRE when present" means the instance is `attested`, not that SPIRE replaces BAP's identity.
+
+- `SPIFFE_ENDPOINT_SOCKET` turns it on; unreachable fails closed.
+- The control plane follows the agent's bundles. Key rotation is tested against a stand-in Workload
+  API, not by rotating the real SPIRE server.
+- `BAP_SPIFFE_GRANT_IDS` lists who may get grants.
+- Settings and behaviour: `docs/admin-and-workload-identity.md`.

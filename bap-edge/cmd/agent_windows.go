@@ -188,7 +188,7 @@ func runBoxedAgent(o agentOptions) error {
 	}
 	defer proc.Close()
 
-	data, err = identityd.Do(addr, "/v1/start", map[string]any{"definition": o.definition, "pid": proc.PID()})
+	data, err = startAgent(addr, o.definition, proc.PID())
 	if err != nil {
 		proc.Kill()
 		return err
