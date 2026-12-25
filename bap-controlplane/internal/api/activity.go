@@ -1522,12 +1522,7 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 	recent := s.activities[start:]
 	s.activityMu.RUnlock()
 
-	var payload any = recent
-	if !s.isAdminViewer(r) && (s.adminToken != "" || !isLoopbackAddress(r.RemoteAddr)) {
-		payload = redactedTelemetry(recent)
-	}
-
-	snapData, _ := json.Marshal(payload)
+	snapData := s.streamData(r, recent)
 	_, _ = fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", snapData)
 	flusher.Flush()
 
@@ -1540,11 +1535,7 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 			return
 		case ev := <-subChan:
 			if ev != nil {
-				var outEv any = ev
-				if !s.isAdminViewer(r) && (s.adminToken != "" || !isLoopbackAddress(r.RemoteAddr)) {
-					outEv = redactedTelemetry(ev)
-				}
-				data, _ := json.Marshal(outEv)
+				data := s.streamData(r, ev)
 				_, _ = fmt.Fprintf(w, "event: activity\ndata: %s\n\n", data)
 				flusher.Flush()
 			}
@@ -1554,6 +1545,20 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// streamData is what the activity stream sends this reader.
+func (s *Server) streamData(r *http.Request, value any) []byte {
+	// Asked first: a session expiring between the two checks must not let an event through unfiltered.
+	email, viewer := s.viewerEmail(r)
+	if !s.isAdminViewer(r) && (s.adminToken != "" || !isLoopbackAddress(r.RemoteAddr)) {
+		value = redactedTelemetry(value)
+	}
+	data, _ := json.Marshal(value)
+	if viewer {
+		data, _ = filterPrompts(data, email) // nil when unreadable: nothing is sent
+	}
+	return data
 }
 
 // POST /api/activity/ingest & /api/v1/activity/ingest

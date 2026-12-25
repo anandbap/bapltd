@@ -370,7 +370,7 @@ func (s *Server) Handler() http.Handler {
 		if !s.shared && !s.requireHostProof(w, r) {
 			return
 		}
-		s.serveDurably(w, r)
+		s.serveFiltered(w, r)
 	})
 }
 
@@ -4331,6 +4331,12 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 		"calls":      sum.Calls,
 		"grants":     sessionGrants,
 		"unlocked":   isAdmin,
+	}
+	// Who the session belongs to, so that a viewer is shown their own prompts (serveFiltered).
+	if isAdmin && s.sessionStore != nil {
+		if sess, err := s.sessionStore.Get(sessionID); err == nil && sess != nil {
+			out["user_email"] = sess.UserEmail
+		}
 	}
 	for k, v := range callCounts {
 		out[k] = v
