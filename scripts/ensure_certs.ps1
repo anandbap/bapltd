@@ -26,7 +26,8 @@ $possibleOpenssl = @(
     (Get-Command openssl -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
     "C:\Program Files\Git\usr\bin\openssl.exe",
     "C:\Program Files (x86)\Git\usr\bin\openssl.exe",
-    "C:\Program Files\OpenSSL-Win64\bin\openssl.exe"
+    "C:\Program Files\OpenSSL-Win64\bin\openssl.exe",
+    "C:\Program Files\OpenSSL-Win64-ARM\bin\openssl.exe"
 )
 foreach ($p in $possibleOpenssl) {
     if ($p -and (Test-Path $p)) {
