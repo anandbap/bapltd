@@ -1,6 +1,7 @@
 name: Cluster Test
 
 # Builds the control plane from this branch and tests it as several nodes. See perf/cluster/README.md.
+# Pull requests run the correctness checks; failover and the load runs need a manual start.
 on:
   workflow_dispatch:
     inputs:
@@ -21,6 +22,11 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request replaces the run for the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Point these at an approved mirror through repository variables.
@@ -57,16 +63,16 @@ jobs:
       - name: Correctness (several nodes)
         run: bash perf/cluster/run.sh correctness
       - name: Failover
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         run: bash perf/cluster/run.sh failover
       - name: Baseline (one node)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         env:
           AGENTS: ${{ inputs.agents || '50' }}
           DURATION: ${{ inputs.duration || '10s' }}
         run: bash perf/cluster/run.sh baseline
       - name: Baseline (three nodes)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         env:
           AGENTS: ${{ inputs.agents || '50' }}
           DURATION: ${{ inputs.duration || '10s' }}
