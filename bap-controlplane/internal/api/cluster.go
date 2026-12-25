@@ -52,6 +52,7 @@ func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 		return err
 	}
 	s.minter.Share(s.recordProof, s.nextStatusIndex)
+	s.inventory.Share()
 	s.instances.Write = func(id, body string) { s.writeRow("agent_instances", "id", id, body) }
 	s.auditSync.Write = func(id, body string) { s.writeRow("audit_sync_state", "instance", id, body) }
 	s.mux.HandleFunc(authorityStatsPath, s.requireAdminAuth(s.handleAuthorityStats))

@@ -342,7 +342,9 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 		s.serveUnlocked(w, r)
 		return
 	}
-	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" {
+	// MCP sign-in records used codes and audits tool calls there, so those two must be committed too.
+	mcpWrites := s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
+	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !mcpWrites {
 		s.mux.ServeHTTP(w, r)
 		return
 	}
@@ -352,7 +354,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// Approver sign-in calls the identity provider and changes nothing durable. Holding the lock
 	// there would let anyone stall the control plane.
 	// sharedUnlocked: see there.
-	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) || (s.shared && sharedUnlocked[r.URL.Path]) {
+	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) || r.URL.Path == "/oauth2/authorize" || r.URL.Path == "/oauth2/callback" || r.URL.Path == "/admin/signin" || r.URL.Path == "/admin/callback" || (s.shared && sharedUnlocked[r.URL.Path]) {
 		s.serveUnlocked(w, r)
 		return
 	}

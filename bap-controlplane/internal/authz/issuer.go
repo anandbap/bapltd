@@ -180,6 +180,22 @@ func (tm *TokenMinter) DefaultAudience() string {
 // AddPreviousSecret publishes verification-only public keys derived from a prior control-plane
 // secret in both /.well-known/jwks.json and /.well-known/spiffe-bundle.json during key rotation.
 func (tm *TokenMinter) AddPreviousSecret(prev string) {
+	tm.addPreviousGrantKey(prev)
+	tm.addPreviousSVIDKey(prev)
+}
+
+func (tm *TokenMinter) addPreviousSVIDKey(prev string) {
+	if prev = strings.TrimSpace(prev); prev == "" {
+		return
+	}
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if tm.svid != nil {
+		_ = tm.svid.AddPreviousSecret(prev)
+	}
+}
+
+func (tm *TokenMinter) addPreviousGrantKey(prev string) {
 	prev = strings.TrimSpace(prev)
 	if prev == "" {
 		return
@@ -197,9 +213,6 @@ func (tm *TokenMinter) AddPreviousSecret(prev string) {
 			jwk.Use = "sig"
 			tm.prevGrantJWKs = append(tm.prevGrantJWKs, jwk)
 		}
-	}
-	if tm.svid != nil {
-		_ = tm.svid.AddPreviousSecret(prev)
 	}
 }
 
@@ -312,6 +325,9 @@ func (tm *TokenMinter) parse(token string) (*GrantClaims, error) {
 // log in again. They stay verifiable only here, at the control plane, and
 // only as workstation identity: a legacy execution grant is refused.
 func (tm *TokenMinter) parseLegacyWorkstation(token string) (*GrantClaims, error) {
+	if tm.noLegacy {
+		return nil, fmt.Errorf("credentials from before EdDSA are not accepted with separate keys; enroll again")
+	}
 	parts := strings.Split(token, ".")
 	mac := hmac.New(sha256.New, tm.legacySecret)
 	mac.Write([]byte(parts[0] + "." + parts[1]))

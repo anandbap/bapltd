@@ -1,0 +1,62 @@
+# BAP sign-in for MCP clients, on one machine:  docker compose -f quickstart/docker-compose.yml up --build
+# A demo: fixed throwaway secrets, plain HTTP, ports open to this machine only. Do not deploy it.
+name: bap-quickstart
+
+x-bap: &bap
+  image: bap-quickstart:local
+  build:
+    context: ..
+    dockerfile: perf/cluster/Dockerfile
+    args:
+      GO_IMAGE: ${CLUSTER_GO_IMAGE:-golang:1.27-alpine}
+      BASE: ${CLUSTER_BASE_IMAGE:-alpine:3.20}
+      GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+
+services:
+  keycloak:
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.0}
+    command: start-dev --import-realm
+    environment:
+      KC_HTTP_PORT: "8180"
+      KC_HOSTNAME: http://localhost:8180
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: quickstart-admin
+    volumes:
+      - ./keycloak-realm.json:/opt/keycloak/data/import/realm.json:ro
+    # The control plane shares this network namespace, so "localhost:8180" means Keycloak both to it
+    # and to your browser. Its port is published here for the same reason.
+    ports: ["127.0.0.1:8180:8180", "127.0.0.1:8080:8080"]
+
+  controlplane:
+    <<: *bap
+    network_mode: "service:keycloak"
+    command: bapcontrolplane -port 8080 -mode dev -allow-remote-admin -durable -initialize-authority
+    environment:
+      BAP_SECRET_KEY: quickstart-only-signing-secret-do-not-deploy
+      BAP_ADMIN_TOKEN: quickstart-admin-token
+      BAP_GATEWAY_TOKEN: quickstart-gateway-token
+      BAP_DB_PATH: /tmp/authority.db
+      BAP_ISSUER_URL: http://localhost:8080
+      BAP_OIDC_ISSUER_URL: http://localhost:8180/realms/bap
+      BAP_OIDC_CLIENT_ID: bap
+      BAP_MCP_CONFIG: /etc/bap/mcp.json
+    volumes:
+      - ./mcp.json:/etc/bap/mcp.json:ro
+
+  gateway:
+    <<: *bap
+    command: bapgateway -port 8090 -controlplane http://keycloak:8080
+    environment:
+      BAP_SECRET_KEY: quickstart-only-signing-secret-do-not-deploy
+      BAP_GATEWAY_TOKEN: quickstart-gateway-token
+      BAP_STATE_DIR: /tmp/state
+      BAP_MCP_RESOURCE: http://localhost:8090/mcp
+      BAP_MCP_BACKEND: http://mcpserver:9000/mcp
+    ports: ["127.0.0.1:8090:8090"]
+    depends_on: [controlplane]
+
+  mcpserver:
+    image: ${PYTHON_IMAGE:-python:3.12-alpine}
+    command: python /srv/sample_mcp_server.py
+    volumes:
+      - ./sample_mcp_server.py:/srv/sample_mcp_server.py:ro

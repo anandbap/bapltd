@@ -358,7 +358,15 @@ func runStart(args []string) {
 
 	regStore := registry.NewStore(*trustDomain)
 	otcStore := otc.NewStore()
+	keys, err := authz.LoadKeys(os.Getenv)
+	if err != nil {
+		log.Fatalf("signing keys: %v", err)
+	}
 	minter := authz.NewTokenMinter(*secretKey, time.Duration(*grantTTL)*time.Minute)
+	if keys != nil {
+		minter = authz.NewTokenMinterWithKeys(*secretKey, *keys, time.Duration(*grantTTL)*time.Minute)
+		log.Printf("[bapcontrolplane] Signing with separate keys for grants, workstations, SVIDs and internal values")
+	}
 	// ADR-012: the issuer identifier is the public base URL (RFC 8414). It is
 	// the "iss" of every grant, so set BAP_ISSUER_URL wherever the control
 	// plane is reached under another name.
@@ -382,6 +390,9 @@ func runStart(args []string) {
 	log.Printf("[bapcontrolplane] New workstation credentials are signed with %s", minter.WorkstationSignature())
 	if err := minter.SetGrantSignature(strings.TrimSpace(os.Getenv("BAP_GRANT_SIG"))); err != nil {
 		log.Fatalf("BAP_GRANT_SIG: %v", err)
+	}
+	if keys != nil {
+		minter.AddPreviousKeys(*keys)
 	}
 	if prevSecret := strings.TrimSpace(os.Getenv("BAP_PREVIOUS_SECRET_KEY")); prevSecret != "" {
 		minter.AddPreviousSecret(prevSecret)
@@ -575,6 +586,15 @@ func runStart(args []string) {
 		}
 	}
 	server.SetOIDCConfig(oidcCfg)
+	if path := strings.TrimSpace(os.Getenv("BAP_MCP_CONFIG")); path != "" {
+		if oidcCfg.IssuerURL == "" || oidcCfg.ClientID == "" {
+			log.Fatal("BAP_MCP_CONFIG needs BAP_OIDC_ISSUER_URL and BAP_OIDC_CLIENT_ID")
+		}
+		if err := server.LoadMCPConfig(path); err != nil {
+			log.Fatalf("BAP_MCP_CONFIG: %v", err)
+		}
+		log.Printf("[bapcontrolplane] Sign-in for MCP clients is on")
+	}
 
 	if err := server.SetAllowedOrigins(strings.Split(*allowedOrigins, ",")); err != nil {
 		log.Fatal(err)

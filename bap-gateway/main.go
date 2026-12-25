@@ -351,6 +351,12 @@ func runStart(args []string) {
 	mux.HandleFunc("/health", handleHealth)
 	mux.HandleFunc("/api/v1/health", handleHealth)
 	mux.HandleFunc("/.well-known/oauth-protected-resource", protectedResourceMetadata(cfg))
+	if resource, backend := os.Getenv("BAP_MCP_RESOURCE"), os.Getenv("BAP_MCP_BACKEND"); resource != "" || backend != "" {
+		if err := mcpRoutes(mux, cfg, resource, backend); err != nil {
+			log.Fatalf("[bap-gateway] %v", err)
+		}
+		log.Printf("[bap-gateway] MCP server                 : %s protected, signed-in clients only", resource)
+	}
 	if cfg.BackendURL != "" {
 		protected, err := protectedBackend(cfg)
 		if err != nil {

@@ -85,6 +85,7 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		AssuranceClaim string `json:"assurance_claim,omitempty"`
 		Fingerprint    string `json:"fingerprint,omitempty"`
 		Program        string `json:"program,omitempty"`
+		SPIRESVID      string `json:"spire_jwt_svid,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
@@ -125,7 +126,18 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusForbidden, reason)
 		return
 	}
+	// A SPIRE identity that does not check out refuses the registration; it never registers the
+	// instance at a lower assurance than the caller expects.
+	attestor := ""
+	if req.SPIRESVID != "" {
+		var err error
+		if attestor, err = s.attestedBy(req.SPIRESVID, definition); err != nil {
+			writeError(w, http.StatusForbidden, "SPIRE identity refused: "+err.Error())
+			return
+		}
+	}
 	in, err := s.instances.Register(instances.Request{
+		AttestedBy:  attestor,
 		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID,
 		Definition: definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
 		Claim: req.AssuranceClaim, Fingerprint: req.Fingerprint,

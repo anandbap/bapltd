@@ -20,7 +20,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"bap-controlplane/internal/audit"
@@ -51,25 +50,21 @@ type approverSession struct {
 }
 
 var (
-	approverStateMu sync.Mutex
-	approverStates  = map[string]approverAuthState{}
-
-	approverCookieKeyOnce sync.Once
-	approverCookieKey     []byte
 )
 
-func getApproverCookieKey() []byte {
-	approverCookieKeyOnce.Do(func() {
-		if k := strings.TrimSpace(os.Getenv("BAP_APPROVER_SESSION_KEY")); len(k) >= 32 {
-			approverCookieKey = []byte(k)
-			return
-		}
-		approverCookieKey = make([]byte, 32)
-		if _, err := rand.Read(approverCookieKey); err != nil {
-			panic("writeapproval: no random source for approver session key")
-		}
-	})
-	return approverCookieKey
+// getApproverCookieKey is the same on every node that has the same signing secret, so an approver
+// signed in on one is signed in on all of them.
+func (s *Server) getApproverCookieKey() []byte {
+	if k := strings.TrimSpace(os.Getenv("BAP_APPROVER_SESSION_KEY")); len(k) >= 32 {
+		return []byte(k)
+	}
+	return []byte(s.minter.DeriveKey("bap/approver-cookie/v1"))
+}
+
+// approverSignIn returns the PKCE verifier and nonce that belong to a sign-in's state.
+func (s *Server) approverSignIn(state string) approverAuthState {
+	key := s.minter.DeriveKey("bap/approver-signin/v1")
+	return approverAuthState{Verifier: keyed(key, "verifier"+state), Nonce: keyed(key, "nonce"+state)}
 }
 
 func (s *Server) registerWriteApprovalRoutes() {
@@ -111,16 +106,16 @@ func isWriteAction(reqAction, grantAction string) bool {
 	return true
 }
 
-func signApproverCookie(sess approverSession) string {
+func (s *Server) signApproverCookie(sess approverSession) string {
 	payload, _ := json.Marshal(sess)
 	enc := base64.RawURLEncoding.EncodeToString(payload)
-	mac := hmac.New(sha256.New, getApproverCookieKey())
+	mac := hmac.New(sha256.New, s.getApproverCookieKey())
 	mac.Write([]byte(enc))
 	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	return enc + "." + sig
 }
 
-func parseApproverCookie(r *http.Request) (*approverSession, error) {
+func (s *Server) parseApproverCookie(r *http.Request) (*approverSession, error) {
 	c, err := r.Cookie(approverCookieName)
 	if err != nil || c.Value == "" {
 		return nil, errors.New("approver sign-in required")
@@ -129,7 +124,7 @@ func parseApproverCookie(r *http.Request) (*approverSession, error) {
 	if len(parts) != 2 {
 		return nil, errors.New("malformed approver session")
 	}
-	mac := hmac.New(sha256.New, getApproverCookieKey())
+	mac := hmac.New(sha256.New, s.getApproverCookieKey())
 	mac.Write([]byte(parts[0]))
 	expected := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(parts[1]), []byte(expected)) {
@@ -199,21 +194,12 @@ func (s *Server) handleApproverOIDCStart(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadGateway, "Unable to discover OIDC authorization endpoint")
 		return
 	}
-	state := randomURLToken(24)
-	verifier := randomURLToken(32)
-	nonce := randomURLToken(24)
+	state := newSignedState(s.minter.DeriveKey("bap/approver-signin/v1"))
+	signIn := s.approverSignIn(state)
+	verifier, nonce := signIn.Verifier, signIn.Nonce
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
-	approverStateMu.Lock()
-	now := time.Now().UTC()
-	for k, v := range approverStates {
-		if now.Sub(v.CreatedAt) > 10*time.Minute {
-			delete(approverStates, k)
-		}
-	}
-	approverStates[state] = approverAuthState{Verifier: verifier, Nonce: nonce, CreatedAt: now}
-	approverStateMu.Unlock()
 
 	redirectURI := approverRedirectURI(r)
 	maxAge := policy.DefaultSignInMaxAge
@@ -312,14 +298,12 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, "This sign-in was not started in this browser")
 		return
 	}
-	approverStateMu.Lock()
-	st, ok := approverStates[state]
-	delete(approverStates, state)
-	approverStateMu.Unlock()
-	if !ok || time.Since(st.CreatedAt) > 10*time.Minute {
+	// The identity provider accepts a code once, so a replayed callback gets nowhere.
+	if !signedStateValid(s.minter.DeriveKey("bap/approver-signin/v1"), state, 10*time.Minute) {
 		writeError(w, http.StatusForbidden, "Invalid or expired OIDC state")
 		return
 	}
+	st := s.approverSignIn(state)
 
 	cfg := s.GetOIDCConfig()
 	disc, err := discoverOIDC(cfg.IssuerURL)
@@ -383,7 +367,7 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     approverCookieName,
-		Value:    signApproverCookie(sess),
+		Value:    s.signApproverCookie(sess),
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   requestIsHTTPS(r),
@@ -539,7 +523,7 @@ func (s *Server) handleListWriteApprovals(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	if _, err := parseApproverCookie(r); err != nil && !s.isAdminViewer(r) {
+	if _, err := s.parseApproverCookie(r); err != nil && !s.isAdminViewer(r) {
 		writeError(w, http.StatusUnauthorized, "Signed-in approver or admin credential required")
 		return
 	}
@@ -565,7 +549,7 @@ func (s *Server) handleWriteApprovalDecision(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	approver, err := parseApproverCookie(r)
+	approver, err := s.parseApproverCookie(r)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "Approver OIDC sign-in required: "+err.Error())
 		return
@@ -645,7 +629,7 @@ func (s *Server) handleWriteApprovalUI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	approver, err := parseApproverCookie(r)
+	approver, err := s.parseApproverCookie(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var b strings.Builder
 	b.WriteString(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>BAP Degraded-Write Approvals</title>
