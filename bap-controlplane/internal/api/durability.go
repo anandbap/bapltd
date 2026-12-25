@@ -145,6 +145,15 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 			s.serverEpoch = checkpoint.ServerEpoch
 		}
 		if s.shared {
+			// A node may have written rows since these were loaded, and only later generations are read
+			// from here on, so load them again now that this generation is known. Before the grants, which
+			// are added to the instances in them, and before the transaction: the pool has one connection.
+			if err := s.instances.Persist(db); err != nil {
+				return err
+			}
+			if err := s.auditSync.Persist(db); err != nil {
+				return err
+			}
 			tx, err := db.Begin()
 			if err != nil {
 				return err
@@ -152,14 +161,6 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 			err = s.loadGrants(tx, 0)
 			_ = tx.Rollback()
 			if err != nil {
-				return err
-			}
-			// A node may have written rows since these were loaded, and only later generations are read
-			// from here on, so load them again now that this generation is known.
-			if err := s.instances.Persist(db); err != nil {
-				return err
-			}
-			if err := s.auditSync.Persist(db); err != nil {
 				return err
 			}
 		}

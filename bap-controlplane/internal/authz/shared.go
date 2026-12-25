@@ -21,6 +21,7 @@ type GrantRecord struct {
 	UsedAt    int64  `json:",omitempty"`
 	Parent    string `json:",omitempty"`
 	Root      string `json:",omitempty"`
+	Instance  string `json:",omitempty"` // the agent instance that holds it
 }
 
 type sharedState struct {
@@ -68,7 +69,7 @@ func (tm *TokenMinter) ChangedGrants() []GrantRecord {
 	}
 	records := make([]GrantRecord, 0, len(tm.shared.dirty))
 	for id := range tm.shared.dirty {
-		record := GrantRecord{ID: id, Exp: tm.grantExpiry[id], Parent: tm.grantParent[id], Root: tm.grantRoot[id]}
+		record := GrantRecord{ID: id, Exp: tm.grantExpiry[id], Parent: tm.grantParent[id], Root: tm.grantRoot[id], Instance: tm.grantInstance[id]}
 		if idx, ok := tm.statusIdx[id]; ok {
 			record.StatusIdx = &idx
 		}
@@ -99,6 +100,7 @@ func (tm *TokenMinter) ForgetGrants() {
 	clear(tm.grantChildren)
 	clear(tm.grantParent)
 	clear(tm.grantRoot)
+	clear(tm.grantInstance)
 	if tm.shared != nil {
 		clear(tm.shared.dirty)
 	}
@@ -125,6 +127,9 @@ func (tm *TokenMinter) ApplyGrants(records []GrantRecord) {
 				tm.grantChildren[r.Parent] = append(tm.grantChildren[r.Parent], r.ID)
 			}
 			tm.grantParent[r.ID] = r.Parent
+		}
+		if r.Instance != "" {
+			tm.grantInstance[r.ID] = r.Instance
 		}
 		if r.Root != "" {
 			tm.grantRoot[r.ID] = r.Root

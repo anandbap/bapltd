@@ -46,9 +46,10 @@ type TokenMinter struct {
 	grantChildren     map[string][]string // parentGrantID -> []childGrantID
 	grantParent       map[string]string   // childGrantID -> parentGrantID
 	grantRoot         map[string]string   // childGrantID -> rootGrantID
+	grantInstance     map[string]string   // grantID -> agent instance that holds it
 	workstationGrants map[string]string   // app/instance -> current login grant
 	proofs            *replayCache
-	shared            *sharedState       // nil unless several nodes share one database
+	shared            *sharedState // nil unless several nodes share one database
 	svid              *svid.Issuer // JWT-SVIDs; nil only if its keys could not be derived
 	prevGrantJWKs     []jose.JWK   // verification-only keys from BAP_PREVIOUS_SECRET_KEY during rotation
 }
@@ -79,6 +80,7 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 		grantChildren:     make(map[string][]string),
 		grantParent:       make(map[string]string),
 		grantRoot:         make(map[string]string),
+		grantInstance:     make(map[string]string),
 		workstationGrants: make(map[string]string),
 		proofs:            newReplayCache(proofRetention, proofCacheLimit),
 	}
@@ -132,6 +134,7 @@ func (tm *TokenMinter) pruneExpiredLocked(now time.Time) {
 		delete(tm.grantChildren, id)
 		delete(tm.grantParent, id)
 		delete(tm.grantRoot, id)
+		delete(tm.grantInstance, id)
 	}
 }
 

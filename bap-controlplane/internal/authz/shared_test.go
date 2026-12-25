@@ -43,3 +43,17 @@ func TestANewGrantDoesNotChangeTheSharedCheckpoint(t *testing.T) {
 		t.Fatalf("checkpoint changed:\n%s\n%s", before, after)
 	}
 }
+
+// The record of a grant says which agent instance holds it, so that any node can revoke it with the
+// instance.
+func TestAGrantRecordNamesItsInstance(t *testing.T) {
+	tm := NewTokenMinter("shared-test", time.Minute)
+	tm.Share(func([]byte, time.Time) (bool, error) { return true, nil }, nil)
+	tm.mu.Lock()
+	tm.assignStatusLocked(&GrantClaims{GrantID: "g", Instance: "spiffe://x", Exp: time.Now().Add(time.Hour).Unix()})
+	tm.mu.Unlock()
+	records := tm.ChangedGrants()
+	if len(records) != 1 || records[0].Instance != "spiffe://x" {
+		t.Fatalf("records: %+v", records)
+	}
+}

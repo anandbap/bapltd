@@ -200,6 +200,10 @@ func TestARuleChangeOnOneNodeIsEnforcedByBusyNodes(t *testing.T) {
 		if _, r := c.request(t, node, ws, 1); r.status != http.StatusForbidden {
 			t.Errorf("%s did not refuse a grant that no rule allows: %s", node, r)
 		}
+		// The grant was issued by another node than the one that took the rule away.
+		if c.mustSpend(t, node, g) == nil {
+			t.Errorf("%s allowed a grant issued before its rule was removed", node)
+		}
 	}
 }
 
@@ -369,5 +373,24 @@ func TestASweepDemandedOnOneNodeReachesACheckInOnAnother(t *testing.T) {
 	}
 	if action, _ := checkIn(c.nodes[1]); action != "sweep" {
 		t.Fatalf("the second node answered the check-in with %q, not the sweep demanded on the first", action)
+	}
+}
+
+// A grant may be issued by another node than the one that later revokes its instance.
+func TestRevokingAnInstanceRevokesGrantsIssuedByOtherNodes(t *testing.T) {
+	c := connect(t)
+	ws := c.enroll(t, c.nodes[0])
+	parent := c.issue(t, c.nodes[0], ws, 100)
+	child := c.spawn(t, c.nodes[1], c.nodes[1], ws, parent) // the second node issues the child's grant
+	if err := c.mustSpend(t, c.nodes[2], child); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.admin(t, c.nodes[2], "POST", "/api/v1/instances/revoke", map[string]any{"instance_id": child.instance}); r.status != http.StatusOK {
+		t.Fatalf("revoke instance: %s", r)
+	}
+	for _, node := range c.nodes {
+		if c.mustSpend(t, node, child) == nil {
+			t.Errorf("%s allowed the grant of a revoked instance", node)
+		}
 	}
 }
