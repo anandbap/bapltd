@@ -44,14 +44,10 @@ class TestAgentTaskGuidance(unittest.TestCase):
                 text = (ROOT / path).read_text(encoding="utf-8-sig")
                 self.assertIn(AGENT_TASK_GUIDANCE.strip(), text)
 
-    def test_packaged_rules_and_launcher_engine_match_sources(self):
+    def test_packaged_rules_match_sources(self):
         for agent in ("antigravity", "codex", "opencode"):
             path = Path("plugins") / agent / "rules/AGENTS.md"
             self.assertEqual((ROOT / path).read_bytes(), (ROOT / "bap" / path).read_bytes())
-        self.assertEqual((ROOT / "scripts/bap_launcher_engine.ps1").read_bytes(),
-                         (ROOT / "bap/launchers/bap_launcher_engine.ps1").read_bytes())
-        self.assertEqual((ROOT / "run_claude_cli_bap.ps1").read_bytes(),
-                         (ROOT / "bap/launchers/run_claude_cli_bap.ps1").read_bytes())
 
     def test_posix_and_powershell_generate_the_same_workflow(self):
         for path in ("bap/launchers/bap_posix_engine.sh", "scripts/bap_launcher_engine.ps1"):

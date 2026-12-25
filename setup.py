@@ -5,11 +5,19 @@ Setup script for bap-ltd package
 
 from setuptools import setup, find_packages
 import os
+import sys
 
 here = os.path.abspath(os.path.dirname(__file__))
 
 with open(os.path.join(here, "README.md"), encoding="utf-8") as f:
     long_description = f.read()
+
+# In a checkout, copy the packaged scripts and launchers from their sources first. A source
+# distribution has no scripts/ folder and already holds them.
+if os.path.isfile(os.path.join(here, "scripts", "build_wheel.py")):
+    sys.path.insert(0, os.path.join(here, "scripts"))
+    import build_wheel
+    build_wheel.stage_copies()
 
 # Dynamically collect all files under bap/plugins, explicitly capturing hidden dot-directories like .claude-plugin
 plugin_files = []
