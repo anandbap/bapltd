@@ -1651,6 +1651,11 @@ func (s *Server) handleGitHubComplete(w http.ResponseWriter, r *http.Request) {
 
 // handleGoogleCallback handles the redirect callback from accounts.google.com.
 func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Query().Get("state"), adminStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishAdminSignIn(w, r, email, "google", nil)
+		return
+	}
 	if strings.HasPrefix(r.URL.Query().Get("state"), myStatePrefix) {
 		email, _ := r.Context().Value(providerEmailKey{}).(string)
 		s.finishMySignIn(w, r, email, "google")
@@ -1688,6 +1693,11 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 
 // handleGitHubCallback handles the redirect callback from github.com.
 func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Query().Get("state"), adminStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishAdminSignIn(w, r, email, "github", nil)
+		return
+	}
 	if strings.HasPrefix(r.URL.Query().Get("state"), myStatePrefix) {
 		email, _ := r.Context().Value(providerEmailKey{}).(string)
 		s.finishMySignIn(w, r, email, "github")

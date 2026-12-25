@@ -37,9 +37,9 @@ func (s *Server) registerMyHistory() {
 	s.mux.HandleFunc("/my/signin", s.handleMySignIn)
 }
 
-// myProviders lists who may vouch for a person. A company provider, once set up, is the only one: a
+// signInProviders lists who may vouch for a person. A company provider, once set up, is the only one: a
 // personal account still listing a work address must not outlive the company account.
-func (s *Server) myProviders() []string {
+func (s *Server) signInProviders() []string {
 	if cfg := s.GetOIDCConfig(); cfg.IssuerURL != "" && cfg.ClientID != "" {
 		return []string{"company"}
 	}
@@ -55,34 +55,37 @@ func (s *Server) myProviders() []string {
 
 func (s *Server) handleMySignIn(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
+	if !slices.Contains(s.signInProviders(), provider) {
+		http.NotFound(w, r)
+		return
+	}
 	state := myStatePrefix + newSignedState(s.mcpKey("my-signin"))
+	to, err := s.authorizeURL(r, provider, state)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "The identity provider could not be reached")
+		return
+	}
+	s.adminCookie(w, r, myStateCookie, state, http.SameSiteLaxMode, 600)
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
+// authorizeURL is where one of signInProviders signs someone in.
+func (s *Server) authorizeURL(r *http.Request, provider, state string) (string, error) {
+	if provider == "company" {
+		return s.adminAuthorizeURL(state)
+	}
 	scheme := "http"
 	if requestIsHTTPS(r) {
 		scheme = "https"
 	}
-	social := url.Values{"response_type": {"code"}, "state": {state}, "redirect_uri": {scheme + "://" + r.Host + "/api/v1/auth/callback/" + provider}}
-	var to string
-	switch {
-	case !slices.Contains(s.myProviders(), provider):
-		http.NotFound(w, r)
-		return
-	case provider == "google":
-		social.Set("client_id", providerSetting("GOOGLE_CLIENT_ID"))
-		social.Set("scope", "openid email")
-		to = "https://accounts.google.com/o/oauth2/v2/auth?" + social.Encode()
-	case provider == "github":
-		social.Set("client_id", providerSetting("GITHUB_CLIENT_ID"))
+	social := url.Values{"response_type": {"code"}, "state": {state}, "redirect_uri": {scheme + "://" + r.Host + "/api/v1/auth/callback/" + provider},
+		"client_id": {providerSetting(strings.ToUpper(provider) + "_CLIENT_ID")}}
+	if provider == "github" {
 		social.Set("scope", "user:email")
-		to = "https://github.com/login/oauth/authorize?" + social.Encode()
-	default:
-		var err error
-		if to, err = s.adminAuthorizeURL(state); err != nil {
-			writeError(w, http.StatusBadGateway, "The identity provider could not be reached")
-			return
-		}
+		return "https://github.com/login/oauth/authorize?" + social.Encode(), nil
 	}
-	s.adminCookie(w, myStateCookie, state, http.SameSiteLaxMode, 600)
-	http.Redirect(w, r, to, http.StatusFound)
+	social.Set("scope", "openid email")
+	return "https://accounts.google.com/o/oauth2/v2/auth?" + social.Encode(), nil
 }
 
 // mySignInState reports whether a callback belongs to a sign-in this browser started here.
@@ -95,14 +98,14 @@ func (s *Server) mySignInState(r *http.Request) bool {
 
 // finishMySignIn signs in the person the provider vouched for.
 func (s *Server) finishMySignIn(w http.ResponseWriter, r *http.Request, email, provider string) {
-	if !s.mySignInState(r) || email == "" || !slices.Contains(s.myProviders(), provider) || s.sessionStore.IsUserRevoked(email) {
+	if !s.mySignInState(r) || email == "" || !slices.Contains(s.signInProviders(), provider) || s.sessionStore.IsUserRevoked(email) {
 		writeError(w, http.StatusForbidden, "This sign-in could not be verified; start again at /my")
 		return
 	}
 	log.Printf("[bapcontrolplane] %s signed in to their own history with %s", email, provider)
-	s.adminCookie(w, myStateCookie, "", http.SameSiteLaxMode, -1)
+	s.adminCookie(w, r, myStateCookie, "", http.SameSiteLaxMode, -1)
 	// Lax: the browser arrives here from the provider's site and must send it on the next page.
-	s.adminCookie(w, myCookie, s.seal("my-history", mySession{Email: email, Exp: time.Now().Add(myTime).Unix()}), http.SameSiteLaxMode, int(myTime.Seconds()))
+	s.adminCookie(w, r, myCookie, s.seal("my-history", mySession{Email: email, Exp: time.Now().Add(myTime).Unix()}), http.SameSiteLaxMode, int(myTime.Seconds()))
 	http.Redirect(w, r, "/my", http.StatusFound)
 }
 
@@ -121,7 +124,7 @@ td,th{text-align:left;vertical-align:top;padding:.3rem .6rem;border-bottom:1px s
 </body></html>`))
 
 func (s *Server) handleMyHistory(w http.ResponseWriter, r *http.Request) {
-	providers := s.myProviders()
+	providers := s.signInProviders()
 	if len(providers) == 0 || s.sessionStore == nil {
 		http.NotFound(w, r)
 		return

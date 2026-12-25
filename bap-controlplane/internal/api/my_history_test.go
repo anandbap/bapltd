@@ -72,7 +72,7 @@ func TestSocialSignInToMyHistory(t *testing.T) {
 	t.Setenv("BAP_GITHUB_CLIENT_ID", "h")
 	t.Setenv("BAP_GITHUB_CLIENT_SECRET", "hs")
 	s := durableFixture(t, t.TempDir())
-	if got := s.myProviders(); len(got) != 2 {
+	if got := s.signInProviders(); len(got) != 2 {
 		t.Fatalf("providers: %v", got)
 	}
 	// start begins a sign-in and returns the state and this browser's cookie.
@@ -142,4 +142,68 @@ func TestReadingMyHistoryIsRecordedAfterARestart(t *testing.T) {
 		}
 	}
 	t.Fatal("the read is not on record after a restart")
+}
+
+// With Google or GitHub there are no groups: administrators are named by address.
+func TestAnAdministratorNamedByAddressSignsInWithGitHub(t *testing.T) {
+	t.Setenv("BAP_ADMIN_EMAILS", "Boss@example.test")
+	t.Setenv("BAP_GITHUB_CLIENT_ID", "h")
+	t.Setenv("BAP_GITHUB_CLIENT_SECRET", "hs")
+	s := durableFixture(t, t.TempDir())
+	signIn := func(email string, sameBrowser bool) (int, *http.Cookie) {
+		away := serve(s, "GET", "/admin/signin", nil, nil)
+		if away.Code != 302 {
+			t.Fatalf("signin: %d %s", away.Code, away.Body)
+		}
+		to, _ := url.Parse(away.Header().Get("Location"))
+		r := httptest.NewRequest(http.MethodGet, "/cb?code=x&state="+url.QueryEscape(to.Query().Get("state")), nil)
+		if sameBrowser {
+			r.AddCookie(away.Result().Cookies()[0])
+		}
+		w := httptest.NewRecorder()
+		s.handleGitHubCallback(w, r.WithContext(context.WithValue(r.Context(), providerEmailKey{}, email)))
+		for _, c := range w.Result().Cookies() {
+			if c.Name == adminSessionCookie {
+				return w.Code, c
+			}
+		}
+		return w.Code, nil
+	}
+	if code, cookie := signIn("someone@example.test", true); code != 403 || cookie != nil {
+		t.Fatalf("not on the list: %d", code)
+	}
+	if code, cookie := signIn("boss@example.test", false); code != 403 || cookie != nil {
+		t.Fatalf("another browser: %d", code)
+	}
+	code, cookie := signIn("boss@example.test", true)
+	if code != 302 || cookie == nil {
+		t.Fatalf("named administrator: %d", code)
+	}
+	if w := serve(s, "GET", "/admin/me", nil, cookie); !strings.Contains(w.Body.String(), `"admin"`) {
+		t.Fatalf("role: %d %s", w.Code, w.Body)
+	}
+}
+
+// A company provider may not verify addresses, so it names administrators by group only, and a revoked
+// administrator loses a live sign-in at once.
+func TestAdminAddressesNeedAVerifyingProvider(t *testing.T) {
+	t.Setenv("BAP_ADMIN_EMAILS", "boss@example.test")
+	s := durableFixture(t, t.TempDir())
+	s.SetOIDCConfig(types.OIDCConfig{IssuerURL: "https://idp.example.test", ClientID: "bap"})
+	state := adminStatePrefix + newSignedState(s.mcpKey("admin-signin"))
+	r := httptest.NewRequest(http.MethodGet, "/admin/callback?state="+url.QueryEscape(state), nil)
+	r.AddCookie(&http.Cookie{Name: adminStateCookie, Value: state})
+	w := httptest.NewRecorder()
+	s.finishAdminSignIn(w, r, "boss@example.test", "company", nil)
+	if w.Code != 403 {
+		t.Fatalf("a company sign-in by address: %d", w.Code)
+	}
+	cookie := &http.Cookie{Name: adminSessionCookie, Value: s.seal("admin-session", adminSession{Email: "Boss@example.test", Role: roleAdmin, Exp: time.Now().Add(time.Hour).Unix()})}
+	if got := serve(s, "GET", "/admin/me", nil, cookie).Code; got != 200 {
+		t.Fatalf("before revocation: %d", got)
+	}
+	s.sessionStore.RevokeUser("boss@example.test", "left")
+	if got := serve(s, "GET", "/admin/me", nil, cookie).Code; got != 401 {
+		t.Fatalf("after revocation: %d", got)
+	}
 }
