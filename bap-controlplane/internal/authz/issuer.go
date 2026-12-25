@@ -294,7 +294,7 @@ func (tm *TokenMinter) parse(token string) (*GrantClaims, error) {
 	if typ := j.HeaderString("typ"); typ != jose.TypAccessToken {
 		return nil, fmt.Errorf("token type %q is not an access token", typ)
 	}
-	signer, err := j.VerifyWithSet(tm.verificationKeys())
+	signer, err := tm.verifySignature(j, token)
 	if err != nil {
 		return nil, fmt.Errorf("invalid token signature (tampering detected)")
 	}
@@ -318,6 +318,22 @@ func (tm *TokenMinter) parse(token string) (*GrantClaims, error) {
 		return nil, fmt.Errorf("token issuer %q is not this control plane", w.Iss)
 	}
 	return fromWire(&w), nil
+}
+
+// verifySignature checks the token's signature once. A key no longer accepted is checked afresh, and
+// so refused.
+func (tm *TokenMinter) verifySignature(j *jose.JWS, token string) (jose.JWK, error) {
+	keys := tm.verificationKeys()
+	if kid, ok := tm.verified.kid(token); ok {
+		if signer, ok := keys.Find(kid); ok {
+			return signer, nil
+		}
+	}
+	signer, err := j.VerifyWithSet(keys)
+	if err == nil {
+		tm.verified.remember(token, signer.Kid)
+	}
+	return signer, err
 }
 
 // parseLegacyWorkstation accepts workstation enrollment credentials minted
