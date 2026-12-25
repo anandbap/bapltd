@@ -11,6 +11,8 @@
 *.p12
 *.cnf
 *.conf
+# Throwaway SPIRE test settings, no secrets; the SPIRE Interop workflow mounts them.
+!perf/spire/*.conf
 cert_openssl.cnf
 v3_ext.cnf
 bap-root-ca.*
