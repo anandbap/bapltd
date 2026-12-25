@@ -26,10 +26,12 @@ func (s *Server) recordResourceAuthorization(claims *authz.GrantClaims, action, 
 	}
 	if claims != nil {
 		event.GrantID = claims.GrantID
+		// The instance the grant was issued to. On a refusal the presenter is unproven (it may hold a
+		// stolen copy), so nothing that ties the attempt to a session or a person is recorded.
+		event.SPIFFEID = claims.Instance
 		if denied == nil {
 			event.AgentID = claims.Sub
 			event.InstanceID = claims.InstanceID
-			event.SPIFFEID = claims.Instance
 			event.SessionID = claims.SessionID
 			event.UserEmail = claims.UserEmail
 		}

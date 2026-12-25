@@ -54,11 +54,10 @@ func effectChecks(ws workstation, a agent, stub bool) []check {
 				continue
 			}
 			admitted = admitted || (e.Decision == "ADMITTED" && claims.Instance != "" && e.Instance == claims.Instance)
-			// shortcut: a refusal is recorded without the agent instance; match it too once the server records it
-			denied = denied || e.Decision == "DENIED"
+			denied = denied || (e.Decision == "DENIED" && claims.Instance != "" && e.Instance == claims.Instance)
 		}
 		audit.Passed = used == 200 && admitted && denied
-		audit.Detail = fmt.Sprintf("grant %s: use recorded with its instance %v, refusal recorded %v (refusals name no instance)", claims.ID, admitted, denied)
+		audit.Detail = fmt.Sprintf("grant %s: use recorded with its instance %v, refusal recorded with it %v", claims.ID, admitted, denied)
 	}
 	if !stub {
 		return []check{audit}
