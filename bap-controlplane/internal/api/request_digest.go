@@ -20,7 +20,7 @@ func (s *Server) recordConsumedRequest(claims *authz.GrantClaims, action, resour
 	}
 	action, resource = bounded(action), bounded(recordedResource(resource))
 	_, _ = s.auditStore.Ingest([]audit.Event{{
-		EventID:           fmt.Sprintf("evt-consume-%s-%d", claims.GrantID, time.Now().UnixNano()),
+		EventID:           fmt.Sprintf("evt-consume-%s-%s", claims.GrantID, audit.UniqueSuffix()),
 		Timestamp:         time.Now().UTC().Format(time.RFC3339),
 		Source:            "grant_consume",
 		AgentID:           claims.Sub,

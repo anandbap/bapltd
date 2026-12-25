@@ -1,21 +1,28 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"strings"
 	"sync"
 
 	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/policy"
 )
 
 const maxDurableBatch = 128
+
+// maxDurableBody is above the largest limit any route sets for itself.
+const maxDurableBody = 17 << 20
 
 type durableRequest struct {
 	r        *http.Request
@@ -63,12 +70,12 @@ type authorityCheckpoint struct {
 func (s *Server) checkpointStores() map[string]checkpointCodec {
 	return map[string]checkpointCodec{"registry": s.registry, "policy": s.policyStore, "sessions": s.sessionStore,
 		"tokens": s.minter, "otc": s.otcStore, "governance": s.govStore, "escalations": s.escalationMgr,
-		"write_approvals": s.writeApprovals}
+		"write_approvals": s.writeApprovals, "intents": s.intentMgr, "device_sign_ins": deviceSignIns{s}}
 }
 
 // Stores added after checkpoints were first written. An older checkpoint lacks them, and they start
 // empty. Every other store must be present.
-var addedStores = map[string]bool{"write_approvals": true}
+var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true}
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.
@@ -138,6 +145,15 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 			s.serverEpoch = checkpoint.ServerEpoch
 		}
 		if s.shared {
+			// A node may have written rows since these were loaded, and only later generations are read
+			// from here on, so load them again now that this generation is known. Before the grants, which
+			// are added to the instances in them, and before the transaction: the pool has one connection.
+			if err := s.instances.Persist(db); err != nil {
+				return err
+			}
+			if err := s.auditSync.Persist(db); err != nil {
+				return err
+			}
 			tx, err := db.Begin()
 			if err != nil {
 				return err
@@ -233,7 +249,7 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	grants := s.minter.ChangedGrants()
 	if d.generation > 0 && digest == d.lastDigest && len(events) == 0 && len(grants) == 0 && !mutated {
 		if tx != nil {
-			return nil // the lock is held and the generation was just read
+			return tx.Commit() // proofs are written through it, so it is committed even now
 		}
 		var dbGen int64
 		if err := d.db.QueryRow(`SELECT generation FROM authority_checkpoint WHERE id=1`).Scan(&dbGen); err != nil {
@@ -258,6 +274,8 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 		// while avoiding rewriting the full checkpoint blob on audit-only commits.
 		result, err = tx.Exec(`UPDATE authority_checkpoint SET generation=generation+1 WHERE id=1 AND generation=?`, d.generation)
 	} else {
+		s.stats.checkpointWrites.Add(1)
+		s.stats.checkpointBytes.Store(int64(len(raw)))
 		result, err = tx.Exec(`UPDATE authority_checkpoint SET generation=generation+1,payload=?,digest=? WHERE id=1 AND generation=?`, raw, digest, d.generation)
 	}
 	if err != nil {
@@ -301,7 +319,13 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	return nil
 }
 
+// sharedUnlocked are served without the authority lock: the public keys, which come from the signing
+// secret alone and never change while a node runs, and the lock figures, so that reading them does not
+// add to them.
+var sharedUnlocked = map[string]bool{"/.well-known/jwks.json": true, "/.well-known/spiffe-bundle.json": true, authorityStatsPath: true}
+
 func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
+	r = withProviderIdentity(r)
 	if s.durable == nil {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -310,7 +334,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// which other nodes must see before the answer goes out. /health stays outside so that a busy
 	// database does not get a healthy node restarted.
 	if s.shared && r.URL.Path == "/health" {
-		s.serveAuthorized(w, r)
+		s.serveUnlocked(w, r)
 		return
 	}
 	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" {
@@ -322,9 +346,19 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// or acknowledge mutations. Every ordinary API read is serialized with writes.
 	// Approver sign-in calls the identity provider and changes nothing durable. Holding the lock
 	// there would let anyone stall the control plane.
-	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) {
-		s.serveAuthorized(w, r)
+	// sharedUnlocked: see there.
+	if strings.HasSuffix(r.URL.Path, "/activity/stream") || strings.HasPrefix(r.URL.Path, approverAuthPath) || (s.shared && sharedUnlocked[r.URL.Path]) {
+		s.serveUnlocked(w, r)
 		return
+	}
+	// Read the body before queueing: a slow sender must not hold everyone behind the lock.
+	if r.Body != nil {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxDurableBody))
+		if err != nil {
+			writeError(w, http.StatusRequestEntityTooLarge, "Request body could not be read in full")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
 	req := &durableRequest{
 		r:        r,
@@ -340,7 +374,9 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	d.queueMu.Unlock()
 
 	if leader {
-		s.drainDurableBatches(d)
+		// In its own goroutine: draining goes on for as long as requests arrive, and this request
+		// has its own answer to send.
+		go s.drainDurableBatches(d)
 	}
 
 	if err := <-req.done; err != nil {
@@ -353,6 +389,18 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-BAP-Durability", "committed")
 	w.WriteHeader(req.recorded.Code)
 	_, _ = w.Write(req.recorded.Body.Bytes())
+}
+
+// serveUnlocked serves a request that does not wait for the authority lock. In shared mode it must
+// record nothing, and checking a host proof records it, inside whatever batch is running. No route
+// served this way accepts a workstation credential, so one that is bound to a key is simply dropped.
+func (s *Server) serveUnlocked(w http.ResponseWriter, r *http.Request) {
+	if s.shared {
+		if claims, err := s.minter.Verify(authorizationToken(r)); err == nil && authz.IsWorkstationCredential(claims) && claims.CnfJKT != "" {
+			r.Header.Del("Authorization")
+		}
+	}
+	s.mux.ServeHTTP(w, r)
 }
 
 // serveAuthorized serves one request. In shared mode the host proof is checked here, after the node
@@ -368,11 +416,6 @@ func (s *Server) serveAuthorized(w http.ResponseWriter, r *http.Request) {
 // drainDurableBatches executes queued API requests in bounded batches under d.mu and commits each
 // batch with a single synchronous SQLite transaction before releasing any response in that batch.
 func (s *Server) drainDurableBatches(d *durableState) {
-	defer func() {
-		d.queueMu.Lock()
-		d.committing = false
-		d.queueMu.Unlock()
-	}()
 	for {
 		d.queueMu.Lock()
 		if len(d.pending) == 0 {
@@ -395,7 +438,7 @@ func (s *Server) drainDurableBatches(d *durableState) {
 			for _, req := range batch {
 				mutated = mutated || (req.r.Method != http.MethodGet && req.r.Method != http.MethodHead)
 			}
-			if err := s.withAuthority(mutated, func() {
+			if err := s.withAuthority(mutated, len(batch), func() {
 				for _, req := range batch {
 					s.serveAuthorized(req.recorded, req.r)
 				}
@@ -409,7 +452,7 @@ func (s *Server) drainDurableBatches(d *durableState) {
 				batchErr = fmt.Errorf("Durable authority unavailable; operator must restore storage and restart")
 			} else {
 				for _, req := range batch {
-					s.mux.ServeHTTP(req.recorded, req.r)
+					s.serveRecovered(req)
 				}
 				// Some GET routes consume login state, so commit all API responses rather than guessing
 				// mutation from the HTTP method. Even a rejected request can have security audit evidence.
@@ -425,4 +468,17 @@ func (s *Server) drainDurableBatches(d *durableState) {
 			req.done <- batchErr
 		}
 	}
+}
+
+// serveRecovered turns a handler panic into an error for that request. Outside net/http's own
+// goroutine a panic would end the process.
+func (s *Server) serveRecovered(req *durableRequest) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Printf("[bapcontrolplane] panic serving %s: %v\n%s", req.r.URL.Path, p, debug.Stack())
+			req.recorded = httptest.NewRecorder()
+			writeError(req.recorded, http.StatusInternalServerError, "Internal error")
+		}
+	}()
+	s.mux.ServeHTTP(req.recorded, req.r)
 }

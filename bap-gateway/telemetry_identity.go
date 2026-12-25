@@ -45,10 +45,13 @@ func sendPEPTelemetry(server string, data []byte) error {
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errTelemetryUnreachable, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("%w: HTTP %d", errTelemetryUnreachable, resp.StatusCode)
+	}
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("gateway telemetry refused (HTTP %d)", resp.StatusCode)
 	}

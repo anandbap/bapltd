@@ -187,6 +187,9 @@ func (ws workstation) grant(a agent, uses int) (string, error) {
 
 var tokenEndpoint string
 
+// nodes are the control-plane nodes behind cp.
+var nodes []string
+
 func use(a agent, token, proof string) (int, []byte, error) {
 	if proof == "" {
 		proof = a.key.proof("GET", gw+path, token)
@@ -233,6 +236,8 @@ type stage struct {
 	Use       dist           `json:"use_grant"`
 	Total     dist           `json:"whole_workflow"`
 	Errors    map[string]int `json:"errors,omitempty"`
+	// Lock is what the control-plane nodes counted while holding the authority lock in this stage.
+	Lock map[string]int64 `json:"authority_lock,omitempty"`
 }
 
 // runStage has every agent run workflows for d: back to back when every is zero, otherwise one
@@ -262,6 +267,7 @@ func runStage(ws workstation, agents []agent, d, every time.Duration) stage {
 		}
 		mu.Unlock()
 	}
+	before := lockStats(nodes)
 	start := time.Now()
 	deadline := start.Add(d)
 	for i, a := range agents {
@@ -305,7 +311,8 @@ func runStage(ws workstation, agents []agent, d, every time.Duration) stage {
 	}
 	wg.Wait()
 	secs := time.Since(start).Seconds()
-	return stage{label, len(agents), secs, len(all), failed, float64(len(all)) / secs, summarize(grants), summarize(uses), summarize(all), errs}
+	return stage{label, len(agents), secs, len(all), failed, float64(len(all)) / secs, summarize(grants), summarize(uses), summarize(all), errs,
+		lockDelta(before, lockStats(nodes), len(nodes))}
 }
 
 // ---- correctness, under concurrency
@@ -525,7 +532,9 @@ func (r report) markdown() string {
 	for _, s := range r.Stages {
 		fmt.Fprintf(&b, "| %s | %.1f ms | %.1f ms | %.1f ms | %.1f ms |\n", s.Label, s.Grant.P50, s.Grant.P99, s.Use.P50, s.Use.P99)
 	}
-	fmt.Fprintf(&b, "\nUnder load these times include waiting in line behind other agents.\n\n## Checks\n\n| Check | Result | Detail |\n|---|---|---|\n")
+	fmt.Fprintf(&b, "\nUnder load these times include waiting in line behind other agents.\n")
+	b.WriteString(lockTable(r.Stages))
+	fmt.Fprintf(&b, "\n## Checks\n\n| Check | Result | Detail |\n|---|---|---|\n")
 	for _, c := range r.Checks {
 		res := "pass"
 		if !c.Passed {
@@ -573,6 +582,7 @@ func main() {
 	paces := flag.String("paces", "10s,1s", "paced stages to run with all agents: one workflow per agent per interval")
 	flag.StringVar(&cp, "cp", "http://127.0.0.1:8080", "control plane URL")
 	flag.StringVar(&gw, "gateway", "http://127.0.0.1:8081", "gateway URL")
+	nodeList := flag.String("nodes", "", "control-plane nodes to read lock figures from, comma separated (default: -cp)")
 	skipNew := flag.Bool("skip-new-endpoints", false, "do not test the SVID, check-in and public key endpoints (for a version that predates them)")
 	svidCap := flag.Int("svid-workers", 50, "most workers per algorithm or endpoint in the identity and check-in load")
 	endpointSecs := flag.Duration("endpoint-seconds", 20*time.Second, "how long each identity and check-in load runs, per algorithm or endpoint")
@@ -592,6 +602,9 @@ func main() {
 		intervals = append(intervals, every)
 	}
 	adminToken = os.Getenv("BAP_ADMIN_TOKEN")
+	if nodes = strings.Split(*nodeList, ","); *nodeList == "" {
+		nodes = []string{cp}
+	}
 	client = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
 		MaxIdleConns: 2*(*n) + 100, MaxIdleConnsPerHost: *n + 50, IdleConnTimeout: 90 * time.Second}}
 	if *fake != "" {

@@ -1,12 +1,13 @@
 package authz
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"time"
 )
 
-// Several control-plane nodes share the minter's runtime state through their database: the epoch and
-// the status list counter in the checkpoint, one record per grant, and one row per DPoP proof. The
+// Several control-plane nodes share the minter's runtime state through their database: the epoch in
+// the checkpoint, a status list counter, one record per grant, and one row per DPoP proof. The
 // caller serialises every change across nodes, so a node that has applied the latest records can
 // decide as if it had made every earlier decision itself.
 
@@ -20,21 +21,25 @@ type GrantRecord struct {
 	UsedAt    int64  `json:",omitempty"`
 	Parent    string `json:",omitempty"`
 	Root      string `json:",omitempty"`
+	Instance  string `json:",omitempty"` // the agent instance that holds it
 }
 
 type sharedState struct {
 	dirty map[string]bool
 	// markProof records a DPoP proof for every node; a second use is errProofReplayed.
 	markProof func(jkt, jti string, now time.Time) error
+	// nextIndex hands out status list places no other node will give; floor is the first free one here.
+	nextIndex func(floor int) int
 }
 
 // Share makes the minter's state transferable between nodes. record stores a proof key until expires
-// and reports whether it was new. Call before serving.
-func (tm *TokenMinter) Share(record func(key []byte, expires time.Time) (bool, error)) {
+// and reports whether it was new; nextIndex may be nil. Call before serving.
+func (tm *TokenMinter) Share(record func(key []byte, expires time.Time) (bool, error), nextIndex func(floor int) int) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	tm.shared = &sharedState{
-		dirty: map[string]bool{},
+		dirty:     map[string]bool{},
+		nextIndex: nextIndex,
 		markProof: func(jkt, jti string, now time.Time) error {
 			sum := sha256.Sum256([]byte(jkt + "\x00" + jti))
 			fresh, err := record(sum[:16], now.Add(proofRetention))
@@ -64,7 +69,7 @@ func (tm *TokenMinter) ChangedGrants() []GrantRecord {
 	}
 	records := make([]GrantRecord, 0, len(tm.shared.dirty))
 	for id := range tm.shared.dirty {
-		record := GrantRecord{ID: id, Exp: tm.grantExpiry[id], Parent: tm.grantParent[id], Root: tm.grantRoot[id]}
+		record := GrantRecord{ID: id, Exp: tm.grantExpiry[id], Parent: tm.grantParent[id], Root: tm.grantRoot[id], Instance: tm.grantInstance[id]}
 		if idx, ok := tm.statusIdx[id]; ok {
 			record.StatusIdx = &idx
 		}
@@ -95,6 +100,7 @@ func (tm *TokenMinter) ForgetGrants() {
 	clear(tm.grantChildren)
 	clear(tm.grantParent)
 	clear(tm.grantRoot)
+	clear(tm.grantInstance)
 	if tm.shared != nil {
 		clear(tm.shared.dirty)
 	}
@@ -110,6 +116,8 @@ func (tm *TokenMinter) ApplyGrants(records []GrantRecord) {
 		}
 		if r.StatusIdx != nil {
 			tm.statusIdx[r.ID] = *r.StatusIdx
+			// The status list is sized by this, so it must cover the places other nodes gave out.
+			tm.nextStatusIdx = max(tm.nextStatusIdx, *r.StatusIdx+1)
 		}
 		if r.Uses > 0 {
 			tm.consumedGrants[r.ID] = &grantUsage{consumedAt: time.Unix(r.UsedAt, 0), usesCount: r.Uses}
@@ -120,9 +128,23 @@ func (tm *TokenMinter) ApplyGrants(records []GrantRecord) {
 			}
 			tm.grantParent[r.ID] = r.Parent
 		}
+		if r.Instance != "" {
+			tm.grantInstance[r.ID] = r.Instance
+		}
 		if r.Root != "" {
 			tm.grantRoot[r.ID] = r.Root
 		}
 	}
 	tm.statusCache = nil
+}
+
+// DeriveKey returns a key for one purpose, the same on every node with the same signing secret. It is
+// empty without a secret.
+func (tm *TokenMinter) DeriveKey(label string) string {
+	if tm == nil || len(tm.legacySecret) == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, tm.legacySecret)
+	mac.Write([]byte(label))
+	return string(mac.Sum(nil))
 }

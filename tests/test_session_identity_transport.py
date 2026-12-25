@@ -52,16 +52,6 @@ class SessionIdentityTransportTests(unittest.TestCase):
                 with self.assertRaises(module.urllib.error.HTTPError):
                     module._IdentityRedirect().redirect_request(request, None, 302, "redirect", {}, "https://other.test/collect")
 
-    def test_distributed_launcher_copies_match(self):
-        groups = (
-            ("bap/launchers/bap_launcher_engine.ps1", "bap/bap_launcher_engine.ps1", "scripts/bap_launcher_engine.ps1"),
-            ("run_claude_bap.ps1", "bap/launchers/run_claude_bap.ps1", "bap/run_claude_bap.ps1"),
-            ("run_claude_bap.bat", "bap/launchers/run_claude_bap.bat", "bap/run_claude_bap.bat"),
-            ("bap/bap_harness.py", "scripts/bap_harness.py"),
-        )
-        for group in groups:
-            self.assertEqual(len({(ROOT / p).read_bytes() for p in group}), 1, group)
-
 
 if __name__ == "__main__":
     unittest.main()

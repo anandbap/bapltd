@@ -24,14 +24,15 @@ func IsURL(s string) bool {
 	return strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://")
 }
 
-// Open connects to PostgreSQL. A node that freezes inside a transaction is disconnected after 30s so
-// that it cannot keep the authority lock from the others.
+// Open connects to PostgreSQL. A node that freezes inside a transaction is disconnected after 5s, so
+// that it cannot keep the authority lock from the others and they can still answer within their 10s
+// write timeout.
 func Open(url string) (*sql.DB, error) {
 	config, err := pgx.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("invalid PostgreSQL URL") // the parse error can echo the password
 	}
-	config.RuntimeParams["idle_in_transaction_session_timeout"] = "30000"
+	config.RuntimeParams["idle_in_transaction_session_timeout"] = "5000"
 	db := sql.OpenDB(connector{stdlib.GetConnector(*config)})
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(25)
@@ -70,6 +71,8 @@ func Rewrite(query string) string {
 		// SQLite integers are 64-bit; PostgreSQL's INTEGER is not and would refuse a UnixNano time.
 		query = integerType.ReplaceAllString(query, "BIGINT")
 		query = blobType.ReplaceAllString(query, "BYTEA")
+		// Taken out first, so that a statement that already says it does not end up saying it twice.
+		query = strings.ReplaceAll(query, "ADD COLUMN IF NOT EXISTS ", "ADD COLUMN ")
 		query = strings.ReplaceAll(query, "ADD COLUMN ", "ADD COLUMN IF NOT EXISTS ")
 	}
 	var out strings.Builder

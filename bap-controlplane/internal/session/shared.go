@@ -18,10 +18,18 @@ func (s *Store) ReplaceFromCheckpoint(raw []byte, newer []audit.Event) error {
 		return err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for id, sess := range s.sessions {
 		sess.Events = held[id]
 	}
+	s.mu.Unlock()
+	s.AddCommittedEvents(newer)
+	return nil
+}
+
+// AddCommittedEvents takes over events another node recorded without changing anything else here.
+func (s *Store) AddCommittedEvents(newer []audit.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, event := range newer {
 		if sess := s.sessions[event.SessionID]; sess != nil {
 			sess.Events = append(sess.Events, event)
@@ -31,5 +39,4 @@ func (s *Store) ReplaceFromCheckpoint(raw []byte, newer []audit.Event) error {
 	if s.db != nil {
 		s.zspGrants = make(map[string]*types.TaskGrant)
 	}
-	return nil
 }

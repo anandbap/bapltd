@@ -13,7 +13,6 @@ import (
 	"testing"
 )
 
-
 // --- Holds today. A failure here means the harness or the control plane is broken.
 
 func TestLoadBalancerReachesEveryNode(t *testing.T) {
@@ -200,4 +199,61 @@ func TestEveryNodeReportsOneServerEpoch(t *testing.T) {
 		got = fmt.Errorf("nodes report %d different server epochs, so an edge would replay its archive on each change", len(epochs))
 	}
 	holds(t, got)
+}
+
+func TestEscalationRaisedOnOneNodeIsResolvedOnAnother(t *testing.T) {
+	c := connect(t)
+	r := c.admin(t, c.nodes[0], "POST", "/api/v1/escalation/request", map[string]any{"task_id": unique("task"),
+		"session_id": unique("sess"), "agent_id": "perf-agent", "resource": resource, "action": action, "reason": "cluster test"})
+	id, _ := r.json()["escalation_id"].(string)
+	if id == "" {
+		t.Fatalf("request: %s", r)
+	}
+	if r := c.admin(t, c.nodes[1], "POST", "/api/v1/escalation/resolve", map[string]any{"escalation_id": id,
+		"decision": "approve", "reviewer_email": "reviewer@example.test"}); r.status != http.StatusOK {
+		t.Fatalf("resolve on the second node: %s", r)
+	}
+	r = c.admin(t, c.nodes[2], "GET", "/api/v1/escalation/"+id, nil)
+	if signed, _ := r.json()["ephemeral_grant"].(string); r.status != http.StatusOK || signed == "" {
+		t.Fatalf("read on the third node: %s", r)
+	}
+}
+
+func TestIntentAttestedOnOneNodeIsVerifiedOnAnother(t *testing.T) {
+	c := connect(t)
+	task, sess := unique("task"), unique("sess")
+	// An attestation is bound to a session that exists.
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/sessions/start", map[string]any{"session_id": sess, "app_id": "claude-code", "instance_id": "perf"}); r.status >= 300 {
+		t.Fatalf("start session: %s", r)
+	}
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/intent/attest", map[string]any{"task_id": task,
+		"session_id": sess, "goal_description": "cluster test", "permitted_envs": []string{"staging"}}); r.status >= 300 {
+		t.Fatalf("attest: %s", r)
+	}
+	r := c.admin(t, c.nodes[1], "POST", "/api/v1/intent/verify", map[string]any{"task_id": task, "attempted_action": "read", "target_env": "staging"})
+	if allowed, _ := r.json()["allowed"].(bool); !allowed {
+		t.Fatalf("verify on the second node: %s", r)
+	}
+}
+
+// A device sign-in takes three requests, and a load balancer may send each to a different node.
+func TestDeviceSignInSpansNodes(t *testing.T) {
+	c := connect(t)
+	post := map[string]string{"Content-Type": "application/json"}
+	started := c.call(t, c.nodes[0], "POST", "/api/v1/auth/oidc/device-code", post, `{"client_id":"cluster-test","app_id":"developer"}`)
+	deviceCode, _ := started.json()["device_code"].(string)
+	userCode, _ := started.json()["user_code"].(string)
+	if deviceCode == "" || userCode == "" {
+		t.Fatalf("device code: %s", started)
+	}
+	approved := c.admin(t, c.nodes[1], "POST", "/api/v1/auth/oidc/device-verify",
+		map[string]string{"user_code": userCode, "user_email": "dev@example.com"})
+	if approved.status != http.StatusOK {
+		t.Fatalf("approve on the second node: %s", approved)
+	}
+	last := c.nodes[len(c.nodes)-1]
+	collected := c.call(t, last, "POST", "/api/v1/auth/oidc/device-token", post, `{"device_code":"`+deviceCode+`"}`)
+	if token, _ := collected.json()["session_token"].(string); collected.status != http.StatusOK || token == "" {
+		t.Fatalf("collect on the last node: %s", collected)
+	}
 }

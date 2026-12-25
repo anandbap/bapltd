@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"bap-controlplane/internal/attestation"
@@ -99,6 +100,10 @@ type Server struct {
 	envMode             string
 	deviceSessionsMu    sync.RWMutex
 	deviceSessions      map[string]*deviceAuthSession
+	writeFailed         atomic.Bool // a change of this batch could not be recorded
+	wrote               atomic.Bool // this batch wrote rows other nodes must read
+	batch               *sql.Tx     // the running batch, while it holds the authority lock
+	stats               authorityStats
 	deviceUserCodes     map[string]*deviceAuthSession
 	oidcConfigMu        sync.RWMutex
 	oidcConfig          types.OIDCConfig
@@ -192,7 +197,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		inventoryErr:    inventoryErr,
 		endpointMgr:     endpointMgr,
 		saasTokenMgr:    authz.NewSaaSTokenManager(),
-		intentMgr:       intent.NewIntentManager(""),
+		intentMgr:       intent.NewIntentManager(minter.DeriveKey("bap/intent-attestation/v1")),
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
 		writeApprovals:  writeapproval.NewStore(),
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
@@ -1126,6 +1131,7 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.deviceSessionsMu.Lock()
+	s.pruneDeviceSessionsLocked(time.Now())
 	s.deviceSessions[deviceCode] = session
 	s.deviceUserCodes[userCode] = session
 	s.deviceSessionsMu.Unlock()
@@ -1548,7 +1554,7 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
 			authURL := fmt.Sprintf("https://accounts.google.com/o/oauth2/v2/auth?client_id=%s&redirect_uri=%s&response_type=code&scope=openid%%20profile%%20email&state=%s",
 				url.QueryEscape(googleClientID),
 				url.QueryEscape(redirectURI),
-				url.QueryEscape(userCode))
+				url.QueryEscape(deviceState(r, userCode)))
 			http.Redirect(w, r, authURL, http.StatusFound)
 			return
 		}
@@ -1566,7 +1572,7 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
 			authURL := fmt.Sprintf("https://github.com/login/oauth/authorize?client_id=%s&redirect_uri=%s&scope=user:email&state=%s",
 				url.QueryEscape(githubClientID),
 				url.QueryEscape(redirectURI),
-				url.QueryEscape(userCode))
+				url.QueryEscape(deviceState(r, userCode)))
 			http.Redirect(w, r, authURL, http.StatusFound)
 			return
 		}
@@ -1634,64 +1640,18 @@ func (s *Server) handleGitHubComplete(w http.ResponseWriter, r *http.Request) {
 // handleGoogleCallback handles the redirect callback from accounts.google.com.
 func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	code := r.URL.Query().Get("code")
-	userCode := r.URL.Query().Get("state")
-	if code == "" || userCode == "" {
+	state := r.URL.Query().Get("state")
+	if code == "" || state == "" {
 		http.Redirect(w, r, "/device", http.StatusSeeOther)
 		return
 	}
-
-	googleClientID := strings.TrimSpace(os.Getenv("BAP_GOOGLE_CLIENT_ID"))
-	if googleClientID == "" {
-		googleClientID = strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
-	}
-	googleSecret := strings.TrimSpace(os.Getenv("BAP_GOOGLE_CLIENT_SECRET"))
-	if googleSecret == "" {
-		googleSecret = strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET"))
+	userCode, bound := deviceStateCode(r)
+	if !bound {
+		writeError(w, http.StatusForbidden, "Confirm the code at /device in this browser, then sign in")
+		return
 	}
 
-	scheme := "https"
-	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "http"
-	}
-	host := r.Host
-	if host == "" {
-		host = "localhost:8080"
-	}
-	redirectURI := fmt.Sprintf("%s://%s/api/v1/auth/callback/google", scheme, host)
-
-	email := ""
-	if googleClientID != "" && googleSecret != "" {
-		// Exchange code for token
-		tokenURL := "https://oauth2.googleapis.com/token"
-		form := url.Values{
-			"code":          {code},
-			"client_id":     {googleClientID},
-			"client_secret": {googleSecret},
-			"redirect_uri":  {redirectURI},
-			"grant_type":    {"authorization_code"},
-		}
-		if tResp, tErr := idpClient(0).PostForm(tokenURL, form); tErr == nil {
-			defer tResp.Body.Close()
-			var tokResult struct {
-				AccessToken string `json:"access_token"`
-			}
-			if json.NewDecoder(tResp.Body).Decode(&tokResult) == nil && tokResult.AccessToken != "" {
-				// Fetch user profile
-				uReq, _ := http.NewRequest(http.MethodGet, "https://www.googleapis.com/oauth2/v2/userinfo", nil)
-				uReq.Header.Set("Authorization", "Bearer "+tokResult.AccessToken)
-				if uResp, uErr := idpClient(0).Do(uReq); uErr == nil {
-					defer uResp.Body.Close()
-					var userInfo struct {
-						Email         string `json:"email"`
-						VerifiedEmail bool   `json:"verified_email"`
-					}
-					if json.NewDecoder(uResp.Body).Decode(&userInfo) == nil && userInfo.VerifiedEmail {
-						email = userInfo.Email
-					}
-				}
-			}
-		}
-	}
+	email, _ := r.Context().Value(providerEmailKey{}).(string)
 
 	// An identity the provider did not confirm is never accepted, in any mode.
 	if email == "" {
@@ -1712,80 +1672,18 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 // handleGitHubCallback handles the redirect callback from github.com.
 func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	code := r.URL.Query().Get("code")
-	userCode := r.URL.Query().Get("state")
-	if code == "" || userCode == "" {
+	state := r.URL.Query().Get("state")
+	if code == "" || state == "" {
 		http.Redirect(w, r, "/device", http.StatusSeeOther)
 		return
 	}
-
-	githubClientID := strings.TrimSpace(os.Getenv("BAP_GITHUB_CLIENT_ID"))
-	if githubClientID == "" {
-		githubClientID = strings.TrimSpace(os.Getenv("GITHUB_CLIENT_ID"))
-	}
-	githubSecret := strings.TrimSpace(os.Getenv("BAP_GITHUB_CLIENT_SECRET"))
-	if githubSecret == "" {
-		githubSecret = strings.TrimSpace(os.Getenv("GITHUB_CLIENT_SECRET"))
+	userCode, bound := deviceStateCode(r)
+	if !bound {
+		writeError(w, http.StatusForbidden, "Confirm the code at /device in this browser, then sign in")
+		return
 	}
 
-	email := ""
-	if githubClientID != "" && githubSecret != "" {
-		tokenURL := "https://github.com/login/oauth/access_token"
-		form := url.Values{
-			"code":          {code},
-			"client_id":     {githubClientID},
-			"client_secret": {githubSecret},
-		}
-		req, _ := http.NewRequest(http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Accept", "application/json")
-		if tResp, tErr := idpClient(0).Do(req); tErr == nil {
-			defer tResp.Body.Close()
-			var tokResult struct {
-				AccessToken string `json:"access_token"`
-			}
-			if json.NewDecoder(tResp.Body).Decode(&tokResult) == nil && tokResult.AccessToken != "" {
-				uReq, _ := http.NewRequest(http.MethodGet, "https://api.github.com/user", nil)
-				uReq.Header.Set("Authorization", "Bearer "+tokResult.AccessToken)
-				uReq.Header.Set("Accept", "application/json")
-				if uResp, uErr := idpClient(0).Do(uReq); uErr == nil {
-					defer uResp.Body.Close()
-					var userInfo struct {
-						Login string `json:"login"`
-						Email string `json:"email"`
-					}
-					if json.NewDecoder(uResp.Body).Decode(&userInfo) == nil {
-						if userInfo.Email != "" {
-							email = userInfo.Email
-						} else {
-							// Query GitHub user/emails to get primary verified email
-							eReq, _ := http.NewRequest(http.MethodGet, "https://api.github.com/user/emails", nil)
-							eReq.Header.Set("Authorization", "Bearer "+tokResult.AccessToken)
-							eReq.Header.Set("Accept", "application/json")
-							if eResp, eErr := idpClient(0).Do(eReq); eErr == nil {
-								defer eResp.Body.Close()
-								var emailsList []struct {
-									Email    string `json:"email"`
-									Primary  bool   `json:"primary"`
-									Verified bool   `json:"verified"`
-								}
-								if json.NewDecoder(eResp.Body).Decode(&emailsList) == nil {
-									for _, em := range emailsList {
-										if em.Primary && em.Verified && em.Email != "" {
-											email = em.Email
-											break
-										}
-									}
-								}
-							}
-							if email == "" && userInfo.Login != "" {
-								email = userInfo.Login + "@users.noreply.github.com"
-							}
-						}
-					}
-				}
-			}
-		}
-	}
+	email, _ := r.Context().Value(providerEmailKey{}).(string)
 
 	if email == "" {
 		writeError(w, http.StatusForbidden, "GitHub identity could not be verified")
@@ -1852,7 +1750,7 @@ func (s *Server) handleDeviceSuccess(w http.ResponseWriter, r *http.Request) {
     </div>
   </div>
 </body>
-</html>`, email, provider)
+</html>`, html.EscapeString(email), html.EscapeString(provider))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -2169,7 +2067,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Recorded against the subagent, so that revoking it or narrowing its type's rules reaches this grant.
-	s.instances.RecordGrant(childInst.ID, childGrantID)
+	s.instances.RecordGrant(childInst.ID, childGrantID, expiresAt)
 	s.recordAgentCall(childInst, childClaims.Action, childClaims.Resource, "")
 
 	// An existing session keeps its record; delegation only creates the child's.
@@ -4128,7 +4026,7 @@ func (s *Server) handleSessionResponse(w http.ResponseWriter, r *http.Request) {
 	// Idempotent replays: the event id is derived from the response digest.
 	eventID := fmt.Sprintf("ev-response-%s", req.ResponseHash)
 	if req.ResponseHash == "" {
-		eventID = fmt.Sprintf("ev-response-%d", time.Now().UnixNano())
+		eventID = fmt.Sprintf("ev-response-%s", audit.UniqueSuffix())
 	}
 	_, _ = s.auditStore.Ingest([]audit.Event{{
 		EventID:       eventID,
@@ -5096,7 +4994,7 @@ func (s *Server) logSecurityAlert(r *http.Request, category string, reason strin
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, _ = s.auditStore.Ingest([]audit.Event{
 		{
-			EventID:     fmt.Sprintf("sec-alert-%d", time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("sec-alert-%s", audit.UniqueSuffix()),
 			Source:      "controlplane-auth",
 			Executable:  r.URL.Path,
 			FullCommand: fmt.Sprintf("%s %s from %s", r.Method, r.URL.Path, r.RemoteAddr),
@@ -6322,7 +6220,7 @@ func (s *Server) handleBindSaaSToken(w http.ResponseWriter, r *http.Request) {
 
 	if s.auditStore != nil {
 		s.auditStore.Ingest([]audit.Event{{
-			EventID:     fmt.Sprintf("evt-saas-%d", time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("evt-saas-%s", audit.UniqueSuffix()),
 			AgentID:     req.AgentID,
 			SessionID:   binding.BoundSessionID,
 			UserEmail:   req.UserEmail,
@@ -6381,7 +6279,7 @@ func (s *Server) handleVerifySaaSToken(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		if s.auditStore != nil {
 			s.auditStore.Ingest([]audit.Event{{
-				EventID:     fmt.Sprintf("evt-saas-viol-%d", time.Now().UnixNano()),
+				EventID:     fmt.Sprintf("evt-saas-viol-%s", audit.UniqueSuffix()),
 				SessionID:   req.CallerSessionID,
 				Timestamp:   time.Now().UTC().Format(time.RFC3339),
 				Source:      "saas_token_governance",
@@ -6477,7 +6375,7 @@ func (s *Server) handleAttestIntent(w http.ResponseWriter, r *http.Request) {
 
 	if s.auditStore != nil {
 		s.auditStore.Ingest([]audit.Event{{
-			EventID:     fmt.Sprintf("evt-intent-%d", time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("evt-intent-%s", audit.UniqueSuffix()),
 			SessionID:   req.SessionID,
 			UserEmail:   req.RootOperatorEmail,
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
@@ -6524,7 +6422,7 @@ func (s *Server) handleVerifyIntent(w http.ResponseWriter, r *http.Request) {
 	if !allowed {
 		if s.auditStore != nil {
 			s.auditStore.Ingest([]audit.Event{{
-				EventID:     fmt.Sprintf("evt-drift-%d", time.Now().UnixNano()),
+				EventID:     fmt.Sprintf("evt-drift-%s", audit.UniqueSuffix()),
 				Timestamp:   time.Now().UTC().Format(time.RFC3339),
 				Source:      "intent_governance",
 				Executable:  "intent_verify",
@@ -6642,7 +6540,7 @@ func (s *Server) handleEscalationRequest(w http.ResponseWriter, r *http.Request)
 
 	if s.auditStore != nil {
 		s.auditStore.Ingest([]audit.Event{{
-			EventID:     fmt.Sprintf("evt-esc-%d", time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("evt-esc-%s", audit.UniqueSuffix()),
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "hitl_governance",
 			Executable:  "escalation_request",
@@ -6700,7 +6598,7 @@ func (s *Server) handleEscalationResolve(w http.ResponseWriter, r *http.Request)
 
 	if s.auditStore != nil {
 		s.auditStore.Ingest([]audit.Event{{
-			EventID:     fmt.Sprintf("evt-esc-res-%d", time.Now().UnixNano()),
+			EventID:     fmt.Sprintf("evt-esc-res-%s", audit.UniqueSuffix()),
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "hitl_governance",
 			Executable:  "escalation_resolve",

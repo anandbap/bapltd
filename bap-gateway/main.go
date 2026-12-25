@@ -79,6 +79,7 @@ func newGatewayServer(cfg GatewayConfig, addr string, handler http.Handler, mode
 		Handler:      handler,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  120 * time.Second, // or idle connections close after ReadTimeout, under their users
 		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	httptransport.ApplyTransport(server.TLSConfig, mode)
@@ -876,7 +877,7 @@ func emitGatewayAudit(cfg GatewayConfig, sessionID, agentID, appID, path, method
 
 func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, path, method, decision, reason, destinationTenantID, canonicalResource string, durationMs int64, exitCode int) {
 	ev := map[string]any{
-		"event_id":              fmt.Sprintf("ev-pep-%d", time.Now().UnixNano()),
+		"event_id":              "ev-pep-" + uniqueSuffix(),
 		"session_id":            sessionID,
 		"agent_id":              agentID,
 		"timestamp":             time.Now().UTC().Format(time.RFC3339),
@@ -894,24 +895,19 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 		ev["tls_key_exchange"] = cfg.keyExchange
 	}
 
-	go func() {
-		// 1. Post to Control Plane
-		if cfg.ControlPlane != "" {
-			data, _ := json.Marshal(ev)
-			_ = sendPEPTelemetry(cfg.ControlPlane, data)
+	// The local file first: it keeps the event whatever happens to the delivery.
+	data, _ := json.Marshal(ev)
+	for _, auditFile := range []string{filepath.Join(gatewayStateDir(), "audit.jsonl"), "ltd-audit.jsonl"} {
+		// Never create ./.bapstate in the workspace directory.
+		if f, err := os.OpenFile(auditFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
+			_, _ = f.Write(append(data[:len(data):len(data)], '\n'))
+			_ = f.Close()
+			break
 		}
-
-		// 2. Append to <gatewayStateDir>/audit.jsonl (never create ./.bapstate in workspace CWD)
-		stateAudit := filepath.Join(gatewayStateDir(), "audit.jsonl")
-		for _, auditFile := range []string{stateAudit, "ltd-audit.jsonl"} {
-			if f, err := os.OpenFile(auditFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
-				data, _ := json.Marshal(ev)
-				_, _ = f.Write(append(data, '\n'))
-				_ = f.Close()
-				break
-			}
-		}
-	}()
+	}
+	if cfg.ControlPlane != "" {
+		queueAudit(cfg.ControlPlane, data)
+	}
 }
 
 // errOfflineReplay refuses a grant this gateway has already accepted without the control plane.
