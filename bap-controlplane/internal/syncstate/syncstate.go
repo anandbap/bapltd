@@ -93,6 +93,8 @@ type Store struct {
 	Cooldown    time.Duration
 	SilentAfter time.Duration
 	db          *sql.DB
+	// Write, when set, records a row in place of the database. Set it before serving.
+	Write func(id, body string)
 }
 
 // stored is the written form of one workstation's state.
@@ -141,24 +143,39 @@ func (s *Store) Persist(db *sql.DB) error {
 		if err := rows.Scan(&id, &body); err != nil {
 			return err
 		}
-		var in stored
-		if err := json.Unmarshal([]byte(body), &in); err != nil {
-			continue // one unreadable row must not stop the rest from loading
+		if st := decode(body); st != nil { // one unreadable row must not stop the rest from loading
+			s.byInstance[id] = st
 		}
-		st := &state{lastEventAt: in.LastEventAt, lastHelloAt: in.LastHelloAt, lastAutoAt: in.LastAutoAt, manifest: in.Manifest}
-		if in.Pending != nil {
-			st.pending = &demand{ID: in.Pending.ID, Reason: in.Pending.Reason, RequestedAt: in.Pending.RequestedAt, By: in.Pending.By}
-		}
-		if in.LastReport != nil {
-			st.lastReport = &reportRecord{Report: in.LastReport.Report, At: in.LastReport.At, Why: in.LastReport.Why}
-		}
-		s.byInstance[id] = st
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
 	s.db = db
 	return nil
+}
+
+func decode(body string) *state {
+	var in stored
+	if err := json.Unmarshal([]byte(body), &in); err != nil {
+		return nil
+	}
+	st := &state{lastEventAt: in.LastEventAt, lastHelloAt: in.LastHelloAt, lastAutoAt: in.LastAutoAt, manifest: in.Manifest}
+	if in.Pending != nil {
+		st.pending = &demand{ID: in.Pending.ID, Reason: in.Pending.Reason, RequestedAt: in.Pending.RequestedAt, By: in.Pending.By}
+	}
+	if in.LastReport != nil {
+		st.lastReport = &reportRecord{Report: in.LastReport.Report, At: in.LastReport.At, Why: in.LastReport.Why}
+	}
+	return st
+}
+
+// Apply takes over a row another node wrote.
+func (s *Store) Apply(id, body string) {
+	if st := decode(body); st != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.byInstance[id] = st
+	}
 }
 
 // save writes one workstation through to the database. The caller holds s.mu.
@@ -175,6 +192,10 @@ func (s *Store) save(id string, st *state) {
 	}
 	body, err := json.Marshal(in)
 	if err != nil {
+		return
+	}
+	if s.Write != nil {
+		s.Write(id, string(body))
 		return
 	}
 	_, _ = s.db.Exec(`INSERT INTO audit_sync_state (instance, body) VALUES (?, ?) ON CONFLICT(instance) DO UPDATE SET body = excluded.body`, id, string(body))

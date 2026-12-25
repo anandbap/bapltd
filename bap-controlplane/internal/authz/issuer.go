@@ -251,14 +251,18 @@ func (tm *TokenMinter) sign(c *GrantClaims) (string, error) {
 // assignStatusLocked gives a newly minted grant its status list entry. The
 // caller holds tm.mu.
 func (tm *TokenMinter) assignStatusLocked(c *GrantClaims) {
-	c.StatusIdx = tm.nextStatusIdx
+	index := tm.nextStatusIdx
+	if tm.shared != nil && tm.shared.nextIndex != nil {
+		index = tm.shared.nextIndex(index)
+	}
+	c.StatusIdx = index
 	c.StatusURI = tm.issuer + "/oauth2/status/" + tm.authorityEpoch
-	tm.statusIdx[c.GrantID] = tm.nextStatusIdx
+	tm.statusIdx[c.GrantID] = index
 	tm.touchLocked(c.GrantID)
 	if c.Exp > 0 {
 		tm.grantExpiry[c.GrantID] = c.Exp
 	}
-	tm.nextStatusIdx++
+	tm.nextStatusIdx = index + 1
 }
 
 // parse verifies the signature and issuer of a token and decodes its claims.

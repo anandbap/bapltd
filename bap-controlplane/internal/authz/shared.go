@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Several control-plane nodes share the minter's runtime state through their database: the epoch and
-// the status list counter in the checkpoint, one record per grant, and one row per DPoP proof. The
+// Several control-plane nodes share the minter's runtime state through their database: the epoch in
+// the checkpoint, a status list counter, one record per grant, and one row per DPoP proof. The
 // caller serialises every change across nodes, so a node that has applied the latest records can
 // decide as if it had made every earlier decision itself.
 
@@ -27,15 +27,18 @@ type sharedState struct {
 	dirty map[string]bool
 	// markProof records a DPoP proof for every node; a second use is errProofReplayed.
 	markProof func(jkt, jti string, now time.Time) error
+	// nextIndex hands out status list places no other node will give; floor is the first free one here.
+	nextIndex func(floor int) int
 }
 
 // Share makes the minter's state transferable between nodes. record stores a proof key until expires
-// and reports whether it was new. Call before serving.
-func (tm *TokenMinter) Share(record func(key []byte, expires time.Time) (bool, error)) {
+// and reports whether it was new; nextIndex may be nil. Call before serving.
+func (tm *TokenMinter) Share(record func(key []byte, expires time.Time) (bool, error), nextIndex func(floor int) int) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	tm.shared = &sharedState{
-		dirty: map[string]bool{},
+		dirty:     map[string]bool{},
+		nextIndex: nextIndex,
 		markProof: func(jkt, jti string, now time.Time) error {
 			sum := sha256.Sum256([]byte(jkt + "\x00" + jti))
 			fresh, err := record(sum[:16], now.Add(proofRetention))
@@ -111,6 +114,8 @@ func (tm *TokenMinter) ApplyGrants(records []GrantRecord) {
 		}
 		if r.StatusIdx != nil {
 			tm.statusIdx[r.ID] = *r.StatusIdx
+			// The status list is sized by this, so it must cover the places other nodes gave out.
+			tm.nextStatusIdx = max(tm.nextStatusIdx, *r.StatusIdx+1)
 		}
 		if r.Uses > 0 {
 			tm.consumedGrants[r.ID] = &grantUsage{consumedAt: time.Unix(r.UsedAt, 0), usesCount: r.Uses}
