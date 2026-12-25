@@ -25,6 +25,19 @@ rules, and can be revoked like any other instance.
 enrollment. Changes are recorded under that address. With a company provider the list is ignored:
 use `BAP_ADMIN_GROUPS`. Keep the admin token set, as the emergency key.
 
+## What the dashboard shows
+
+`/v3` shows each role only its own pages. Signed out: a sign-in notice and the demo. Viewer: activity,
+agents, discovery and events. Administrator: all of those plus STS tokens, admin and approvals. The
+server decides what data each may read, whatever the page shows.
+
+## A new install starts strict
+
+The first production start with `--initialize-authority`, on a machine with no saved policy settings,
+enforces grant rules and requires agent approval. No grant is issued until you have added a rule and
+approved the agent on `<control plane>/agents`. Existing installs, `-mode dev` and
+`BAP_EPHEMERAL_AUTHORITY` hosts are unchanged.
+
 ## Tenants
 
 There is no tenant inside one control plane. Run one deployment per tenant, each with its own

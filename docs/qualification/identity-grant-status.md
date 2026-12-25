@@ -44,7 +44,7 @@ This is a source review, not a qualification: nothing here was run on a deployed
 |---|---|---|---|---|
 | GR-01 One token service | in source | | [oauth](../../bap-controlplane/internal/api/oauth.go) | Independent client conformance test |
 | GR-02 Subject, actor, bounded target | partial | P0 | [grant rules](../../bap-controlplane/internal/api/grant_rules.go) | Every instance grant names one action and resource; subject and actor not re-reviewed |
-| GR-03 Default deny with Cedar | partial | P0 | [policy](../../bap-controlplane/internal/policy) | Grant rules and agent approval are off by default |
+| GR-03 Default deny with Cedar | partial | P0 | [policy](../../bap-controlplane/internal/policy) | On for a new production install; off for existing, development and ephemeral ones |
 | GR-04 Expiry and proof of possession | in source | | [gateway verification](../../bap-gateway/grantverify.go) | Independent verifier test |
 | GR-05 Atomic single use | in source | | [cluster_test](../../perf/cluster/cluster_test.go) | Run in CI |
 | GR-06 Attenuation and cascade revoke | in source | | [strong_test](../../perf/cluster/strong_test.go) | Run in CI |

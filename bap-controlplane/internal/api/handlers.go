@@ -66,6 +66,7 @@ const demoIntentClassifierVersion = "bap-intent-rules-v1"
 type Server struct {
 	dbCA                dbAuthority
 	durable             *durableState
+	startStrict         bool
 	shared              bool       // several nodes share one PostgreSQL database (cluster.go)
 	mcp                 *mcpConfig // sign-in for MCP clients; nil unless configured
 	lockDB              *sql.DB

@@ -496,7 +496,11 @@ func runStart(args []string) {
 	}
 	// Load the legacy settings file for compatibility/initial migration. With durable authority,
 	// its complete checkpoint is authoritative and restores both policy content and version.
-	if pErr := policyStore.EnablePersistence(filepath.Join(signerDir, "policy-settings.json")); pErr != nil {
+	settingsFile := filepath.Join(signerDir, "policy-settings.json")
+	_, statErr := os.Stat(settingsFile)
+	// A settings file means this installation has run before, even if its authority is new.
+	neverConfigured := os.IsNotExist(statErr)
+	if pErr := policyStore.EnablePersistence(settingsFile); pErr != nil {
 		log.Fatalf("[bapcontrolplane] policy settings unavailable (%v); refusing to start with unknown enforcement settings", pErr)
 	}
 	// Never derive rollback-protection versions from wall time. The durable checkpoint owns
@@ -544,6 +548,11 @@ func runStart(args []string) {
 		// no checkpoint exists. An existing checkpoint is still restored and verified, and a corrupt or
 		// mismatched one is still refused. Every restart on ephemeral storage creates a new authority.
 		ephemeralAuthority := os.Getenv("BAP_EPHEMERAL_AUTHORITY") == "acknowledged"
+		// Only an explicit first production start: development, demos and ephemeral hosts are not
+		// installations.
+		if production && *initializeAuthority && neverConfigured {
+			server.StartStrict()
+		}
 		if err := server.EnableDurability(*initializeAuthority || ephemeralAuthority); err != nil {
 			log.Fatalf("Durable authority unavailable: %v", err)
 		}
