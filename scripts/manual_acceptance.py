@@ -99,6 +99,7 @@ def main():
                 if args.https:
                     command += ["-https"]
                 log = open(work / "controlplane.log", "w", encoding="utf-8"); logs.append(log)
+                (work / ".bap-admin-token").write_text(admin, encoding="utf-8")  # for the browser checklist
                 server_env = {k: v for k, v in test_env.items() if k != "BAP_STATE_DIR"}  # the override is for bapedge
                 processes.append(subprocess.Popen(command, cwd=work, env=server_env, stdout=log, stderr=log, creationflags=creationflags))
                 if args.https:

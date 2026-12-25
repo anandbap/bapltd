@@ -66,6 +66,7 @@ const demoIntentClassifierVersion = "bap-intent-rules-v1"
 type Server struct {
 	dbCA                dbAuthority
 	durable             *durableState
+	startStrict         bool
 	shared              bool       // several nodes share one PostgreSQL database (cluster.go)
 	mcp                 *mcpConfig // sign-in for MCP clients; nil unless configured
 	lockDB              *sql.DB
@@ -5321,7 +5322,12 @@ func (s *Server) consumePresentedGrant(token string, presented authz.PresentedRe
 			claims = consumed
 		}
 	}
-	if auditErr := s.recordResourceAuthorization(claims, action, resource, digest, err, keyExchanges...); auditErr != nil && err == nil {
+	evidence := claims
+	if evidence == nil {
+		// Revoked, expired or frozen: the refusal still records which grant was shown.
+		evidence, _ = s.minter.Issued(token)
+	}
+	if auditErr := s.recordResourceAuthorization(evidence, action, resource, digest, err, keyExchanges...); auditErr != nil && err == nil {
 		return nil, fmt.Errorf("resource authorization evidence unavailable")
 	}
 	return claims, err
