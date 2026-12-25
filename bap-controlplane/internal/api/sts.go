@@ -14,6 +14,7 @@ import (
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
+	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
 
@@ -112,6 +113,20 @@ func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 	if trimmedSubject == "" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "subject_token is required")
 		return
+	}
+
+	// A signed token that does not verify (expired, altered, from another issuer) is refused. It
+	// used to fall back to the session named in the request.
+	var signedGrant *authz.GrantClaims
+	if _, err := jose.Parse(trimmedSubject); err == nil && s.minter != nil {
+		claims, err := s.minter.Verify(trimmedSubject)
+		if err != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "subject_token is not a valid token of this issuer")
+			return
+		}
+		if !authz.IsWorkstationCredential(claims) {
+			signedGrant = claims
+		}
 	}
 
 	// 3. Resolve Session ID and User from Subject Token
@@ -218,6 +233,15 @@ func (s *Server) handleSTSToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. Single-Use Replay Attack Protection
+	// A grant carries its own use limit, shared with the gateway: an exchange spends one use of it,
+	// whatever the request says.
+	if signedGrant != nil {
+		if _, err := s.minter.ConsumeWithDetails(trimmedSubject, "", "", ""); err != nil {
+			s.recordSTSRejection(req, sessionID, userEmail, "invalid_grant", err.Error())
+			writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", err.Error())
+			return
+		}
+	}
 	if req.MaxUses == 1 || strings.HasPrefix(trimmedSubject, "grant-") {
 		if burned, status, err := s.saasTokenMgr.BurnGrantOnce(trimmedSubject); !burned || err != nil {
 			if !errors.Is(err, authz.ErrGrantAlreadyBurned) {

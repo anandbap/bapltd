@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -72,6 +75,7 @@ type directive struct {
 type Inventory struct {
 	mu        sync.RWMutex
 	db        *sql.DB
+	shared    bool // other nodes write the same tables
 	assets    map[string]Asset
 	latest    map[string]ScanState
 	seen      map[string]string
@@ -97,61 +101,224 @@ func NewInventory(db *sql.DB) (*Inventory, error) {
 			return nil, err
 		}
 	}
+	// Which workstation host an asset belongs to, to reread one host's assets. The error on an
+	// up-to-date table is expected.
+	_, _ = db.Exec(`ALTER TABLE discovery_assets ADD COLUMN host TEXT NOT NULL DEFAULT ''`)
+	if err := s.fillHosts(); err != nil {
+		return nil, err
+	}
+	if err := s.load(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// fillHosts sets the host of rows written before the column existed, so that they are found again.
+func (s *Inventory) fillHosts() error {
+	rows, err := s.db.Query(`SELECT id, body FROM discovery_assets WHERE host = ''`)
+	if err != nil {
+		return err
+	}
+	hosts := map[string]string{}
+	for rows.Next() {
+		var id, body string
+		var a Asset
+		if err := rows.Scan(&id, &body); err != nil {
+			rows.Close()
+			return err
+		}
+		if json.Unmarshal([]byte(body), &a) == nil {
+			hosts[id] = hostOf(a.InstanceID)
+		}
+	}
+	err = rows.Err()
+	rows.Close() // before writing: the pool has one connection
+	if err != nil {
+		return err
+	}
+	for id, host := range hosts {
+		if _, err := s.db.Exec(`UPDATE discovery_assets SET host = ? WHERE id = ?`, host, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hostOf(instance string) string {
+	if host := hostPrefix(instance); host != "" {
+		return host
+	}
+	return instance
+}
+
+// dataRevision is the same on every node that holds the same data, so a page cursor from one node
+// works on another.
+func (s *Inventory) dataRevision() uint64 {
+	ids := make([]string, 0, len(s.assets))
+	for id := range s.assets {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	h := fnv.New64a()
+	for _, id := range ids {
+		body, _ := json.Marshal(s.assets[id])
+		h.Write(body)
+	}
+	return h.Sum64() >> 11 // stays exact in a JSON number
+}
+
+// Share says that other nodes write the same tables. What they wrote is then reread before it is
+// used, and the scan request, which every heartbeat asks about, is reread in the background.
+func (s *Inventory) Share() {
+	if s == nil || s.db == nil {
+		return
+	}
+	s.mu.Lock()
+	s.shared = true
+	s.mu.Unlock()
+	go func() {
+		for range time.Tick(2 * time.Second) {
+			s.mu.Lock()
+			err := s.loadDirective()
+			s.mu.Unlock()
+			if err != nil {
+				log.Printf("[discovery] read scan request: %v", err)
+			}
+		}
+	}()
+}
+
+// refresh rereads everything, when other nodes may have changed it.
+func (s *Inventory) refresh() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.shared {
+		return
+	}
+	if err := s.load(); err != nil {
+		log.Printf("[discovery] reread inventory: %v", err)
+	}
+	s.revision = s.dataRevision()
+}
+
+func (s *Inventory) loadDirective() error {
+	var raw string
+	err := s.db.QueryRow(`SELECT body FROM discovery_directive WHERE id=1`).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var d directive
+	if json.Unmarshal([]byte(raw), &d) != nil {
+		return errors.New("invalid discovery directive")
+	}
+	s.directive = d
+	return nil
+}
+
+// reloadHost rereads what is stored about one workstation's host. The caller holds s.mu.
+func (s *Inventory) reloadHost(instance string) error {
+	host := hostPrefix(instance)
+	if host == "" {
+		host = instance
+	}
+	rows, err := s.db.Query(`SELECT body FROM discovery_assets WHERE host = ?`, host)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var found []Asset
+	for rows.Next() {
+		var body string
+		var a Asset
+		if err := rows.Scan(&body); err != nil {
+			return err
+		}
+		if json.Unmarshal([]byte(body), &a) != nil {
+			return errors.New("invalid persisted discovery asset")
+		}
+		found = append(found, a)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for id, a := range s.assets {
+		if h := hostPrefix(a.InstanceID); h == host || a.InstanceID == host {
+			delete(s.assets, id)
+		}
+	}
+	for _, a := range found {
+		s.assets[a.ID] = a
+	}
+	rows.Close()
+	var body string
+	err = s.db.QueryRow(`SELECT body FROM discovery_latest WHERE instance_id = ?`, instance).Scan(&body)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var st ScanState
+	if json.Unmarshal([]byte(body), &st) != nil {
+		return errors.New("invalid persisted discovery run")
+	}
+	s.latest[instance] = st
+	return nil
+}
+
+// load reads the tables into memory. The caller holds s.mu, or has not shared s yet.
+func (s *Inventory) load() error {
+	db := s.db
+	assets, latest := map[string]Asset{}, map[string]ScanState{}
 	rows, err := db.Query(`SELECT body FROM discovery_assets`)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for rows.Next() {
 		var body string
 		var a Asset
 		if err := rows.Scan(&body); err != nil {
 			rows.Close()
-			return nil, err
+			return err
 		}
 		if json.Unmarshal([]byte(body), &a) != nil {
 			rows.Close()
-			return nil, errors.New("invalid persisted discovery asset")
+			return errors.New("invalid persisted discovery asset")
 		}
-		s.assets[a.ID] = a
+		assets[a.ID] = a
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	rows, err = db.Query(`SELECT body FROM discovery_latest`)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for rows.Next() {
 		var body string
 		var st ScanState
 		if err := rows.Scan(&body); err != nil {
 			rows.Close()
-			return nil, err
+			return err
 		}
 		if json.Unmarshal([]byte(body), &st) != nil {
 			rows.Close()
-			return nil, errors.New("invalid persisted discovery run")
+			return errors.New("invalid persisted discovery run")
 		}
-		if _, ok := s.latest[st.InstanceID]; !ok {
-			s.latest[st.InstanceID] = st
-		}
+		latest[st.InstanceID] = st
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var raw string
-	if err := db.QueryRow(`SELECT body FROM discovery_directive WHERE id=1`).Scan(&raw); err == nil {
-		if json.Unmarshal([]byte(raw), &s.directive) != nil {
-			return nil, errors.New("invalid discovery directive")
-		}
-	} else if err != sql.ErrNoRows {
-		return nil, err
-	}
-	return s, nil
+	s.assets, s.latest = assets, latest
+	return s.loadDirective()
 }
 
 func safeField(v string, max int) bool {
@@ -267,6 +434,11 @@ func (s *Inventory) Ingest(instance, owner string, r Report) (bool, error) {
 	runKey := instance + "/" + r.RunID
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shared {
+		if err := s.reloadHost(instance); err != nil {
+			return false, err
+		}
+	}
 	previous := s.seen[runKey]
 	if previous == "" && s.db != nil {
 		err := s.db.QueryRow(`SELECT digest FROM discovery_runs WHERE id=?`, runKey).Scan(&previous)
@@ -349,7 +521,8 @@ func (s *Inventory) Ingest(instance, owner string, r Report) (bool, error) {
 		defer tx.Rollback()
 		for id, a := range changes {
 			body, _ := json.Marshal(a)
-			if _, err = tx.Exec(`INSERT INTO discovery_assets(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`, id, string(body)); err != nil {
+			host := hostOf(a.InstanceID)
+			if _, err = tx.Exec(`INSERT INTO discovery_assets(id,body,host) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body, host=excluded.host`, id, string(body), host); err != nil {
 				return false, err
 			}
 		}
@@ -390,6 +563,11 @@ func (s *Inventory) Trigger(scope string, instances []string) (int64, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.shared {
+		if err := s.loadDirective(); err != nil {
+			return 0, err
+		}
+	}
 	epoch := time.Now().UnixMilli()
 	if epoch <= s.directive.Epoch {
 		epoch = s.directive.Epoch + 1
@@ -437,6 +615,7 @@ type Page struct {
 
 // Cursor is a last ID and dataset revision; changes require an explicit refresh.
 func (s *Inventory) List(instance, kind, state, after string, limit int, revision uint64) (Page, error) {
+	s.refresh()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	p := Page{Findings: []Asset{}, Revision: s.revision}
@@ -490,6 +669,7 @@ func (s *Inventory) List(instance, kind, state, after string, limit int, revisio
 	return p, nil
 }
 func (s *Inventory) Reports() []ScanState {
+	s.refresh()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]ScanState, 0, len(s.latest))
@@ -501,6 +681,7 @@ func (s *Inventory) Reports() []ScanState {
 	return out
 }
 func (s *Inventory) Summary(expected []string) map[string]any {
+	s.refresh()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	now := time.Now().UTC()
@@ -542,6 +723,7 @@ func (s *Inventory) Disposition(id, state, reason string, expires *time.Time) er
 	if state == "exception" && (expires == nil || !expires.After(time.Now()) || expires.After(time.Now().Add(30*24*time.Hour))) {
 		return errors.New("exception must expire within 30 days")
 	}
+	s.refresh()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.assets[id]

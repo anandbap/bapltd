@@ -35,6 +35,8 @@ type TokenMinter struct {
 	statusCache       *signedStatusList
 	grantExpiry       map[string]int64 // grant -> exp, for pruning
 	legacySecret      []byte           // verifies pre-EdDSA workstation credentials only
+	internalKey       []byte           // keys everything that is not a signed token
+	noLegacy          bool             // separate keys: the shared secret signs nothing
 	issuer            string
 	defaultAudience   string
 	statusIdx         map[string]int // grant -> status list index
@@ -57,19 +59,36 @@ type TokenMinter struct {
 // SVID returns the issuer of JWT-SVIDs, or nil when its keys could not be derived.
 func (tm *TokenMinter) SVID() *svid.Issuer { return tm.svid }
 
+// NewTokenMinter derives every key from one secret.
 func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
+	return NewTokenMinterWithKeys(secretKey, Keys{Grant: secretKey, Workstation: secretKey, SVID: secretKey, Internal: secretKey}, defaultTTL)
+}
+
+// AddPreviousKeys keeps grants and SVIDs signed with earlier separate keys verifiable. Call it after
+// SetGrantSignature: which grant key is kept depends on the algorithm.
+func (tm *TokenMinter) AddPreviousKeys(keys Keys) {
+	tm.addPreviousGrantKey(keys.PreviousGrant)
+	tm.addPreviousSVIDKey(keys.PreviousSVID)
+}
+
+// NewTokenMinterWithKeys derives each purpose from its own secret. secretKey still names the
+// database's authority, so an existing database stays usable when the keys are set apart.
+func NewTokenMinterWithKeys(secretKey string, keys Keys, defaultTTL time.Duration) *TokenMinter {
 	if defaultTTL <= 0 {
 		defaultTTL = 30 * time.Minute
 	}
-	issuerKey := ed25519.NewKeyFromSeed(issuerSeed(secretKey))
+	issuerKey := ed25519.NewKeyFromSeed(issuerSeed(keys.Grant))
 	publicJWK, err := jose.PublicJWK(issuerKey.Public())
 	if err != nil {
 		panic("cannot derive grant issuer key: " + err.Error())
 	}
 	tm := &TokenMinter{
-		issuerKey:         issuerKey,
-		publicJWK:         publicJWK,
-		legacySecret:      []byte(secretKey),
+		issuerKey:    issuerKey,
+		publicJWK:    publicJWK,
+		legacySecret: []byte(secretKey),
+		internalKey:  []byte(keys.Internal),
+		// Credentials from before EdDSA were signed with the shared secret itself.
+		noLegacy:          keys.Workstation != secretKey,
 		issuer:            "http://localhost:8080",
 		defaultAudience:   DefaultGrantAudience,
 		statusIdx:         make(map[string]int),
@@ -85,12 +104,12 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 		proofs:            newReplayCache(proofRetention, proofCacheLimit),
 	}
 	// A build without ML-DSA (Go FIPS module v1.0.0) still runs with EdDSA.
-	if tm.workstationKey, tm.workstationJWK, err = workstationIssuer(secretKey); err != nil {
+	if tm.workstationKey, tm.workstationJWK, err = workstationIssuer(keys.Workstation); err != nil {
 		log.Printf("[bapcontrolplane] ML-DSA-65 is unavailable: %v", err)
-	} else if tm.grantKeyPQ, tm.grantJWKPQ, err = grantIssuerPQ(secretKey); err != nil {
+	} else if tm.grantKeyPQ, tm.grantJWKPQ, err = grantIssuerPQ(keys.Grant); err != nil {
 		log.Printf("[bapcontrolplane] ML-DSA-65 grant key is unavailable: %v", err)
 	}
-	if tm.svid, err = svid.NewIssuer(secretKey); err != nil {
+	if tm.svid, err = svid.NewIssuer(keys.SVID); err != nil {
 		log.Printf("[bapcontrolplane] JWT-SVIDs are unavailable: %v", err)
 	}
 	epoch := make([]byte, 16)

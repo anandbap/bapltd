@@ -137,6 +137,37 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		}
 		_ = rawJWK
 	}
+	// The workload gets an instance of its own, so the grant rules apply to it and revoking the
+	// instance revokes its grants, on whichever node they were issued.
+	var inst *instances.Instance
+	for _, known := range s.instances.List(agentID) {
+		if known.JKT == dpopRes.JKT {
+			inst = &known
+			break
+		}
+	}
+	if inst == nil {
+		key := b64Pub
+		if key == "" {
+			raw, _ := json.Marshal(dpopRes.JWK)
+			key = base64.StdEncoding.EncodeToString(raw)
+		}
+		inst, err = s.instances.Register(instances.Request{Host: agentID, Definition: "federated-" + td, JKT: dpopRes.JKT, PublicKey: key, Claim: instances.AssuranceProcess})
+		if err != nil {
+			writeOAuthError(w, http.StatusForbidden, "access_denied", err.Error())
+			return true
+		}
+	}
+	if !s.instances.Usable(inst.ID) {
+		s.recordAgentCall(inst, action, d.Identifier, "Instance is revoked")
+		writeOAuthError(w, http.StatusForbidden, "access_denied", errInstanceRevoked.Error())
+		return true
+	}
+	if reason := s.grantRuleRefusal(inst, action, d.Identifier); reason != "" {
+		s.recordAgentCall(inst, action, d.Identifier, reason)
+		writeOAuthError(w, http.StatusForbidden, "access_denied", reason)
+		return true
+	}
 	federatedAgent := &types.RegisteredAgent{
 		AgentID:         agentID,
 		AppID:           td,
@@ -162,7 +193,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		constraints,
 		policyVersion,
 		audience,
-		authz.ForInstance(svidClaims.Sub, "", instances.AssuranceProcess),
+		authz.ForInstance(inst.ID, "", inst.Assurance),
 		func(c *authz.GrantClaims) {
 			if c.CnfJKT == "" {
 				c.CnfJKT = dpopRes.JKT
@@ -174,6 +205,8 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		return true
 	}
 	issued, _ := s.minter.Verify(token)
+	s.instances.RecordGrant(inst.ID, issued.GrantID, time.Unix(issued.Exp, 0))
+	s.recordAgentCall(inst, action, d.Identifier, "")
 	ttl := int(time.Until(time.Unix(issued.Exp, 0)).Seconds())
 	if ttl < 0 {
 		ttl = 0

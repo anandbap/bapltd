@@ -2524,6 +2524,11 @@ setInterval(()=>{
       S.api.token = decodeURIComponent(savedToken);
       S.api.adminAuthorized = true;
     }
+    else {
+      // An administrator signed in through the identity provider has a cookie the page cannot read.
+      const me = await fetch('/admin/me');
+      if(me.ok) S.api.adminAuthorized = true;
+    }
   } catch(e){}
 
   // Check URL param or localStorage for persona
