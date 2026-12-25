@@ -36,3 +36,76 @@ under a live connection pool, loses access when the rule is removed, and has eve
 needs a helper that fetches and renews the certificate.
 
 **Later:** RDS, MySQL and other databases. Each database protocol needs its own adapter.
+
+## Identity service with its own account and credential
+
+Status: not started (2026-12-25). Today `bapedge identity serve` uses the workstation's enrollment
+credential, which any program running as the same user can read.
+
+- Run the service under its own Windows account, with a key only that account can read.
+- The control plane accepts identity requests only from that credential, not from the workstation's.
+- Installing it needs administrator rights.
+- Design first: enrollment, upgrade from today's setup, key rotation, and macOS and Linux equivalents.
+
+Done when a program running as the user cannot read the service's key or obtain an instance identity
+without the service.
+
+## Grant throughput target
+
+Status: not started (2026-12-25). About 207 grant workflows a second on one node on a shared CI runner,
+against a target of 500; three nodes add little because writes share one lock.
+
+- Measure the commit and handler time under the lock before changing anything.
+- Then decide on steps 2 and 3 of [ADR-017](adr/ADR-017-Signature-Work-Outside-The-Authority-Lock.md).
+
+## Ready now
+
+No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and the ticket files; not
+re-checked against the code unless it says so.
+
+**Approvals and refusals**
+- Tighten: unrecognised non-shell tools are allowed unchecked, and agents can edit BAP's own policy code and
+  CI workflows with no approval (NEW-41 items 5 and 6).
+- Test and build approval for other languages; list every action of a command in its receipt (NEW-64).
+- Expired-policy denial suggests the wrong fix (NEW-10).
+- Show how each approval was granted (NEW-8; check what already exists).
+
+**Identity and grants**
+- Subagent delegation through token exchange; CAEP push; status lists that outlive a restart (ADR-012).
+- Bind a subagent's parent proof to its public key; shared DPoP replay cache for several gateways
+  ([SPIFFE](../jira-spiffe.md)).
+- Strict SPIFFE characters for the remaining ID kinds; signed bundle sequence and `ETag`.
+
+**Dashboard and records**
+- Enrollment codes from the web page (NEW-60); one place to edit grant rules (NEW-61).
+- Layers reference reports constants as active (NEW-9, also the rest of NEW-6).
+- Events tab, check-in state and sync gaps (NEW-25, NEW-43).
+
+**Sandbox**
+- Fail or continue when a revocation check fails; write a receipt of what was enforced; process and memory
+  limits; clean up access entries left by a killed Windows launcher; policy for MCP tools with real effects.
+
+**Housekeeping**
+- One state directory per machine and separate test state (NEW-14); retire the old session reviewer
+  (NEW-15); Ctrl+C traceback in `bap` (NEW-16); slow first command (NEW-17).
+- `docs/TRY_IT.md` still says several replicas need a shared store; that exists now.
+- Finish the whole-repository audit: gateway, broker and hooks.
+- Hookless agent protection ([design](DESIGN_HOOKLESS_AGENT_PROTECTION.md); check what is built).
+
+## Needs a decision
+
+- A workstation has its own role before asking for anything (NEW-56); prove Claude, Copilot and Codex
+  sessions (NEW-57); approval and enforcement on by default (NEW-58); publisher signature condition (NEW-62).
+- SPIRE entries required by default and later phases (ADR-014, ADR-015).
+
+## Blocked, or needs something we do not have
+
+| Item | Needs |
+|---|---|
+| KMS or HSM signing keys | Cloud account |
+| X.509-SVID and Workload API socket | Design; retiring old tokens needs old installs gone (NEW-26) |
+| Run the Linux and macOS paths; `spiffe_envoy_demo.py` after role changes (NEW-63, NEW-39) | Those machines; Docker |
+| Native Layer 1 hooks in four of five clients (NEW-19, NEW-27) | Installed clients |
+| Rebuild the installed `bapedge` and confirm NEW-23 | A person at the machine |
+| Re-run the Performance workflow; rotate the old admin token; check user-level Claude settings | A person |
+| Render keeps switches and machine list across restarts | Paid storage |

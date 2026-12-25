@@ -1,0 +1,116 @@
+# JIRA stories
+
+Work being done and work finished. Work waiting for its turn is in [docs/BACKLOG.md](docs/BACKLOG.md).
+These are drafts kept in the repository; the real Jira was not checked. Ticket text:
+[status, layers and audit](docs/jira/2026-12-17-status-layers-audit-tickets.md),
+[identity and roles](docs/jira/2026-12-20-identity-roles-tickets.md), [SPIFFE](jira-spiffe.md).
+
+## Active, in order
+
+### 1. Hiltrun: a person runs what needs approval (new)
+A second choice for how approval is handled (`ask`, today's default, or `hiltrun`), with enforcement still on.
+- The agent is told at session start which kinds of command a person runs, so it does not try and fail first.
+  The list comes from the classifier, so it cannot drift.
+- The agent hands over one batch: exact commands in order, what each affects, what result to expect.
+  No approval request is created.
+- Reads and already approved session commands run as today.
+- Permanent refusals (credentials, policy files, self-approval, `dev-override`) are never handed over.
+- Only a person can change the setting.
+- Every place that writes approval text is covered (Claude Code, `cchook`, MCP, Codex, Copilot).
+- A person updates and re-pins the agent instruction files.
+
+Open decision: the person runs plain commands and the agent checks with reads, or runs them through a
+BAP command that records exit code and output.
+
+### 2. Quieter approval prompts
+Ships with story 1.
+- One copy of the permit guidance per session; command output before a short receipt.
+- Count approvals per session and how many are accepted unchanged.
+- Each action listed once in a refusal (NEW-12); compound commands recorded by their real actions (NEW-13).
+- Decide which other checks can be approved for a session (NEW-22).
+- Read the session's own tool results; do not word a quoting refusal as permanent; `bapedge version` and
+  `status` are read-only; say "do not nest" for `bapedge` inside `bapedge exec` (NEW-41 items 1 to 4).
+
+### 3. Permission layers checked in one place (NEW-59)
+- One function evaluates the five layers for every caller (token exchange, delegation, SVID, database
+  certificate, database sessions, and any other found).
+- It logs which layer refused. No change to what is allowed.
+
+### 4. Time-limited, approved access
+Starts after story 3, so expiry is checked in one place.
+- A request with a purpose, approved by someone else; a solo developer can use the existing
+  "requester after sign-in" setting.
+- Access expires on its own, can be revoked, and covers subagents. Shown on the dashboard and in the audit.
+- Look first at what to reuse: `internal/writeapproval` and `internal/governance`.
+
+## Done
+
+| Ticket | What | Evidence |
+|---|---|---|
+| NEW-1 to 5, 7, 18, 30 | Status, identity and review fixes | Marked fixed in the 12-17 ticket file |
+| NEW-11, 33 | One SPIFFE ID builder and one agent principal shape | Source, CI |
+| NEW-20 | `go -C <dir> test` is classified as a test | `ae9607e2`, `decomposer.go` |
+| NEW-21 | Approval prompt offers approval for the session | `ApprovalNoticeFor` |
+| NEW-24, 29, 31, 32, 34, 37, 38 | Ledger fields, expired requests, C4/C5, key store, identity load tests | Marked fixed in the 12-17 ticket file; CI |
+| NEW-35, 36 | JWT-SVIDs; workstation proof key in the credential store | Source, CI |
+| Per-agent JWT-SVIDs | Instance SVIDs | `TestInstanceSVIDIssue`, SPIRE interop in CI |
+| NEW-39, 40, 42, 43 | Sandbox hardening, harness tools, danger zone, Events tab | PR #50; Linux and macOS results of NEW-39 not verified |
+| NEW-45 to 55 | Agent identity, roles, fewer approvals | Commits in the 12-20 ticket file |
+
+The sections below were moved from `PENDWORK.md`.
+
+## 2026-12-19: simpler danger zone and Events tab (BAP-1749)
+
+The danger zone is one form with a risk tick box instead of three pop-ups. A new admin-only **Events** tab
+(`GET /api/v1/admin/events`) shows registrations, heartbeats, policy syncs, check-ins, sweeps, refusals and admin
+changes. It is held in memory (500 per kind), so a restart empties it. Managed workload registration and refused
+registrations are not recorded yet. Needs a control plane redeploy.
+
+## 2026-12-19: sandbox hardening and danger zone (BAP-1744 to BAP-1748) - merged to `main` (PR #50)
+
+**Danger zone (BAP-1748):** no option could be switched on because the control plane did not know its public
+address on Render; it now falls back to `RENDER_EXTERNAL_URL`. The dashboard, `register` and `login` show the
+machine id. The developer confirmed audit mode and auto-approve on. Still open: Render's free plan forgets the
+switches and machine list on restart.
+
+**Written:** credential-safe mounts; locked `.git`, hooks, instruction files and `.env`; per-run Windows AppContainer
+identity with access removed after; macOS names each loopback port and no longer opens all temp folders; `bap run`
+on Seatbelt fixed; agent homes are now **per agent and per workspace** (log in again once); per-run temp folders;
+port-less egress rules mean 80 and 443; more private address ranges blocked; harness tools need no permit; `sed -i`
+detection; anonymous chain verify is cached for 5 s; activity stream no longer cut by the write timeout.
+Agent-created empty `.claude`, `.codex`, `.bap` and `.git/hooks` folders are now left in place on purpose.
+
+**Windows file locks, rewritten and passing (2026-12-19):** deny entries do nothing against an AppContainer
+(proved by the test log), so protected paths are now cut off from their folder's permissions instead.
+All changed `bap-edge` packages (`capability`, `appcontainer`, `egress`, `authz`, `cmd`) pass their tests on
+Windows, and so does all of `bap-controlplane`. Trade-off: those paths stay cut off after the run
+(`icacls <path> /reset` reconnects one). `cchook` passes too. The developer reports testing as working.
+
+**Not verified by the agent:** the Linux and macOS CI results, and the time the Windows permission changes take on
+this repo. The macOS service denies need a real Mac.
+
+## Completed since initial draft
+
+- **Performance & Durability (`bap-controlplane`):**
+  - Perf run on `1.15.19` (`2026-12-18T03:35:28Z`, `durable=true`): **0 failed out of 114,389 grant workflows**, 90,821 JWT-SVIDs (ES256/EdDSA/ML-DSA-65), and 1,589,496 check-in/JWKS calls. (The earlier 1-in-106k 403 did not recur.)
+  - Implemented leader–follower **group commit** (`maxDurableBatch = 128`) and no-op/audit-only fast paths in `bap-controlplane/internal/api/durability.go` (`8d7c962c`) to remove the ~550 workflows/s SQLite fsync bottleneck.
+  - Bounded `auditStore.events` in RAM (`DefaultMaxInMemory = 10000`) with SQLite fallback (`d15756ac`) and added [docs/PRODUCTION_DEPLOYMENT_2K.md](docs/PRODUCTION_DEPLOYMENT_2K.md).
+- **SPIFFE, Crypto & Identity:**
+  - Hardened SVID kill-switch/freeze/recovery checks, `nbf`, `BAP_PREVIOUS_SECRET_KEY` rotation overlap, gateway status-list JWKS refresh + mandatory `exp`, and GET query-string RFC 9421 signing (`d15756ac`).
+  - Surfaced workstation and instance SPIFFE IDs in `bap status`, `bap status --json`, V3 Workstations tab, and `/agents` UI (`96dcf835`).
+  - Documented full SPIFFE/SVID/JWKS architecture & backlog in [jira-spiffe.md](jira-spiffe.md) and `identityd` + `bapedge agent` in [bap-identity.md](bap-identity.md).
+- **Cross-Platform `bapedge agent` & Launchers:**
+  - Implemented Windows AppContainer (`agent_windows.go`, `socket_windows.go`) and macOS Seatbelt (`agent_darwin.go`, `socket_darwin.go`) with persistent per-agent homes (`d15756ac`).
+  - Wired `bap codex --sandbox` / `bap claude --sandbox` (`BAP_AGENT_SANDBOX=1`), added macOS CI checks, and made ZSP `--session` hints smart (`273b3490`).
+- **Formatting & Docs:**
+  - Ran `gofmt -w bap-edge bap-controlplane perf` (formatted 4 files).
+  - Updated [docs/DEFENSE_IN_DEPTH_AND_POLICY_PROTECTION.md](docs/DEFENSE_IN_DEPTH_AND_POLICY_PROTECTION.md) (clarified install step 4, added Claude Code/Codex protection details and hookless-agent protection table).
+  - Wrote [docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md](docs/DESIGN_HOOKLESS_AGENT_PROTECTION.md) (MCP proxy, locked mode, L5 gateway, OS containment, miss detection, and limits).
+  - Verified no `docs/scratch-*.txt` files remain.
+
+## Softening plan, finished parts (2026-12-20)
+
+- Reading one file in a sibling project or dependency cache needs no permit.
+- A redirect to a file also needs write permission on it.
+- Refusals that nobody can approve say so.
+- Approving `go test` or `go vet` covers the session; `--once` approves one request.
