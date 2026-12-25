@@ -21,36 +21,57 @@ func startClaude(build func() (*exec.Cmd, error)) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := startRegistered(child); err != nil {
-		return nil, fmt.Errorf("Claude was not started: %w", err)
+	held, id, assurance, err := registerHeld(child, "claude", identityd.Ask{})
+	if err == nil {
+		// Said while Claude is still held, so that its screen does not draw over the line.
+		sayIdentity("32", fmt.Sprintf("identity %s (assurance %s)", id, assurance))
+		if err = held.Release(); err != nil {
+			held.Abort()
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("Claude was not started: %w", notApproved("claude", child.Path, err))
 	}
 	return child, nil
 }
 
-// sayIdentity prints a launch line, in the ANSI colour when stderr is a terminal and NO_COLOR is unset.
-func sayIdentity(colour, message string) {
-	line := "BAP Claude: " + message
-	if info, err := os.Stderr.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" {
-		line = "\x1b[" + colour + "m" + line + "\x1b[0m"
-	}
-	fmt.Fprintln(os.Stderr, line)
+// unapproved is a program the control plane would not give an identity, with its reason.
+type unapproved struct {
+	definition, program string // program is the file that was fingerprinted
+	refusal             *identityd.Refusal
 }
 
-// startRegistered holds child until it is registered, as `bapedge identity run` does.
-func startRegistered(child *exec.Cmd) error {
+func (u *unapproved) Error() string { return u.refusal.Error() }
+func (u *unapproved) Unwrap() error { return u.refusal }
+
+// notApproved keeps what was launched with a refusal that can be acted on.
+func notApproved(definition, program string, err error) error {
+	var ref *identityd.Refusal
+	if errors.As(err, &ref) {
+		return &unapproved{definition, program, ref}
+	}
+	return err
+}
+
+// registerHeld starts child suspended and registers it, as `bapedge identity run` does. On success the
+// caller releases or aborts the held process; on failure it is already gone.
+func registerHeld(child *exec.Cmd, definition string, ask identityd.Ask) (*identityd.Held, string, string, error) {
 	if !identityd.Supported {
-		return errors.New("agent instances are not implemented on this platform")
+		return nil, "", "", errors.New("agent instances are not implemented on this platform")
 	}
 	addr, err := claudeIdentityService()
 	if err != nil {
-		return err
+		return nil, "", "", err
+	}
+	if child.Env == nil {
+		child.Env = os.Environ()
 	}
 	child.Env = append(child.Env, identityd.AddrEnv+"="+addr)
 	held, err := identityd.StartHeld(child)
 	if err != nil {
-		return err
+		return nil, "", "", err
 	}
-	reply, err := startAgent(addr, "claude", child.Process.Pid)
+	reply, err := startAgent(addr, definition, child.Process.Pid, ask)
 	var inst struct {
 		ID        string `json:"instance_id"`
 		Assurance string `json:"assurance"`
@@ -61,13 +82,18 @@ func startRegistered(child *exec.Cmd) error {
 			err = fmt.Errorf("the identity service returned no SPIFFE ID (%q)", inst.ID)
 		}
 	}
-	if err == nil {
-		// Said while Claude is still held, so that its screen does not draw over the line.
-		sayIdentity("32", fmt.Sprintf("identity %s (assurance %s)", inst.ID, inst.Assurance))
-		err = held.Release()
-	}
 	if err != nil {
 		held.Abort()
+		return nil, "", "", err
 	}
-	return err
+	return held, inst.ID, inst.Assurance, nil
+}
+
+// sayIdentity prints a launch line, in the ANSI colour when stderr is a terminal and NO_COLOR is unset.
+func sayIdentity(colour, message string) {
+	line := "BAP Claude: " + message
+	if info, err := os.Stderr.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" {
+		line = "\x1b[" + colour + "m" + line + "\x1b[0m"
+	}
+	fmt.Fprintln(os.Stderr, line)
 }

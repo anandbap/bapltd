@@ -35,6 +35,9 @@ type agentOptions struct {
 	bapsh      bool
 	confine    bool
 	noChildren bool // the agent may start no programs (Windows)
+	// localID marks an unapproved program: it is not registered and gets no identity socket.
+	localID string
+	onEnd   func() // called however the run ends (Windows)
 	profile    capability.Profile
 	command    []string
 }

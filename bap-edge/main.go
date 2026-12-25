@@ -456,9 +456,9 @@ func requiresEnrolledWorkstation(command string, args []string) bool {
 	case "onboarding":
 		return true
 	case "run":
+		// A program to govern; flags or -- first means the plain sandbox.
 		if len(args) > 0 {
-			_, agent := cmd.GovernedAgentName(args[0])
-			return agent
+			return args[0] == "--request-registration" || !strings.HasPrefix(args[0], "-")
 		}
 	}
 	return false

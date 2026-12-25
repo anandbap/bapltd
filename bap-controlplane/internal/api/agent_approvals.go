@@ -12,32 +12,44 @@ import (
 	"bap-controlplane/internal/policy"
 )
 
-// approvalRefusal returns the role to register this program under, and why it may not have an
-// identity, or "". With approval on, the role is one an admin's entry trusts this caller with. A refusal
-// records the request for an admin. The words "agent approval required" tell bapedge to run the program
-// anyway.
-func (s *Server) approvalRefusal(caller policy.RoleCaller, program string) (string, string) {
+// refusal is why a program may not have an identity. bapedge acts on Decision; Error is for people.
+type refusal struct {
+	Error     string `json:"error"`
+	Decision  string `json:"decision,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
+}
+
+// approvalRefusal returns the role to register this program under, or why it may not have an identity.
+// With approval on, the role is one an admin's entry trusts this caller with. A request is recorded for
+// an admin only when file is set, so that a user who says no leaves none behind.
+func (s *Server) approvalRefusal(caller policy.RoleCaller, program string, file bool) (string, *refusal) {
 	if !s.policyStore.GrantRules().ApprovalRequired() {
 		if instances.Definition(caller.Name) == "" {
-			return "", "name this agent with --definition: only an admin's approval can name it, and approval is off"
+			return "", &refusal{Error: "name this agent with --definition: only an admin's approval can name it, and approval is off"}
 		}
-		return caller.Name, ""
+		return caller.Name, nil
 	}
 	caller.Name = instances.Definition(caller.Name)
+	// No decision: nothing can be requested for code that cannot be named.
 	if caller.Fingerprint == "" {
-		return "", "agent approval required: this program could not be fingerprinted (an interpreter needs the script as its first argument)"
+		return "", &refusal{Error: "agent approval required: this program could not be fingerprinted (an interpreter needs the script as its first argument)"}
 	}
 	if role, ok := s.policyStore.AssumableRole(caller); ok {
-		return role, ""
+		return role, nil
 	}
-	a, err := s.policyStore.RequestAgentApproval(caller, program)
-	if errors.Is(err, policy.ErrNoAgentRole) {
-		return "", fmt.Sprintf("agent approval required: %q: %v", caller.Name, err)
+	decision, id := s.policyStore.AgentDecision(caller)
+	if decision == policy.DecisionUnknown && file {
+		a, err := s.policyStore.RequestAgentApproval(caller, program)
+		if err != nil {
+			return "", &refusal{Error: "agent approval required: the request could not be recorded: " + err.Error()}
+		}
+		decision, id = policy.DecisionPending, a.ID
 	}
-	if err != nil {
-		return "", "agent approval required: the request could not be recorded: " + err.Error()
+	msg := fmt.Sprintf("agent approval required: %q is not approved (%s)", caller.Name, decision)
+	if id != "" {
+		msg = fmt.Sprintf("agent approval required: %q is not approved (request %s is %s)", caller.Name, id, decision)
 	}
-	return "", fmt.Sprintf("agent approval required: %q is not approved (request %s is %s)", caller.Name, a.ID, a.Status)
+	return "", &refusal{Error: msg, Decision: decision, RequestID: id}
 }
 
 // stillTrusted reports whether a running instance's role, and that of every instance above it, still
@@ -74,6 +86,7 @@ func (s *Server) handleAgentRoles(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			policy.AgentRole
 			Delete bool `json:"delete"`
+			Months int  `json:"months"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
@@ -88,6 +101,15 @@ func (s *Server) handleAgentRoles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		role.ParentRole = parent
+		if req.Months == 0 {
+			req.Months = 12
+		}
+		if !policy.ValidMonths(req.Months) {
+			writeError(w, http.StatusBadRequest, "months must be 1, 3, 6, 9 or 12")
+			return
+		}
+		// The admin chooses how long, never an exact time.
+		role.Until = time.Now().UTC().AddDate(0, req.Months, 0)
 		var err error
 		if req.Delete {
 			verb, err = "delete", s.policyStore.DeleteAgentRole(role.Name)
@@ -122,22 +144,23 @@ func (s *Server) handleAgentApprovals(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"approvals": s.policyStore.AgentApprovals()})
 	case http.MethodPost:
 		var req struct {
-			ID       string `json:"id"`
-			Decision string `json:"decision"`
-			Days     int    `json:"days"`
-			Name     string `json:"name"`
+			ID         string `json:"id"`
+			Decision   string `json:"decision"`
+			Months     int    `json:"months"`
+			Name       string `json:"name"`
+			CreateRole bool   `json:"create_role"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 			return
 		}
-		a, err := s.policyStore.DecideAgentApproval(req.ID, req.Decision, req.Days, instances.Definition(req.Name))
+		a, err := s.policyStore.DecideAgentApproval(req.ID, req.Decision, req.Months, instances.Definition(req.Name), req.CreateRole)
 		if errors.Is(err, policy.ErrNoAgentRole) {
 			writeError(w, http.StatusBadRequest, "create the role before approving anything for it")
 			return
 		}
 		if errors.Is(err, policy.ErrAgentApproval) {
-			writeError(w, http.StatusBadRequest, "needs a known id, decision approve or block, and at most 30 days")
+			writeError(w, http.StatusBadRequest, "needs a known id, decision approve or block, and months of 1, 3, 6, 9 or 12")
 			return
 		}
 		if err != nil {

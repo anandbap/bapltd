@@ -237,7 +237,7 @@ def main():
             for req in listed.get("approvals", []):
                 if req["name"] == name and req["status"] == "pending":
                     status, out = g.call(cp + "/api/v1/admin/agent-approvals", "POST",
-                                         {"id": req["id"], "decision": "approve", "days": 1}, admin)
+                                         {"id": req["id"], "decision": "approve", "months": 1}, admin)
                     assert status == 200, f"approve: {status} {out}"
                     return req
             return None
@@ -272,16 +272,14 @@ def main():
                     return json.loads(line[2:])
             raise RuntimeError(f"rogue {mode} did not report: {(r.stderr or r.stdout)[-600:]}")
 
-        out = ask(may_fail=True, do="grant", resource=ORDER)
+        code = agent.wait(timeout=30)  # refused before it runs
         reply = send(url, {})
         req = approve(AGENT)
-        step("A program nobody approved runs, but gets no identity", AGENT + " (not approved)", "DENIED",
-             "agent instance" in out.get("error", "") and denied(reply) and req,
-             f"asking for a grant: {out.get('error', 'a grant was issued')[:200]}\ncalling the API: {shown(reply)}",
+        step("A program nobody approved is not started", AGENT + " (not approved)", "DENIED",
+             code != 0 and denied(reply) and req,
+             f"launch exit code: {code}\ncalling the API: {shown(reply)}",
              "Its request is now waiting for an admin, named by its code's fingerprint"
              + (f" ({req['id']}: {req['program']})." if req else "."))
-        agent.stdin.close()
-        agent.wait(timeout=30)
         agent = start_agent()  # the admin has approved; start it again
 
         me = ask(do="whoami")
@@ -336,11 +334,14 @@ def main():
              "\n".join(f"{t['command']}: exit {t['rc']}: {t['body'][:200]}" for t in tries),
              "A child process does not get its parent's ID.")
 
-        grant_try = rogue("ask", token, [edge], as_type=OTHER)[0]
+        try:  # not approved, so it is never started and reports nothing
+            rogue("ask", token, [edge], as_type=OTHER)
+            refused = ""
+        except RuntimeError as exc:
+            refused = str(exc)
         req = approve(OTHER)
         step("The rogue is launched under another name", OTHER + " (not approved)", "DENIED",
-             grant_try["rc"] != 0 and "agent instance" in grant_try["body"] and req,
-             f"exit {grant_try['rc']}: {grant_try['body'][:300]}", "Picking a name does not give it an identity.")
+             "not approved" in refused and req, refused[-300:], "Picking a name does not get it started.")
 
         grant_try = rogue("ask", token, [edge], as_type=OTHER)[0]
         step("Even approved, it may only do what a rule allows", OTHER, "DENIED",

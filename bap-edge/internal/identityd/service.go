@@ -484,6 +484,19 @@ type startRequest struct {
 	PID        int    `json:"pid"`
 	// SPIRESVID is the launcher's JWT-SVID, passed on for the control plane to verify.
 	SPIRESVID string `json:"spire_jwt_svid,omitempty"`
+	// RequestApproval and LocalID are passed on to the control plane.
+	RequestApproval bool   `json:"request_approval,omitempty"`
+	LocalID         string `json:"local_id,omitempty"`
+}
+
+// failRegistration passes a decision on to the launcher, which acts on it.
+func failRegistration(w http.ResponseWriter, err error) {
+	var ref *Refusal
+	if errors.As(err, &ref) {
+		reply(w, http.StatusForbidden, map[string]any{"error": err.Error(), "decision": ref.Decision, "request_id": ref.RequestID})
+		return
+	}
+	fail(w, http.StatusBadGateway, err.Error())
 }
 
 // handleStart registers a new top-level instance for a process the caller has just launched.
@@ -508,9 +521,9 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "an instance can only be started for a process the caller launched")
 		return
 	}
-	inst, err := s.register(req.Definition, req.PID, nil, req.SPIRESVID)
+	inst, err := s.register(req.Definition, req.PID, nil, req.SPIRESVID, Ask{req.RequestApproval, req.LocalID})
 	if err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
+		failRegistration(w, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"instance_id": inst.ID, "assurance": inst.Assurance, "root_pid": inst.RootPID})
@@ -532,9 +545,10 @@ func (s *Service) handleSpawn(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "a subagent can only be started for a process the caller launched")
 		return
 	}
-	inst, err := s.register(req.Definition, req.PID, parent, "")
+	// Nobody is there to ask about a subagent, so its request is always filed for an admin.
+	inst, err := s.register(req.Definition, req.PID, parent, "", Ask{RequestApproval: true})
 	if err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
+		failRegistration(w, err)
 		return
 	}
 	reply(w, http.StatusOK, map[string]any{"instance_id": inst.ID, "assurance": inst.Assurance, "root_pid": inst.RootPID,
@@ -564,7 +578,7 @@ func (r registration) name(asked string) string {
 }
 
 // register creates a key for a new instance and registers it with the control plane.
-func (s *Service) register(definition string, rootPID int, parent *Instance, spireSVID string) (*Instance, error) {
+func (s *Service) register(definition string, rootPID int, parent *Instance, spireSVID string, ask Ask) (*Instance, error) {
 	host, err := s.hostToken()
 	if err != nil {
 		return nil, err
@@ -599,6 +613,12 @@ func (s *Service) register(definition string, rootPID int, parent *Instance, spi
 	body["fingerprint"], body["program"] = fingerprint(rootPID)
 	if spireSVID != "" {
 		body["spire_jwt_svid"] = spireSVID
+	}
+	if ask.RequestApproval {
+		body["request_approval"] = true
+	}
+	if ask.LocalID != "" {
+		body["local_id"] = ask.LocalID
 	}
 	if parent != nil {
 		pp, err := jose.NewDPoP(parent.key, "POST", uri, host, time.Now())
@@ -638,7 +658,12 @@ func (s *Service) post(uri, host, dpop string, body any, out any) error {
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("control plane refused (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		msg := fmt.Sprintf("control plane refused (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		if ref := readRefusal(data); ref != nil {
+			ref.Message = msg
+			return ref
+		}
+		return errors.New(msg)
 	}
 	return json.Unmarshal(data, out)
 }
