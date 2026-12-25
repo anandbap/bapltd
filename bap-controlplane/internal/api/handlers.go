@@ -128,6 +128,8 @@ type Server struct {
 	serverEpoch      string
 	federatedMu      sync.RWMutex
 	federatedBundles map[string]jose.JWKS
+	liveBundles      map[string]jose.JWKS // from SPIRE's Workload API, as of liveAt
+	liveAt           time.Time
 	telemetryToken   string
 	// writeApprovals holds approvals of degraded writes (ADR-011).
 	writeApprovals *writeapproval.Store
