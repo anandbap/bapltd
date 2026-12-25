@@ -71,6 +71,8 @@ func Rewrite(query string) string {
 		// SQLite integers are 64-bit; PostgreSQL's INTEGER is not and would refuse a UnixNano time.
 		query = integerType.ReplaceAllString(query, "BIGINT")
 		query = blobType.ReplaceAllString(query, "BYTEA")
+		// Taken out first, so that a statement that already says it does not end up saying it twice.
+		query = strings.ReplaceAll(query, "ADD COLUMN IF NOT EXISTS ", "ADD COLUMN ")
 		query = strings.ReplaceAll(query, "ADD COLUMN ", "ADD COLUMN IF NOT EXISTS ")
 	}
 	var out strings.Builder
