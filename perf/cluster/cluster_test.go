@@ -13,8 +13,6 @@ import (
 	"testing"
 )
 
-// What a node says today about a grant another node issued (internal/authz/grants.go).
-const otherInstance = "previous control-plane instance"
 
 // --- Holds today. A failure here means the harness or the control plane is broken.
 
@@ -68,7 +66,7 @@ func TestGrantCannotBeSpentTwiceOnOneNode(t *testing.T) {
 	}
 }
 
-// --- Known gaps.
+// --- Shared state.
 
 // prepare gives both nodes the same rules, so that only missing shared state can refuse a grant.
 func prepare(t *testing.T) (c cluster, a, b string, ws workstation) {
@@ -82,7 +80,7 @@ func prepare(t *testing.T) (c cluster, a, b string, ws workstation) {
 
 func TestGrantIssuedOnOneNodeWorksOnAnother(t *testing.T) {
 	c, a, b, ws := prepare(t)
-	knownGap(t, 3, otherInstance, c.mustSpend(t, b, c.issue(t, a, ws, 1)))
+	holds(t, c.mustSpend(t, b, c.issue(t, a, ws, 1)))
 }
 
 func TestUseBudgetIsSharedAcrossNodes(t *testing.T) {
@@ -102,7 +100,7 @@ func TestUseBudgetIsSharedAcrossNodes(t *testing.T) {
 		}
 		return nil
 	}
-	knownGap(t, 3, otherInstance, check())
+	holds(t, check())
 }
 
 func TestRevocationOnOneNodeIsRefusedOnAnother(t *testing.T) {
@@ -125,7 +123,7 @@ func TestRevocationOnOneNodeIsRefusedOnAnother(t *testing.T) {
 		}
 		return nil
 	}
-	knownGap(t, 3, otherInstance, check())
+	holds(t, check())
 }
 
 func TestEnrolmentCodeFromOneNodeIsRedeemedOnAnother(t *testing.T) {
@@ -135,7 +133,7 @@ func TestEnrolmentCodeFromOneNodeIsRedeemedOnAnother(t *testing.T) {
 	if r.status != http.StatusOK {
 		got = fmt.Errorf("redeem on the second node: %s", r)
 	}
-	knownGap(t, 3, "Enrollment failed", got)
+	holds(t, got)
 }
 
 func TestUserRevocationIsSeenByAnotherNode(t *testing.T) {
@@ -159,7 +157,7 @@ func TestUserRevocationIsSeenByAnotherNode(t *testing.T) {
 	if !listed(c.nodes[1]) {
 		got = errors.New("revoked user is not listed by the second node")
 	}
-	knownGap(t, 3, "not listed", got)
+	holds(t, got)
 }
 
 func TestAuditEventSentToTwoNodesIsCountedOnce(t *testing.T) {
@@ -184,7 +182,7 @@ func TestAuditEventSentToTwoNodesIsCountedOnce(t *testing.T) {
 	if n := ingested(c.nodes[1]); n != 0 {
 		got = fmt.Errorf("the same event was counted twice (second node ingested %v)", n)
 	}
-	knownGap(t, 3, "counted twice", got)
+	holds(t, got)
 }
 
 func TestEveryNodeReportsOneServerEpoch(t *testing.T) {
@@ -201,5 +199,5 @@ func TestEveryNodeReportsOneServerEpoch(t *testing.T) {
 	if len(epochs) != 1 {
 		got = fmt.Errorf("nodes report %d different server epochs, so an edge would replay its archive on each change", len(epochs))
 	}
-	knownGap(t, 3, "different server epochs", got)
+	holds(t, got)
 }

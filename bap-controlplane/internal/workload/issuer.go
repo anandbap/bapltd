@@ -410,7 +410,7 @@ func (i *Issuer) Delegate(delegation authority.Delegation) error {
 		return err
 	}
 	return i.change(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO wl_delegations (instance_id, body) VALUES (?, ?)`, delegation.InstanceID, string(body)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO wl_delegations (instance_id, body) VALUES (?, ?) ON CONFLICT(instance_id) DO UPDATE SET body = excluded.body`, delegation.InstanceID, string(body)); err != nil {
 			return err
 		}
 		return i.record(tx, proto.Event{Kind: proto.EventDelegated, InstanceID: delegation.InstanceID, Actor: delegation.Delegator})
@@ -428,7 +428,7 @@ func (i *Issuer) SetResourcePolicy(audience string, rules []authority.Rule) erro
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	_, err = i.config.DB.Exec(`INSERT OR REPLACE INTO wl_policies (audience, body) VALUES (?, ?)`, audience, string(body))
+	_, err = i.config.DB.Exec(`INSERT INTO wl_policies (audience, body) VALUES (?, ?) ON CONFLICT(audience) DO UPDATE SET body = excluded.body`, audience, string(body))
 	return err
 }
 

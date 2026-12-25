@@ -3,8 +3,8 @@
 #   agents --> lb --> cp1 cp2 cp3
 #   agents --> gateway --> dbapi + db (the protected backend, not control-plane state)
 #
-# Driven by run.sh, which generates the secrets into .env. Each node still has its own SQLite file:
-# shared state arrives in phase 1.
+# Driven by run.sh, which generates new secrets on every run. The nodes keep their shared state in
+# cpdb, a PostgreSQL of their own.
 name: bap-cluster
 
 x-node: &node
@@ -18,8 +18,12 @@ x-node: &node
       GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
   command: >
     bapcontrolplane -port 8080 -mode dev -allow-remote-admin -durable -initialize-authority
-    -db /tmp/controlplane.db
+  depends_on:
+    cpdb:
+      condition: service_healthy
   environment:
+    # The state all nodes share.
+    BAP_DB_URL: postgres://postgres:${CLUSTER_DB_PASSWORD}@cpdb:5432/postgres?sslmode=disable
     BAP_SECRET_KEY: ${CLUSTER_SECRET}
     BAP_ADMIN_TOKEN: ${CLUSTER_ADMIN_TOKEN}
     BAP_GATEWAY_TOKEN: ${CLUSTER_GATEWAY_TOKEN}
@@ -29,7 +33,7 @@ x-node: &node
     BAP_ISSUER_URL: ${CLUSTER_ISSUER:-http://lb:8080}
     BAP_ENFORCEMENT_MODE: enforce
   cpus: ${CLUSTER_NODE_CPUS:-0.5}
-  networks: [front]
+  networks: [front, state]
 
 services:
   # The ports are for looking at each node's dashboard; they listen on this machine only.
@@ -49,6 +53,17 @@ services:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on: [cp1, cp2, cp3]
     networks: [front]
+
+  cpdb:
+    image: ${PERF_IMAGE_POSTGRES:-postgres:16-alpine}
+    environment:
+      POSTGRES_PASSWORD: ${CLUSTER_DB_PASSWORD}
+    networks: [state]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   db:
     image: ${PERF_IMAGE_POSTGRES:-postgres:16-alpine}
@@ -109,5 +124,7 @@ services:
 
 networks:
   front: {}
+  state:
+    internal: true
   back:
     internal: true

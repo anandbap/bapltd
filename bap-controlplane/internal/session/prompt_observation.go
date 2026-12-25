@@ -112,8 +112,8 @@ func (s *Store) observePromptLocked(sess *Session, prompt string, intent IntentC
 			}
 		}
 		if s.db != nil {
-			_, _ = s.db.Exec(`UPDATE intent_stats SET count=MAX(count-1,0) WHERE category=?`, old)
-			_, _ = s.db.Exec(`INSERT INTO intent_stats(category,count) VALUES(?,1) ON CONFLICT(category) DO UPDATE SET count=count+1`, normalized.Primary)
+			_, _ = s.db.Exec(`UPDATE intent_stats SET count=CASE WHEN count>0 THEN count-1 ELSE 0 END WHERE category=?`, old)
+			_, _ = s.db.Exec(`INSERT INTO intent_stats(category,count) VALUES(?,1) ON CONFLICT(category) DO UPDATE SET count=intent_stats.count+1`, normalized.Primary)
 			_, _ = s.db.Exec(`UPDATE prompt_history SET category=? WHERE session_id=? AND timestamp=?`, normalized.Primary, sess.SessionID, observation.RecordedAt.Format(time.RFC3339Nano))
 		}
 		observation.Category = normalized.Primary

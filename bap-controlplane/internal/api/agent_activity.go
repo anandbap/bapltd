@@ -98,7 +98,7 @@ func (a *agentActivity) observe(rule policy.GrantRule) {
 	}
 	a.observed[rule]++
 	if a.db != nil {
-		if _, err := a.db.Exec(`INSERT INTO agent_observations VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET seen = excluded.seen`, rule.AgentType, rule.Action, rule.Resource, a.observed[rule]); err != nil {
+		if _, err := a.db.Exec(`INSERT INTO agent_observations VALUES (?, ?, ?, ?) ON CONFLICT(agent_type, action, resource) DO UPDATE SET seen = excluded.seen`, rule.AgentType, rule.Action, rule.Resource, a.observed[rule]); err != nil {
 			log.Printf("[WARN] a watch-mode observation was not saved: %v", err)
 		}
 	}

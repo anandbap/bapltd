@@ -10,19 +10,27 @@ func (s *TokenMinter) CheckpointIdentity() string {
 	return fmt.Sprintf("%x", sha256.Sum256(s.legacySecret))
 }
 
-// Checkpoint excludes signing material. Execution-grant epochs intentionally change on restart.
+// Checkpoint excludes signing material. On a single node execution-grant epochs intentionally change
+// on restart. Nodes that share a database also share the epoch, because use counts and lineage are
+// then stored (see shared.go).
 type checkpointState struct {
-	Revoked      map[string]string
-	Workstations map[string]string
+	Revoked       map[string]string
+	Workstations  map[string]string
+	Epoch         string `json:",omitempty"`
+	NextStatusIdx int    `json:",omitempty"`
 }
 
 func (s *TokenMinter) MarshalCheckpoint() ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return json.Marshal(checkpointState{
+	state := checkpointState{
 		Revoked:      s.revokedGrants,
 		Workstations: s.workstationGrants,
-	})
+	}
+	if s.shared != nil {
+		state.Epoch, state.NextStatusIdx = s.authorityEpoch, s.nextStatusIdx
+	}
+	return json.Marshal(state)
 }
 
 func (s *TokenMinter) RestoreCheckpoint(raw []byte) error {
@@ -42,6 +50,13 @@ func (s *TokenMinter) RestoreCheckpoint(raw []byte) error {
 	s.revocations++
 	s.statusCache = nil
 	s.workstationGrants = state.Workstations
+	if s.shared != nil && state.Epoch != "" {
+		// Written only when it differs, which is once at startup: readers take no lock.
+		if s.authorityEpoch != state.Epoch {
+			s.authorityEpoch = state.Epoch
+		}
+		s.nextStatusIdx = state.NextStatusIdx
+	}
 
 	return nil
 }
