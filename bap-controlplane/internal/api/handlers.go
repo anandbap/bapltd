@@ -389,6 +389,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
 	s.registerOAuthRoutes()
 	s.registerAdminSignIn()
+	s.registerMyHistory()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
 	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
@@ -1650,6 +1651,11 @@ func (s *Server) handleGitHubComplete(w http.ResponseWriter, r *http.Request) {
 
 // handleGoogleCallback handles the redirect callback from accounts.google.com.
 func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Query().Get("state"), myStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishMySignIn(w, r, email, "google")
+		return
+	}
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
 	if code == "" || state == "" {
@@ -1682,6 +1688,11 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 
 // handleGitHubCallback handles the redirect callback from github.com.
 func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Query().Get("state"), myStatePrefix) {
+		email, _ := r.Context().Value(providerEmailKey{}).(string)
+		s.finishMySignIn(w, r, email, "github")
+		return
+	}
 	code := r.URL.Query().Get("code")
 	state := r.URL.Query().Get("state")
 	if code == "" || state == "" {
