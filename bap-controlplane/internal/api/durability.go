@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
@@ -80,6 +81,10 @@ var addedStores = map[string]bool{"write_approvals": true, "intents": true, "dev
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.
+// StartStrict makes a new authority start with grant rules enforced and agent approval on. Call it
+// before EnableDurability, which leaves an existing authority's settings as they are.
+func (s *Server) StartStrict() { s.startStrict = true }
+
 func (s *Server) EnableDurability(allowInitialize bool) error {
 	db := s.sessionStore.PersistenceDB()
 	if db == nil {
@@ -107,6 +112,7 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
+	fresh := err == sql.ErrNoRows
 	if err == sql.ErrNoRows && !allowInitialize {
 		return fmt.Errorf("authority checkpoint missing; restore the approved database or explicitly initialize a new isolated authority")
 	}
@@ -209,6 +215,14 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	s.sessionStore.RestoreEventDetails(events)
 	d.auditCount = len(events)
 	s.auditStore.TrimCommitted(d.auditCount)
+	// Before the first checkpoint, which is what a restart restores.
+	if fresh && s.startStrict {
+		approve := true
+		if _, err := s.policyStore.SetGrantRules(policy.GrantRules{Enforce: true, ApproveAgents: &approve}); err != nil {
+			return err
+		}
+		log.Print("New installation: grant rules are enforced and agents need approval. Add rules and approve agents on the /agents page")
+	}
 	s.durable = d
 	s.policyStore.UseCheckpointPersistence()
 	return s.commitAuthority()
@@ -345,7 +359,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	}
 	// MCP sign-in records used codes and audits tool calls there, and /my audits each session read, so
 	// those must be committed too.
-	writes := r.URL.Path == "/my" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
+	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
 	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !writes {
 		s.mux.ServeHTTP(w, r)
 		return
@@ -449,7 +463,10 @@ func (s *Server) drainDurableBatches(d *durableState) {
 			}
 			if err := s.withAuthority(mutated, len(batch), func() {
 				for _, req := range batch {
+					_, pattern := s.mux.Handler(req.r)
+					start := time.Now()
 					s.serveAuthorized(req.recorded, req.r)
+					s.stats.addRoute(pattern, time.Since(start))
 				}
 			}); err != nil {
 				log.Printf("[bapcontrolplane] shared authority: %v", err)

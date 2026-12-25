@@ -20,6 +20,10 @@ type PresentedRequest struct {
 	URI    string
 }
 
+// Issued returns the claims of a token this control plane signed, whether or not it may still be
+// used. It is for recording a refusal, never for deciding one.
+func (tm *TokenMinter) Issued(token string) (*GrantClaims, error) { return tm.parse(token) }
+
 // VerifyPresenter checks that the request was sent by the holder of the key
 // the grant is bound to (cnf.jkt), and records the proof's jti so it cannot
 // be replayed. It returns the verified proof.

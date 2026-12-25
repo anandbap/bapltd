@@ -29,8 +29,10 @@ func effectChecks(ws workstation, a agent, stub bool) []check {
 	moved := backendHits.Load() - afterUse
 
 	var claims struct {
-		ID       string `json:"jti"`
-		Instance string `json:"instance"` // the agent instance; instance_id is the workstation
+		ID  string `json:"jti"`
+		BAP struct {
+			Instance string `json:"instance"` // the agent instance; instance_id is the workstation
+		} `json:"urn:bap:claims"`
 	}
 	if parts := strings.Split(token, "."); len(parts) == 3 {
 		raw, _ := b64.DecodeString(parts[1])
@@ -53,12 +55,11 @@ func effectChecks(ws workstation, a agent, stub bool) []check {
 			if e.Source != "resource_authorization" || claims.ID == "" || e.Grant != claims.ID {
 				continue
 			}
-			admitted = admitted || (e.Decision == "ADMITTED" && claims.Instance != "" && e.Instance == claims.Instance)
-			// shortcut: a refusal is recorded without the agent instance; match it too once the server records it
-			denied = denied || e.Decision == "DENIED"
+			admitted = admitted || (e.Decision == "ADMITTED" && claims.BAP.Instance != "" && e.Instance == claims.BAP.Instance)
+			denied = denied || (e.Decision == "DENIED" && claims.BAP.Instance != "" && e.Instance == claims.BAP.Instance)
 		}
 		audit.Passed = used == 200 && admitted && denied
-		audit.Detail = fmt.Sprintf("grant %s: use recorded with its instance %v, refusal recorded %v (refusals name no instance)", claims.ID, admitted, denied)
+		audit.Detail = fmt.Sprintf("grant %s: use recorded with its instance %v, refusal recorded with it %v", claims.ID, admitted, denied)
 	}
 	if !stub {
 		return []check{audit}

@@ -43,8 +43,8 @@ This is a source review, not a qualification: nothing here was run on a deployed
 | ID | Status | P0 | Evidence | Next step |
 |---|---|---|---|---|
 | GR-01 One token service | in source | | [oauth](../../bap-controlplane/internal/api/oauth.go) | Independent client conformance test |
-| GR-02 Subject, actor, bounded target | partial | P0 | [handlers](../../bap-controlplane/internal/api/handlers.go) | Require action and resource for `*` workstations too |
-| GR-03 Default deny with Cedar | partial | P0 | [policy](../../bap-controlplane/internal/policy) | Grant rules and agent approval are off by default |
+| GR-02 Subject, actor, bounded target | partial | P0 | [grant rules](../../bap-controlplane/internal/api/grant_rules.go) | Every instance grant names one action and resource; subject and actor not re-reviewed |
+| GR-03 Default deny with Cedar | partial | P0 | [policy](../../bap-controlplane/internal/policy) | On for a new production install; off for existing, development and ephemeral ones |
 | GR-04 Expiry and proof of possession | in source | | [gateway verification](../../bap-gateway/grantverify.go) | Independent verifier test |
 | GR-05 Atomic single use | in source | | [cluster_test](../../perf/cluster/cluster_test.go) | Run in CI |
 | GR-06 Attenuation and cascade revoke | in source | | [strong_test](../../perf/cluster/strong_test.go) | Run in CI |
@@ -79,7 +79,7 @@ This is a source review, not a qualification: nothing here was run on a deployed
 | CP-02 Stateless replicas | partial | P0 | [cluster](../../bap-controlplane/internal/api/cluster.go) | One lock serializes writes; decide from measurements |
 | CP-03 Event ingestion | not checked | | [cluster_test](../../perf/cluster/cluster_test.go) | Audit backpressure and recovery |
 | CP-04 Fleet freshness | partial | | [cluster](../../bap-controlplane/internal/api/cluster.go) | Discovery and watch-mode observations are per node |
-| CP-05 Dashboard with joined trace | partial | | [dashboard](../../bap-controlplane/internal/dashboardui) | A refused use is recorded without its agent instance |
+| CP-05 Dashboard with joined trace | partial | | [dashboard](../../bap-controlplane/internal/dashboardui) | A refused use names the instance the grant was issued to; check the joined view on a deployment |
 | CP-06 Performance proof | partial | P0 | [perf/cluster](../../perf/cluster/README.md) | Run Cluster Test and record the numbers |
 | CP-07 Tenant isolation and roles | partial | | [sign-in](../admin-and-workload-identity.md) | No tenants inside one control plane |
 | CP-08 Signing keys and encryption | not checked | | | Audit |

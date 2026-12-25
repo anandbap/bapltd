@@ -289,6 +289,7 @@ func runStart(args []string) {
 	if envAdmin := os.Getenv("BAP_ADMIN_TOKEN"); envAdmin != "" && *adminToken == "" {
 		*adminToken = envAdmin
 	}
+	operatorHoldsAdminToken := *adminToken != ""
 	// Check if an existing valid .bap-admin-token file exists on disk to persist across server restarts
 	if *adminToken == "" {
 		for _, tokenCandidate := range []string{".bap-admin-token", filepath.Join("..", ".bap-admin-token")} {
@@ -313,8 +314,14 @@ func runStart(args []string) {
 	} else {
 		log.Printf("[bapcontrolplane] Administrative security enabled with configured token")
 	}
-	if err := os.WriteFile(".bap-admin-token", []byte(*adminToken), 0600); err != nil {
-		log.Fatalf("Cannot write admin credential file: %v", err)
+	// A token the operator supplied is theirs to keep: only one the server made needs a file.
+	if !operatorHoldsAdminToken {
+		if err := os.WriteFile(".bap-admin-token", []byte(*adminToken), 0600); err != nil {
+			log.Fatalf("Cannot write admin credential file: %v", err)
+		}
+	} else if old, err := os.ReadFile(".bap-admin-token"); err == nil && strings.TrimSpace(string(old)) != *adminToken {
+		// It would be picked up again by a start without the flag or variable, undoing a rotation.
+		log.Printf("[WARN] .bap-admin-token holds a different token that is not in use: remove the file")
 	}
 
 	if envSecret := os.Getenv("BAP_SECRET_KEY"); envSecret != "" {
@@ -489,7 +496,11 @@ func runStart(args []string) {
 	}
 	// Load the legacy settings file for compatibility/initial migration. With durable authority,
 	// its complete checkpoint is authoritative and restores both policy content and version.
-	if pErr := policyStore.EnablePersistence(filepath.Join(signerDir, "policy-settings.json")); pErr != nil {
+	settingsFile := filepath.Join(signerDir, "policy-settings.json")
+	_, statErr := os.Stat(settingsFile)
+	// A settings file means this installation has run before, even if its authority is new.
+	neverConfigured := os.IsNotExist(statErr)
+	if pErr := policyStore.EnablePersistence(settingsFile); pErr != nil {
 		log.Fatalf("[bapcontrolplane] policy settings unavailable (%v); refusing to start with unknown enforcement settings", pErr)
 	}
 	// Never derive rollback-protection versions from wall time. The durable checkpoint owns
@@ -537,6 +548,11 @@ func runStart(args []string) {
 		// no checkpoint exists. An existing checkpoint is still restored and verified, and a corrupt or
 		// mismatched one is still refused. Every restart on ephemeral storage creates a new authority.
 		ephemeralAuthority := os.Getenv("BAP_EPHEMERAL_AUTHORITY") == "acknowledged"
+		// Only an explicit first production start: development, demos and ephemeral hosts are not
+		// installations.
+		if production && *initializeAuthority && neverConfigured {
+			server.StartStrict()
+		}
 		if err := server.EnableDurability(*initializeAuthority || ephemeralAuthority); err != nil {
 			log.Fatalf("Durable authority unavailable: %v", err)
 		}

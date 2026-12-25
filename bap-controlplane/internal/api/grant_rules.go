@@ -13,6 +13,10 @@ import (
 // allow it. Every path that gives an agent instance authority must ask.
 func (s *Server) grantRuleRefusal(inst *instances.Instance, action, resource string) string {
 	reason := s.lineageRefusal(s.policyStore.GrantDecider(), inst, action, resource)
+	// A registration wide enough to ask for anything still gets one named operation at a time.
+	if strings.Trim(action, "*/ ") == "" || strings.Trim(resource, "*/ ") == "" {
+		reason = "a grant is for one action and resource: name both, and neither may be empty, * or /"
+	}
 	// Rechecked at every grant, so a block or an expiry also stops an agent already running.
 	if s.policyStore.GrantRules().ApprovalRequired() && !s.stillTrusted(inst) {
 		reason = "agent approval required: " + inst.Definition + " is not approved"

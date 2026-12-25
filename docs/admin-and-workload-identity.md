@@ -25,6 +25,19 @@ rules, and can be revoked like any other instance.
 enrollment. Changes are recorded under that address. With a company provider the list is ignored:
 use `BAP_ADMIN_GROUPS`. Keep the admin token set, as the emergency key.
 
+## What the dashboard shows
+
+`/v3` shows each role only its own pages. Signed out: a sign-in notice and the demo. Viewer: activity,
+agents, discovery and events. Administrator: all of those plus STS tokens, admin and approvals. The
+server decides what data each may read, whatever the page shows.
+
+## A new install starts strict
+
+The first production start with `--initialize-authority`, on a machine with no saved policy settings,
+enforces grant rules and requires agent approval. No grant is issued until you have added a rule and
+approved the agent on `<control plane>/agents`. Existing installs, `-mode dev` and
+`BAP_EPHEMERAL_AUTHORITY` hosts are unchanged.
+
 ## Tenants
 
 There is no tenant inside one control plane. Run one deployment per tenant, each with its own
@@ -81,6 +94,17 @@ It registers an instance for Claude itself, which you can see under agents and r
 calls and hook receipts are still labels, not proven identity, and its shells cannot use the
 instance: `bapedge identity run` and `bapedge agent` cannot be started from inside it. Without SPIRE,
 Claude starts even when no instance can be registered, with a warning.
+
+## `bapedge mysessions` (this machine's sessions)
+
+Opens a one-time link, good for one minute, to a read-only page of this machine's sessions: actions and
+outcomes, never prompts or replies. No identity provider is needed. It works only while the identity
+service is running (`bapedge identity serve`); it does not start one, and the control plane refuses
+the workstation credential alone. Where agents need approval, approve it once.
+
+It proves the machine, not the person: another program running as you can run it too, which is why
+prompts stay hidden. An open page lasts 15 minutes, and closes sooner if the machine or its owner is
+blocked. Stopping the identity service does not close it.
 
 ## My history (every person, their own sessions)
 
