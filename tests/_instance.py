@@ -38,7 +38,7 @@ def register(cp, session_token, definition="test-agent", claim="process"):
                      {"Authorization": "Bearer " + session_token})
     return st, inst, key
 
-def acquire(cp, session_token, binary_hash="0" * 64, action="HTTP:GET", resource="/", session_id="test-session",
+def acquire(cp, session_token, binary_hash="0" * 64, action="HTTP:GET", resource="/x", session_id="test-session",
             constraints=None, definition="test-agent", claim="process", extra=None):
     st, inst, key = register(cp, session_token, definition, claim)
     bearer = {"Authorization": "Bearer " + session_token}

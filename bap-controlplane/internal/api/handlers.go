@@ -5321,7 +5321,12 @@ func (s *Server) consumePresentedGrant(token string, presented authz.PresentedRe
 			claims = consumed
 		}
 	}
-	if auditErr := s.recordResourceAuthorization(claims, action, resource, digest, err, keyExchanges...); auditErr != nil && err == nil {
+	evidence := claims
+	if evidence == nil {
+		// Revoked, expired or frozen: the refusal still records which grant was shown.
+		evidence, _ = s.minter.Issued(token)
+	}
+	if auditErr := s.recordResourceAuthorization(evidence, action, resource, digest, err, keyExchanges...); auditErr != nil && err == nil {
 		return nil, fmt.Errorf("resource authorization evidence unavailable")
 	}
 	return claims, err
