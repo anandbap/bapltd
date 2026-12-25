@@ -10,7 +10,8 @@ import (
 // Machine events are what the admin Events tab shows: registrations, heartbeats, syncs, refusals
 // and admin changes. They are an operational feed, not evidence; the signed audit chain is separate.
 //
-// shortcut: held in memory, so a restart empties it; persist it when a deployment needs history.
+// shortcut: held in memory, so a single node's restart empties it; persist it when a deployment needs
+// history. Several nodes keep the newest rows in node_event (node_events.go).
 const (
 	eventsPerKind = 500             // capped per kind, so heartbeats cannot push out registrations
 	eventRepeat   = 5 * time.Minute // identical events this close together become one row with a count
@@ -32,20 +33,33 @@ type eventLog struct {
 	mu     sync.Mutex
 	byKind map[string][]*machineEvent
 	open   map[string]*machineEvent
+	// publish, when set, sends a new event to the other nodes.
+	publish func(machineEvent)
 }
 
 func (l *eventLog) add(kind, machine, detail string) {
 	now := time.Now().UTC()
 	// machine and detail can come from a workstation: keep them short.
 	e := &machineEvent{First: now, Last: now, Count: 1, Kind: kind, Machine: clipText(machine, 128), Detail: clipText(detail, 300)}
+	if l.publish != nil {
+		l.publish(*e)
+	}
+	l.keep(e)
+}
+
+// keep adds the event, or counts it on the row it repeats.
+func (l *eventLog) keep(e *machineEvent) {
+	kind := e.Kind
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byKind == nil {
 		l.byKind, l.open = map[string][]*machineEvent{}, map[string]*machineEvent{}
 	}
-	if prev := l.open[e.key()]; prev != nil && now.Sub(prev.First) < eventRepeat {
+	if prev := l.open[e.key()]; prev != nil && e.First.Sub(prev.First).Abs() < eventRepeat {
 		prev.Count++
-		prev.Last = now
+		if e.Last.After(prev.Last) {
+			prev.Last = e.Last
+		}
 		return
 	}
 	list := append(l.byKind[kind], e)

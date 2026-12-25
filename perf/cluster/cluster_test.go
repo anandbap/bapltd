@@ -5,6 +5,8 @@ package cluster
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -290,5 +292,67 @@ func TestStreamTicketFromOneNodeWorksOnceOnAnother(t *testing.T) {
 	}
 	if code := open(c.nodes[2]); code == http.StatusOK {
 		t.Fatal("a used ticket opened a second stream")
+	}
+}
+
+func TestSaaSBindingAndStepUpHoldAcrossNodes(t *testing.T) {
+	c := connect(t)
+	session := unique("sess-saas")
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/sessions/start", map[string]any{"session_id": session, "app_id": "antigravity"}); r.status >= 300 {
+		t.Fatalf("session: %s", r)
+	}
+	exchanged := c.admin(t, c.nodes[0], "POST", "/api/v1/sts/token", map[string]any{"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+		"subject_token": session, "audience": "github", "scope": "repo:read", "max_uses": 1})
+	token, _ := exchanged.json()["access_token"].(string)
+	if token == "" {
+		t.Fatalf("no token: %s", exchanged)
+	}
+	body := `{"token_id":"` + token + `","caller_session_id":"` + session + `"}`
+	var used atomic.Int32
+	var wait sync.WaitGroup
+	for i := range 8 {
+		wait.Go(func() {
+			r, err := c.do(c.nodes[i%len(c.nodes)], "POST", "/api/v1/saas/tokens/verify", map[string]string{"Content-Type": "application/json", "X-BAP-Admin-Token": c.adminToken}, body)
+			if err == nil && r.status == http.StatusOK {
+				used.Add(1)
+			}
+		})
+	}
+	wait.Wait()
+	if used.Load() != 1 {
+		t.Fatalf("a binding with a use limit of 1 was used %d times", used.Load())
+	}
+
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := c.admin(t, c.nodes[0], "POST", "/api/v1/endpoint/stepup/challenge", map[string]any{"agent_id": unique("agent"), "operation": "deploy", "public_key": hex.EncodeToString(pub)})
+	id, _ := asked.json()["challenge_id"].(string)
+	nonce, _ := asked.json()["nonce"].(string)
+	answer := map[string]any{"challenge_id": id, "method": "WINDOWS_HELLO",
+		"biometric_signature": hex.EncodeToString(ed25519.Sign(priv, []byte(id+":"+nonce+":WINDOWS_HELLO")))}
+	if r := c.admin(t, c.nodes[1], "POST", "/api/v1/endpoint/stepup/verify", answer); r.status != http.StatusOK {
+		t.Fatalf("another node refused the challenge: %s", r)
+	}
+	if r := c.admin(t, c.nodes[2], "POST", "/api/v1/endpoint/stepup/verify", answer); r.status == http.StatusOK {
+		t.Fatal("a used challenge was accepted by a third node")
+	}
+}
+
+func TestActivityOnOneNodeIsListedByAnother(t *testing.T) {
+	c := connect(t)
+	session := unique("activity")
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/activity/ingest", map[string]any{"session_id": session, "agent_id": "a", "action": "repo:read"}); r.status >= 300 {
+		t.Fatalf("ingest: %s", r)
+	}
+	for _, node := range c.nodes[1:] {
+		var listed reply
+		for deadline := time.Now().Add(10 * time.Second); !strings.Contains(string(listed.body), session); time.Sleep(500 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s does not list it: %s", node, listed)
+			}
+			listed = c.admin(t, node, "GET", "/api/v1/activity/live?limit=200", nil)
+		}
 	}
 }
