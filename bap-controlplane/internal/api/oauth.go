@@ -305,9 +305,8 @@ func (s *Server) handleAuthZENEvaluation(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"decision": true, "context": map[string]any{"grant_id": claims.GrantID, "used": true}})
 }
 
-// handleOAuthToken is the RFC 8693 token endpoint. A request with a BAP
-// operation in authorization_details is a grant request; anything else is
-// the SaaS credential exchange served at /api/v1/sts/token.
+// handleOAuthToken is the RFC 8693 token endpoint: a request with a BAP operation in
+// authorization_details is a grant request.
 func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -324,7 +323,7 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.PostForm.Get("authorization_details") == "" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_authorization_details",
-			"a grant request needs authorization_details of type "+jose.OperationDetailType+"; SaaS credential exchange is at /api/v1/sts/token")
+			"a grant request needs authorization_details of type "+jose.OperationDetailType)
 		return
 	}
 	s.handleGrantExchange(w, r)

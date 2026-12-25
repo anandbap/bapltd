@@ -301,26 +301,14 @@ func TestSaaSBindingAndStepUpHoldAcrossNodes(t *testing.T) {
 	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/sessions/start", map[string]any{"session_id": session, "app_id": "antigravity"}); r.status >= 300 {
 		t.Fatalf("session: %s", r)
 	}
-	exchanged := c.admin(t, c.nodes[0], "POST", "/api/v1/sts/token", map[string]any{"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-		"subject_token": session, "audience": "github", "scope": "repo:read", "max_uses": 1})
-	token, _ := exchanged.json()["access_token"].(string)
-	if token == "" {
-		t.Fatalf("no token: %s", exchanged)
+	token := unique("tok")
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/saas/tokens/bind", map[string]any{"provider": "github", "token_id": token, "session_id": session, "scopes": []string{"repo:read"}}); r.status >= 300 {
+		t.Fatalf("bind: %s", r)
 	}
-	body := `{"token_id":"` + token + `","caller_session_id":"` + session + `"}`
-	var used atomic.Int32
-	var wait sync.WaitGroup
-	for i := range 8 {
-		wait.Go(func() {
-			r, err := c.do(c.nodes[i%len(c.nodes)], "POST", "/api/v1/saas/tokens/verify", map[string]string{"Content-Type": "application/json", "X-BAP-Admin-Token": c.adminToken}, body)
-			if err == nil && r.status == http.StatusOK {
-				used.Add(1)
-			}
-		})
-	}
-	wait.Wait()
-	if used.Load() != 1 {
-		t.Fatalf("a binding with a use limit of 1 was used %d times", used.Load())
+	for _, node := range c.nodes[1:] {
+		if r := c.admin(t, node, "POST", "/api/v1/saas/tokens/verify", map[string]any{"token_id": token, "caller_session_id": session}); r.status != http.StatusOK {
+			t.Fatalf("another node refused a binding: %s", r)
+		}
 	}
 
 	pub, priv, err := ed25519.GenerateKey(nil)

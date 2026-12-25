@@ -16,15 +16,6 @@ func (s *Server) registerControlPlaneRoutes() {
 	webFS := dashboardui.AssetsFS()
 	files := http.StripPrefix("/dashboard/", http.FileServer(http.FS(webFS)))
 
-	injectLoopbackToken := func(data []byte, r *http.Request) []byte {
-		if isLoopbackAddress(r.RemoteAddr) && s.adminToken != "" {
-			html := string(data)
-			tokenMeta := `<meta name="bap-admin-token" content="` + s.adminToken + `">` + "\n</head>"
-			return []byte(strings.Replace(html, "</head>", tokenMeta, 1))
-		}
-		return data
-	}
-
 	serveV3 := func(w http.ResponseWriter, r *http.Request) {
 		v3Data, err := fs.ReadFile(webFS, "v3.html")
 		if err != nil {
@@ -33,7 +24,7 @@ func (s *Server) registerControlPlaneRoutes() {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(injectLoopbackToken(v3Data, r))
+		_, _ = w.Write(v3Data)
 	}
 
 	serveV2 := func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +35,7 @@ func (s *Server) registerControlPlaneRoutes() {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(injectLoopbackToken(v2Data, r))
+		_, _ = w.Write(v2Data)
 	}
 
 	serveV1 := func(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +46,7 @@ func (s *Server) registerControlPlaneRoutes() {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(injectLoopbackToken(v1Data, r))
+		_, _ = w.Write(v1Data)
 	}
 
 	s.mux.HandleFunc("/dashboard/v3", func(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +124,7 @@ func (s *Server) registerControlPlaneRoutes() {
 			"control_plane_url": fmt.Sprintf("%s://%s", scheme, r.Host),
 			"environment":       mode,
 			"demo_mode":         s.demoMode,
+			"admin_signin":      adminSignInOn() && len(s.signInProviders()) > 0,
 		})
 	})
 

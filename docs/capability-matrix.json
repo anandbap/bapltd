@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_at": "2026-11-14",
+  "reviewed_at": "2026-12-25",
   "scope": "Current working-tree contracts; source tests do not attest installed or hosted releases",
   "features": [
     {"name": "Landlock", "pattern": "Landlock(?: LSM)?", "status": "not implemented", "qualifier": "not implemented"},
@@ -19,7 +19,7 @@
     {"name": "Prompt fallback", "status": "Hooks-first session/turn arbitration implemented in working tree", "limit": "MCP reports are cooperative/self-reported; exact cross-source correlation needs shared native turn IDs; matching rollout required", "source": "bap-controlplane/internal/session/prompt_observation.go"},
     {"name": "Legacy execution", "status": "Parser-based checks and platform-specific child execution", "limit": "Not host-wide interception or the same boundary as native run", "source": "bap-edge/cmd/exec.go"},
     {"name": "Native capability authority", "status": "Grant converter and runner profiles implemented separately", "limit": "Effect-level Set is not the active grant-to-runner authority path", "source": "bap-edge/internal/capability/grants.go"},
-    {"name": "Persistence", "status": "Single-server SQLite authority checkpoint path", "limit": "Requires qualified persistent deployment storage; multi-replica authority and distributed consumption unqualified", "source": "bap-controlplane/internal/api/durability.go"},
+    {"name": "Persistence", "status": "SQLite on one server, or one PostgreSQL authority shared by several nodes", "limit": "Nodes take turns under one lock, so writes do not scale; approver sign-ins, discovery and watch-mode observations are per node; no hosted multi-node deployment is qualified", "source": "bap-controlplane/internal/api/durability.go"},
     {"name": "Audit evidence", "status": "Retained sequential hash chain", "limit": "Not proof of completeness, independent notarization, productivity or compliance certification", "source": "bap-controlplane/internal/audit/store.go"},
     {"name": "Privacy", "status": "Generic metadata minimization with a separate signed prompt-capture setting", "limit": "Prompt capture defaults to required; no zero-code-exfiltration or all-producer DLP guarantee", "source": "bap-edge/internal/httptransport/privacy.go"}
   ]

@@ -69,7 +69,8 @@ func TestSPIREInterop(t *testing.T) {
 	}
 
 	t.Run("accepted until its instance is revoked", func(t *testing.T) {
-		s, key := setupTestServer(), newKey(t)
+		t.Setenv("BAP_SPIFFE_GRANT_IDS", wantID)
+		s, key := durableFixture(t, t.TempDir()), newKey(t)
 		w := exchange(t, s, token, key)
 		if w.Code != http.StatusOK {
 			t.Fatalf("got %d: %s", w.Code, w.Body.String())

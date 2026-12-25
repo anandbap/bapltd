@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -440,12 +441,6 @@ func RunClaude(args []string) (result error) {
 	journal := newClaudeLaunchJournal(workspace, session, data)
 	defer journal.close()
 	launchArgs := append([]string{"--settings", string(data)}, sourceFlags...)
-	child, err := claudeCLICommand(ctx, bin, append(launchArgs, downstream...)...)
-	if err != nil {
-		return err
-	}
-	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	child.Env = append(os.Environ(), "LTD_SOURCE=claude-code", "BAP_SESSION_ID="+session, "BAP_SERVER_URL="+server, "BAP_CONTROL_PLANE_URL="+server, "BAP_BOUNDARY_GUIDANCE="+coverage.Guidance)
 	// Existing session lifecycle tolerates transport/5xx faults and establishes
 	// local governance. Explicit revocation/freeze still prevents startup.
 	if err := EnsureSessionStarted(session, "claude-code", os.Getpid(), ""); err != nil {
@@ -454,7 +449,16 @@ func RunClaude(args []string) (result error) {
 	defer func() { _ = EnsureSessionEnded(session, "launcher exited") }()
 	journal.transition("verified", 0, "")
 	fmt.Fprintf(os.Stderr, "BAP Claude: %d existing registrations reused; process-scoped hook selection verified. Session %s\n", reused, session)
-	if err := child.Start(); err != nil {
+	child, err := startClaude(func() (*exec.Cmd, error) {
+		child, err := claudeCLICommand(ctx, bin, append(launchArgs, downstream...)...)
+		if err != nil {
+			return nil, err
+		}
+		child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+		child.Env = append(os.Environ(), "LTD_SOURCE=claude-code", "BAP_SESSION_ID="+session, "BAP_SERVER_URL="+server, "BAP_CONTROL_PLANE_URL="+server, "BAP_BOUNDARY_GUIDANCE="+coverage.Guidance)
+		return child, nil
+	})
+	if err != nil {
 		return err
 	}
 	journal.transition("running", child.Process.Pid, processBirth(child.Process.Pid))
