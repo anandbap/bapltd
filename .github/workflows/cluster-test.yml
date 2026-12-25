@@ -13,6 +13,9 @@ on:
   pull_request:
     paths:
       - "bap-controlplane/**"
+      - "bap-gateway/**"
+      - "quickstart/**"
+      - "python-agent/bap_sdk/**"
       - "perf/cluster/**"
       - ".github/workflows/cluster-test.yml"
 
@@ -29,6 +32,23 @@ env:
   GOPROXY: ${{ vars.BAP_GOPROXY }}
 
 jobs:
+  # Sign-in for MCP clients, end to end: Keycloak, control plane, gateway, sample MCP server.
+  quickstart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KEYCLOAK_IMAGE: ${{ vars.BAP_KEYCLOAK_IMAGE }}
+      PYTHON_IMAGE: ${{ vars.BAP_PYTHON_IMAGE }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start
+        run: docker compose -f quickstart/docker-compose.yml up --build -d
+      - name: Sign in and call tools
+        run: python3 quickstart/smoke.py
+      - name: Logs
+        if: ${{ failure() }}
+        run: docker compose -f quickstart/docker-compose.yml logs --no-color | tail -n 300
+
   cluster:
     runs-on: ubuntu-latest
     timeout-minutes: 40

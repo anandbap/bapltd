@@ -1,0 +1,15 @@
+# SPIRE server and agent for run.sh. The images have no shell; run.sh execs the binaries.
+services:
+  spire-server:
+    image: ${SPIRE_SERVER_IMAGE:-ghcr.io/spiffe/spire-server:1.16.0}
+    user: "0"
+    command: ["-config", "/etc/spire/server.conf"]
+    volumes:
+      - ./server.conf:/etc/spire/server.conf:ro
+
+  spire-agent:
+    image: ${SPIRE_AGENT_IMAGE:-ghcr.io/spiffe/spire-agent:1.16.0}
+    user: "0"
+    command: ["-config", "/etc/spire/agent.conf", "-joinToken", "${SPIRE_JOIN_TOKEN:-unset}"]
+    volumes:
+      - ./agent.conf:/etc/spire/agent.conf:ro

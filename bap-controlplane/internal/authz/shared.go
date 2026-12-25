@@ -141,10 +141,10 @@ func (tm *TokenMinter) ApplyGrants(records []GrantRecord) {
 // DeriveKey returns a key for one purpose, the same on every node with the same signing secret. It is
 // empty without a secret.
 func (tm *TokenMinter) DeriveKey(label string) string {
-	if tm == nil || len(tm.legacySecret) == 0 {
+	if tm == nil || len(tm.internalKey) == 0 {
 		return ""
 	}
-	mac := hmac.New(sha256.New, tm.legacySecret)
+	mac := hmac.New(sha256.New, tm.internalKey)
 	mac.Write([]byte(label))
 	return string(mac.Sum(nil))
 }

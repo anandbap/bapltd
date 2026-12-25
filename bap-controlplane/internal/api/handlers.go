@@ -66,7 +66,8 @@ const demoIntentClassifierVersion = "bap-intent-rules-v1"
 type Server struct {
 	dbCA                dbAuthority
 	durable             *durableState
-	shared              bool // several nodes share one PostgreSQL database (cluster.go)
+	shared              bool       // several nodes share one PostgreSQL database (cluster.go)
+	mcp                 *mcpConfig // sign-in for MCP clients; nil unless configured
 	lockDB              *sql.DB
 	pilotRoster         *pilot.Roster
 	pilotRosterRevision string
@@ -305,6 +306,7 @@ func (s *Server) SetAllowedOrigins(origins []string) error {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del(adminAuditedHeader)
 		w.Header().Set("X-BAP-Server-Epoch", s.serverEpoch)
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -378,6 +380,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/.well-known/spiffe-bundle.json", s.handleSVIDBundle)
 	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
 	s.registerOAuthRoutes()
+	s.registerAdminSignIn()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
 	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
@@ -5031,6 +5034,9 @@ func telemetryViewerCredential(r *http.Request) string {
 }
 
 func (s *Server) isAdminCaller(r *http.Request) bool {
+	if (s.allowRemoteAdmin || isLoopbackAddress(r.RemoteAddr)) && adminCredential(r) == "" && s.signedInAdmin(r) {
+		return true
+	}
 	token := adminCredential(r)
 	return s.adminToken != "" && token != "" &&
 		(s.allowRemoteAdmin || isLoopbackAddress(r.RemoteAddr)) &&
@@ -5038,6 +5044,10 @@ func (s *Server) isAdminCaller(r *http.Request) bool {
 }
 
 func (s *Server) isAdminViewer(r *http.Request) bool {
+	// A viewer may only read: many handlers take this check as enough for a GET.
+	if who, ok := s.signedIn(r); ok && adminCredential(r) == "" && (who.Role == roleViewer && readOnly(r) && !holdsTokens(r.URL.Path) || who.Role == roleAdmin && (readOnly(r) || s.signedInAdmin(r))) {
+		return true
+	}
 	token := telemetryViewerCredential(r)
 	return s.adminToken != "" && token != "" &&
 		subtle.ConstantTimeCompare([]byte(token), []byte(s.adminToken)) == 1
@@ -5148,7 +5158,7 @@ func (s *Server) requireAdminViewer(next http.HandlerFunc) http.HandlerFunc {
 		}
 		if strings.HasSuffix(r.URL.Path, "/stream") {
 			if t := r.URL.Query().Get("ticket"); t != "" {
-				if streamTickets.consume(t) {
+				if s.consumeStreamTicket(t) {
 					next(w, r)
 					return
 				}

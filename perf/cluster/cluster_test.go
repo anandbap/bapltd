@@ -4,13 +4,16 @@ package cluster
 // nodes are not here yet: both need an identity provider.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // --- Holds today. A failure here means the harness or the control plane is broken.
@@ -255,5 +258,37 @@ func TestDeviceSignInSpansNodes(t *testing.T) {
 	collected := c.call(t, last, "POST", "/api/v1/auth/oidc/device-token", post, `{"device_code":"`+deviceCode+`"}`)
 	if token, _ := collected.json()["session_token"].(string); collected.status != http.StatusOK || token == "" {
 		t.Fatalf("collect on the last node: %s", collected)
+	}
+}
+
+// A dashboard gets its stream ticket from whichever node the load balancer picks, and opens the
+// stream on another. It works once, anywhere.
+func TestStreamTicketFromOneNodeWorksOnceOnAnother(t *testing.T) {
+	c := connect(t)
+	issued := c.admin(t, c.nodes[0], "POST", "/api/v1/auth/stream-ticket", nil)
+	ticket, _ := issued.json()["ticket"].(string)
+	if ticket == "" {
+		t.Fatalf("no ticket: %s", issued)
+	}
+	open := func(node string) int {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, node+"/api/v1/activity/stream?ticket="+url.QueryEscape(ticket), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = c.issuer.Host
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("stream on %s: %v", node, err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := open(c.nodes[1]); code != http.StatusOK {
+		t.Fatalf("another node refused a new ticket: %d", code)
+	}
+	if code := open(c.nodes[2]); code == http.StatusOK {
+		t.Fatal("a used ticket opened a second stream")
 	}
 }

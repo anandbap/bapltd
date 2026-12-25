@@ -394,7 +394,7 @@ func (s *Server) handleManagedApproveDecision(w http.ResponseWriter, r *http.Req
 	// A signed-in approver is named by the sign-in. The administrator token names no person, so a
 	// name sent with it is recorded as unverified.
 	approver := ""
-	if signedIn, err := parseApproverCookie(r); err == nil {
+	if signedIn, err := s.parseApproverCookie(r); err == nil {
 		approver = signedIn.Email
 	} else if name := strings.TrimSpace(req.Approver); name != "" {
 		approver = "admin-token (unverified: " + name + ")"
