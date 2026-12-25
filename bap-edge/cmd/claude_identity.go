@@ -15,27 +15,16 @@ import (
 var claudeIdentityService = func() (string, error) { return ensureIdentityService(identityAddr("")) }
 
 // startClaude starts Claude with an agent instance of its own, so that it can be revoked. Claude's
-// tools do not share that identity. Without SPIRE, no identity failure stops Claude from starting.
+// tools do not share that identity. No identity, no start.
 func startClaude(build func() (*exec.Cmd, error)) (*exec.Cmd, error) {
 	child, err := build()
 	if err != nil {
 		return nil, err
 	}
-	err = startRegistered(child)
-	if err == nil {
-		return child, nil
-	}
-	// SPIRE fails closed, except where an administrator has yet to approve the agent, as in identity run.
-	spire := os.Getenv("SPIFFE_ENDPOINT_SOCKET") != "" && os.Getenv("BAP_SPIRE") != "off"
-	if spire && !strings.Contains(err.Error(), "agent approval required") {
+	if err := startRegistered(child); err != nil {
 		return nil, fmt.Errorf("Claude was not started: %w", err)
 	}
-	sayIdentity("31", fmt.Sprintf("NO IDENTITY, running without one: %v", err))
-	// A process's environment cannot be changed once it exists, so build it again.
-	if child, err = build(); err != nil {
-		return nil, err
-	}
-	return child, child.Start()
+	return child, nil
 }
 
 // sayIdentity prints a launch line, in the ANSI colour when stderr is a terminal and NO_COLOR is unset.
@@ -62,13 +51,18 @@ func startRegistered(child *exec.Cmd) error {
 		return err
 	}
 	reply, err := startAgent(addr, "claude", child.Process.Pid)
+	var inst struct {
+		ID        string `json:"instance_id"`
+		Assurance string `json:"assurance"`
+	}
+	if err == nil {
+		_ = json.Unmarshal(reply, &inst)
+		if !strings.HasPrefix(inst.ID, "spiffe://") {
+			err = fmt.Errorf("the identity service returned no SPIFFE ID (%q)", inst.ID)
+		}
+	}
 	if err == nil {
 		// Said while Claude is still held, so that its screen does not draw over the line.
-		var inst struct {
-			ID        string `json:"instance_id"`
-			Assurance string `json:"assurance"`
-		}
-		_ = json.Unmarshal(reply, &inst)
 		sayIdentity("32", fmt.Sprintf("identity %s (assurance %s)", inst.ID, inst.Assurance))
 		err = held.Release()
 	}

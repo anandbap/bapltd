@@ -32,7 +32,7 @@ BAP delivers enterprise-grade defense-in-depth across 7 dedicated binaries:
 ## 2. `bap` / `bapedge` CLI Reference
 
 `bap` and `bapedge` are the primary workstation CLI. The Python `bap` entry point
-proxies the edge binary, with older launcher fallbacks; use `bapedge` when diagnosing
+proxies the edge binary; use `bapedge` when diagnosing
 which native command implementation ran. Windows accepts `bapedge.exe`.
 
 Go flag parsers generally stop at the first positional argument. Put flags before
@@ -55,7 +55,7 @@ machine or over HTTPS with certificate checking, and no redirect is followed. Us
 for administration and CI, not on a developer's machine where an agent runs. A
 workstation whose enrollment is rejected does not re-enroll by itself: sign in again,
 or ask an administrator for a one-time code.
-| `bap setup` | `[--app claude-code\|antigravity\|codex\|copilot\|opencode\|all] [--dir <workspace>] [--server <url>] [--force]` | Persistent workstation configuration and plugin installation. Defaults to `claude-code`; writes configuration, unlike process-scoped `bap claude`. Successful setup output does not prove a native client accepted its callbacks. |
+| `bap setup` | `[--app claude-code\|antigravity\|codex\|copilot\|opencode\|all] [--dir <workspace>] [--server <url>] [--force]` | Persistent workstation configuration and plugin installation. Defaults to `claude-code`; writes configuration, unlike process-scoped `bap run claude`. Successful setup output does not prove a native client accepted its callbacks. |
 | `bap enable` | Same flags as `setup` | Alias dispatch to the setup implementation; does not itself start the daemon. |
 | `bap doctor` | `[--fix] [--repair-policy] [--hook-copies-json]` | Inspect environment and hook copies; repair flags can mutate state. Health/readiness does not prove five-layer participation. |
 | `bap onboarding begin` | *(none)* | Create a bounded reporting probe and print a prompt for the human to submit in a supported native Claude session. |
@@ -70,27 +70,24 @@ is contained by an OS boundary. Native-hook support depends on the host integrat
 received broker/MCP requests are evaluated independently when native hooks are absent.
 
 ```powershell
-bap agy [args...]             # Launch Google Antigravity CLI (agy) under active governance
-bap antigravity [args...]     # Alias for 'bap agy'
-bap claude [args...]          # Launch Claude Code CLI under active governance
-bap claude-code [args...]     # Alias for 'bap claude'
-bap codex [args...]           # Launch OpenAI Codex CLI under active governance
-bap copilot [args...]         # Launch GitHub Copilot CLI
-bap opencode [args...]        # Launch OpenCode CLI
+bap run claude [args...]      # Launch Claude Code CLI under active governance
+bap run claude-code [args...] # Alias
 ```
 
 **Common Launcher Flags:**
 * `--server=<url>`: Override control plane URL for this session (defaults to global setting in `bap-config.json`).
 * `--no-hooks`: Restricted development option in the shared parser; requires developer override. The deterministic Claude launcher rejects it even with override.
 
-Aliases: `openai-codex`, `github-copilot`, and `open-code` map to their respective
-launchers. Claude owns `--settings` and `--setting-sources`; downstream flags that
+Claude does not start without an identity. `bap run` does not support Codex, Copilot,
+OpenCode or Antigravity yet: their hooks are not verified.
+Claude owns `--settings` and `--setting-sources`; downstream flags that
 conflict with its registration ownership are rejected. It selects one effective BAP
 registration per lifecycle event, reuses managed registrations, preserves source
 files, and cleans owned temporary journals on exit or later stale-owner recovery.
 Ordinary user preferences such as `autoUpdatesChannel` survive duplicate-hook
 reconciliation. Mandatory managed conflicts remain explicit errors. Network/5xx
-outages retain local session enforcement and queued reporting; revocation, missing
+outages during a session retain local enforcement and queued reporting; a new launch needs
+the control plane, for the identity. Revocation, missing
 authority and enrollment failures are not converted into permission to run.
 
 #### `bap client`
@@ -100,7 +97,6 @@ authority and enrollment failures are not converted into permission to run.
 | `bap client login` / `logout` | Authenticate the workstation with the corporate IdP (OIDC device flow), or deregister it and purge credentials. |
 | `bap client status` | Inspect local client sessions and layer compliance. |
 | `bap client list` | List supported AI coding clients and integration status. |
-| `bap client claude\|agy\|codex\|copilot\|opencode` | Launch that CLI in the governed sandbox (same as the top-level launchers above). |
 
 ### 2.3 Daemon & Service Lifecycle
 
@@ -423,7 +419,7 @@ and do not replace signed policy or corporate egress requirements.
 
 | Command | Flags / operands | Behavior |
 |---|---|---|
-| `bap run` | `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | Execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
+| `bap run` | `claude [args...]`, or `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | An agent name launches it under governance; after `--`, execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
 | `bap egress list` | *(none)* | Show the current workspace profile and allowed destinations. |
 | `bap egress allow` | `<host[:port]>` or `<*.domain>` | Persist an operator-approved profile destination and approval event. A host without a port covers ports 80 and 443 only; name any other port (`db.example.com:5432`). Does not authorize bypassing a required enterprise gateway. |
 | `bap egress serve` | `[--addr <address>]` | Start the standalone profile proxy; default `127.0.0.1:3128`. A proxy alone does not close other network paths. |

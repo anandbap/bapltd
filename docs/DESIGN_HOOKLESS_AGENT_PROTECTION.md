@@ -25,7 +25,7 @@ The model decides which tool to call. Built-in client tools (`Read`, `Edit`, `Wr
 - `bapmcp` reads an operator/user-approved upstream server manifest (pinned via `pins.json` / `.bapstate`), spawns the real third-party MCP servers as child processes, and proxies `tools/list` and `tools/call` through Cedar policy, ZSP task grants, and the cryptographic audit ledger.
 - **Config guard:** Protect `.claude/mcp.json`, `.mcp.json`, and client MCP config files with C3 content pinning + OS read-only permissions inside the sandbox so the agent cannot register an unproxied MCP server.
 
-### 2. Locked Mode in the Launcher (`bap claude` / `bap codex`)
+### 2. Locked Mode in the Launcher (`bap run claude`)
 - Start the client with its built-in file/shell tools disabled so every file/command action must go through BAP's grant-gated MCP tools (`bap_read_file`, `bap_write_file`, `bap_edit_file`, `bap_execute`) or `bapedge exec`:
   - **Claude Code:** `--strict-mcp-config` + `--disallowedTools` (blocking native `Bash`, `Edit`, `Write`, `Read`, `WebFetch`, etc.) combined with `--settings` / `--setting-sources` already enforced in `RunClaude`.
   - **Codex:** Restrictive sandbox/approval flags + `bapmcp` as the sole tool surface.

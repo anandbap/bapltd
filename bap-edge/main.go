@@ -40,16 +40,11 @@ Zero-Trust Governance & HITL Authorization:
   recommend    Inspect a blocked call and recommend it to the control plane as benign for administrator approval (--status shows outcomes)
 
 Execution & Protocol Integration:
-  run          Run a command within a selected process boundary (--print renders the spec)
+  run          run claude: launch a governed agent. run -- <command>: run it in a process boundary
   egress       List, approve or serve the workspace profile's egress destinations
   learn        Inspect recorded effects and review/apply workspace-scoped proposals
   showcase     Run isolated five-layer diagnostics and write a workspace evidence report
-  claude       Launch Claude Code CLI in active zero-trust transactional sandbox
-  codex        Launch OpenAI Codex CLI in active zero-trust transactional sandbox
-  antigravity  Launch Google Antigravity CLI (agy) in active zero-trust transactional sandbox
-  copilot      Launch GitHub Copilot CLI with shared lifecycle and boundary reporting
-  opencode     Launch OpenCode CLI with shared lifecycle and boundary reporting
-  client       Manage AI coding clients (login, logout, status, list, claude, codex, agy, copilot)
+  client       Manage AI coding clients (login, logout, status, list)
   review       Inspect recent agent sessions, policy decisions, and performance
   plugin       Manage native agent plugins for Claude Code & Copilot (BAP-806)
   exec         Evaluate command against Cedar policy and run it through the execution broker
@@ -218,31 +213,6 @@ func main() {
 	case "showcase":
 		if err := cmd.RunShowcase(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Showcase: %v\n", err)
-			os.Exit(1)
-		}
-	case "claude", "claude-code":
-		if err := cmd.RunClaude(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running Claude: %v\n", err)
-			os.Exit(1)
-		}
-	case "codex", "openai-codex":
-		if err := cmd.RunCodex(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running Codex: %v\n", err)
-			os.Exit(1)
-		}
-	case "antigravity", "agy":
-		if err := cmd.RunAntigravity(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running Antigravity: %v\n", err)
-			os.Exit(1)
-		}
-	case "copilot", "github-copilot":
-		if err := cmd.RunCopilot(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running Copilot: %v\n", err)
-			os.Exit(1)
-		}
-	case "opencode", "open-code":
-		if err := cmd.RunOpenCode(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error running OpenCode: %v\n", err)
 			os.Exit(1)
 		}
 	case "client", "clients":
@@ -483,21 +453,12 @@ func main() {
 
 func requiresEnrolledWorkstation(command string, args []string) bool {
 	switch command {
-	case "claude", "claude-code",
-		"codex", "openai-codex",
-		"antigravity", "agy",
-		"onboarding":
+	case "onboarding":
 		return true
-	case "client", "clients":
+	case "run":
 		if len(args) > 0 {
-			switch strings.ToLower(args[0]) {
-			case "claude", "claude-code",
-				"codex", "openai-codex",
-				"antigravity", "agy",
-				"copilot", "github-copilot",
-				"opencode", "open-code":
-				return true
-			}
+			_, agent := cmd.GovernedAgentName(args[0])
+			return agent
 		}
 	}
 	return false

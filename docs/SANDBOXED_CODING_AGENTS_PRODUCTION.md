@@ -1,6 +1,6 @@
 # Production Architecture: Running Codex & Claude Code Inside the BAP Sandbox
 
-> How to deploy `bap codex --sandbox` and `bap claude --sandbox` (`bapedge agent`) as a production-grade, zero-trust product.
+> How to deploy sandboxed Codex and Claude Code (`bapedge agent`) as a production-grade, zero-trust product.
 
 ---
 
@@ -34,28 +34,24 @@ Codex and Claude Code are **untrusted workloads** (prompt-injectable, able to ru
 
 ## 2. Launching Codex & Claude Code Today
 
-BAP provides one-command sandboxed launchers (`bap-edge/cmd/agent_sandbox_launcher.go`):
+Run the agent with `bapedge agent`. `bap run claude` does not sandbox yet and refuses `--sandbox`:
 
 ```powershell
 # Codex inside AppContainer / Seatbelt / bwrap
-bap codex --sandbox --gateway http://127.0.0.1:8081
+bapedge agent --name codex --gateway http://127.0.0.1:8081 --allow api.openai.com --allow auth.openai.com --allow chatgpt.com -- codex
 
 # Claude Code inside AppContainer / Seatbelt / bwrap
-bap claude --sandbox --gateway http://127.0.0.1:8081
+bapedge agent --name claude --gateway http://127.0.0.1:8081 --allow api.anthropic.com --allow claude.ai --allow console.anthropic.com -- claude
 
-# Or enable by default for all launches in a shell/MDM profile:
-$env:BAP_AGENT_SANDBOX = "1"
-bap codex
-bap claude
 ```
 
-### What `bap codex --sandbox` / `bap claude --sandbox` Sets Up Automatically
+### What `bapedge agent` Sets Up Automatically
 1. **Least-privilege filesystem:**
    - **Read-write:** Only the project `--workspace` and a dedicated per-agent persistent home (`%LOCALAPPDATA%\BAP\agent-homes\<agent>` on Windows) for `CODEX_HOME` / `CLAUDE_CONFIG_DIR` so OAuth/CLI logins persist across runs without exposing `%USERPROFILE%`, `.ssh`, `.aws`, or `.bapstate`.
    - **Read-only:** Only the agent binary, Node/toolchain dirs explicitly passed via `--read`, and `bapedge`.
 2. **Zero direct network egress:**
    - Direct sockets are blocked by the OS kernel.
-   - Only `--gateway` and explicit `--allow` hosts (defaulted to `api.openai.com`/`auth.openai.com`/`chatgpt.com` for Codex, `api.anthropic.com`/`claude.ai`/`console.anthropic.com` for Claude) are reachable via `bapedge __shim` + host-side Unix socket proxies (Linux). On macOS there is no relay: the proxy listens on a host loopback port that the Seatbelt profile names. A host without a port covers ports 80 and 443 only.
+   - Only `--gateway` and explicit `--allow` hosts (none by default: name the model hosts, as in the commands above) are reachable via `bapedge __shim` + host-side Unix socket proxies (Linux). On macOS there is no relay: the proxy listens on a host loopback port that the Seatbelt profile names. A host without a port covers ports 80 and 443 only.
 3. **Per-instance SPIFFE identity & instant kill switch:**
    - Starts suspended, registers `spiffe://<td >/host/<h>/agent/<codex|claude>/i-<hex>` with its own in-memory Ed25519 key in `identityd`, verifies `agentUsable`, then resumes.
    - Polls `/v1/status` every 1s; if revoked from the Control Plane dashboard, kills the entire Job Object / process group / namespace immediately.
@@ -81,7 +77,7 @@ To guarantee **no unsandboxed or rogue agent** can bypass BAP in production, enf
   - Configure `bap-gateway --min-assurance isolated` (and require it on your Bedrock/LLM proxy) so unsandboxed rogue processes are rejected with `403`.
 
 ### Control 3: Enforce Hooks + Locked Tool Surface Inside the Sandbox
-- **Claude Code:** `bap claude` enforces `--settings` / `--setting-sources` process-only overlays and rejects `--dangerously-skip-permissions`. For hookless or high-assurance workspaces, pair with locked MCP mode (`--strict-mcp-config` + `--disallowedTools` routing file/exec tools through `bapmcp`; see [DESIGN_HOOKLESS_AGENT_PROTECTION.md](DESIGN_HOOKLESS_AGENT_PROTECTION.md)).
+- **Claude Code:** `bap run claude` enforces `--settings` / `--setting-sources` process-only overlays and rejects `--dangerously-skip-permissions`. For hookless or high-assurance workspaces, pair with locked MCP mode (`--strict-mcp-config` + `--disallowedTools` routing file/exec tools through `bapmcp`; see [DESIGN_HOOKLESS_AGENT_PROTECTION.md](DESIGN_HOOKLESS_AGENT_PROTECTION.md)).
 - **Codex:** Combine `.codex/hooks.json` (`bap-hook-adapter`) with `bapmcp` (`bapedge mcp --stdio`) and pin config files with C3 content pinning (`bapedge pin scan`).
 - **Linux:** Enable `--bapsh --confine` to intercept `/bin/sh`, `/bin/bash`, and arbitrary binaries with Landlock + ZSP approval.
 
@@ -101,7 +97,7 @@ To guarantee **no unsandboxed or rogue agent** can bypass BAP in production, enf
 
 | Control | Status Today | Next Step for Full Enterprise Rollout |
 |---|---|---|
-| `bap codex --sandbox` / `bap claude --sandbox` | **Built** (Win AppContainer, macOS Seatbelt, Linux `bwrap`) | Enable `BAP_AGENT_SANDBOX=1` as default in MDM/CLI profile. |
+| `bapedge agent -- codex` / `-- claude` | **Built** (Win AppContainer, macOS Seatbelt, Linux `bwrap`) | Run agents through `bapedge agent` as default in MDM/CLI profile. |
 | Persistent isolated agent homes (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`) | **Built** (`agent_windows.go`) | Add same persistent home mapping in `agent_darwin.go` / `agent_linux.go` if needed. |
 | Per-instance SPIFFE ID + JWT-SVID + 1s kill switch | **Built** (`identityd`, `svid_handlers.go`) | Privilege-separate `identityd` service + `BAP_PROOFKEY_FILE=off` to unlock `assurance: "isolated"`. |
 | Gateway PEP (`DPoP`, `RFC 9421`, `StatusList`, `MinAssurance`) | **Built** (`bap-gateway`) | Add Redis-backed `dpopSeen` for multi-replica gateways + `--model-socket` LLM proxy. |

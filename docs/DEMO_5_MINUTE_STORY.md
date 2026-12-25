@@ -9,9 +9,8 @@ bap install
 bap login
 bap status
 # Launch your preferred coding assistant:
-bap claude       # Claude Code
-# OR bap agy     # Google Antigravity
-# OR bap codex   # OpenAI Codex / OpenCode
+bap run claude   # Claude Code
+# Codex, Antigravity and OpenCode: `bap run` does not support them yet.
 ```
 
 Use the approved corporate package mirror. Installation, login, and client startup are preparation; the five-minute story begins with an enrolled workstation and a disposable project. Keep the BAP Control Plane Dashboard (`http://localhost:8080/v3.html`) open in **Live** mode.

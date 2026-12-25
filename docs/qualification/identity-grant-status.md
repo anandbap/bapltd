@@ -25,7 +25,7 @@ This is a source review, not a qualification: nothing here was run on a deployed
 | ID | Status | P0 | Evidence | Next step |
 |---|---|---|---|---|
 | ID-01 Agent definition and lifecycle | not checked | | [registry](../../bap-controlplane/internal/api/handlers.go) | Audit owner, version approval and tenant |
-| ID-02 Issued instance identity | in source | | [instances](../../bap-controlplane/internal/instances/registry.go) | `bapedge claude` now registers one; check on Windows |
+| ID-02 Issued instance identity | in source | | [instances](../../bap-controlplane/internal/instances/registry.go) | `bapedge run claude` registers one and does not start without it; check on Windows |
 | ID-03 Instance key proof and custody | partial | | [ADR-013](../adr/ADR-013-Agent-Instance-Identity.md) | Key custody is the same user account (see RT-05) |
 | ID-04 Nested agents | in source | | [strong_test](../../perf/cluster/strong_test.go) | Run in CI |
 | ID-05 Assurance levels | partial | | [ADR-013](../adr/ADR-013-Agent-Instance-Identity.md) | Only `process` for local agents; hook sessions are labels |

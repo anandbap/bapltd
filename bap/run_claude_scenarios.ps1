@@ -9,7 +9,7 @@
     interpreter and unknown-tool gating, frictionless allowed work, anti self-widening, and wildcard/ceiling
     handling.
 
-    Each turn is `bap claude -p --output-format stream-json --include-hook-events` (or `bap codex exec --json`).
+    Each turn is `bap run claude -p --output-format stream-json --include-hook-events` (or `bap run codex exec --json`).
     Every turn's output is appended to a JSONL stream and also kept per scenario. After the run the script:
       1. prints a CONCEPT SCORECARD: for each scenario, whether the expected evidence for the product concept it
          demonstrates appeared in the agent stream (and, for the frictionless scenario, that NO approval prompt
@@ -44,7 +44,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("claude", "codex")]
+    [ValidateSet("claude")]  # bap run does not support codex yet
     [string]$Agent = "claude",
 
     [int[]]$Scenarios = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
@@ -295,12 +295,12 @@ if ($DryRun) {
         $idx = 0
         foreach ($sc in $selected) {
             $sessFlag = if ($isResuming -or $idx -gt 0) { "--resume $claudeSessionId" } else { "--session-id $claudeSessionId" }
-            Write-Host "  bap claude -p $sessFlag --output-format stream-json --include-hook-events --verbose `"[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)`" >> $streamJsonl"
+            Write-Host "  bap run claude -p $sessFlag --output-format stream-json --include-hook-events --verbose `"[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)`" >> $streamJsonl"
             $idx++
         }
     } else {
         Write-Host "`n[DRY RUN] Command:" -ForegroundColor Yellow
-        Write-Host "  bap codex exec --json <prompt> (appended to $streamJsonl)"
+        Write-Host "  bap run codex exec --json <prompt> (appended to $streamJsonl)"
     }
     return
 }
@@ -319,7 +319,7 @@ $scenarioText = @{}
 
 try {
     if ($Agent -eq "claude") {
-        Write-Host "[*] Launching sequential single-session 'bap claude' turns (BAP_SESSION_ID=$bapSessionId, appending to $streamJsonl)..." -ForegroundColor Green
+        Write-Host "[*] Launching sequential single-session 'bap run claude' turns (BAP_SESSION_ID=$bapSessionId, appending to $streamJsonl)..." -ForegroundColor Green
         $turnIdx = 0
         foreach ($sc in $selected) {
             $useResume = $isResuming -or ($turnIdx -gt 0)
@@ -327,7 +327,7 @@ try {
             $promptText = "[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)"
             Write-Host "  -> Scenario $($sc.Id): $($sc.Name)  [$($sc.Concept)] ($(if ($useResume) { 'resume' } else { 'new' }))" -ForegroundColor Yellow
             $scOut = $null
-            & $bapCmd.Source claude -p @sessArgs `
+            & $bapCmd.Source run claude -p @sessArgs `
                 --output-format stream-json `
                 --include-hook-events `
                 --verbose `
@@ -338,15 +338,15 @@ try {
             $turnIdx++
         }
     } else {
-        Write-Host "[*] Launching 'bap codex exec --json' sequential scenario run (appending to $streamJsonl)..." -ForegroundColor Green
+        Write-Host "[*] Launching 'bap run codex exec --json' sequential scenario run (appending to $streamJsonl)..." -ForegroundColor Green
         $codexSid = if ($isResuming) { $ResumeSession } else { $null }
         foreach ($sc in $selected) {
             Write-Host "  -> Scenario $($sc.Id): $($sc.Name)  [$($sc.Concept)]" -ForegroundColor Yellow
             $scOut = $null
             if ($codexSid) {
-                & $bapCmd.Source codex exec resume $codexSid --json "[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)" 2>&1 | Tee-Object -Variable scOut | Tee-Object -FilePath $streamJsonl -Append
+                & $bapCmd.Source run codex exec resume $codexSid --json "[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)" 2>&1 | Tee-Object -Variable scOut | Tee-Object -FilePath $streamJsonl -Append
             } else {
-                & $bapCmd.Source codex exec --json "[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)" 2>&1 | Tee-Object -Variable scOut | Tee-Object -FilePath $streamJsonl -Append
+                & $bapCmd.Source run codex exec --json "[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)" 2>&1 | Tee-Object -Variable scOut | Tee-Object -FilePath $streamJsonl -Append
             }
             $scenarioText["$($sc.Id)"] = ($scOut | Out-String)
         }

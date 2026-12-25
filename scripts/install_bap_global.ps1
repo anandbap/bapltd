@@ -218,7 +218,7 @@ foreach ($a in $assets) {
     }
 }
 
-# Session review (`bap review`) and the agent launchers (`bap claude`, `bap codex`, ...) are scripts
+# Session review (`bap review`) and the IDE launchers are scripts
 # that bapedge runs, so every install needs them, each next to the files it loads.
 function Find-BapScript {
     param([Parameter(Mandatory = $true)][string]$Name)
