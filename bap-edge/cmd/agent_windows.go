@@ -95,6 +95,10 @@ func runBoxedAgent(o agentOptions) error {
 	}
 
 	argv := resolvedCmd
+	if o.noChildren {
+		// First, where ParseShimArgs looks for it. The shim sets this on the agent, not on itself.
+		shimArgs = append([]string{"--no-children"}, shimArgs...)
+	}
 	if len(shimArgs) > 0 {
 		argv = append(append([]string{self, "__shim"}, shimArgs...), "--")
 		argv = append(argv, resolvedCmd...)

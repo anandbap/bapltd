@@ -34,6 +34,7 @@ type agentOptions struct {
 	addr       string
 	bapsh      bool
 	confine    bool
+	noChildren bool // the agent may start no programs (Windows)
 	profile    capability.Profile
 	command    []string
 }
@@ -58,6 +59,7 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 	ws := fs.String("workspace", workspace, "The one folder the agent can write")
 	useBapsh := fs.Bool("bapsh", false, "Run the agent's shell commands through bapsh: each command is checked against your policy, and asks for approval where the policy says so")
 	confine := fs.Bool("confine", false, "Experimental: installed programs the agent starts are checked against your policy, and ask for approval where the policy says so. Includes --bapsh (needs Landlock). Not a boundary: the dynamic loader can still start readable binaries")
+	noChildren := fs.Bool("no-children", false, "Windows, experimental: the agent can start no programs at all, so it has no shell")
 	var allow, read, env stringList
 	fs.Var(&allow, "allow", "Internet host the agent may reach, such as its model's API (repeatable; default: none)")
 	fs.Var(&read, "read", "Extra folder the agent can read, such as a toolchain (repeatable)")
@@ -69,6 +71,12 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 		return agentOptions{}, errors.New(usage)
 	}
 	o := agentOptions{definition: *name, addr: *addr, bapsh: *useBapsh || *confine, confine: *confine, command: command}
+	if *noChildren {
+		if runtime.GOOS != "windows" {
+			return agentOptions{}, errors.New("--no-children is only implemented on Windows")
+		}
+		o.noChildren = true
+	}
 	if o.definition == "" {
 		o.definition = strings.TrimSuffix(filepath.Base(command[0]), ".exe")
 	}
