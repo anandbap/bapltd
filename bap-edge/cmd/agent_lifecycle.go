@@ -103,7 +103,7 @@ func RunCopilot(args []string) error     { return runGovernedAgent("copilot", ar
 func RunOpenCode(args []string) error    { return runGovernedAgent("opencode", args) }
 
 // RunClient provides the unified 'bapedge client' command suite.
-// Supports: login, logout, status, list, and launching governed agents (claude, agy, codex, copilot, opencode).
+// Supports: login, logout, status, list.
 func RunClient(args []string) error {
 	if len(args) == 0 || strings.EqualFold(args[0], "list") {
 		fmt.Println("================================================================================")
@@ -115,12 +115,7 @@ func RunClient(args []string) error {
 		fmt.Println("    bapedge client status     Inspect local client sessions and 5-layer compliance")
 		fmt.Println("    bapedge client list       List supported AI coding clients and integration status")
 		fmt.Println()
-		fmt.Println("  Launch Governed Assistant:")
-		fmt.Println("    bapedge client claude     Launch Claude Code CLI in active zero-trust sandbox")
-		fmt.Println("    bapedge client agy        Launch Google Antigravity CLI (agy)")
-		fmt.Println("    bapedge client codex      Launch OpenAI Codex CLI")
-		fmt.Println("    bapedge client copilot    Launch GitHub Copilot CLI")
-		fmt.Println("    bapedge client opencode   Launch OpenCode CLI")
+		fmt.Println("  Launch a governed agent with: bapedge run claude")
 		fmt.Println("================================================================================")
 		return nil
 	}
@@ -135,17 +130,7 @@ func RunClient(args []string) error {
 		return RunLogout(subArgs)
 	case "status":
 		return RunStatus(subArgs)
-	case "claude", "claude-code":
-		return RunClaude(subArgs)
-	case "codex", "openai-codex":
-		return RunCodex(subArgs)
-	case "antigravity", "agy":
-		return RunAntigravity(subArgs)
-	case "copilot", "github-copilot":
-		return RunCopilot(subArgs)
-	case "opencode", "open-code":
-		return RunOpenCode(subArgs)
 	default:
-		return fmt.Errorf("unknown client action %q; supported: login, logout, status, list, claude, agy, codex, copilot, opencode", args[0])
+		return fmt.Errorf("unknown client action %q; supported: login, logout, status, list (launch agents with: bapedge run <agent>)", args[0])
 	}
 }

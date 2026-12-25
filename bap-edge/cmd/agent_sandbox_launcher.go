@@ -7,7 +7,7 @@ import (
 )
 
 // defaultSandboxHosts are the minimum model-provider endpoints an agent CLI needs
-// when launched via `bap codex --sandbox` or `bap claude --sandbox`.
+// when a launcher is asked to sandbox them.
 var defaultSandboxHosts = map[string][]string{
 	"codex":  {"api.openai.com", "auth.openai.com", "chatgpt.com"},
 	"claude": {"api.anthropic.com", "claude.ai", "console.anthropic.com"},
@@ -23,7 +23,7 @@ func envBoolTrue(name string) bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 
-// buildSandboxedAgentArgs checks whether a `bap codex` / `bap claude` invocation
+// buildSandboxedAgentArgs checks whether a launcher invocation
 // requested OS sandbox isolation (--sandbox / --box or BAP_AGENT_SANDBOX=1) and,
 // if so, translates it into arguments for `RunAgent`.
 //

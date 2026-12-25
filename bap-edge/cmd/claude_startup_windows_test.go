@@ -5,10 +5,10 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,7 +114,12 @@ func TestClaudeLaunchesChildWithDuplicateHooksAndUserPreferences(t *testing.T) {
 	claudeExecutableResolver = func() string { return os.Args[0] }
 	defer func() { claudeExecutableResolver = oldResolver }()
 	oldService := claudeIdentityService
-	claudeIdentityService = func() (string, error) { return "", errors.New("no identity service in this test") }
+	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"instance_id": spiffeInstance, "assurance": "process"})
+	}))
+	defer identity.Close()
+	claudeIdentityService = func() (string, error) { return strings.TrimPrefix(identity.URL, "http://"), nil }
+	t.Setenv("SPIFFE_ENDPOINT_SOCKET", "")
 	defer func() { claudeIdentityService = oldService }()
 	oldTransport := httptransport.MockTransport
 	httptransport.MockTransport = mockRoundTripper(func(*http.Request) (*http.Response, error) {

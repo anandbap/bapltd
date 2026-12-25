@@ -172,8 +172,14 @@ func RunLearn(args []string) error {
 	return nil
 }
 
-// RunRun implements `bap run [--provider auto|bwrap|seatbelt|docker] [--print] -- cmd args...`.
+// RunRun implements `bap run <agent> [args...]` and `bap run [--provider P] [--print] -- cmd args...`.
 func RunRun(args []string) error {
+	// An agent name launches it under governance; after `--` the same name is only sandboxed.
+	if len(args) > 0 {
+		if agent, ok := GovernedAgentName(args[0]); ok {
+			return runAgentLaunch(agent, args[1:])
+		}
+	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	provider := fs.String("provider", "auto", "auto|bwrap|seatbelt|docker")
 	printOnly := fs.Bool("print", false, "print the isolation spec instead of running")

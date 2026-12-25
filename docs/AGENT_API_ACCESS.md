@@ -335,8 +335,8 @@ python scripts\codex_api_demo.py --ui
 ### 4. Direct CLI (`bap` / `bapedge` on a workstation or server)
 ```powershell
 # Launch coding agents directly inside BAP's OS sandbox
-bap codex --sandbox --gateway http://127.0.0.1:8081
-bap claude --sandbox --gateway http://127.0.0.1:8081
+bapedge agent --name codex --gateway http://127.0.0.1:8081 --allow api.openai.com --allow auth.openai.com --allow chatgpt.com -- codex
+bapedge agent --name claude --gateway http://127.0.0.1:8081 --allow api.anthropic.com --allow claude.ai --allow console.anthropic.com -- claude
 
 # Launch any Python/LangChain script or executable inside the OS sandbox
 bapedge agent --name langchain --gateway http://127.0.0.1:8081 -- python .\your_agent.py

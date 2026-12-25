@@ -22,8 +22,6 @@ Commands:
   install [--debug] Run single-click user-mode onboarding installer (--debug installs review/watch/sts tools)
   uninstall     Cleanly remove BAP binaries, PATH entries, and agent hooks
   setup         Configure workspace governance & install native plugins for AI agents (--app=...)
-  claude        Launch Claude Code CLI in active zero-trust sandbox (--sandbox for OS AppContainer/Seatbelt/bwrap isolation)
-  codex         Launch OpenAI Codex CLI in active zero-trust sandbox (--sandbox for OS AppContainer/Seatbelt/bwrap isolation)
   login         Authenticate workstation session with corporate SSO (Google / GitHub / Entra / Okta)
   logout        Deregister workstation and clear authenticated corporate session
   launch        Start developer cockpit, verify hooks & monitor agents
@@ -35,7 +33,8 @@ Commands:
   why <cmd>     Explain Cedar policy decision for a command
   daemon <cmd>  Manage background supervisor daemon (start, stop, status)
   exec <cmd>    Execute a shell command under Zero-Trust Cedar invariants
-  run -- <agent> Launch an entire process through the native sandbox provider
+  run claude    Launch Claude Code under BAP governance, with an identity
+  run -- <cmd>  Run a command inside the native sandbox provider
   learn report  Show project-scoped effect metrics and recommendations as JSON
   learn profile Recommend an exact capability profile from observed sessions
   check <cmd>   Evaluate command against policy in decision-only mode
@@ -48,8 +47,7 @@ Examples:
   bap install
   bap setup --app=claude-code
   bap setup --app=codex
-  bap claude
-  bap codex
+  bap run claude
   bap trust "../prod-cluster" --project
   bap permissions
   bap login
@@ -155,7 +153,7 @@ def find_bapedge() -> str:
         bin_dir = os.path.dirname(chosen)
         path_parts = os.environ.get("PATH", "").split(os.pathsep)
         if bin_dir and bin_dir not in path_parts:
-            os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
+            os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + bin_dir
         return chosen
 
     # Search system PATH, skipping python script shims to avoid recursion
@@ -203,119 +201,6 @@ def bapedge_proxy():
         print("[!] bapedge binary not found in standard user paths (~/bin, %LOCALAPPDATA%\\BAP\\bin).")
         print("    Please run 'bap install' to download and set up the local BAP Edge engine.")
         sys.exit(1)
-
-def _launcher_runs_here(path: str) -> bool:
-    """True if a launcher script can execute on this OS.
-
-    PowerShell / batch launchers are Windows-only; .sh launchers are for
-    macOS / Linux / WSL. Picking the wrong flavour (e.g. powershell.exe on
-    macOS) is what made `bap claude` fail on non-Windows hosts.
-    """
-    low = path.lower()
-    if sys.platform == "win32":
-        return low.endswith((".ps1", ".bat", ".cmd"))
-    return low.endswith(".sh")
-
-def _run_launcher_candidates(candidates, args):
-    """Run the first launcher script that exists and is valid for this OS (never returns if one runs)."""
-    for c in candidates:
-        if not (os.path.isfile(c) and _launcher_runs_here(c)):
-            continue
-        low = c.lower()
-        if low.endswith(".ps1"):
-            ps = shutil.which("powershell.exe") or shutil.which("pwsh") or "powershell.exe"
-            sys.exit(subprocess.call([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", c] + args))
-        elif low.endswith(".sh"):
-            sys.exit(subprocess.call([shutil.which("bash") or "sh", c] + args))
-        else:
-            sys.exit(subprocess.call([c] + args))
-
-def _find_agent_binary(*names):
-    """Locate an agent CLI on PATH, then in install dirs a non-login shell may not have on PATH."""
-    for n in names:
-        found = shutil.which(n)
-        if found:
-            return found
-    home = os.path.expanduser("~")
-    extra = [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        os.path.join(home, ".local", "bin"),
-        os.path.join(home, ".claude", "local"),
-        os.path.join(home, ".npm-global", "bin"),
-        os.path.join(home, ".bun", "bin"),
-        os.path.join(home, ".volta", "bin"),
-    ]
-    if sys.platform == "win32" and os.environ.get("APPDATA"):
-        extra.append(os.path.join(os.environ["APPDATA"], "npm"))
-    for d in extra:
-        for n in names:
-            p = os.path.join(d, n)
-            if os.path.isfile(p) and os.access(p, os.X_OK):
-                return p
-    return None
-
-def run_claude_fallback(args):
-    cwd = os.getcwd()
-    candidates = [
-        os.path.join(cwd, "run_claude_bap.ps1"),
-        os.path.join(cwd, "run_claude_bap.bat"),
-        os.path.join(cwd, "bap", "launchers", "run_claude_bap.ps1"),
-        os.path.join(cwd, "bap", "launchers", "run_claude_bap.bat"),
-        os.path.join(cwd, "run_claude_bap.sh"),
-        os.path.join(cwd, "bap", "launchers", "run_claude_bap.sh"),
-    ]
-    _run_launcher_candidates(candidates, args)
-    claude = _find_agent_binary("claude", "claude.cmd")
-    if not claude:
-        print("[!] Claude Code CLI not found. Please install with 'npm install -g @anthropic-ai/claude-code'")
-        sys.exit(1)
-    env = os.environ.copy()
-    env["LTD_SOURCE"] = "claude-code"
-    plugin_dir = os.path.join(cwd, "plugins", "claude")
-    claude_args = [claude]
-    if os.path.isdir(plugin_dir) and not any(a.startswith("--plugin-dir") for a in args):
-        claude_args.extend(["--plugin-dir", plugin_dir])
-    claude_args.extend(args)
-    sys.exit(subprocess.call(claude_args, env=env))
-
-def run_codex_fallback(args):
-    cwd = os.getcwd()
-    candidates = [
-        os.path.join(cwd, "run_codex_cli_bap.ps1"),
-        os.path.join(cwd, "run_codex_cli_bap.bat"),
-        os.path.join(cwd, "bap", "launchers", "run_codex_cli_bap.ps1"),
-        os.path.join(cwd, "bap", "launchers", "run_codex_cli_bap.bat"),
-        os.path.join(cwd, "run_codex_cli_bap.sh"),
-        os.path.join(cwd, "bap", "launchers", "run_codex_cli_bap.sh"),
-    ]
-    _run_launcher_candidates(candidates, args)
-    codex = _find_agent_binary("codex", "codex.cmd")
-    if not codex:
-        print("[!] OpenAI Codex CLI not found. Please install with 'npm install -g @openai/codex'")
-        sys.exit(1)
-    env = os.environ.copy()
-    env["LTD_SOURCE"] = "codex"
-    sys.exit(subprocess.call([codex] + args, env=env))
-
-def run_antigravity_fallback(args):
-    cwd = os.getcwd()
-    candidates = [
-        os.path.join(cwd, "run_antigravity_cli_bap.ps1"),
-        os.path.join(cwd, "run_antigravity_cli_bap.bat"),
-        os.path.join(cwd, "bap", "launchers", "run_antigravity_cli_bap.ps1"),
-        os.path.join(cwd, "bap", "launchers", "run_antigravity_cli_bap.bat"),
-        os.path.join(cwd, "run_antigravity_cli_bap.sh"),
-        os.path.join(cwd, "bap", "launchers", "run_antigravity_cli_bap.sh"),
-    ]
-    _run_launcher_candidates(candidates, args)
-    agy = _find_agent_binary("agy", "agy.cmd")
-    if not agy:
-        print("[!] Google Antigravity CLI ('agy') not found. Please install Antigravity CLI or run 'bap setup --app=antigravity'.")
-        sys.exit(1)
-    env = os.environ.copy()
-    env["LTD_SOURCE"] = "antigravity"
-    sys.exit(subprocess.call([agy] + args, env=env))
 
 def run_review_fallback(args):
     cwd = os.getcwd()
@@ -369,24 +254,6 @@ def main():
             sys.exit(1)
         sub_cmd = [bapedge, "setup"] + rest
         sys.exit(subprocess.call(sub_cmd))
-    elif cmd in ["claude", "claude-code"]:
-        bapedge = find_bapedge()
-        if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, "claude"] + rest))
-        else:
-            run_claude_fallback(rest)
-    elif cmd in ["codex", "openai-codex"]:
-        bapedge = find_bapedge()
-        if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, "codex"] + rest))
-        else:
-            run_codex_fallback(rest)
-    elif cmd in ["agy", "antigravity"]:
-        bapedge = find_bapedge()
-        if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, "agy"] + rest))
-        else:
-            run_antigravity_fallback(rest)
     elif cmd in ["history", "mysessions"]:
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):

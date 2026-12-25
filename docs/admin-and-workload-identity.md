@@ -76,7 +76,7 @@ Set `SPIFFE_ENDPOINT_SOCKET=unix:///...` (only `unix:` sockets; not Windows name
 
 **Upgrading:** list your federated workloads in `BAP_SPIFFE_GRANT_IDS`, and have them name an action
 and an identifier, before you deploy this version.
-- **Edge:** `bapedge agent`, `bapedge identity run` and `bapedge claude` send the launcher's own JWT-SVID, so the
+- **Edge:** `bapedge agent`, `bapedge identity run` and `bapedge run claude` send the launcher's own JWT-SVID, so the
   instance is `attested`. SPIRE attests the launcher process, so write its selectors for the user,
   pod or `bapedge` binary that launches. Subagents and `--workload` matches stay `process`.
 - **It fails closed:** with the variable set, an agent is not started if SPIRE gives no identity,
@@ -88,12 +88,12 @@ matching `BAP_SPIRE_AGENTS` entry, or `BAP_SPIRE=off`.
 A JWT-SVID is not bound to a key, so it is accepted once; `bapedge` asks for a new one at each
 launch. Someone who steals one before it is used gets the attested instance instead.
 
-## `bapedge claude`
+## `bapedge run claude`
 
 It registers an instance for Claude itself, which you can see under agents and revoke. Claude's tool
 calls and hook receipts are still labels, not proven identity, and its shells cannot use the
-instance: `bapedge identity run` and `bapedge agent` cannot be started from inside it. Without SPIRE,
-Claude starts even when no instance can be registered, with a warning.
+instance: `bapedge identity run` and `bapedge agent` cannot be started from inside it. If no instance
+can be registered, Claude is not started.
 
 ## `bapedge mysessions` (this machine's sessions)
 

@@ -45,7 +45,7 @@ column. The point of the table is the last column: what is **not** yet true.
 | 1 | `pip install bap-ltd` then `bap install` | CLI, `bapedge`, native plugin files, hook config, MCP server entry, launcher scripts | plugins listed (Installed/Degraded), `Enrollment: Unenrolled` | No layer is OBSERVED. A hook file on disk does not prove the client ran it. |
 | 2 | `bap login` (people) or `bap register <code>` (CI) | Enrolled workstation identity (SPIFFE), signed policy, control-plane session | `Auth Mode`, `Corporate User`, `POLICY FRESHNESS: USABLE` | C5 is established. Nothing intercepted yet. |
 | 3 | `bap doctor` | Pre-flight checks | pass/warn lines | Checks are not interceptions. |
-| 4 | Launch with `bap claude` / `bap codex` (or approve project hooks if the client prompts) | L1 can now fire | after one tool call: `L1 ... OBSERVED`, plugin `Verified` | An unapproved or skipped hook stays NOT_OBSERVED; status says "hooks may be unapproved or disabled" when lower layers report. |
+| 4 | Launch with `bap run claude` (or approve project hooks if the client prompts) | L1 can now fire | after one tool call: `L1 ... OBSERVED`, plugin `Verified` | An unapproved or skipped hook stays NOT_OBSERVED; status says "hooks may be unapproved or disabled" when lower layers report. |
 | 5 | Agent calls a BAP MCP tool | L2 | `L2 ... OBSERVED (n events)` | Built-in agent tools and other MCP servers do not go through BAP. |
 | 6 | Start the agent from a BAP launcher (`run_claude_bap.ps1`, ...) | L3 shims on PATH | `L3 ... OBSERVED` after a command resolves through a shim | An absolute path to a binary bypasses PATH shims. |
 | 7 | Any command through `bapedge exec` / `bapsh` | L4 broker and controls C2, C3, C4 | `L4 ... OBSERVED`, `C2`/`C3` counts | "Observed" is not "OS-wide enforcement attested". |
@@ -348,9 +348,9 @@ nothing below sees them. Closing that is NEW-27.
 #### How a Claude Code or Codex session is protected, exactly
 
 - **Hook & plugin provisioning (`bap install` / `bap setup`):** `bap-edge` provisions native plugin directories (`plugins/claude/` with `hooks/hooks.json` calling `bap-hook-adapter` on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SessionEnd`; `plugins/codex/` with `hooks.json` and `scripts/bap-hook-adapter`), so you do not edit hook JSON by hand.
-- **Deterministic Claude overlay (`bap claude` / `RunClaude`):** Passes `--settings` and `--setting-sources` as a process-only overlay and rejects conflicting bypass flags (`--dangerously-skip-permissions`, `--bare`, `--disable-hooks`, etc.).
-- **L3 PATH shims (`bap claude` / `bap codex` launchers):** Prepend the session shim directory to `PATH` so bare shell commands route through `bapedge exec`.
-- **L4 broker & restricted token (`bapedge exec`):** Covers commands sent through `bapedge exec` / `bapsh` (with Cedar policy C2, content pinning C3, risk scoring C4, and ZSP). Native in-client `Edit`/`Write`/`Read` tools have no OS boundary unless the client itself is launched inside `bapedge agent` (`bap claude --sandbox` / `bap codex --sandbox`: Windows AppContainer, macOS Seatbelt, or Linux `bwrap`).
+- **Deterministic Claude overlay (`bap run claude` / `RunClaude`):** Passes `--settings` and `--setting-sources` as a process-only overlay and rejects conflicting bypass flags (`--dangerously-skip-permissions`, `--bare`, `--disable-hooks`, etc.).
+- **L3 PATH shims (script launchers):** Prepend the session shim directory to `PATH` so bare shell commands route through `bapedge exec`.
+- **L4 broker & restricted token (`bapedge exec`):** Covers commands sent through `bapedge exec` / `bapsh` (with Cedar policy C2, content pinning C3, risk scoring C4, and ZSP). Native in-client `Edit`/`Write`/`Read` tools have no OS boundary unless the client itself is launched inside `bapedge agent` (Windows AppContainer, macOS Seatbelt, or Linux `bwrap`).
 
 #### What protects an agent that has no hooks
 
