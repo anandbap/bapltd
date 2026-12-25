@@ -7,8 +7,9 @@ These are drafts kept in the repository; the real Jira was not checked. Ticket t
 
 ## Active, in order
 
-### 1. Hiltrun: a person runs what needs approval (new)
-A second choice for how approval is handled (`ask`, today's default, or `hiltrun`), with enforcement still on.
+### 1. Handoff: a person runs what is risky (new)
+[Design](docs/superpowers/specs/2026-12-25-handoff-design.md), awaiting approval.
+How approval is handled: `handoff` (the new default) or `ask` (today's behaviour), with enforcement still on.
 - The agent is told at session start which kinds of command a person runs, so it does not try and fail first.
   The list comes from the classifier, so it cannot drift.
 - The agent hands over one batch: exact commands in order, what each affects, what result to expect.
@@ -19,8 +20,7 @@ A second choice for how approval is handled (`ask`, today's default, or `hiltrun
 - Every place that writes approval text is covered (Claude Code, `cchook`, MCP, Codex, Copilot).
 - A person updates and re-pins the agent instruction files.
 
-Open decision: the person runs plain commands and the agent checks with reads, or runs them through a
-BAP command that records exit code and output.
+Decided: the person runs plain commands and the agent checks with reads or pasted output.
 
 ### 2. Quieter approval prompts
 Ships with story 1.
