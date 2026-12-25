@@ -2,7 +2,10 @@
 
 Date: December 25, 2026
 
-Status: **Proposed.** Nothing here is implemented.
+Status: **Proposed.** Built: step 1, as a bounded memory of verified token signatures in the issuer
+(so a grant checked when issued is not checked again when used on the same node), and step 4a. Their
+effect has not been measured. Steps 2, 3 and 4b are not built. The table and counts below describe
+the code before steps 1 and 4a.
 
 ## Context
 
@@ -33,8 +36,9 @@ Move work that depends only on the request bytes and fixed keys out of the lock.
 that depends on state inside it. Ship in this order, measuring with the "Inside the lock" report
 after each step.
 
-1. **Check each signature once per request.** Keep the parsed result with the request and reuse it.
-   State checks still run wherever they run today. No concurrency change.
+1. **Check each token signature once.** The issuer remembers the hash of each token that verified
+   and which key signed it, up to 20,000 across requests. The key is looked up again each time, and
+   state checks still run wherever they run today. No concurrency change.
 2. **Check signatures before queueing.** In `serveDurably`, after the body is read and before the
    request joins `d.pending`, run the token parse and DPoP proof verification and attach the results
    to the request. The handler decides, under the lock, what they mean.

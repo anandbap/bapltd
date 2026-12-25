@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -366,17 +367,35 @@ func readGrants(tx *sql.Tx, since int64) ([]authz.GrantRecord, error) {
 }
 
 func saveGrants(tx *sql.Tx, records []authz.GrantRecord, generation int64) error {
+	rows := make([]any, 0, 4*len(records))
 	for _, record := range records {
 		body, err := json.Marshal(record)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO authority_grant (grant_id, body, expires, generation) VALUES (?, ?, ?, ?)
- ON CONFLICT (grant_id) DO UPDATE SET body = excluded.body, expires = excluded.expires, generation = excluded.generation`,
-			record.ID, string(body), record.Exp, generation); err != nil {
-			log.Printf("[bapcontrolplane] grant state not saved: %v", err)
+		rows = append(rows, record.ID, string(body), record.Exp, generation)
+	}
+	err := insertRows(tx, `INSERT INTO authority_grant (grant_id, body, expires, generation) VALUES `,
+		` ON CONFLICT (grant_id) DO UPDATE SET body = excluded.body, expires = excluded.expires, generation = excluded.generation`, 4, rows)
+	if err != nil {
+		log.Printf("[bapcontrolplane] grant state not saved: %v", err)
+	}
+	return err
+}
+
+// rowsPerInsert keeps a statement well inside both databases' parameter limits.
+const rowsPerInsert = 100
+
+// insertRows writes args, taken columns at a time, in as few statements as it can: one round trip a
+// row is what made committing a large batch slow.
+func insertRows(tx *sql.Tx, head, tail string, columns int, args []any) error {
+	row := "(" + strings.Repeat("?,", columns-1) + "?)"
+	for len(args) > 0 {
+		n := min(len(args)/columns, rowsPerInsert)
+		if _, err := tx.Exec(head+strings.Repeat(row+",", n-1)+row+tail, args[:n*columns]...); err != nil {
 			return err
 		}
+		args = args[n*columns:]
 	}
 	return nil
 }
