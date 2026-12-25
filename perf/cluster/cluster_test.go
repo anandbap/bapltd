@@ -13,7 +13,6 @@ import (
 	"testing"
 )
 
-
 // --- Holds today. A failure here means the harness or the control plane is broken.
 
 func TestLoadBalancerReachesEveryNode(t *testing.T) {
@@ -234,5 +233,27 @@ func TestIntentAttestedOnOneNodeIsVerifiedOnAnother(t *testing.T) {
 	r := c.admin(t, c.nodes[1], "POST", "/api/v1/intent/verify", map[string]any{"task_id": task, "attempted_action": "read", "target_env": "staging"})
 	if allowed, _ := r.json()["allowed"].(bool); !allowed {
 		t.Fatalf("verify on the second node: %s", r)
+	}
+}
+
+// A device sign-in takes three requests, and a load balancer may send each to a different node.
+func TestDeviceSignInSpansNodes(t *testing.T) {
+	c := connect(t)
+	post := map[string]string{"Content-Type": "application/json"}
+	started := c.call(t, c.nodes[0], "POST", "/api/v1/auth/oidc/device-code", post, `{"client_id":"cluster-test","app_id":"developer"}`)
+	deviceCode, _ := started.json()["device_code"].(string)
+	userCode, _ := started.json()["user_code"].(string)
+	if deviceCode == "" || userCode == "" {
+		t.Fatalf("device code: %s", started)
+	}
+	approved := c.admin(t, c.nodes[1], "POST", "/api/v1/auth/oidc/device-verify",
+		map[string]string{"user_code": userCode, "user_email": "dev@example.com"})
+	if approved.status != http.StatusOK {
+		t.Fatalf("approve on the second node: %s", approved)
+	}
+	last := c.nodes[len(c.nodes)-1]
+	collected := c.call(t, last, "POST", "/api/v1/auth/oidc/device-token", post, `{"device_code":"`+deviceCode+`"}`)
+	if token, _ := collected.json()["session_token"].(string); collected.status != http.StatusOK || token == "" {
+		t.Fatalf("collect on the last node: %s", collected)
 	}
 }

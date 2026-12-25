@@ -6,13 +6,14 @@ package api
 // and only then releases the responses. Writes therefore do not scale with nodes; they are correct
 // and survive the loss of a node.
 //
-// Not shared yet: device and approver sign-ins in progress, the discovery inventory, watch-mode
+// Not shared yet: approver sign-ins in progress, stream tickets, the discovery inventory, watch-mode
 // observations, and endpoint step-up challenges.
 
 import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"runtime/debug"
@@ -42,7 +43,10 @@ func (s *Server) EnableSharedAuthority(lockDB *sql.DB) error {
 	s.minter.Share(func(key []byte, expires time.Time) (bool, error) {
 		result, err := db.Exec(`INSERT INTO authority_proof (key, expires) VALUES (?, ?) ON CONFLICT (key) DO NOTHING`, key, expires.Unix())
 		if err != nil {
-			return false, err
+			// The caller reports this to the client, so the database says nothing in it.
+			log.Printf("[bapcontrolplane] record proof: %v", err)
+			s.proofFailed.Store(true)
+			return false, errors.New("proof could not be recorded; retry")
 		}
 		n, err := result.RowsAffected()
 		return n == 1, err
@@ -79,9 +83,15 @@ func (s *Server) withAuthority(mutated bool, fn func()) error {
 		d.stale = true
 		return fmt.Errorf("sync from the database: %w", err)
 	}
+	s.proofFailed.Store(false)
 	if err := recovered(fn); err != nil {
 		d.stale = true
 		return err
+	}
+	// A request answered without its proof recorded would be a refusal that is not true: fail the batch.
+	if s.proofFailed.Load() {
+		d.stale = true
+		return errors.New("a proof could not be recorded")
 	}
 	if err := s.commitAuthorityIn(tx, mutated); err != nil {
 		// Memory now holds changes the database refused. Load it all again before the next batch.
