@@ -138,8 +138,21 @@ managed hooks cover that.
 ### Proof needed first
 
 Run Claude interactively inside the Windows sandbox, reaching only its model hosts: sign in, edit a
-file, use `git status`. This is untested. If it cannot work, this section comes back for a decision.
+file, use `git status`. If it cannot work, this section comes back for a decision.
+Result 2026-12-25 (Windows): sign-in worked once `platform.claude.com` was allowed. File edit and
+`git status` did not work at first: Git installed under the user profile is unreadable inside the
+sandbox (retry with `--read`), and Claude Code's auto mode blocked the file write because its safety
+check returned no verdict (cause unknown). With `--read` and manual approval the file edit worked;
+Git still exits with code 8 and no output (ADR-010: Git Bash cannot start in the AppContainer, and
+git itself was untested). The real program under `Git\clangarm64\bin` does run there (2.56.1), so
+only the `Git\cmd` launcher fails. Restricted runs would have to grant tool folders like
+Git themselves.
 On macOS the sandbox is unverified, so restricted runs are refused there.
+
+**Proof outcome (Windows): shell commands do not work.** Sign-in and file edits do. In Claude's
+PowerShell, changing into the project folder is denied and `git` prints nothing and exits with code
+8, also with the real Git program first on PATH. Git Bash cannot start there (ADR-010). The cause of
+the PowerShell failure is not established. Awaiting the owner's decision.
 
 ### Order
 

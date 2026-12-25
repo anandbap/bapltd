@@ -10,7 +10,7 @@ import (
 // when a launcher is asked to sandbox them.
 var defaultSandboxHosts = map[string][]string{
 	"codex":  {"api.openai.com", "auth.openai.com", "chatgpt.com"},
-	"claude": {"api.anthropic.com", "claude.ai", "console.anthropic.com"},
+	"claude": {"api.anthropic.com", "claude.ai", "console.anthropic.com", "platform.claude.com"},
 }
 
 var defaultSandboxBinary = map[string]string{

@@ -41,7 +41,7 @@ Run the agent with `bapedge agent`. `bap run claude` does not sandbox yet and re
 bapedge agent --name codex --gateway http://127.0.0.1:8081 --allow api.openai.com --allow auth.openai.com --allow chatgpt.com -- codex
 
 # Claude Code inside AppContainer / Seatbelt / bwrap
-bapedge agent --name claude --gateway http://127.0.0.1:8081 --allow api.anthropic.com --allow claude.ai --allow console.anthropic.com -- claude
+bapedge agent --name claude --gateway http://127.0.0.1:8081 --allow api.anthropic.com --allow claude.ai --allow console.anthropic.com --allow platform.claude.com -- claude
 
 ```
 
