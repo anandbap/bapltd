@@ -35,9 +35,25 @@ instance is marked `attested` (ADR-014, option A). A gateway can require that wi
   `{"spiffe://<td>/ns/x/sa/y": "<agent definition>"}`.
 - The registration request carries it as `spire_jwt_svid`; its audience is the control plane's issuer.
 
-A JWT-SVID is not bound to a key, so it is accepted once. The SPIRE agent caches the JWT-SVIDs it
-hands out, so a second instance asking with the same audience can get the same one, and is refused,
-until the agent renews it (about half its lifetime). Someone who steals one before it is used
-gets the attested instance instead. Bundles are read once and not refreshed: a SPIRE key rotation
-needs a restart. The edge client does not send SVIDs yet. Tested with a stand-in key, not a real
-SPIRE server.
+### With a SPIRE agent beside BAP
+
+Set `SPIFFE_ENDPOINT_SOCKET=unix:///...` (only `unix:` sockets; not Windows named pipes).
+`BAP_SPIRE=off` ignores it.
+
+- **Control plane:** reads the trust bundles from the agent every 30 seconds, so a SPIRE key
+  rotation needs no restart. If SPIRE stops answering, the last keys are trusted for one hour.
+  It needs a SPIRE registration entry of its own.
+- **Who may get grants:** `BAP_SPIFFE_GRANT_IDS`, a comma-separated list of SPIFFE IDs. It is
+  required for trust domains learned from the socket. For `BAP_FEDERATED_SPIFFE_BUNDLES` domains it
+  is optional; once set it limits them too. Attestation is limited by `BAP_SPIRE_AGENTS`, as above.
+- **Edge:** `bapedge agent` and `bapedge identity run` send the launcher's own JWT-SVID, so the
+  instance is `attested`. SPIRE attests the launcher process, so write its selectors for the user,
+  pod or `bapedge` binary that launches. Subagents and `--workload` matches stay `process`.
+- **It fails closed:** with the variable set, an agent is not started if SPIRE gives no identity,
+  or if the control plane refuses it.
+
+**Upgrading:** a host that already sets `SPIFFE_ENDPOINT_SOCKET` for something else now needs a
+matching `BAP_SPIRE_AGENTS` entry, or `BAP_SPIRE=off`.
+
+A JWT-SVID is not bound to a key, so it is accepted once; `bapedge` asks for a new one at each
+launch. Someone who steals one before it is used gets the attested instance instead.

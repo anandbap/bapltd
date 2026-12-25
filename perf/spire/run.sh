@@ -28,6 +28,12 @@ retry() {
   "$@"
 }
 
+# Test binaries for inside the agent container: SPIRE attests a caller by its process, so the
+# Workload API cannot be reached from the runner through a shared socket.
+mkdir -p bin
+(cd ../../bap-edge && CGO_ENABLED=0 GOOS=linux go test -c -o ../perf/spire/bin/edge.test ./internal/spireapi)
+(cd ../../bap-controlplane && CGO_ENABLED=0 GOOS=linux go test -c -o ../perf/spire/bin/controlplane.test ./internal/api)
+
 compose up -d spire-server
 retry server healthcheck
 token=$(server token generate -spiffeID spiffe://spire.test/agent | awk '/^Token:/ {print $2}' | tr -d '\r')
@@ -47,8 +53,18 @@ BAP_SPIRE_SVID_OTHER_AUDIENCE=$(fetch http://somewhere-else.test)
 BAP_FEDERATED_SPIFFE_BUNDLES="{\"spire.test\": $(server bundle show -format spiffe)}"
 export BAP_SPIRE_SVID BAP_SPIRE_SVID_OTHER_AUDIENCE BAP_FEDERATED_SPIFFE_BUNDLES BAP_REQUIRE_SPIRE=1
 
-cd ../../bap-controlplane
+# bapedge's own client fetches the identity of two launches, then the control plane, following the
+# agent's bundles, takes them.
+inside() { compose exec -T -u "$uid" -w /scratch -e TMPDIR=/scratch -e SPIFFE_ENDPOINT_SOCKET=unix:///tmp/spire-agent/public/api.sock "$@"; }
 log=$(mktemp)
+inside spire-agent /bap/edge.test -test.run '^TestSPIRELive$' -test.v | tr -d '\r' | tee "$log"
+grep -q '^--- PASS: TestSPIRELive' "$log"
+launches=$(sed -n 's/^SVID=//p' "$log" | tr '\n' ' ')
+inside -e BAP_REQUIRE_SPIRE=1 -e "BAP_SPIRE_LAUNCH_SVIDS=$launches" spire-agent \
+  /bap/controlplane.test -test.run '^TestSPIRELive$' -test.v | tr -d '\r' | tee "$log"
+grep -q '^--- PASS: TestSPIRELive' "$log"
+
+cd ../../bap-controlplane
 # TestInstanceSVIDIssue is BAP issuing an identity of its own, with no SPIRE involved.
 go test ./internal/api -run '^(TestSPIREInterop|TestInstanceSVIDIssue)$' -v -count=1 2>&1 | tee "$log"
 # A run that tested nothing must not pass.

@@ -481,6 +481,8 @@ func (s *Service) handleWhoami(w http.ResponseWriter, r *http.Request) {
 type startRequest struct {
 	Definition string `json:"definition"`
 	PID        int    `json:"pid"`
+	// SPIRESVID is the launcher's JWT-SVID, passed on for the control plane to verify.
+	SPIRESVID string `json:"spire_jwt_svid,omitempty"`
 }
 
 // handleStart registers a new top-level instance for a process the caller has just launched.
@@ -505,7 +507,7 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "an instance can only be started for a process the caller launched")
 		return
 	}
-	inst, err := s.register(req.Definition, req.PID, nil)
+	inst, err := s.register(req.Definition, req.PID, nil, req.SPIRESVID)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
@@ -529,7 +531,7 @@ func (s *Service) handleSpawn(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "a subagent can only be started for a process the caller launched")
 		return
 	}
-	inst, err := s.register(req.Definition, req.PID, parent)
+	inst, err := s.register(req.Definition, req.PID, parent, "")
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
@@ -561,7 +563,7 @@ func (r registration) name(asked string) string {
 }
 
 // register creates a key for a new instance and registers it with the control plane.
-func (s *Service) register(definition string, rootPID int, parent *Instance) (*Instance, error) {
+func (s *Service) register(definition string, rootPID int, parent *Instance, spireSVID string) (*Instance, error) {
 	host, err := s.hostToken()
 	if err != nil {
 		return nil, err
@@ -594,6 +596,9 @@ func (s *Service) register(definition string, rootPID int, parent *Instance) (*I
 	body := map[string]any{"definition": definition, "public_key": proofkey.PublicKeyB64(key), "proof": proof,
 		"assurance_claim": "process"}
 	body["fingerprint"], body["program"] = fingerprint(rootPID)
+	if spireSVID != "" {
+		body["spire_jwt_svid"] = spireSVID
+	}
 	if parent != nil {
 		pp, err := jose.NewDPoP(parent.key, "POST", uri, host, time.Now())
 		if err != nil {
