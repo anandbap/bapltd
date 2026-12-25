@@ -3,7 +3,9 @@ package main
 // Where the control-plane nodes spent their time under the authority lock during each load stage.
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -56,6 +58,37 @@ func lockTable(stages []stage) string {
 		fmt.Fprintf(&b, "| %s | %d | %.1f | %.2f ms | %.2f ms | %.2f ms | %.2f ms | %d | %d | %d | %.0f KB |\n",
 			s.Label, l["batches"], float64(l["requests"])/n, ms("lock_wait_ns"), ms("sync_ns"), ms("handlers_ns"), ms("commit_ns"),
 			l["reloads"], l["full_reloads"], l["checkpoint_writes"], float64(l["checkpoint_bytes"])/1024)
+	}
+	return b.String() + routeTable(stages)
+}
+
+// routeTable splits the handlers' time by route, and says how much of it was spent on the database.
+func routeTable(stages []stage) string {
+	var b strings.Builder
+	for _, s := range stages {
+		l := s.Lock
+		if l == nil || l["handlers_ns"] == 0 || l["requests"] == 0 {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("\n## Inside the lock\n\nShare is of the time spent in handlers.\n\n" +
+				"| Stage | Part | Calls | Time each | Share |\n|:---|:---|---:|---:|---:|\n")
+		}
+		share := func(ns int64) float64 { return 100 * float64(ns) / float64(l["handlers_ns"]) }
+		n := float64(l["requests"])
+		fmt.Fprintf(&b, "| %s | database | %.1f statements a request | %.2f ms a request | %.0f%% |\n",
+			s.Label, float64(l["db_statements"])/n, float64(l["db_ns"])/n/1e6, share(l["db_ns"]))
+		var routes []string
+		for name, calls := range l {
+			if route, ok := strings.CutPrefix(name, "route_n:"); ok && calls > 0 {
+				routes = append(routes, route)
+			}
+		}
+		slices.SortFunc(routes, func(x, y string) int { return cmp.Compare(l["route_ns:"+y], l["route_ns:"+x]) })
+		for _, route := range routes {
+			calls, ns := l["route_n:"+route], l["route_ns:"+route]
+			fmt.Fprintf(&b, "| %s | %s | %d | %.2f ms | %.0f%% |\n", s.Label, route, calls, float64(ns)/float64(calls)/1e6, share(ns))
+		}
 	}
 	return b.String()
 }

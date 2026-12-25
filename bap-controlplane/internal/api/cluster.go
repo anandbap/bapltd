@@ -162,11 +162,16 @@ func (s *Server) withAuthority(mutated bool, requests int, fn func()) error {
 	s.wrote.Store(false)
 	s.batch = tx
 	defer func() { s.batch = nil }()
+	statements, waited := pgdb.Usage()
 	if err := recovered(fn); err != nil {
 		d.stale = true
 		return err
 	}
 	lap(&s.stats.handlers)
+	// Process-wide, so the little that runs outside the lock is counted here too.
+	ran, took := pgdb.Usage()
+	s.stats.statements.Add(ran - statements)
+	s.stats.database.Add(took - waited)
 	// A request answered without its change recorded would be an answer that is not true.
 	if s.writeFailed.Load() {
 		d.stale = true
