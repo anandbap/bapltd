@@ -208,6 +208,9 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
+      - name: Stage packaged launchers
+        run: python3 scripts/build_wheel.py --stage-only
+
       - name: Syntax check launchers and engine
         run: |
           for f in bap/launchers/run_claude_bap.sh bap/launchers/run_codex_cli_bap.sh bap/launchers/run_antigravity_cli_bap.sh bap/launchers/bap_posix_engine.sh bap/run_claude_bap.sh bap/run_antigravity_cli_bap.sh run_codex_cli_bap.sh run_antigravity_cli_bap.sh; do
@@ -250,6 +253,9 @@ jobs:
           go -C bap-edge build -o "$RUNNER_TEMP/bapedge" .
           go -C bap-edge test -v ./internal/identityd -run TestListenBoxedResolvesPeerPIDOnDarwin -count=1
           BAP_REQUIRE_SANDBOX=1 go -C bap-edge test -v ./internal/capability -run TestSandboxEscapeAttempts -count=1
+
+      - name: Stage packaged launchers
+        run: python3 scripts/build_wheel.py --stage-only
 
       - name: Launcher checks
         run: |
