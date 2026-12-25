@@ -128,12 +128,8 @@ func TestTheClusterTestRequestsAreAccepted(t *testing.T) {
 		return w.Code, out
 	}
 	admin("POST", "/api/v1/sessions/start", `{"session_id":"sess-cluster","app_id":"antigravity"}`)
-	_, exchanged := admin("POST", "/api/v1/sts/token", `{"grant_type":"urn:ietf:params:oauth:grant-type:token-exchange","subject_token":"sess-cluster","audience":"github","scope":"repo:read","max_uses":1}`)
-	token, _ := exchanged["access_token"].(string)
-	if token == "" {
-		t.Fatalf("no access token: %v", exchanged)
-	}
-	admin("POST", "/api/v1/saas/tokens/verify", `{"token_id":"`+token+`","caller_session_id":"sess-cluster"}`)
+	admin("POST", "/api/v1/saas/tokens/bind", `{"provider":"github","token_id":"tok-cluster","session_id":"sess-cluster","scopes":["repo:read"]}`)
+	admin("POST", "/api/v1/saas/tokens/verify", `{"token_id":"tok-cluster","caller_session_id":"sess-cluster"}`)
 	admin("POST", "/api/v1/activity/ingest", `{"session_id":"s-activity","agent_id":"a","action":"repo:read"}`)
 	_, live := admin("GET", "/api/v1/activity/live?limit=200", "")
 	if raw, _ := json.Marshal(live); !strings.Contains(string(raw), "s-activity") {

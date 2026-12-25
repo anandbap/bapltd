@@ -613,7 +613,7 @@ func main() {
 			die("%v", err)
 		}
 		go func() {
-			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"id":1}`)) }))
+			_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { backendHits.Add(1); _, _ = w.Write([]byte(`{"id":1}`)) }))
 		}()
 	}
 
@@ -678,6 +678,7 @@ func main() {
 	r := report{Version: *version, Started: time.Now().UTC().Format(time.RFC3339), Setup: *setup, CPUs: runtime.NumCPU(),
 		Agents: *n, Registered: summarize(times), RegisterSecs: regSecs}
 	r.Checks = checks(ws, agents)
+	r.Checks = append(r.Checks, effectChecks(ws, agents[0], *fake != "")...)
 	if *skipNew {
 		r.Checks = append(r.Checks, check{"SVID, check-in and public key endpoints", true, "skipped on request: the version under test predates them"})
 	} else {

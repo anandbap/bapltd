@@ -28,6 +28,5 @@ gateway saturates before the node is not measured yet, so check that before comp
 
 The nodes share one PostgreSQL database and take turns under one lock, so more nodes do not add write
 throughput; the run reports one node and three so that the cost is visible. `run.sh failover` kills a
-node and restarts the database. A lost network, as opposed to a killed process, is not tested. Device
-and approver sign-in, discovery, watch-mode observations and endpoint step-up challenges are still per
-node.
+node and restarts the database. A lost network, as opposed to a killed process, is not tested.
+Approver sign-ins in progress, the discovery inventory and watch-mode observations are still per node.

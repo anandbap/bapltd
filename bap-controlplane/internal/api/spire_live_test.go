@@ -47,7 +47,7 @@ func TestSPIRELiveRotation(t *testing.T) {
 	socket, before := needSPIRE(t, "SPIFFE_ENDPOINT_SOCKET"), needSPIRE(t, "BAP_SPIRE_SVID")
 	rotated := needSPIRE(t, "BAP_SPIRE_ROTATED_FILE")
 	t.Setenv("BAP_SPIFFE_GRANT_IDS", spireWorkload)
-	s := setupTestServer()
+	s := durableFixture(t, t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go s.FollowSPIREBundles(ctx, socket, time.Second)

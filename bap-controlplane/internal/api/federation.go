@@ -103,7 +103,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		return true
 	}
 
-	if !s.mayExchange(td, svidClaims.Sub) {
+	if !mayExchange(svidClaims.Sub) {
 		writeOAuthError(w, http.StatusForbidden, "access_denied", "this SPIFFE ID may not get grants (BAP_SPIFFE_GRANT_IDS)")
 		return true
 	}
@@ -137,6 +137,10 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 	if len(d.Actions) == 1 {
 		action = d.Actions[0]
 	}
+	if action == "" || d.Identifier == "" || authz.CheckBoundedTarget(nil, action, d.Identifier) != nil {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_authorization_details", "name one action and one identifier; neither may cover everything")
+		return true
+	}
 	var constraints *types.GrantConstraints
 	if d.Limits != nil {
 		constraints = &types.GrantConstraints{MaxUses: d.Limits.MaxUses, MaxAmount: d.Limits.MaxAmount}
@@ -162,6 +166,24 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 			inst = &known
 			break
 		}
+	}
+	// A JWT-SVID names no key, so it stays with the first one that shows it: it is recorded on every
+	// use, and a key with no instance here may only bring one nobody has shown before. Hash what was
+	// signed, since an ECDSA signature can be re-encoded without breaking it.
+	if s.durable == nil {
+		writeOAuthError(w, http.StatusForbidden, "access_denied", "federated exchange needs a database (--durable)")
+		return true
+	}
+	parts := strings.Split(subjectToken, ".")
+	used := sha256.Sum256([]byte("bap/federated-svid\x00" + parts[0] + "." + parts[1]))
+	fresh, err := s.recordProof(used[:], time.Now().Add(24*time.Hour))
+	if err != nil {
+		writeOAuthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", err.Error())
+		return true
+	}
+	if !fresh && inst == nil {
+		writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "this JWT-SVID has already been used with another key; fetch a new one")
+		return true
 	}
 	if inst == nil {
 		key := b64Pub
@@ -203,7 +225,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 	token, _, _, err := s.minter.MintGrant(
 		federatedAgent,
 		"",
-		strings.Fields(f.Get("scope")),
+		[]string{action}, // the form's scope is ignored: a grant covers the operation it names
 		f.Get("session_id"),
 		action,
 		d.Identifier,

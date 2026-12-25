@@ -10,9 +10,15 @@ import (
 	"bap-controlplane/pkg/types"
 )
 
-func stsRequest(subject string) types.RFC8693TokenExchangeRequest {
-	return types.RFC8693TokenExchangeRequest{GrantType: types.RFC8693GrantTypeTokenExchange,
-		SubjectToken: subject, Audience: "github", Scope: "repo:read"}
+// /oauth2/token is the one token service; the older exchange is gone, for an administrator too.
+func TestTheLegacyTokenExchangeIsGone(t *testing.T) {
+	s, _ := newSettingsServer(t, t.TempDir())
+	for _, path := range []string{"/api/v1/sts/token", "/api/v1/oauth/token", "/oauth/token"} {
+		body := types.RFC8693TokenExchangeRequest{GrantType: types.RFC8693GrantTypeTokenExchange, SubjectToken: "sess-any"}
+		if w := settingsCall(s, http.MethodPost, path, body, true); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
 }
 
 func bindRequest(tokenID, sessionID string) types.BindSaaSTokenRequest {
@@ -40,9 +46,6 @@ func TestTokenRoutesRequireACredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, body := range map[string]any{
-		"/api/v1/sts/token":          stsRequest("sess-mine"),
-		"/api/v1/oauth/token":        stsRequest("sess-mine"),
-		"/oauth/token":               stsRequest("sess-mine"),
 		"/api/v1/saas/tokens/bind":   bindRequest("tok-new", "sess-mine"),
 		"/api/v1/saas/tokens/verify": verifyRequest("tok-existing", "sess-mine"),
 	} {
@@ -84,21 +87,6 @@ func TestTokensAreOnlyForTheCallersOwnSessions(t *testing.T) {
 	startSessions(t, s, map[string]string{"sess-mine": "workstation-a", "sess-theirs": "workstation-b", "sess-closed": "workstation-a"})
 	if err := s.sessionStore.End("sess-closed", "done"); err != nil {
 		t.Fatal(err)
-	}
-
-	for subject, want := range map[string]int{"sess-mine": 200, "sess-theirs": 403, "sess-closed": 403, "sess-unknown": 403} {
-		if w := call(s, http.MethodPost, "/api/v1/sts/token", stsRequest(subject), mine); w.Code != want {
-			t.Errorf("exchange for %s: %d, want %d: %s", subject, w.Code, want, w.Body.String())
-		}
-	}
-	// A session ID beside an arbitrary subject token is held to the same rule.
-	beside := stsRequest("anything")
-	beside.SessionID = "sess-theirs"
-	if w := call(s, http.MethodPost, "/api/v1/sts/token", beside, mine); w.Code != 403 {
-		t.Errorf("session beside the subject token: %d %s", w.Code, w.Body.String())
-	}
-	if w := settingsCall(s, http.MethodPost, "/api/v1/sts/token", stsRequest("sess-unknown"), true); w.Code != 403 {
-		t.Errorf("administrator, unknown session: %d %s", w.Code, w.Body.String())
 	}
 
 	for sessionID, want := range map[string]int{"sess-theirs": 403, "sess-closed": 403, "sess-unknown": 403} {
