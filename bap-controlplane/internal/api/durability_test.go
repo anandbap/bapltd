@@ -1,6 +1,8 @@
 package api
 
 import (
+	"sync/atomic"
+	"net/http/httptest"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -224,5 +226,32 @@ func TestDurableGroupCommitConcurrentRequests(t *testing.T) {
 	restarted := durableFixture(t, dir)
 	if restarted.durable.generation < endGen {
 		t.Fatalf("restarted generation=%d < committed=%d", restarted.durable.generation, endGen)
+	}
+}
+
+// Under steady traffic no request may be left serving the others: its own client would time out.
+func TestSteadyTrafficStarvesNoRequest(t *testing.T) {
+	s := durableFixture(t, t.TempDir())
+	handler := s.Handler()
+	var slowest atomic.Int64
+	var wg sync.WaitGroup
+	start := time.Now()
+	for range 16 {
+		wg.Go(func() {
+			for time.Since(start) < 3*time.Second {
+				begin := time.Now()
+				handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/health", nil))
+				for took := int64(time.Since(begin)); ; {
+					old := slowest.Load()
+					if took <= old || slowest.CompareAndSwap(old, took) {
+						break
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if got := time.Duration(slowest.Load()); got > time.Second {
+		t.Fatalf("one request took %v", got)
 	}
 }

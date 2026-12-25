@@ -473,7 +473,7 @@ func introspectUse(cfg GatewayConfig, token string, v *verifiedGrant, method, ac
 		req.Header.Set("X-BAP-Gateway-Token", tok)
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	resp, err := httptransport.New(3 * time.Second).Do(req)
+	resp, err := httptransport.New(8 * time.Second).Do(req) // longer than a frozen control-plane node holds the lock
 	if err != nil {
 		return nil, errors.New("central grant consumption unavailable; access denied")
 	}

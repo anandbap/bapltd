@@ -205,30 +205,23 @@ func withZSPStoreLock(zspDir, lockKey string, fn func() error) error {
 	if err := os.MkdirAll(locksDir, 0700); err != nil {
 		return err
 	}
-	lockPath := filepath.Join(locksDir, sanitizeZSPKey(lockKey)+".lock")
-	deadline := time.Now().Add(5 * time.Second)
-	var lockFile *os.File
-	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	// The lock is the operating system's, held on the open file: it goes away with the process that
+	// holds it, and nobody else can take it over. The file itself is never removed.
+	lockPath := filepath.Join(locksDir, sanitizeZSPKey(lockKey)+".flock")
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lockFile.Close() // closing releases the lock
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		err := tryLockFile(lockFile)
 		if err == nil {
-			lockFile = f
 			break
 		}
-		if !os.IsExist(err) {
-			return err
-		}
-		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > 15*time.Second {
-			_ = os.Remove(lockPath)
-			continue
-		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("timed out waiting for ZSP store lock %s", lockPath)
+			return fmt.Errorf("timed out waiting for ZSP store lock %s: %w", lockPath, err)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	_, _ = fmt.Fprintf(lockFile, "%d\n", os.Getpid())
-	_ = lockFile.Close()
-	defer os.Remove(lockPath)
 
 	return fn()
 }

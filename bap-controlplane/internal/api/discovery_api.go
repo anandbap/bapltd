@@ -210,7 +210,7 @@ func (s *Server) handleDiscoveryDisposition(w http.ResponseWriter, r *http.Reque
 		writeError(w, 400, err.Error())
 		return
 	}
-	_, _ = s.auditStore.Ingest([]audit.Event{{EventID: "discovery-disposition-" + strconv.FormatInt(time.Now().UnixNano(), 10), Source: "controlplane-discovery", Executable: "discovery.disposition", Decision: req.State, FullCommand: "Discovery asset " + req.ID, Reason: req.Reason, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}})
+	_, _ = s.auditStore.Ingest([]audit.Event{{EventID: "discovery-disposition-" + audit.UniqueSuffix(), Source: "controlplane-discovery", Executable: "discovery.disposition", Decision: req.State, FullCommand: "Discovery asset " + req.ID, Reason: req.Reason, Timestamp: time.Now().UTC().Format(time.RFC3339Nano)}})
 	writeJSON(w, 200, map[string]any{"status": "recorded", "id": req.ID, "state": req.State})
 }
 func (s *Server) discoveryEpoch(r *http.Request, id string) int64 {

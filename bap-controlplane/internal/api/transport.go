@@ -53,7 +53,7 @@ func (s *Server) RecordTransportRefusal(remote, offered string) {
 
 func (s *Server) ingestTransportRefusal(remote, offered string) bool {
 	if _, err := s.auditStore.Ingest([]audit.Event{{
-		EventID: fmt.Sprintf("transport-refused-%d", time.Now().UnixNano()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+		EventID: fmt.Sprintf("transport-refused-%s", audit.UniqueSuffix()), Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 		Source: "bap-controlplane", ReportingLayer: "control-plane", Executable: "transport.handshake", Decision: "deny",
 		FullCommand: "TLS_HANDSHAKE_REFUSED client=" + remote, Reason: "transport=require-hybrid; client offered " + bounded(offered),
 	}}); err != nil {

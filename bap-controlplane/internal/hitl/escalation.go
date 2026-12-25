@@ -146,6 +146,8 @@ func (em *EscalationManager) RequestEscalationFrom(requester Requester, taskID, 
 	}
 	dedupKey := computeDeduplicationKey(attemptKey, resource, action)
 
+	em.pruneLocked(now)
+
 	// 1. Fatigue Prevention: Check duplicate request within cooldown window
 	if lastReq, exists := em.recentAttempts[dedupKey]; exists {
 		if now.Sub(lastReq) < em.cooldownDuration {
@@ -255,4 +257,38 @@ func (em *EscalationManager) ListEscalations() []*EscalationRequest {
 		res = append(res, r)
 	}
 	return res
+}
+
+// escalationRetention is how long a finished request still counts towards its task's limit.
+const escalationRetention = 7 * 24 * time.Hour
+
+// pruneLocked forgets old requests, so that the checkpoint does not grow for ever. A task's attempt
+// count goes only when none of its requests are left.
+func (em *EscalationManager) pruneLocked(now time.Time) {
+	live := map[string]bool{}
+	for id, r := range em.requests {
+		last := r.RequestedAt
+		if r.ExpiresAt != nil && r.ExpiresAt.After(last) {
+			last = *r.ExpiresAt
+		}
+		if now.Sub(last) > escalationRetention {
+			delete(em.requests, id)
+			continue
+		}
+		key := r.TaskID
+		if r.Requester.InstanceID != "" {
+			key = r.Requester.InstanceID + "|" + r.TaskID
+		}
+		live[key] = true
+	}
+	for key := range em.taskAttemptCounts {
+		if !live[key] {
+			delete(em.taskAttemptCounts, key)
+		}
+	}
+	for key, at := range em.recentAttempts {
+		if now.Sub(at) > escalationRetention {
+			delete(em.recentAttempts, key)
+		}
+	}
 }
