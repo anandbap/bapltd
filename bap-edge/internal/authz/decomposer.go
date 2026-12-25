@@ -313,6 +313,9 @@ func decomposeGit(tokens []string) DecomposedAction {
 			TargetEntity:      repo,
 		}
 	case "commit", "add", "stash":
+		if sub == "stash" && len(tokens) > 2 && (strings.EqualFold(tokens[2], "list") || strings.EqualFold(tokens[2], "show")) {
+			return DecomposedAction{CanonicalAction: "git:inspect:read", CanonicalResource: "repo:local", ActionType: "read", TargetEntity: sub}
+		}
 		return DecomposedAction{
 			CanonicalAction:   "git:commit:write",
 			CanonicalResource: "repo:local",

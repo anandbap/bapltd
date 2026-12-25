@@ -42,6 +42,11 @@ func RunConfig(args []string) error {
 		fmt.Printf("SPIFFE Trust Domain                  : %s\n", cfg.TrustDomain)
 		fmt.Printf("Active Environment                   : %s\n", cfg.Environment)
 		fmt.Printf("Enforcement Mode                     : %s (from %s)\n", cfg.EnforcementMode, cfg.ModeSource)
+		approval := "handoff (a person runs what needs approval)"
+		if !cfg.Handoff() {
+			approval = "ask (approve, then the agent runs it)"
+		}
+		fmt.Printf("Approval                             : %s\n", approval)
 		fmt.Printf("Resolved From Source                 : %s\n", cfg.ConfigSource)
 		if cfg.Locked {
 			fmt.Println("Endpoint Lock                        : LOCKED by managed config (env vars, project and user files are ignored)")
@@ -50,7 +55,7 @@ func RunConfig(args []string) error {
 			fmt.Printf("Override                             : %s\n", cfg.Override)
 		}
 		fmt.Println("===============================================================================")
-		fmt.Println("To update: bapedge config set [--server <url>] [--gateway <url>] [--mode audit|enforce] [--global]")
+		fmt.Println("To update: bapedge config set [--server <url>] [--gateway <url>] [--mode audit|enforce] [--approval handoff|ask] [--global]")
 		return nil
 	}
 
@@ -61,6 +66,7 @@ func RunConfig(args []string) error {
 		envoy := fs.String("envoy", "", "Envoy Gateway URL (e.g. http://envoy.corp.internal:10000)")
 		mode := fs.String("mode", "", "Enforcement mode: 'enforce' (block violations) or 'audit' (log violations as shadow_deny and permit)")
 		global := fs.Bool("global", false, "Write to user home directory (~/.bap/config.json) instead of current repository")
+		approval := fs.String("approval", "", "Who runs a command that needs approval: 'handoff' (a person, the default) or 'ask' (the agent, once approved)")
 
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -82,6 +88,23 @@ func RunConfig(args []string) error {
 			cfg.EnforcementMode = m
 			modeSet = true
 		}
+		approvalSet := false
+		setApproval := func(value string) error {
+			v := strings.ToLower(strings.TrimSpace(value))
+			if v != "handoff" && v != "ask" {
+				return fmt.Errorf("invalid approval %q: use 'handoff' or 'ask'", value)
+			}
+			if err := refuseAgentContext("changing who runs approval-tier commands is for a person"); err != nil {
+				return err
+			}
+			cfg.Approval, approvalSet = v, true
+			return nil
+		}
+		if *approval != "" {
+			if err := setApproval(*approval); err != nil {
+				return err
+			}
+		}
 		if *server != "" {
 			cfg.ControlPlaneURL = *server
 		}
@@ -100,6 +123,11 @@ func RunConfig(args []string) error {
 			if i+1 < len(remaining) {
 				val := remaining[i+1]
 				switch key {
+				case "approval":
+					if err := setApproval(val); err != nil {
+						return err
+					}
+					i++
 				case "server", "controlplane", "control_plane", "controlplane_url", "cp":
 					cfg.ControlPlaneURL = val
 					i++
@@ -140,6 +168,7 @@ func RunConfig(args []string) error {
 		toSave := cfg
 		if !*global {
 			toSave.EnforcementMode = ""
+			toSave.Approval = ""
 		}
 		if err := config.SaveConfig(toSave, targetFile); err != nil {
 			return fmt.Errorf("failed to save configuration to %s: %w", targetFile, err)
@@ -150,9 +179,11 @@ func RunConfig(args []string) error {
 		// 1. ~/bin/.bapstate/config.json (or BAP_STATE_DIR/config.json)
 		statePath := state.ConfigPath()
 		if statePath != "" && statePath != targetFile {
-			if *global || modeSet || fileExists(statePath) {
+			if *global || modeSet || approvalSet || fileExists(statePath) {
 				if err := config.SaveConfig(cfg, statePath); err == nil {
 					syncedLocations = append(syncedLocations, statePath)
+				} else if approvalSet {
+					return fmt.Errorf("approval was not saved to %s: %w", statePath, err)
 				}
 			}
 		}
@@ -213,6 +244,9 @@ func RunConfig(args []string) error {
 		fmt.Printf("    - Control Plane URL : %s\n", cfg.ControlPlaneURL)
 		fmt.Printf("    - Gateway PEP URL   : %s\n", cfg.GatewayURL)
 		fmt.Printf("    - Enforcement mode  : %s\n", cfg.EnforcementMode)
+		if approvalSet {
+			fmt.Printf("    - Approval          : %s\n", cfg.Approval)
+		}
 		return nil
 	}
 

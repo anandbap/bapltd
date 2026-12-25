@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -373,7 +374,16 @@ func autoGrantCeiling(action string) bool {
 // AuthorizeSessionCommandBatch reuses existing authority before trying an exact,
 // single-use automatic grant. It never raises an approval or auto-grants a mixed
 // allow/approve batch. Cedar/invariant evaluation must succeed before calling it.
+// A refusal a person should resolve by running the command is marked with ErrHandoff.
 func AuthorizeSessionCommandBatch(zspDir, sessionID, clientType, command, workspace string, checks []ZSPActionCheck, consume bool, ancestry []string, shell ...string) (*types.CryptographicAgentSVID, *types.TaskGrant, *types.AuditLineageProof, error) {
+	svid, grant, proof, err := authorizeSessionCommandBatch(zspDir, sessionID, clientType, command, workspace, checks, consume, ancestry, shell...)
+	if err != nil && handsOver(zspDir, sessionID, clientType, command, workspace, checks, err) {
+		return svid, nil, nil, fmt.Errorf("%w: %w", ErrHandoff, err)
+	}
+	return svid, grant, proof, err
+}
+
+func authorizeSessionCommandBatch(zspDir, sessionID, clientType, command, workspace string, checks []ZSPActionCheck, consume bool, ancestry []string, shell ...string) (*types.CryptographicAgentSVID, *types.TaskGrant, *types.AuditLineageProof, error) {
 	svid, grant, proof, originalErr := VerifyOrConsumeSessionZSPChecks(zspDir, sessionID, clientType, checks, command, workspace, consume, ancestry, shell...)
 	if originalErr == nil {
 		return svid, grant, proof, nil
@@ -388,6 +398,10 @@ func AuthorizeSessionCommandBatch(zspDir, sessionID, clientType, command, worksp
 	}
 	if rSVID, rGrant, rProof, matched, rErr := authorizeRememberedRule(zspDir, sessionID, clientType, command, workspace, checks, consume, ancestry, shell...); matched && rErr == nil {
 		return rSVID, rGrant, rProof, nil
+	}
+	// Existing and remembered approvals have had their turn; no automatic permit for these.
+	if handsOver(zspDir, sessionID, clientType, command, workspace, checks, nil) {
+		return svid, grant, proof, originalErr
 	}
 	derived, eligible := automaticBatchChecks(command, workspace, shell...)
 	if !eligible {

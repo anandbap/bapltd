@@ -18,7 +18,7 @@ func BrokerMediated() bool { return os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" }
 // command that policy allows but that has no usable grant and was not granted automatically, provided
 // everything it touches is inside the workspace boundary. Without this such a command is a dead end.
 func RaisesApprovalRequest(policy *PermissionPolicy, checks []ZSPActionCheck, resources []string, decision PolicyEvaluation, err error) bool {
-	if len(decision.Denied) > 0 {
+	if len(decision.Denied) > 0 || errors.Is(err, ErrSessionNotOwned) {
 		return false
 	}
 	if len(decision.NeedsApproval) > 0 || errors.Is(err, ErrHighRiskApprovalRequired) {

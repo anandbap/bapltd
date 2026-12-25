@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -279,6 +280,11 @@ func humanOnlyBrokerCommand(command string) (string, bool) {
 		case "review":
 			if i+2 < len(toks) && toks[i+2] == "recommend" {
 				return "review recommend", true
+			}
+		case "config":
+			// Who runs approval-tier commands is a human decision; showing it is harmless.
+			if slices.Contains(toks[i+2:], "approval") || slices.Contains(toks[i+2:], "--approval") {
+				return "config set approval", true
 			}
 		case "zsp":
 			if i+2 == len(toks) || (i+2 < len(toks) && toks[i+2] == "inbox") {

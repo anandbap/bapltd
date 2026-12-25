@@ -660,6 +660,9 @@ func bapGuard(
 		shadow.Record(fmt.Sprintf("%q: %s", fullLine, authz.ShadowVerdict(zspDir, sess, client, ws, zspChecks, zspErr)))
 		return nil
 	}
+	if errors.Is(zspErr, authz.ErrHandoff) {
+		return authz.HandOverError(fullLine)
+	}
 
 	// Load permission policy for decision routing
 	var policy *authz.PermissionPolicy
@@ -870,6 +873,10 @@ func runPOSIX(
 		}
 		// nil means permitted (or, in shadow mode, recorded). Non-nil means denied or needs approval.
 		if err := opts.block(bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization, opts.Shadow)); err != nil {
+			// A handover must reach the caller even from a pipeline or subshell.
+			if errors.Is(err, authz.ErrHandoff) {
+				return refuse(err)
+			}
 			return err
 		}
 
