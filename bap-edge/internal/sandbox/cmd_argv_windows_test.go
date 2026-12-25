@@ -48,6 +48,8 @@ func TestExplicitCMDPreservesQuotedNativeArguments(t *testing.T) {
 	cmd := BuildExecCmdWithShell(strings.Join(args, " "), "cmd")
 	cleanup := ConfigureSandbox(cmd)
 	defer cleanup()
+	// Run here without PostStartProcess, which is what resumes a sandboxed process.
+	cmd.SysProcAttr.CreationFlags &^= createSuspended
 	cmd.Env = append(os.Environ(), "BAP_CMD_ARGV_HELPER=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

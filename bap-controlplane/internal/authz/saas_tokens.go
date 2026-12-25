@@ -2,6 +2,7 @@ package authz
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -43,7 +44,11 @@ type SaaSTokenManager struct {
 	mu           sync.RWMutex
 	tokens       map[string]*SaaSTokenBinding
 	burnedGrants map[string]time.Time
-	exchanges    []*types.OBOTokenExchangeRecord
+	// RecordUse, when set, records a used single-use token in the database in place of burnedGrants, and
+	// reports whether this was its first use. Every node on the database then refuses the second one, and
+	// so does a restarted node. Set it before serving.
+	RecordUse func(key []byte, expires time.Time) (bool, error)
+	exchanges []*types.OBOTokenExchangeRecord
 }
 
 // NewSaaSTokenManager creates a new SaaSTokenManager
@@ -55,6 +60,10 @@ func NewSaaSTokenManager() *SaaSTokenManager {
 	}
 }
 
+// singleUseRetention is how long a used token is remembered. Many subject tokens carry no expiry of
+// their own to go by.
+const singleUseRetention = 30 * 24 * time.Hour
+
 // BurnGrantOnce atomically burns a grant or subject token, rejecting replay attempts
 func (m *SaaSTokenManager) BurnGrantOnce(grantToken string) (bool, string, error) {
 	m.mu.Lock()
@@ -63,6 +72,18 @@ func (m *SaaSTokenManager) BurnGrantOnce(grantToken string) (bool, string, error
 	trimmed := strings.TrimSpace(grantToken)
 	if trimmed == "" {
 		return false, "MissingGrantToken", errors.New("grantToken is required")
+	}
+
+	if m.RecordUse != nil {
+		key := sha256.Sum256([]byte("bap/sts-single-use\x00" + trimmed))
+		first, err := m.RecordUse(key[:], time.Now().UTC().Add(singleUseRetention))
+		if err != nil {
+			return false, "SingleUseStoreUnavailable", err
+		}
+		if !first {
+			return false, "GrantAlreadyBurned", fmt.Errorf("%w: single-use grant token was already consumed", ErrGrantAlreadyBurned)
+		}
+		return true, "GrantBurnedSuccessfully", nil
 	}
 
 	if burnedAt, exists := m.burnedGrants[trimmed]; exists {

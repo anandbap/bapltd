@@ -394,3 +394,25 @@ func TestRevokingAnInstanceRevokesGrantsIssuedByOtherNodes(t *testing.T) {
 		}
 	}
 }
+
+// A single-use token offered to every node is accepted by one of them.
+func TestASingleUseTokenIsUsedOnceAcrossNodes(t *testing.T) {
+	c := connect(t)
+	sess := unique("sess")
+	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/sessions/start", map[string]any{"session_id": sess, "app_id": "claude-code", "instance_id": "perf"}); r.status >= 300 {
+		t.Fatalf("start a session: %s", r)
+	}
+	exchange := map[string]any{"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token": "grant-" + unique("single"),
+		"session_id": sess, "audience": "github", "scope": "repo:read"}
+	accepted := 0
+	for _, node := range c.nodes {
+		if r := c.admin(t, node, "POST", "/api/v1/sts/token", exchange); r.status == http.StatusOK {
+			accepted++
+		} else if r.status != http.StatusUnauthorized {
+			t.Fatalf("%s: %s", node, r)
+		}
+	}
+	if accepted != 1 {
+		t.Fatalf("a single-use token was accepted %d times", accepted)
+	}
+}
