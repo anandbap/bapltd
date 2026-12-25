@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -569,15 +570,26 @@ func (s *Server) IngestActivity(event *types.AgentActivityEvent) {
 		}
 	}
 
+	s.recordActivity(event)
+	s.broadcastActivity(event)
+}
+
+// recordActivity adds an event seen on this node, and shares it with the others.
+func (s *Server) recordActivity(event *types.AgentActivityEvent) {
+	s.appendActivity(event)
+	if s.feed != nil {
+		s.feed.add(feedActivity, event)
+	}
+}
+
+// appendActivity keeps the newest 1,000 events.
+func (s *Server) appendActivity(event *types.AgentActivityEvent) {
 	s.activityMu.Lock()
+	defer s.activityMu.Unlock()
 	s.activities = append(s.activities, event)
-	// Cap in-memory history at 1,000 events
 	if len(s.activities) > 1000 {
 		s.activities = s.activities[len(s.activities)-1000:]
 	}
-	s.activityMu.Unlock()
-
-	s.broadcastActivity(event)
 }
 
 func (s *Server) broadcastActivity(event *types.AgentActivityEvent) {
@@ -823,7 +835,7 @@ func (s *Server) handleActivityCategories(w http.ResponseWriter, r *http.Request
 			return
 		}
 		s.categoriesMu.Lock()
-		s.customCategories = append(s.customCategories, req)
+		s.customCategories = append(slices.DeleteFunc(s.customCategories, func(c types.WorkCategoryMeta) bool { return c.ID == req.ID }), req)
 		s.categoriesMu.Unlock()
 
 		writeJSON(w, http.StatusCreated, map[string]any{

@@ -115,6 +115,7 @@ type Server struct {
 	activitySubs     map[chan *types.AgentActivityEvent]struct{}
 	categoriesMu     sync.RWMutex
 	customCategories []types.WorkCategoryMeta
+	feed             *nodeFeed // shared mode only
 	minEdgeVersion   string
 	saasTokenMgr     *authz.SaaSTokenManager
 	intentMgr        *intent.IntentManager
@@ -183,7 +184,12 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 	ebpfProbe := sandbox.NewEBPFProbe()
 	scanner := discovery.NewScanner()
 	inventory, inventoryErr := discovery.NewInventory(sessStore.PersistenceDB())
-	endpointMgr := endpoint.NewManager(os.Getenv("BAP_ENDPOINT_SIGNING_KEY"))
+	// Derived when unset, so that every node, and a restarted one, signs step-up tokens alike.
+	stepUpKey := os.Getenv("BAP_ENDPOINT_SIGNING_KEY")
+	if stepUpKey == "" {
+		stepUpKey = minter.DeriveKey("bap/endpoint-step-up")
+	}
+	endpointMgr := endpoint.NewManager(stepUpKey)
 	s := &Server{
 		registry:        reg,
 		otcStore:        otcStore,
@@ -2324,8 +2330,7 @@ func (s *Server) handleDeregisterAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.activityMu.Lock()
-	s.activities = append(s.activities, &types.AgentActivityEvent{
+	s.recordActivity(&types.AgentActivityEvent{
 		Timestamp:       time.Now().UTC().Format(time.RFC3339),
 		AgentID:         agent.AgentID,
 		Application:     agent.AppID,
@@ -2336,10 +2341,6 @@ func (s *Server) handleDeregisterAgent(w http.ResponseWriter, r *http.Request) {
 		UserID:          agent.OwnerEmail,
 		BusinessUnit:    agent.Department,
 	})
-	if len(s.activities) > 1000 {
-		s.activities = s.activities[len(s.activities)-1000:]
-	}
-	s.activityMu.Unlock()
 	s.events.add("deregister", agent.InstanceID, "logged out")
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -6239,7 +6240,7 @@ func (s *Server) handleBindSaaSToken(w http.ResponseWriter, r *http.Request) {
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "saas_token_governance",
 			Executable:  "saas_binding",
-			FullCommand: fmt.Sprintf("saas bind provider=%s token=%s scopes=%v", binding.SaaSProvider, binding.TokenID, binding.Scopes),
+			FullCommand: fmt.Sprintf("saas bind provider=%s token=%s scopes=%v", binding.SaaSProvider, tokenRef(binding.TokenID), binding.Scopes),
 			Decision:    "ALLOW",
 			Reason:      "SaaS token bound to attested session",
 		}})
@@ -6296,7 +6297,7 @@ func (s *Server) handleVerifySaaSToken(w http.ResponseWriter, r *http.Request) {
 				Timestamp:   time.Now().UTC().Format(time.RFC3339),
 				Source:      "saas_token_governance",
 				Executable:  "saas_verify",
-				FullCommand: fmt.Sprintf("saas verify token=%s caller_session=%s scope=%s", req.TokenID, req.CallerSessionID, req.RequestedScope),
+				FullCommand: fmt.Sprintf("saas verify token=%s caller_session=%s scope=%s", tokenRef(req.TokenID), req.CallerSessionID, req.RequestedScope),
 				Decision:    "DENY",
 				Reason:      err.Error(),
 			}})
