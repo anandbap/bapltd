@@ -80,6 +80,10 @@ var addedStores = map[string]bool{"write_approvals": true, "intents": true, "dev
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.
+// StartStrict makes a new authority start with grant rules enforced and agent approval on. Call it
+// before EnableDurability, which leaves an existing authority's settings as they are.
+func (s *Server) StartStrict() { s.startStrict = true }
+
 func (s *Server) EnableDurability(allowInitialize bool) error {
 	db := s.sessionStore.PersistenceDB()
 	if db == nil {
@@ -107,6 +111,7 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
+	fresh := err == sql.ErrNoRows
 	if err == sql.ErrNoRows && !allowInitialize {
 		return fmt.Errorf("authority checkpoint missing; restore the approved database or explicitly initialize a new isolated authority")
 	}
@@ -209,6 +214,14 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	s.sessionStore.RestoreEventDetails(events)
 	d.auditCount = len(events)
 	s.auditStore.TrimCommitted(d.auditCount)
+	// Before the first checkpoint, which is what a restart restores.
+	if fresh && s.startStrict {
+		approve := true
+		if _, err := s.policyStore.SetGrantRules(policy.GrantRules{Enforce: true, ApproveAgents: &approve}); err != nil {
+			return err
+		}
+		log.Print("New installation: grant rules are enforced and agents need approval. Add rules and approve agents on the /agents page")
+	}
 	s.durable = d
 	s.policyStore.UseCheckpointPersistence()
 	return s.commitAuthority()

@@ -229,6 +229,7 @@
   .session-freeze-btn[data-session-freeze="unfreeze"] { background: var(--ok); border-color: var(--ok); }
   .session-freeze-btn:disabled { opacity: .6; cursor: wait; }
   [data-admin-control][hidden] { display: none !important; }
+  .view-nav [hidden], .menu-more-pop [hidden], #signInGate[hidden], #mainViews[hidden] { display: none !important; }
 
   /* proof numbers */
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 16px 0 28px; }
@@ -413,7 +414,7 @@
       <button id="navOBO" role="tab" aria-selected="false" type="button" title="STS &amp; On-Behalf-Of Delegation Tokens">🔐 STS &amp; OBO Tokens <span class="badge-count" id="navOboCount">0</span></button>
       <button id="navAdmin" role="tab" aria-selected="false" type="button">Admin &amp; approvals</button>
       <button id="navEvents" role="tab" aria-selected="false" type="button" title="Registrations, heartbeats, syncs, refusals and admin changes">📡 Events</button>
-      <a href="/agents" title="Agent roles, program approvals and what each role may do">🪪 Roles &amp; approvals</a>
+      <a id="agentsLink" href="/agents" title="Agent roles, program approvals and what each role may do">🪪 Roles &amp; approvals</a>
     </div>
     <div class="top-right">
       <span class="conn" id="conn" title="Connection to the central control plane">Control plane connected</span>
@@ -447,7 +448,7 @@
       <details class="menu-more" id="menuMore">
         <summary aria-label="More options">More &#9662;</summary>
         <div class="menu-more-pop">
-          <a href="#admin" title="Open policy administration and approvals">Policies &amp; approvals</a>
+          <a id="policiesLink" href="#admin" title="Open policy administration and approvals">Policies &amp; approvals</a>
           <a href="/dashboard/v2/">Operator console</a>
           <button class="printbtn" id="printBtn" type="button">Print summary</button>
           <span class="menu-ver" id="buildVer" title="Build version and git commit" style="font-family:var(--mono);font-size:12px;color:var(--ink-3)"></span>
@@ -461,7 +462,13 @@
     <button class="btn" id="startDemoBtn">Play the 90-second walkthrough</button>
   </section>
 
-  <main>
+  <section class="panel" id="signInGate" hidden>
+    <h1>Sign in to see this control plane</h1>
+    <p>Administrators and viewers: use <b>Admin</b> at the top to enter the admin token, or sign in with your identity provider if one is set up there.</p>
+    <p><a href="/my">See your own sessions</a></p>
+  </section>
+
+  <main id="mainViews">
     <div id="viewAdmin" role="tabpanel" aria-labelledby="navAdmin" hidden>
       <section class="panel">
         <h1>Policies &amp; human approvals</h1>
@@ -1088,8 +1095,28 @@
     });
   }
 
+  // Each role sees only its own pages. This tidies the screen; the server is what refuses the data.
+  // The demo is simulated data, so it needs no sign-in. A viewer may not read token lists (STS).
+  function applyRole() {
+    var demo = S.mode === 'demo';
+    var admin = !!S.adminActive, signedIn = admin || !!S.viewer;
+    var allowed = { Activity: signedIn || demo, Workstations: signedIn && !demo, Discovery: signedIn && !demo, Events: signedIn && !demo, OBO: admin && !demo, Admin: admin && !demo };
+    var leave = false;
+    Object.keys(allowed).forEach(function (name) {
+      $('nav' + name).hidden = !allowed[name];
+      if (!allowed[name] && name !== 'Activity' && !$('view' + name).hidden) leave = true;
+    });
+    $('agentsLink').hidden = $('policiesLink').hidden = !allowed.Admin;
+    $('mainViews').hidden = !allowed.Activity;
+    $('signInGate').hidden = allowed.Activity;
+    if (!allowed.Activity) $('startDemo').hidden = true;
+    if (leave) switchView('activity');
+  }
+
   function updateAdminUI(active) {
     S.adminActive = !!active;
+    S.roleKnown = true;
+    applyRole();
     if (window.BAPDiscovery) window.BAPDiscovery.authChanged();
     var btn = $('adminToggle'), lbl = $('adminLabel');
     if (btn) btn.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -2618,7 +2645,7 @@
 
         S.fleetTotal = S.agents || 0; S.flag = '';
         var none = !S.agents;
-        $('startDemo').hidden = !none;
+        $('startDemo').hidden = !none || (S.roleKnown && !S.adminActive && !S.viewer);
         $('startDemoMsg').textContent = S.agents == null ? 'Not connected to live telemetry yet. See the product in action instead.' : 'No agents are running right now. See the product in action instead.';
         if (S.waiting > 0) { S.state = 'action'; S.tag = 'Needs you'; S.headline = S.waiting + ' decision' + (S.waiting > 1 ? 's' : '') + ' waiting for you.'; S.sub = 'Everything else is within policy.'; }
         else if (S.shadow > 0) { S.state = 'watch'; S.tag = 'Audit mode'; S.headline = 'Audit mode: ' + S.shadow + ' risky action' + (S.shadow > 1 ? 's were' : ' was') + ' flagged, not stopped.'; S.sub = 'Nothing is being blocked right now. Each one is recorded; switch to enforce mode to stop them.'; }
@@ -2807,6 +2834,7 @@
     $('modeDemo').setAttribute('aria-pressed', S.mode === 'demo');
     $('ribbon').hidden = S.mode !== 'demo';
     $('startDemo').hidden = true;
+    if (S.roleKnown) applyRole();
     if (S.mode === 'demo') clearInterval(liveTimer);
   }
   function setModeTo(m) {
@@ -3168,9 +3196,10 @@
   // Viewers stay locked. No token is stored for this session.
   function unlockSignedIn() {
     fetch('/admin/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
-      if (!me || me.role !== 'admin') { updateAdminUI(false); return; }
-      S.signedIn = true;
-      updateAdminUI(true);
+      if (!me) { updateAdminUI(false); return; }
+      S.viewer = me.role !== 'admin';
+      S.signedIn = !S.viewer;
+      updateAdminUI(S.signedIn);
       if (S.mode === 'live') loadLive(true);
     }).catch(function () { updateAdminUI(false); });
   }
