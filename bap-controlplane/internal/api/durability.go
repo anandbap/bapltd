@@ -305,25 +305,16 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	if err != nil || n != 1 {
 		return fmt.Errorf("authority writer generation conflict")
 	}
-	if len(events) > 0 {
-		stmt, err := tx.Prepare(`INSERT INTO authority_audit(sequence,event_id,payload,session_id) VALUES(?,?,?,?)`)
+	rows := make([]any, 0, 4*len(events))
+	for i, event := range events {
+		payload, err := json.Marshal(event)
 		if err != nil {
 			return err
 		}
-		for i, event := range events {
-			payload, err := json.Marshal(event)
-			if err != nil {
-				stmt.Close()
-				return err
-			}
-			if _, err := stmt.Exec(d.auditCount+i+1, event.EventID, payload, event.SessionID); err != nil {
-				stmt.Close()
-				return err
-			}
-		}
-		if err := stmt.Close(); err != nil {
-			return err
-		}
+		rows = append(rows, d.auditCount+i+1, event.EventID, payload, event.SessionID)
+	}
+	if err := insertRows(tx, `INSERT INTO authority_audit(sequence,event_id,payload,session_id) VALUES `, "", 4, rows); err != nil {
+		return err
 	}
 	if err := saveGrants(tx, grants, d.generation+1); err != nil {
 		return err

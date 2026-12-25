@@ -54,6 +54,7 @@ type TokenMinter struct {
 	shared            *sharedState // nil unless several nodes share one database
 	svid              *svid.Issuer // JWT-SVIDs; nil only if its keys could not be derived
 	prevGrantJWKs     []jose.JWK   // verification-only keys from BAP_PREVIOUS_SECRET_KEY during rotation
+	verified          verifiedSignatures
 }
 
 // SVID returns the issuer of JWT-SVIDs, or nil when its keys could not be derived.
