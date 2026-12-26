@@ -237,7 +237,7 @@ def main():
         show("instance key thumbprint (RFC 7638)", jwk_thumbprint(public_jwk(key)))
 
         def set_rules(*rules):
-            wanted = [{"agent_type": a, "action": x, "resource": r} for a, x, r in rules]
+            wanted = [{"agent_type": a, "action": x, "resource": r, "months": 1} for a, x, r in rules]
             status, out = call(cp + "/api/v1/admin/policy/settings", "POST",
                                {"grant_rules": {"enforce": True, "rules": wanted}}, admin)
             assert status == 200, out

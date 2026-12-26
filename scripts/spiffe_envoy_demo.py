@@ -180,8 +180,8 @@ def main():
         assert status == 200, f"register-edge: {status} {reg}"
         # The payroll rule is deliberate: the workstation itself has no right to payroll.
         status, out = g.call(cp + "/api/v1/admin/policy/settings", "POST", {"grant_rules": {"enforce": True, "rules": [
-            {"agent_type": AGENT, "action": "GET", "resource": "/orders/*"},
-            {"agent_type": AGENT, "action": "GET", "resource": "/payroll/*"}]}}, admin)
+            {"agent_type": AGENT, "action": "GET", "resource": "/orders/*", "months": 1},
+            {"agent_type": AGENT, "action": "GET", "resource": "/payroll/*", "months": 1}]}}, admin)
         assert status == 200, f"grant rules: {status} {out}"
         for role in (AGENT, OTHER):  # nothing can ask for a role that does not exist
             status, out = g.call(cp + "/api/v1/admin/agent-roles", "POST", {"name": role}, admin)

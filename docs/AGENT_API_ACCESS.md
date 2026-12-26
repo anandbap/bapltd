@@ -56,7 +56,7 @@ Grant rules live in the control plane and take effect without a restart:
 
 ```json
 {"grant_rules": {"enforce": true, "rules": [
-  {"agent_type": "codex", "action": "orders.read", "resource": "/orders/*"}
+  {"agent_type": "codex", "action": "orders.read", "resource": "/orders/*", "months": 1}
 ]}}
 ```
 

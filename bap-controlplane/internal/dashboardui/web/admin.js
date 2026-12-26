@@ -59,15 +59,16 @@
   var grantRules = null, grantBusy = false;
   function grantControls() {
     var off = !authorized() || grantBusy || !grantRules;
-    ['grEnforce', 'grAgent', 'grAction', 'grResource', 'grAdd'].forEach(function (id) { if ($(id)) $(id).disabled = off; });
+    ['grEnforce', 'grAgent', 'grAction', 'grResource', 'grMonths', 'grAdd'].forEach(function (id) { if ($(id)) $(id).disabled = off; });
   }
   function renderGrantRules(data) {
     if (!data || !data.grant_rules || !$('grList')) return;
     grantRules = {enforce: !!data.grant_rules.enforce, rules: data.grant_rules.rules || []};
     $('grEnforce').checked = grantRules.enforce;
-    $('grList').innerHTML = grantRules.rules.length ? '<table style="width:100%"><thead><tr><th align="left">Agent type</th><th align="left">Action</th><th align="left">Resource</th><th></th></tr></thead><tbody>' +
+    $('grList').innerHTML = grantRules.rules.length ? '<table style="width:100%"><thead><tr><th align="left">Agent type</th><th align="left">Action</th><th align="left">Resource</th><th align="left">Until</th><th></th></tr></thead><tbody>' +
       grantRules.rules.map(function (r, i) {
         return '<tr><td>' + esc(r.agent_type) + '</td><td><code>' + esc(r.action) + '</code></td><td><code>' + esc(r.resource) + '</code></td>' +
+          '<td>' + (new Date(r.until) > new Date() ? esc(new Date(r.until).toLocaleDateString()) : '<b>EXPIRED</b>') + '</td>' +
           '<td align="right"><button class="btn" data-gr-remove="' + i + '">Remove</button></td></tr>';
       }).join('') + '</tbody></table>' : '<p>No rules yet.</p>';
     showMessage('grStatus', !grantRules.enforce ? 'Not enforced: grants follow the workstation registration only.' :
@@ -97,7 +98,7 @@
   }
   function addGrantRule() {
     if (!grantRules) return Promise.resolve();
-    var rule = {agent_type: $('grAgent').value.trim(), action: $('grAction').value.trim(), resource: $('grResource').value.trim()};
+    var rule = {agent_type: $('grAgent').value.trim(), action: $('grAction').value.trim(), resource: $('grResource').value.trim(), months: Number($('grMonths').value) || 1};
     if (!rule.agent_type || !rule.action || !rule.resource) { showMessage('grStatus', 'Enter an agent type, an action and a resource.'); return Promise.resolve(); }
     var saved = saveGrantRules({enforce: grantRules.enforce, rules: grantRules.rules.concat([rule])});
     return saved.then(function (ok) { if (ok) $('grAgent').value = $('grAction').value = $('grResource').value = ''; });

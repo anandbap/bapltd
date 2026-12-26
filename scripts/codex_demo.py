@@ -262,7 +262,7 @@ def main():
         if status != 200:
             raise RuntimeError(f"register-edge: HTTP {status} {reg}")
         status, out = g.call(cp + "/api/v1/admin/policy/settings", "POST", {"grant_rules": {"enforce": True, "rules": [
-            {"agent_type": "codex", "action": READ_ACTION, "resource": g.RECORDS}]}}, admin)
+            {"agent_type": "codex", "action": READ_ACTION, "resource": g.RECORDS, "months": 1}]}}, admin)
         if status != 200:
             raise RuntimeError(f"grant rules: HTTP {status} {out}")
 

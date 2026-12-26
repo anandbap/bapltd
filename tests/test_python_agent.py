@@ -17,11 +17,16 @@ sys.path.insert(0, os.path.join(root_dir, "python-agent"))
 
 from bap_sdk import BAPSession, BAPPolicyViolation, BAPExecResult, resolve_endpoints
 from bap_sdk.client import _urlopen
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # also imported outside pytest
+from conftest import listening
 
 _ep = resolve_endpoints()
 CP_URL = _ep["controlplane_url"]
 
+needs_server = pytest.mark.skipif(not listening(CP_URL), reason="needs a running control plane")
 
+
+@needs_server
 def test_bap_python_sdk_lifecycle():
     app_id = "test-pytest-worker"
     with BAPSession(app_id=app_id, server_url=CP_URL) as bap:
@@ -30,11 +35,11 @@ def test_bap_python_sdk_lifecycle():
         assert "spiffe://bap.internal/app/" in bap.spiffe_id
 
         # 1. Test allowed command
-        res = bap.exec("python --version", raise_on_deny=True)
+        # A read-only command: handoff leaves interpreters such as python to a person.
+        res = bap.exec("git status", raise_on_deny=True)
         assert isinstance(res, BAPExecResult)
         assert res.is_allowed is True
         assert res.exit_code == 0
-        assert "Python" in res.stdout
 
         # [CORPORATE SAFEGUARD] Negative/deny cases moved to test_python_agent_negative.py
         # 2. Test forbidden secret disclosure command (deferred)
@@ -92,6 +97,9 @@ def test_bap_python_sdk_intent_classification():
         assert res["classifier_version"] == "bap-intent-rules-v1"
         assert res["primary"] in CANONICAL_INTENT_CATEGORIES
 
+
+@needs_server
+def test_bap_python_sdk_session_carries_intent():
     # 2. Test BAPSession auto-attaches classified intent
     prompt = "Analyze Q3 portfolio volatility and generate quarterly risk metrics"
     session = BAPSession(app_id="test-analyst", user_prompt=prompt, server_url=CP_URL)

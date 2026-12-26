@@ -194,7 +194,7 @@ def main():
                   [(a["agent_type"], a["status"]) for a in seen["agents"]] == [("support-bot", "active")])
 
             print("\nThe admin approves them and starts blocking")
-            rules = [{k: r[k] for k in ("agent_type", "action", "resource")} for r in seen["suggested"]]
+            rules = [{"months": 1, **{k: r[k] for k in ("agent_type", "action", "resource")}} for r in seen["suggested"]]
             st, out = g.call(cp + "/api/v1/admin/policy/settings", "POST", {"grant_rules": {"enforce": True, "rules": rules}}, admin)
             check("the rules are saved", st == 200, "" if st == 200 else str(out))
             attempt("the agent still reads orders", READ, "ALLOWED")

@@ -1327,6 +1327,14 @@ type PathPermission struct {
 	GrantedAt time.Time `json:"granted_at,omitempty"`
 	GrantedBy string    `json:"granted_by,omitempty"`
 	SessionID string    `json:"session_id,omitempty"`
+	Until     time.Time `json:"until"`
+}
+
+// live reports whether the grant still holds, as in bapedge: no expiry, or one more than 12 months
+// off, never does.
+func (p PathPermission) live() bool {
+	now := time.Now()
+	return now.Before(p.Until) && p.Until.Before(now.AddDate(0, 12, 1))
 }
 
 type PermissionsStore struct {
@@ -1381,7 +1389,7 @@ func isTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 		var store PermissionsStore
 		if json.Unmarshal(data, &store) == nil && len(store.TrustedPaths) > 0 {
 			for _, p := range store.TrustedPaths {
-				if isPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+				if p.live() && isPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
 					return true
 				}
 			}
@@ -1391,7 +1399,7 @@ func isTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 		}
 		if json.Unmarshal(data, &legacy) == nil && len(legacy.ApprovedPaths) > 0 {
 			for _, p := range legacy.ApprovedPaths {
-				if isPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+				if p.live() && isPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
 					return true
 				}
 			}
@@ -1449,11 +1457,17 @@ func grantTargetPermission(workspaceRoot, sessionID, targetPath, scope string, a
 	if len(actions) == 0 {
 		actions = []string{"write", "delete"}
 	}
+	now := time.Now().UTC()
+	until := now.AddDate(0, 1, 0)
+	if strings.EqualFold(scope, "session") {
+		until = now.Add(24 * time.Hour)
+	}
 	perm := PathPermission{
+		Until:     until,
 		Path:      cleanPath,
 		Actions:   actions,
 		Scope:     scope,
-		GrantedAt: time.Now().UTC(),
+		GrantedAt: now,
 		GrantedBy: "user_override",
 		SessionID: sessionID,
 	}
@@ -1597,9 +1611,9 @@ func promptTerminalHITL(workspaceRoot, sessionID, targetFile, toolName string) s
 	fmt.Fprintf(out, "--------------------------------------------------------------------------------\n")
 	fmt.Fprintf(out, " This operation requests cross-folder mutation outside the active workspace.\n")
 	fmt.Fprintf(out, " [O] Once     - Authorize this specific execution once\n")
-	fmt.Fprintf(out, " [S] Session  - Trust target path for remainder of this session (%s)\n", sessionID)
-	fmt.Fprintf(out, " [P] Project  - Persistently trust target path across sessions for this workspace\n")
-	fmt.Fprintf(out, " [G] Global   - Persistently trust target path machine-wide across all workspaces\n")
+	fmt.Fprintf(out, " [S] Session  - Trust target path for this session, at most 24 hours (%s)\n", sessionID)
+	fmt.Fprintf(out, " [P] Project  - Trust target path for this workspace for one month\n")
+	fmt.Fprintf(out, " [G] Global   - Trust target path machine-wide for one month\n")
 	fmt.Fprintf(out, " [D] Deny (Default) - Strictly block execution and maintain containment\n")
 	fmt.Fprintf(out, "================================================================================\n")
 	fmt.Fprintf(out, "[BAP HITL] Enter choice [o/s/p/g/D]: ")
