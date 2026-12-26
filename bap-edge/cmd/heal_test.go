@@ -185,6 +185,37 @@ func TestHealRepointsADeadHookAtTheAdapterWhenItExists(t *testing.T) {
 	}
 }
 
+func TestHealRefreshesAnOutdatedHookCopy(t *testing.T) {
+	env := healTestEnv(t)
+	writeFile(t, filepath.Join(env.UserBin, "bapedge.exe"), "new")
+	stale := filepath.Join(env.UserBin, "plugins", "claude", "scripts", "bap-hook-adapter.exe")
+	current := filepath.Join(env.UserBin, "plugins", "codex", "scripts", "bap-hook-adapter.exe")
+	writeFile(t, stale, "old")
+	writeFile(t, current, "new")
+
+	issues := findHealIssues(env)
+	if len(issues) != 1 || issues[0].ID != "HEAL-006" || len(issues[0].Paths) != 1 || issues[0].Paths[0] != stale {
+		t.Fatalf("only the outdated copy may be flagged: %+v", issues)
+	}
+	// It replaces what enforces the hooks, so it needs the human code.
+	stubChallenge(t, false)
+	var out bytes.Buffer
+	_ = runHeal([]string{"--apply"}, &out, env, bufio.NewReader(strings.NewReader("")), nil)
+	if got, _ := os.ReadFile(stale); string(got) != "old" {
+		t.Fatalf("a refused code must leave the copy alone, got %q", got)
+	}
+	stubChallenge(t, true)
+	if err := runHeal([]string{"--apply"}, &out, env, bufio.NewReader(strings.NewReader("")), nil); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if got, _ := os.ReadFile(stale); string(got) != "new" {
+		t.Errorf("the copy was not refreshed, got %q", got)
+	}
+	if kept, _ := filepath.Glob(filepath.Join(env.StateDir, "quarantine", "*", "*.before")); len(kept) != 1 {
+		t.Errorf("the old copy must be kept: %v", kept)
+	}
+}
+
 func TestHealSetsAsideExpiredApprovalsOnly(t *testing.T) {
 	env := healTestEnv(t)
 	expired := &authz.PendingApproval{ID: "req-old", Status: "pending", CreatedAt: env.Now.Add(-48 * time.Hour), ExpiresAt: env.Now.Add(-24 * time.Hour)}

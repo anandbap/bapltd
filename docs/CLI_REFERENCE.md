@@ -573,6 +573,7 @@ Repairs what BAP itself left broken. Other components print `HEAL-nnn: <problem>
 | `HEAL-003` | debris | A replay `*.cursor` file whose archive is gone | Quarantine |
 | `HEAL-004` | debris | An approval request that expired undecided and is still on disk | Quarantine |
 | `HEAL-005` | debris | `identity.addr` names an identity service that is no longer listening | Quarantine (`bapedge identity serve` writes a fresh one) |
+| `HEAL-006` | config | A plugin's `bap-hook-adapter.exe` under the user `bin` folder differs from the installed `bapedge.exe`, so its hooks may run older rules (Windows) | Copy the installed program over it; the old copy is kept in quarantine |
 
 `bapedge status` prints a `HOOK COMMANDS` section (does every registered hook point at a file that exists) and a `SELF-HEAL` section; `bapedge doctor` and `history --review` report the same IDs.
 
