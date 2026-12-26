@@ -137,6 +137,11 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 		refuse("grant rules: database certificates are issued only while grant rules are enforced")
 		return
 	}
+	// The role is rechecked too, so blocking it also stops an agent already running.
+	if !s.stillTrusted(inst) {
+		refuse("agent approval required: " + inst.Definition + " is not approved")
+		return
+	}
 	if reason := s.lineageRefusal(rules, inst, dbcert.Action, req.Resource); reason != "" {
 		refuse(reason)
 		return

@@ -183,6 +183,30 @@ func TestDatabaseCertificateNeedsAnEnforcedGrantRule(t *testing.T) {
 	}
 
 	rules(true, "test", reader)
+	// Blocking the role stops a running agent too, while the grant rule still names its type.
+	decide := func(decision string) {
+		t.Helper()
+		for _, a := range s.policyStore.AgentApprovals() {
+			if a.Fingerprint == inst.Fingerprint {
+				if _, err := s.policyStore.DecideAgentApproval(a.ID, decision, 1, "", false); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		}
+		t.Fatal("the instance has no approval")
+	}
+	decide("block")
+	if code, body := request(reader, 0); code != http.StatusForbidden || !strings.Contains(body, "not approved") {
+		t.Fatalf("certificate issued to a blocked role: %d %s", code, body)
+	}
+	if _, body := check("proxy-token", inst.ID); allowed(body) {
+		t.Fatalf("session of a blocked role allowed: %s", body)
+	}
+	decide("approve")
+	if _, body := check("proxy-token", inst.ID); !allowed(body) {
+		t.Fatalf("session refused after the role was approved again: %s", body)
+	}
 	if _, _, err := s.instances.RevokeSubtree(inst.ID, "test"); err != nil {
 		t.Fatal(err)
 	}
