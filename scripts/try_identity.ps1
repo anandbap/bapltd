@@ -38,7 +38,7 @@ try {
         if (-not (Test-Path "$Dir\edge-state\credentials.json")) { throw "Run .\scripts\try_identity.ps1 first." }
         $env:BAP_STATE_DIR = "$Dir\edge-state"
         $py = (Get-Content "$Dir\python.txt")
-        & $edge identity run --definition $Role -- $py "$Dir\agent.py" $edge $Role
+        & $edge identity run --definition $Role -- $py -I "$Dir\agent.py" $edge $Role
         return
     }
 
@@ -66,7 +66,7 @@ try {
     @'
 import subprocess, sys
 edge, me = sys.argv[1], sys.argv[2]
-print("commands: whoami, grant, child, quit", flush=True)
+print("commands: whoami, grant, ask, child, quit", flush=True)
 while True:
     print(me + "> ", end="", flush=True)
     word = sys.stdin.readline().split()
@@ -76,8 +76,10 @@ while True:
         subprocess.run([edge, "identity", "whoami", "--wait", "5s"])
     elif word[0] == "grant":
         subprocess.run([edge, "identity", "grant", "--action", "GET", "--resource", "/orders/1001", "--max-uses", "1"])
+    elif word[0] == "ask":
+        subprocess.run([edge, "access", "request", "--action", "GET", "--resource", "/orders-archive", "--why", "trying access requests"])
     elif word[0] == "child":
-        subprocess.run([edge, "identity", "spawn", "--definition", "builder", "--", sys.executable, __file__, edge, "builder"])
+        subprocess.run([edge, "identity", "spawn", "--definition", "builder", "--", sys.executable, "-I", __file__, edge, "builder"])
     print(flush=True)
 '@ | Set-Content "$Dir\agent.py"
 
