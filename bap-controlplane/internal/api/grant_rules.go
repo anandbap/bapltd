@@ -2,9 +2,7 @@ package api
 
 import (
 	"strings"
-	"time"
 
-	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/instances"
 	"bap-controlplane/internal/policy"
 )
@@ -12,23 +10,11 @@ import (
 // grantRuleRefusal returns why the grant rules refuse this instance the operation, or "" when they
 // allow it. Every path that gives an agent instance authority must ask.
 func (s *Server) grantRuleRefusal(inst *instances.Instance, action, resource string) string {
-	reason := s.lineageRefusal(s.policyStore.GrantDecider(), inst, action, resource)
-	// A registration wide enough to ask for anything still gets one named operation at a time.
-	if strings.Trim(action, "*/ ") == "" || strings.Trim(resource, "*/ ") == "" {
-		reason = "a grant is for one action and resource: name both, and neither may be empty, * or /"
-	}
-	// Rechecked at every grant, so a block or an expiry also stops an agent already running.
-	if !s.stillTrusted(inst) {
-		reason = "agent approval required: " + inst.Definition + " is not approved"
-	}
-	if reason == "" {
-		return ""
-	}
-	if s.auditStore != nil {
-		_, _ = s.auditStore.Ingest([]audit.Event{{
-			Source: "controlplane-grants", Executable: "GRANT_RULES", FullCommand: "grant " + inst.ID,
-			Decision: "DENY", Reason: reason, Timestamp: time.Now().UTC().Format(time.RFC3339),
-		}})
+	// The kill switch and the host's scopes are checked where the grant is issued.
+	layer, reason := s.permissionRefusal(permissionQuery{inst: inst, action: action, resource: resource,
+		skipKillSwitch: true, skipScopes: true})
+	if layer != "" {
+		s.auditRefusal(layer, "GRANT_RULES", "grant "+inst.ID, reason)
 	}
 	return reason
 }

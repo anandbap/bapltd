@@ -1866,7 +1866,8 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 	if err := s.checkGrantRun(req.SessionID, agent.InstanceID, agent.AppID, owner); err != nil {
 		return types.AcquireGrantResponse{}, http.StatusForbidden, err.Error()
 	}
-	if s.policyStore.GetBundle().KillSwitch {
+	if s.fleetFrozen() {
+		s.auditRefusal(layerKillSwitch, "ISSUE_GRANT", "grant for "+agent.AgentID, "Fleet is frozen")
 		return types.AcquireGrantResponse{}, http.StatusForbidden, "Fleet is frozen"
 	}
 	// Verify binary hash hasn't drifted or been modified
@@ -1887,6 +1888,7 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 			return types.AcquireGrantResponse{}, http.StatusForbidden, "Parent grant is revoked: " + reason
 		}
 		if attErr := authz.VerifyAttenuation(parentClaims.Scopes, req.Scopes, parentClaims.Resource, req.Resource, parentClaims.Action, req.Action); attErr != nil {
+			s.auditRefusal(layerDelegation, "ISSUE_GRANT", "grant for "+agent.AgentID, attErr.Error())
 			raw, _ := json.Marshal(map[string]any{
 				"error":   "PrivilegeEscalationBlocked",
 				"message": attErr.Error(),
@@ -1905,6 +1907,12 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 	bundle := s.policyStore.GetBundle()
 	policyVersion := fmt.Sprintf("v%d-%s", bundle.Version, bundle.Digest)
 
+	// Only the scopes here: the callers ask about the instance's role and rules.
+	if layer, reason := s.permissionRefusal(permissionQuery{action: req.Action, resource: req.Resource, scopes: agent.PermittedScopes,
+		skipKillSwitch: true, skipRoleTrust: true, skipRules: true}); layer != "" {
+		s.auditRefusal(layer, "ISSUE_GRANT", "grant for "+agent.AgentID, reason)
+		return types.AcquireGrantResponse{}, http.StatusForbidden, "Failed to mint authority token: " + reason
+	}
 	token, expiresAt, grantID, err := s.minter.MintGrant(
 		agent,
 		req.BinaryHash,
@@ -1918,6 +1926,9 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 		mods...,
 	)
 	if err != nil {
+		if strings.Contains(err.Error(), "requested scope") {
+			s.auditRefusal(layerScopes, "ISSUE_GRANT", "grant for "+agent.AgentID, err.Error())
+		}
 		return types.AcquireGrantResponse{}, http.StatusForbidden, "Failed to mint authority token: " + err.Error()
 	}
 	tokenType := "Bearer"
@@ -1976,7 +1987,10 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.policyStore.GetBundle().KillSwitch {
+	if s.fleetFrozen() {
+		if c, err := s.minter.Verify(parentToken); err == nil {
+			s.auditRefusal(layerKillSwitch, "DELEGATE", "delegate from "+c.Instance, "Fleet is frozen")
+		}
 		writeError(w, http.StatusForbidden, "Fleet is frozen")
 		return
 	}
@@ -2084,6 +2098,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "PrivilegeEscalationBlocked") {
+			s.auditRefusal(layerDelegation, "DELEGATE", "delegate to "+childInst.ID, err.Error())
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
 			_ = json.NewEncoder(w).Encode(map[string]any{

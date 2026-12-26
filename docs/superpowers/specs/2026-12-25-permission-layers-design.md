@@ -1,6 +1,6 @@
 # Permission layers checked in one place (NEW-59)
 
-Status: the database gap below is fixed and the control plane tests pass. The shared function is not built.
+Status: the database gap below is fixed and the control plane tests pass. The shared function is built and its tests pass.
 
 ## Why
 
@@ -48,8 +48,10 @@ both refuse.
 
 - One function in `internal/api` takes what the path has (host, instance, action, resource, and
   whether grant rules must be enforced) and returns the refusing layer and reason, or nothing.
-- It asks the layers in this order: kill switch, permitted scopes, grant rules, role trust, delegation.
-- It writes no audit event. The caller audits, as now, and adds the layer name. The session recheck runs
+- It asks the layers in this order: kill switch, role trust, grant rules (including "rules must be
+  enforced" first), permitted scopes. This keeps which refusal wins. Delegation is labelled where its
+  proofs are checked.
+- It writes no audit event. The caller records the refusal with the layer name. The session recheck runs
   often, so auditing inside would flood the log.
 - The scope check inside `authz/grants.go` stays as a backstop.
 
