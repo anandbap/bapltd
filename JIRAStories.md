@@ -67,7 +67,7 @@ Limits:
 
 Usability:
 - `status` and `heal` report a plugin hook program that differs from the installed `bapedge` (HEAL-006):
-  written 2026-12-26, not yet tested. Found when an outdated copy refused a connector tool with no approval
+  done 2026-12-26, Go tests pass. Found when an outdated copy refused a connector tool with no approval
   possible.
 - Done 2026-12-26, Go tests pass (the `/agents` page and Python SDK not yet tried): a request survives its agent exiting and the next run of the same
   program picks it up; a missing script has its own refusal; `/agents` can clear a pending request without
