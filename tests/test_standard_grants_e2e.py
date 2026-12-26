@@ -297,7 +297,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
     def test_10_grant_rules_decide_which_agent_type_gets_a_grant(self):
         def rules(enforce, *wanted):
             body = {"grant_rules": {"enforce": enforce, "rules": [
-                {"agent_type": a, "action": "financial.records.read", "resource": RECORDS} for a in wanted]}}
+                {"agent_type": a, "action": "financial.records.read", "resource": RECORDS, "months": 1} for a in wanted]}}
             status, out = call(self.cp + "/api/v1/admin/policy/settings", "POST", body, {"X-BAP-Admin-Token": ADMIN_TOKEN})
             self.assertEqual(status, 200, out)
 

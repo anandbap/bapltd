@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -17,6 +18,17 @@ type PathPermission struct {
 	GrantedAt time.Time `json:"granted_at"`
 	GrantedBy string    `json:"granted_by"`
 	SessionID string    `json:"session_id,omitempty"`
+	Until     time.Time `json:"until"`
+}
+
+// sessionTrust is how long a session-scoped grant lasts: its file outlives the session.
+const sessionTrust = 24 * time.Hour
+
+// Live reports whether the grant still holds. One with no expiry, or with one further off than the
+// longest that can be asked for, never does.
+func (p PathPermission) Live() bool {
+	now := time.Now()
+	return now.Before(p.Until) && p.Until.Before(now.AddDate(0, 12, 1))
 }
 
 // PermissionsStore encapsulates persistent trusted paths for a scope.
@@ -210,7 +222,7 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 	if sessionID != "" {
 		sessionFile := GetSessionPermissionsPath(workspaceRoot, sessionID)
 		for _, p := range readPermissionsFile(sessionFile) {
-			if IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+			if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
 				return true, "session"
 			}
 		}
@@ -218,7 +230,7 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 		if sessionID != "default" {
 			defaultFile := GetSessionPermissionsPath(workspaceRoot, "default")
 			for _, p := range readPermissionsFile(defaultFile) {
-				if IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+				if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
 					return true, "session"
 				}
 			}
@@ -228,7 +240,7 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 	// 2. Check Project Scope
 	projectFile := GetProjectPermissionsPath(workspaceRoot)
 	for _, p := range readPermissionsFile(projectFile) {
-		if IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+		if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
 			return true, "project"
 		}
 	}
@@ -236,7 +248,7 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 	// 3. Check Global Scope
 	globalFile := GetGlobalPermissionsPath()
 	for _, p := range readPermissionsFile(globalFile) {
-		if IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+		if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
 			return true, "global"
 		}
 	}
@@ -266,8 +278,16 @@ func actionMatches(actions []string, requested string) bool {
 }
 
 // GrantPermission records authorization for a target path under the specified scope.
-// Scope: "session", "project", or "global".
+// Scope: "session", "project", or "global". A session grant lasts 24 hours, the others one month.
 func GrantPermission(workspaceRoot, sessionID, targetPath, scope string, actions []string) error {
+	return GrantPermissionFor(workspaceRoot, sessionID, targetPath, scope, actions, 1)
+}
+
+// GrantPermissionFor is GrantPermission for 1, 3, 6, 9 or 12 months; a session grant ignores months.
+func GrantPermissionFor(workspaceRoot, sessionID, targetPath, scope string, actions []string, months int) error {
+	if !slices.Contains([]int{1, 3, 6, 9, 12}, months) {
+		return fmt.Errorf("a permission lasts 1, 3, 6, 9 or 12 months, not %d", months)
+	}
 	if targetPath == "" {
 		return fmt.Errorf("target path cannot be empty")
 	}
@@ -287,11 +307,17 @@ func GrantPermission(workspaceRoot, sessionID, targetPath, scope string, actions
 		actions = []string{"write", "delete"}
 	}
 
+	now := time.Now().UTC()
+	until := now.AddDate(0, months, 0)
+	if strings.EqualFold(scope, "session") {
+		until = now.Add(sessionTrust)
+	}
 	perm := PathPermission{
+		Until:     until,
 		Path:      cleanPath,
 		Actions:   actions,
 		Scope:     scope,
-		GrantedAt: time.Now().UTC(),
+		GrantedAt: now,
 		GrantedBy: "user_override",
 		SessionID: sessionID,
 	}

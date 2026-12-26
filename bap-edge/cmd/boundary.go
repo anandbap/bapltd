@@ -71,24 +71,38 @@ func RunEgress(args []string) error {
 			fmt.Println("egress:    (none: the sandbox has no network)")
 		}
 		for _, h := range p.EgressAllow {
-			fmt.Println("egress:    allow", h)
+			fmt.Println("egress:    allow", h, "until", p.Until[h].Format("2006-01-02"))
 		}
 		return nil
 	case "allow":
-		if len(args) < 2 {
-			return fmt.Errorf("usage: bap egress allow HOST[:PORT] (or *.domain)")
+		fs := flag.NewFlagSet("egress allow", flag.ContinueOnError)
+		months := fs.Int("months", 1, "How long the host is allowed: 1, 3, 6, 9 or 12")
+		// The flag may come before or after the host.
+		var hosts []string
+		for rest := args[1:]; ; rest = fs.Args()[1:] {
+			if err := fs.Parse(rest); err != nil {
+				return err
+			}
+			if fs.NArg() == 0 {
+				break
+			}
+			hosts = append(hosts, fs.Arg(0))
 		}
-		next, err := p.AddEgress(args[1])
+		if len(hosts) != 1 {
+			return fmt.Errorf("usage: bap egress allow HOST[:PORT] (or *.domain) [--months 1|3|6|9|12]")
+		}
+		host := hosts[0]
+		next, err := p.AddEgressFor(host, *months)
 		if err != nil {
 			return fmt.Errorf("refused: %w", err)
 		}
-		if err := recordBoundaryApproval("egress", args[1], p.Workspace, "bap-egress-allow"); err != nil {
+		if err := recordBoundaryApproval("egress", host, p.Workspace, "bap-egress-allow"); err != nil {
 			return fmt.Errorf("record approval: %w", err)
 		}
 		if err := next.Save(path); err != nil {
 			return err
 		}
-		fmt.Printf("Allowed egress to %s for %s\n", args[1], p.Workspace)
+		fmt.Printf("Allowed egress to %s for %s, for %d month(s)\n", host, p.Workspace, *months)
 		return nil
 	case "serve":
 		fs := flag.NewFlagSet("egress serve", flag.ContinueOnError)

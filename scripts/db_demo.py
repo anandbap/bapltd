@@ -216,7 +216,7 @@ class ControlPlane:
         g.show("grant rules now", [f"{r['agent_type']} | {r['action']} | {r['resource']}" for r in rules] or "none")
 
     def set_rules(self, *types):
-        self.save_rules([{"agent_type": t, "action": "db.connect", "resource": RESOURCE} for t in types])
+        self.save_rules([{"agent_type": t, "action": "db.connect", "resource": RESOURCE, "months": 1} for t in types])
 
     def database_audit(self):
         """What the proxy and the control plane recorded about database sessions, oldest first."""
@@ -443,8 +443,8 @@ def lab_rule(agent_type, allow):
     state = lab_state()
     cp = ControlPlane(state["url"], state["admin_token"])
     rule = {"agent_type": agent_type, "action": "db.connect", "resource": RESOURCE}
-    others = [r for r in cp.rules() if r != rule]
-    cp.save_rules(others + [rule] if allow else others)
+    others = [r for r in cp.rules() if any(r.get(k) != v for k, v in rule.items())]
+    cp.save_rules(others + [{**rule, "months": 1}] if allow else others)
 
 
 def main():

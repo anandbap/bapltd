@@ -535,7 +535,7 @@ def main():
 
         def set_rules(*actions):
             rules = [{"agent_type": agent_type, "action": a,
-                      "resource": "/llm/*" if a == "llm.chat" else "/orders/*"} for a in actions]
+                      "resource": "/llm/*" if a == "llm.chat" else "/orders/*", "months": 1} for a in actions]
             st, out = g.call(cp + "/api/v1/admin/policy/settings", "POST",
                              {"grant_rules": {"enforce": True, "rules": rules}}, admin)
             if st != 200:

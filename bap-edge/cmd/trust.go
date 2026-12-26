@@ -28,23 +28,20 @@ func RunTrust(args []string) error {
 	sessionIDFlag := fs.String("session-id", os.Getenv("BAP_SESSION_ID"), "Target session ID (for session scope)")
 	actionsFlag := fs.String("actions", "write,delete", "Comma-separated list of allowed actions (write, delete, all)")
 	jsonFlag := fs.Bool("json", false, "Output result in JSON format")
+	monthsFlag := fs.Int("months", 1, "How long a project or global permission lasts: 1, 3, 6, 9 or 12")
 
-	var flagArgs []string
-	var posArgs []string
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
-			flagArgs = append(flagArgs, a)
-		} else {
-			posArgs = append(posArgs, a)
+	// Flags may follow the path, and some take a value, so parse up to each path and carry on.
+	var remaining []string
+	for rest := args; ; {
+		if err := fs.Parse(rest); err != nil {
+			return err
 		}
+		if fs.NArg() == 0 {
+			break
+		}
+		remaining = append(remaining, fs.Arg(0))
+		rest = fs.Args()[1:]
 	}
-	reordered := append(flagArgs, posArgs...)
-
-	if err := fs.Parse(reordered); err != nil {
-		return err
-	}
-
-	remaining := fs.Args()
 	if len(remaining) == 0 || remaining[0] == "list" {
 		return RunPermissions(args)
 	}
@@ -70,7 +67,7 @@ func RunTrust(args []string) error {
 	}
 
 	workspaceRoot := authz.GetWorkspaceRoot()
-	err = authz.GrantPermission(workspaceRoot, *sessionIDFlag, absPath, scope, actionsList)
+	err = authz.GrantPermissionFor(workspaceRoot, *sessionIDFlag, absPath, scope, actionsList, *monthsFlag)
 	if err != nil {
 		return fmt.Errorf("failed to grant permission: %w", err)
 	}
@@ -88,6 +85,11 @@ func RunTrust(args []string) error {
 	fmt.Println("================================================================================")
 	fmt.Printf(" Target Path : %s\n", absPath)
 	fmt.Printf(" Scope       : %s\n", strings.ToUpper(scope))
+	if scope == "session" {
+		fmt.Println(" Expires     : in 24 hours")
+	} else {
+		fmt.Printf(" Expires     : in %d month(s)\n", *monthsFlag)
+	}
 	fmt.Printf(" Actions     : %s\n", strings.Join(actionsList, ", "))
 	fmt.Println(" Read access : implied (the agent can read here under a normal ZSP grant; credential files are never exposed)")
 	fmt.Printf(" Workspace   : %s\n", workspaceRoot)
@@ -177,6 +179,11 @@ func RunPermissions(args []string) error {
 		fmt.Printf(" [%s] %s\n", strings.ToUpper(p.Scope), p.Path)
 		fmt.Printf("    Actions : %s\n", strings.Join(p.Actions, ", "))
 		fmt.Printf("    Granted : %s\n", p.GrantedAt.Format("2006-01-02 15:04:05 UTC"))
+		if p.Live() {
+			fmt.Printf("    Expires : %s\n", p.Until.Format("2006-01-02 15:04:05 UTC"))
+		} else {
+			fmt.Println("    Expires : EXPIRED, grant it again to renew")
+		}
 	}
 	fmt.Println("================================================================================")
 	return nil

@@ -314,7 +314,7 @@ administrator route; the CLI sends the workstation credential, so it is refused.
 
 | Command | Arguments / Flags | Description |
 |---|---|---|
-| `bap trust` | `[--project\|--global\|--session] [--session-id=<id>] [--actions=write,delete] [--json] <path>` | Human-operator cross-folder mutation authorization. Project scope is default; actions default to `write,delete`. `all` is accepted. `read` is not a grant action. Forbidden roots, home and credential locations remain protected. |
+| `bap trust` | `[--project\|--global\|--session] [--session-id=<id>] [--actions=write,delete] [--months=1\|3\|6\|9\|12] [--json] <path>` | Human-operator cross-folder mutation authorization. Every permission expires: project and global after `--months` (default 1), session after 24 hours. Project scope is default; actions default to `write,delete`. `all` is accepted. `read` is not a grant action. Forbidden roots, home and credential locations remain protected. |
 | `bap untrust` | `[--project\|--global\|--session] [--session-id=<id>] <path>` | Human-operator revocation; specify the same scope as the grant. |
 | `bap permissions` | *(none)* | List all active cross-folder authorizations across session, project, and global scopes. |
 
@@ -421,7 +421,7 @@ and do not replace signed policy or corporate egress requirements.
 |---|---|---|
 | `bap run` | `claude [args...]`, or `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | An agent name launches it under governance; after `--`, execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
 | `bap egress list` | *(none)* | Show the current workspace profile and allowed destinations. |
-| `bap egress allow` | `<host[:port]>` or `<*.domain>` | Persist an operator-approved profile destination and approval event. A host without a port covers ports 80 and 443 only; name any other port (`db.example.com:5432`). Does not authorize bypassing a required enterprise gateway. |
+| `bap egress allow` | `<host[:port]>` or `<*.domain>`, `[--months 1\|3\|6\|9\|12]` | Persist an operator-approved profile destination and approval event for `--months` (default 1); run it again to renew. A host without a port covers ports 80 and 443 only; name any other port (`db.example.com:5432`). Does not authorize bypassing a required enterprise gateway. |
 | `bap egress serve` | `[--addr <address>]` | Start the standalone profile proxy; default `127.0.0.1:3128`. A proxy alone does not close other network paths. |
 | `bap learn` | *(none)* | Propose changes from recorded effects belonging to this workspace. |
 | `bap learn report` | *(none)* | JSON metrics, proposals and prediction mismatches. |

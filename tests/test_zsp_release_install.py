@@ -23,7 +23,8 @@ class TestZSPReleaseInstall(unittest.TestCase):
             self.skipTest("Go is required for the native packaging integration test")
         platform_id = build_wheel.get_platform_id()
         ext = ".exe" if sys.platform == "win32" else ""
-        with tempfile.TemporaryDirectory(prefix="bap-zsp-release-") as directory:
+        # Windows can hold a just-run exe for a moment; a failed cleanup must not fail the test.
+        with tempfile.TemporaryDirectory(prefix="bap-zsp-release-", ignore_cleanup_errors=True) as directory:
             fixture = Path(directory)
             canonical = fixture / "dist" / platform_id / "claude-client"
             canonical.mkdir(parents=True)

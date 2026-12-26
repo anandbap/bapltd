@@ -183,7 +183,9 @@ class TestWorkstationSessionSVID(unittest.TestCase):
                 return {"Authorization": f"Bearer {proof}"}
             return {}
         # Use the proof returned by this test's enrollment, without reading local credentials.
-        with mock.patch.object(sdk, "_workstation_headers", side_effect=workstation_headers), BAPSession(
+        # An earlier test can leave a credentials file in the suite's state folder.
+        no_credentials = mock.patch.object(sdk, "get_bap_credentials_path", return_value="")
+        with no_credentials, mock.patch.object(sdk, "_workstation_headers", side_effect=workstation_headers), BAPSession(
             app_id="python-agent",
             instance_id=workstation_inst_id,
             session_id=py_sess_id,
@@ -191,6 +193,8 @@ class TestWorkstationSessionSVID(unittest.TestCase):
             server_url=self.server_url
         ) as py_sess:
             self.assertTrue(py_sess.is_active)
+            # The SDK swallows a failed start, so name it here rather than at the subagent list.
+            self.assertTrue(py_sess.server_registered, "control plane did not accept the SDK session start")
             self.assertEqual(py_sess.instance_id, workstation_inst_id)
             self.assertEqual(py_sess.session_svid, session_svid_py)
 

@@ -25,6 +25,7 @@ type Approver func(host, port string) bool
 type Proxy struct {
 	mu           sync.RWMutex
 	allow        []string
+	until        map[string]time.Time // when each saved host expires
 	Session      string
 	Project      string
 	Log          *learn.Log
@@ -37,7 +38,7 @@ type Proxy struct {
 }
 
 func New(p capability.Profile, log *learn.Log, session string) *Proxy {
-	return &Proxy{allow: append([]string(nil), p.EgressAllow...), Log: log, Session: session, Project: p.Workspace,
+	return &Proxy{allow: append([]string(nil), p.EgressAllow...), until: p.Until, Log: log, Session: session, Project: p.Workspace,
 		Dial: (&net.Dialer{Timeout: 10 * time.Second}).DialContext}
 }
 
@@ -51,7 +52,14 @@ func (p *Proxy) SetAllow(patterns []string) {
 func (p *Proxy) allowed(host, port string) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return capability.MatchEgress(p.allow, host, port)
+	// A saved host can expire while the proxy runs. One with no date was named for this run.
+	live := make([]string, 0, len(p.allow))
+	for _, pattern := range p.allow {
+		if until, dated := p.until[pattern]; !dated || capability.Live(until) {
+			live = append(live, pattern)
+		}
+	}
+	return capability.MatchEgress(live, host, port)
 }
 
 func (p *Proxy) record(host, port, verdict string, human bool) {

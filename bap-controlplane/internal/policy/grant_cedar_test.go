@@ -4,12 +4,13 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func cedarText(s string) *string { return &s }
 
 func TestGrantCedarDecisions(t *testing.T) {
-	rules := GrantRules{Enforce: true, Rules: []GrantRule{{AgentType: "finance", Action: "HTTP:GET", Resource: "/orders/*"}},
+	rules := GrantRules{Enforce: true, Rules: []GrantRule{{AgentType: "finance", Action: "HTTP:GET", Resource: "/orders/*", Until: later}},
 		Cedar: cedarText(`
 forbid(principal, action, resource) when { context.resource like "/orders/private/*" };
 forbid(principal, action, resource) when { context.subagent && context.depth > 2 };
@@ -47,7 +48,7 @@ permit(principal, action, resource) when { context.agent_type == "support" && co
 
 func TestGrantCedarRuleTextIsNotPolicy(t *testing.T) {
 	// A rule value full of Cedar syntax must stay a literal.
-	g := GrantRules{Enforce: true, Rules: []GrantRule{{AgentType: "a", Action: `x"||true||"`, Resource: `/a\"*b*`}}}
+	g := GrantRules{Enforce: true, Rules: []GrantRule{{AgentType: "a", Action: `x"||true||"`, Resource: `/a\"*b*`, Until: later}}}
 	d, err := g.Compile()
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +65,7 @@ func TestGrantCedarRuleTextIsNotPolicy(t *testing.T) {
 }
 
 func TestGrantCedarEvaluationErrorRefuses(t *testing.T) {
-	d, err := GrantRules{Enforce: true, Rules: []GrantRule{{AgentType: "*", Action: "*", Resource: "*"}},
+	d, err := GrantRules{Enforce: true, Rules: []GrantRule{{AgentType: "*", Action: "*", Resource: "*", Until: later}},
 		Cedar: cedarText(`forbid(principal, action, resource) when { context.no_such_attribute == "x" };`)}.Compile()
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +74,8 @@ func TestGrantCedarEvaluationErrorRefuses(t *testing.T) {
 		t.Fatal("a forbid that fails to evaluate must not turn into an allow")
 	}
 }
+
+var later = time.Now().Add(time.Hour)
 
 func TestGrantCedarStore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
@@ -83,7 +86,7 @@ func TestGrantCedarStore(t *testing.T) {
 	if s.GrantDecider().Enforced() {
 		t.Fatal("rules must be off until an admin turns them on")
 	}
-	all := []GrantRule{{AgentType: "*", Action: "*", Resource: "*"}}
+	all := []GrantRule{{AgentType: "*", Action: "*", Resource: "*", Months: 1}}
 	if _, err := s.SetGrantRules(GrantRules{Enforce: true, Rules: all, Cedar: cedarText(`forbid(`)}); !errors.Is(err, ErrGrantRule) {
 		t.Fatalf("policies that do not parse must be refused when saved: %v", err)
 	}

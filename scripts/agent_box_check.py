@@ -407,7 +407,7 @@ try:
     if st != 200:
         sys.exit(f"register-edge: HTTP {st} {reg}")
     st, out = g.call(cp + "/api/v1/admin/policy/settings", "POST", {"grant_rules": {"enforce": True, "rules": [
-        {"agent_type": "boxed", "action": "orders.read", "resource": "/orders/*"}]}}, admin)
+        {"agent_type": "boxed", "action": "orders.read", "resource": "/orders/*", "months": 1}]}}, admin)
     if st != 200:
         sys.exit(f"grant rules: HTTP {st} {out}")
 

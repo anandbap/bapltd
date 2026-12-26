@@ -205,5 +205,7 @@ Permissions that do not expire today, found by reading the code (not an exhausti
 | Agent roles | `bap-controlplane/internal/policy/agent_approvals.go` (`AgentRole`) |
 | Grant rules | `bap-controlplane/internal/policy/grant_rules.go` (`GrantRule`) |
 
-This is its own piece of work, and builds on the "Time-limited approved access" story. It needs a
-design for what an expired record does, and who is warned before it expires.
+Done for all four (roles already had it). Trusted paths and egress allows last one month unless `--months`
+(on `trust` and `egress allow`) says 3, 6, 9 or 12; session trust lasts 24 hours; each grant rule is saved with its months. An expired or
+undated record grants nothing. Still open: warning before expiry; an admin's own Cedar `permit` text and a
+session's `approved_commands` have no expiry.

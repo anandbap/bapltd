@@ -122,7 +122,10 @@ func (a *agentActivity) snapshot(current []policy.GrantRule) ([]agentCall, []sug
 	}
 	have := map[policy.GrantRule]bool{}
 	for _, r := range current {
-		have[r] = true
+		// A rule that has lapsed is worth suggesting again.
+		if time.Now().Before(r.Until) {
+			have[r.Key()] = true
+		}
 	}
 	suggested := []suggestedRule{}
 	// The table holds what every node on the database has seen.

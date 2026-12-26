@@ -17,9 +17,21 @@ the environment it passes to its subprocess.
 import atexit
 import os
 import shutil
+import socket
 import tempfile
+import urllib.parse
 
 _ISOLATED_DIR = None
+
+
+def listening(url):
+    """True if something accepts connections at url; tests that need a running server skip otherwise."""
+    target = urllib.parse.urlsplit(url)
+    try:
+        with socket.create_connection((target.hostname, target.port or (443 if target.scheme == "https" else 80)), 1):
+            return True
+    except OSError:
+        return False
 
 if os.environ.get("BAP_TEST_REAL_STATE") != "1":
     _ISOLATED_DIR = tempfile.mkdtemp(prefix="bap-pytest-state-")
