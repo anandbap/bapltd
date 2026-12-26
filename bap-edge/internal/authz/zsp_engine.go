@@ -141,7 +141,8 @@ func (e *ZSPEngine) AuthorizeTaskEnvelope(env *types.TaskAuthorizationEnvelope, 
 	}
 	// 4c. Step-up auto-approve (BAP-1100) must never cover effects the policy marks no_auto_approve:
 	// publishing, destructive, administrative and network-egress effects always need a real human.
-	if env.AuthorizedBy.DelegationType == DelegationAutoApprove || env.AuthorizedBy.DelegationType == DelegationRememberedRule {
+	fromRule := env.AuthorizedBy.DelegationType == DelegationRememberedRule || env.AuthorizedBy.DelegationType == DelegationProgramException
+	if env.AuthorizedBy.DelegationType == DelegationAutoApprove || fromRule {
 		var never []PairDecision
 		for _, d := range ev.NeedsApproval {
 			if d.NoAutoApprove {
@@ -152,7 +153,7 @@ func (e *ZSPEngine) AuthorizeTaskEnvelope(env *types.TaskAuthorizationEnvelope, 
 			return nil, fmt.Errorf("%w: %s (step-up auto-approve never covers this effect)", ErrHighRiskApprovalRequired, FormatPairs(never))
 		}
 	}
-	remembered := env.AuthorizedBy.DelegationType == DelegationRememberedRule && e.rememberedRule != nil &&
+	remembered := fromRule && e.rememberedRule != nil &&
 		allIn(allowedActions, e.rememberedRule.Actions) && allIn(allowedResources, e.rememberedRule.Resources)
 	if len(ev.NeedsApproval) > 0 && !remembered && !isOutOfBandApproved(env) {
 		return nil, fmt.Errorf("%w: %s", ErrHighRiskApprovalRequired, FormatPairs(ev.NeedsApproval))

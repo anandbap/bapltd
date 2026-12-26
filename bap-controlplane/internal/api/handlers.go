@@ -2698,6 +2698,10 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
 				Enforce             *bool   `json:"enforce"`
 			} `json:"write_approval"`
+			ProgramException *struct {
+				Add    *policy.ProgramException `json:"add"`
+				Remove string                   `json:"remove"`
+			} `json:"program_exception"`
 			Danger *struct {
 				Asset   string  `json:"asset_id"`
 				Option  string  `json:"option"`
@@ -2709,6 +2713,36 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+			return
+		}
+		if pe := req.ProgramException; pe != nil {
+			// Organization-wide, sent on its own, so that a refused request changes nothing.
+			if req.Danger != nil || req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
+				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil || strings.TrimSpace(req.AssetID) != "" ||
+				(pe.Add == nil) == (pe.Remove == "") {
+				writeError(w, http.StatusBadRequest, "program_exception must be sent on its own, with either add or remove")
+				return
+			}
+			var err error
+			var what string
+			if pe.Add != nil {
+				err = s.policyStore.AddProgramException(*pe.Add)
+				added, _ := json.Marshal(pe.Add)
+				what = "added " + string(added)
+			} else {
+				err = s.policyStore.RemoveProgramException(pe.Remove)
+				what = "removed " + pe.Remove
+			}
+			if errors.Is(err, policy.ErrProgramException) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
+				return
+			}
+			record("policy-settings --program_exception "+what, "Program exception "+what)
+			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if req.Danger != nil {

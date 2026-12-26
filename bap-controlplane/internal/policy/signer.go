@@ -259,6 +259,9 @@ func CanonicalBundlePayload(b Bundle, assetID string) []byte {
 	if enc := EncodePermissionTiers(normalizePermissionTiers(b.PermissionTiers)); enc != "" {
 		payload += "permission_tiers=" + enc + "\n"
 	}
+	if enc := EncodeProgramExceptions(b.ProgramExceptions); enc != "" {
+		payload += "program_exceptions=" + enc + "\n"
+	}
 	if b.ValidUntil != "" {
 		payload += "valid_until=" + b.ValidUntil + "\n"
 	}

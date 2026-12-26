@@ -123,6 +123,11 @@ continue to apply; automation does not convert `approve` or `deny` into `allow`.
   `approve-network-egress`, so those always need a real human even while auto-approve is on, and none
   of them can be remembered. A mixed ask is refused as a whole.
 * `..` anywhere in a resource is never considered in-boundary.
+* **Program exceptions** (control plane, "Program exceptions") let one exact program file, matched by
+  SHA-256 and kept outside the workspace, run without the approval that unknown programs need. They lift
+  nothing else, and BAP does not check what the program then does. Update BAP on
+  every machine before adding the first one, or older versions reject the signed policy and fail closed.
+  See [the design](superpowers/specs/2026-12-26-program-exceptions-design.md).
 
 ### Variables in front of a command
 

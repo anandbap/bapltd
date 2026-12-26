@@ -32,8 +32,9 @@ and the HITL and ZSP Python tests passed. Left:
 - Decide which other checks can be approved for a session (NEW-22).
 - `git reset --hard`, `clean`, `rm` and `branch -D` always need a person: no remembered rule or auto-approve
   window: written 2026-12-26, not yet tested.
-- Idea, not designed: signed, narrow exceptions for a company's own programs (file hash or publisher, one
-  named rule, owner and expiry; never credentials or policy files).
+- Program exceptions (signed, by file hash, with owner and expiry; control plane screen): written
+  2026-12-26, not yet tested. Not done: publisher signatures, programs found through `PATH`.
+  [Design](docs/superpowers/specs/2026-12-26-program-exceptions-design.md).
 - Read the session's own tool results (NEW-41 item 1). Items 2 (a quoting refusal no longer reads as
   permanent) and 4 (`bapedge version` and `status` run without approval) were found already fixed on
   2026-12-26.
