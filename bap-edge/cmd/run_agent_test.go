@@ -26,7 +26,7 @@ func TestAnAgentNamedByItsFileIsNotRunAsAPlainProgram(t *testing.T) {
 }
 
 func TestUnverifiedAgentIsRefused(t *testing.T) {
-	for _, agent := range []string{"codex", "copilot", "opencode", "antigravity"} {
+	for _, agent := range []string{"copilot", "opencode", "antigravity"} {
 		if err := RunRun([]string{agent}); err == nil || !strings.Contains(err.Error(), "not supported yet") {
 			t.Errorf("%s: %v", agent, err)
 		}

@@ -78,8 +78,9 @@ bap run claude-code [args...] # Alias
 * `--server=<url>`: Override control plane URL for this session (defaults to global setting in `bap-config.json`).
 * `--no-hooks`: Restricted development option in the shared parser; requires developer override. The deterministic Claude launcher rejects it even with override.
 
-Claude does not start without an identity. `bap run` does not support Codex, Copilot,
+Claude does not start without an identity. `bap run` does not support Copilot,
 OpenCode or Antigravity yet: their hooks are not verified.
+
 Claude owns `--settings` and `--setting-sources`; downstream flags that
 conflict with its registration ownership are rejected. It selects one effective BAP
 registration per lifecycle event, reuses managed registrations, preserves source
@@ -89,6 +90,23 @@ reconciliation. Mandatory managed conflicts remain explicit errors. Network/5xx
 outages during a session retain local enforcement and queued reporting; a new launch needs
 the control plane, for the identity. Revocation, missing
 authority and enrollment failures are not converted into permission to run.
+
+```powershell
+bap run codex [args...]       # Launch Codex under a managed install
+```
+
+`bap run codex` is **not yet proven on a real install**: it checks that the managed files are in
+place and that the installed hook answers, not that Codex loads them. It starts Codex only when:
+
+* `bapedge managed install --clients codex ...` has been run, by this version of bapedge (Windows and
+  Linux only);
+* the identity service gives Codex an identity. Unapproved, it can request registration but does not
+  run, restricted or otherwise.
+
+It adds `--no-daemon`, so that Codex does not hand the work to its shared background server, which
+has no identity. It refuses the flags and subcommands that switch the hook or sandbox off or move the
+run elsewhere or run another program as Codex, such as `--yolo`, `--disable`, `-c`, `--profile`, `--remote`, `--trust`, `sandbox` and
+`--sandbox danger-full-access`.
 
 #### `bap client`
 
@@ -419,7 +437,7 @@ and do not replace signed policy or corporate egress requirements.
 
 | Command | Flags / operands | Behavior |
 |---|---|---|
-| `bap run` | `claude [args...]`, or `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | An agent name launches it under governance; after `--`, execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
+| `bap run` | `claude [args...]`, `codex [args...]`, or `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | An agent name launches it under governance; after `--`, execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
 | `bap egress list` | *(none)* | Show the current workspace profile and allowed destinations. |
 | `bap egress allow` | `<host[:port]>` or `<*.domain>`, `[--months 1\|3\|6\|9\|12]` | Persist an operator-approved profile destination and approval event for `--months` (default 1); run it again to renew. A host without a port covers ports 80 and 443 only; name any other port (`db.example.com:5432`). Does not authorize bypassing a required enterprise gateway. |
 | `bap egress serve` | `[--addr <address>]` | Start the standalone profile proxy; default `127.0.0.1:3128`. A proxy alone does not close other network paths. |

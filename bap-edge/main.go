@@ -40,7 +40,7 @@ Zero-Trust Governance & HITL Authorization:
   recommend    Inspect a blocked call and recommend it to the control plane as benign for administrator approval (--status shows outcomes)
 
 Execution & Protocol Integration:
-  run          run claude: launch a governed agent. run -- <command>: run it in a process boundary
+  run          run claude|codex: launch a governed agent. run -- <command>: run it in a process boundary
   egress       List, approve or serve the workspace profile's egress destinations
   learn        Inspect recorded effects and review/apply workspace-scoped proposals
   showcase     Run isolated five-layer diagnostics and write a workspace evidence report

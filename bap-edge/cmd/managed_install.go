@@ -94,11 +94,9 @@ func (l managedLayout) clientFile(client string) (managedFile, error) {
 		if strings.Contains(dir, "'") {
 			return managedFile{}, errors.New("the install directory must not contain a quote")
 		}
-		managedDirKey, commandKey, command := "managed_dir", "command", posix("codex")
+		managedDirKey, commandKey, command := "managed_dir", "command", l.codexHookCommand()
 		if l.goos == "windows" {
 			managedDirKey, commandKey = "windows_managed_dir", "command_windows"
-			// Codex runs this in PowerShell, which needs & before a quoted path; a hook that fails lets the call run.
-			command = fmt.Sprintf(`& "%s" managed-hook --client codex`, hook)
 		}
 		body := fmt.Sprintf(`# Installed by: bapedge managed install
 allow_managed_hooks_only = true

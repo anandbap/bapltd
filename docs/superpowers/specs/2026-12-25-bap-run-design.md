@@ -39,7 +39,7 @@ and rewrite files in the project.
 | Agent | Today | Needed before `bap run` accepts it |
 |---|---|---|
 | claude | native (`bap claude`), process-scoped hooks, identity | move to `bap run`, fail closed, prove handoff live |
-| codex | script if found, else plain start | hooks verified from `plugins/codex` or `managed install` |
+| codex | native, managed install, identity; live proof of managed loading pending | hooks verified from `plugins/codex` or `managed install` |
 | copilot | script; writes session and MCP files, no hooks file | hooks verified from `plugins/copilot` or `managed install` |
 | opencode | script; MCP and rules file only | `plugins/opencode` verified to block |
 | antigravity | script; MCP and rules file only | `plugins/antigravity` verified to block |

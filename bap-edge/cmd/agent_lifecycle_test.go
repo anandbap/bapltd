@@ -5,7 +5,7 @@ import (
 )
 
 func TestAllCodingClientsHaveSharedLifecycleAndIndependentLayerCoverage(t *testing.T) {
-	for _, client := range []string{"codex", "agy", "copilot", "opencode"} {
+	for _, client := range []string{"agy", "copilot", "opencode"} {
 		t.Run(client, func(t *testing.T) {
 			spec, ok := governedAgent(client)
 			if !ok || spec.Client == "" || len(spec.Executables) == 0 || len(spec.WindowsScripts) == 0 || len(spec.POSIXScripts) == 0 {
