@@ -535,7 +535,7 @@ The OpenCode plugin fails open: if the adapter cannot start or prints nothing pa
 | Checks | `check_capability_claims.py`, `check_cli_reference.py`, `check_launchers*.sh`, `check_stale_copies.*`, `agent_box_check.py`, `identity_linux_check.py`, `probe_production_readiness.py`, `pilot_qualification.py`, `verify_sts*`, `validate_local_orders.py` |
 | Operations | `review_session.*`, `watch_session.*`, `supervise_controlplane.*`, `close_sessions.py`, `bap_doctor.*`, `bap_harness.*` |
 | Benchmarks | `benchmark_broker.py`, `benchmark_25k_scaling.py`, `benchmark_concurrency_render.py`, `benchmark_ollama.py` |
-| Demos | `identity_demo*.py`, `grant_demo.py`, `db_demo.py`, `codex_demo.py`, `codex_api_demo.py`, `langchain_agent.py`, `mcp_demo.py`, `spiffe_*demo*.py`, `envoy_standard_demo.py`, `demo_actions.py`, `agent_dashboard_demo.py`, `launch_fleet.py`, `Show-BapStory.ps1`; root `demo_*.py`, `a11.py`; `envoy/demo_envoy*` |
+| Demos | `identity_demo*.py`, `grant_demo.py`, `db_demo.py`, `codex_api_demo.py`, `langchain_agent.py`, `mcp_demo.py`, `spiffe_*demo*.py`, `envoy_standard_demo.py`, `demo_actions.py`, `agent_dashboard_demo.py`, `launch_fleet.py`, `Show-BapStory.ps1`; root `demo_*.py`, `a11.py`; `envoy/demo_envoy*` |
 | Spikes | `scripts/spikes/*.ps1` (AppContainer experiments) |
 | Manual trial | `try_identity.ps1`: builds into the repo, copies to `%USERPROFILE%\bap-try` and runs a private control plane, test enrollment and identity service there (`agent`, `stop`); see `docs/TRY_IDENTITY_AND_ROLES.md` |
 
