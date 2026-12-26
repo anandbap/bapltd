@@ -36,6 +36,8 @@ and the HITL and ZSP Python tests passed. Left:
 - One function evaluates the five layers for every caller (token exchange, delegation, SVID, database
   certificate, database sessions, and any other found).
 - It logs which layer refused. No change to what is allowed.
+- [Design](docs/superpowers/specs/2026-12-25-permission-layers-design.md). First, one change: database certificates
+  and open sessions now recheck the role, as other paths do (tests pass). The shared function is not built.
 
 ### 3. Time-limited, approved access
 Starts after story 2, so expiry is checked in one place.

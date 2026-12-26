@@ -120,6 +120,9 @@ func (s *Server) databaseAccess(instanceID, resource string) error {
 	if !rules.Enforced() {
 		return errors.New("grant rules are not enforced")
 	}
+	if !s.stillTrusted(inst) {
+		return errors.New("agent approval required: " + inst.Definition + " is not approved")
+	}
 	if reason := s.lineageRefusal(rules, inst, dbcert.Action, resource); reason != "" {
 		return errors.New(reason)
 	}
