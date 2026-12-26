@@ -25,7 +25,7 @@ func TestHarnessToolsNeedNoPermit(t *testing.T) {
 			t.Errorf("%s with a file target must be checked", tool)
 		}
 	}
-	for _, tool := range []string{"Write", "Bash", "Agent", "mcp__other__update_plan"} {
+	for _, tool := range []string{"Write", "Bash", "mcp__other__update_plan"} {
 		if IsHarnessOnlyToolCall(tool, "") {
 			t.Errorf("%s must be checked", tool)
 		}

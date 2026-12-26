@@ -47,6 +47,11 @@ var harnessOnlyTools = map[string]bool{
 	"skill": true, "askuserquestion": true, "todowrite": true,
 	"taskcreate": true, "taskupdate": true, "tasklist": true, "taskget": true,
 	"mcp__ccd_turn__update_plan": true, "mcp__ccd_turn__wrap_up": true,
+	// Starting a subagent: every tool it uses is checked on its own.
+	"agent": true, "task": true, "subagent": true, "search_code_subagent": true,
+	"invoke_subagent": true, "run_subagent": true, "runsubagent": true,
+	// Claude Code plan mode and reading output of its own background work.
+	"enterplanmode": true, "exitplanmode": true, "taskoutput": true, "bashoutput": true,
 	// Withdraws a task card the agent itself proposed.
 	"mcp__ccd_session__dismiss_task": true,
 }

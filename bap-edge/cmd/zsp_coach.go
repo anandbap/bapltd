@@ -140,6 +140,12 @@ func sessionNote(zspDir string, p authz.PendingApproval, ttl time.Duration) (sco
 	if err != nil {
 		return "", "", err
 	}
+	if tool, ok := authz.SessionApprovableTool(p); ok {
+		return scope, fmt.Sprintf("\n[BAP] Approving for this session will let session %s call %s with any arguments, for %d hour(s), in %s.\n"+
+			"  BAP checks this tool's name, not what it does: a connector that runs commands or sends messages can do so\n"+
+			"  without asking again, and commands a person normally runs are not handed over. Use --once for one call.\n",
+			p.SessionID, tool, int(ttl.Hours()), p.Workspace), nil
+	}
 	return scope, fmt.Sprintf("\n[BAP] Approving for this session will let session %s run without asking:\n"+
 		"    %s   (for %d hour(s), in %s)\n"+
 		"  It runs the code in that folder as it is at the time, including code the agent writes later.\n"+

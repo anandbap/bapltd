@@ -8,14 +8,15 @@ These are drafts kept in the repository; the real Jira was not checked. Ticket t
 ## Active, in order
 
 ### Connector tools: checked everywhere, and approvable (NEW-41 item 5)
-Chosen 2026-12-25 for design; no code yet.
+Done 2026-12-25: Go tests and a live `bapedge run claude` check passed. Developer approves once per tool per session
+([design](docs/superpowers/specs/2026-12-25-connector-tool-approval-design.md),
+[plan](docs/superpowers/plans/2026-12-25-connector-tool-approval.md)). The problem was:
 - The standalone hook (`cchook/interceptor.go`) allows a tool that is not a shell and names no command or
   target, a connector tool that sends or deletes included. From reading the code.
 - `bap run claude` and the managed hook refuse such a tool, and no approval or rule can allow it
   (`TestUngrantableNativeToolRaisesNoApprovalRequest`).
 - The adapter takes `tool_input.command` as a shell command whatever the tool is called, so a connector
   call carrying a harmless command may pass as a local read. From reading the code, not tested.
-- Open: ask once per session for each server and tool, always refuse, or allow and record.
 
 **On hold:** `bap run` for Copilot ([plan](docs/superpowers/plans/2026-12-25-bap-run-copilot.md)), OpenCode
 and Antigravity.

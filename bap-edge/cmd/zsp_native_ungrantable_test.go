@@ -19,7 +19,6 @@ func nativeCheck(tool, id string, extra ...string) []string {
 func TestUngrantableNativeToolRaisesNoApprovalRequest(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "report.log")
 	for name, target := range map[string]struct{ tool, path string }{
-		"unlisted tool without a target":  {"mcp__other__search", ""},
 		"read outside the workspace":      {"Read", outside},
 		"web search naming outside files": {"WebSearch", outside},
 	} {

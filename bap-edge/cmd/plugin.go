@@ -464,7 +464,7 @@ func runPluginAdapter(args []string) error {
 
 	// 6. Check Deduplication against recent standalone hook execution
 	cmdHash := computeCommandHash(command+"|"+toolName, targetFile)
-	if cached, ok := checkDedup(sessionID, cmdHash); command != "" && ok {
+	if cached, ok := checkDedup(sessionID, cmdHash); command != "" && ok && !authz.IsConnectorTool(toolName) {
 		// Output cached decision directly
 		emitPluginDecisionWithSuggestion(client, event, cached.Decision, cached.Reason, cached.Suggestion, cached.Receipt)
 		return nil
@@ -487,6 +487,10 @@ func runPluginAdapter(args []string) error {
 	}
 	if input == nil {
 		input = rawPayload["parameters"]
+	}
+	// A connector's arguments, and those of any tool approved by name, are scanned for credential paths.
+	if authz.IsConnectorTool(toolName) || (command == "" && targetFile == "" && authz.JudgedByName(toolName)) {
+		targetFile = credentialArgument(input)
 	}
 	digest, digestErr := authz.NativeToolInputDigest(input)
 	if digestErr != nil {
@@ -1731,6 +1735,10 @@ func extractCommandAndFile(payload map[string]any) (command, filePath string) {
 		}
 		if p, ok := ti["file_path"].(string); ok && p != "" {
 			filePath = p
+		} else if p, ok := ti["notebook_path"].(string); ok && p != "" {
+			filePath = p
+		} else if p, ok := ti["filePath"].(string); ok && p != "" {
+			filePath = p
 		} else if p, ok := ti["path"].(string); ok && p != "" {
 			filePath = p
 		}
@@ -1982,6 +1990,13 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 	wsRoot := authz.GetWorkspaceRoot()
 	normClient := normalizeClientAppID(client)
 
+	if authz.IsConnectorTool(toolName) {
+		if refusal := refuseConnectorArguments(sessionID, client, command, filePath); refusal != nil {
+			return *refusal
+		}
+		command, filePath = "", ""
+	}
+
 	declaredShell := ""
 	if command != "" {
 		unwrapped, unwrapErr := unwrapPluginBrokerCommand(command, sessionID)
@@ -2122,8 +2137,12 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 		var svid *types.CryptographicAgentSVID
 		var grant *types.TaskGrant
 		var zspErr error
-		if command == "" && len(invocation) > 0 && invocation[0].ID != "" {
-			svid, grant, _, zspErr = authz.AuthorizeNativeToolInvocation(authz.ResolveZSPDir(), sessionID, normClient, toolName, filePath, wsRoot, invocation[0])
+		var nativeCall authz.NativeToolInvocation
+		if len(invocation) > 0 {
+			nativeCall = invocation[0]
+		}
+		if command == "" && (nativeCall.ID != "" || authz.IsConnectorTool(toolName)) {
+			svid, grant, _, zspErr = authz.AuthorizeNativeToolInvocation(authz.ResolveZSPDir(), sessionID, normClient, toolName, filePath, wsRoot, nativeCall)
 		} else {
 			svid, grant, _, zspErr = authz.AuthorizeSessionCommandBatch(
 				authz.ResolveZSPDir(), sessionID, normClient, command, wsRoot, zspChecks, consumeHere, nil,
@@ -2171,6 +2190,8 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 						if len(decision.Denied) > 0 {
 							reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
 							suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), "Action(s) "+suggestedActions+" are")
+						} else if errors.Is(zspErr, authz.ErrMintCapExceeded) {
+							suggestion = permitCapSuggestion
 						} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
 							suggestion = authz.UngrantableNativeSuggestion(zspErr, suggestedActions)
 						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) ||
@@ -2179,7 +2200,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 							if command != "" {
 								pending = raiseShellHITLRequest(command, wsRoot, shell, sessionID, normClient, reqActions, reqResources, zspErr)
 							} else {
-								pending = raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID)
+								pending = raiseNativeHITLRequest(wsRoot, sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, zspErr)
 							}
 							if pending != nil {
 								reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)

@@ -1,6 +1,6 @@
 # Connector tools: checked everywhere, approved per session
 
-Status: proposed, not built.
+Status: built 2026-12-25; Go tests and a live check passed.
 
 ## Why
 

@@ -31,6 +31,10 @@ recorded run naming the client version and OS.
 | Call is blocked if the hook **crashes** | BAP denies on its own errors (unit tested); `onFailure: block` needs Claude Code 2.1.295 or later | BAP denies on its own errors; if the process cannot start, vendor behaviour is undocumented | BAP denies on its own errors; if the process cannot start, vendor behaviour not verified | Not supported by tool (fails open) |
 | Call is blocked if the hook **hangs** | BAP denies at 25 s, before the client's 60 s timeout (unit tested) | Same | Same (Copilot itself lets a call through on timeout) | Not supported by tool |
 
+A connector (MCP) tool is judged by its name and needs approval once per session (see `bap zsp approve` in
+the [CLI reference](CLI_REFERENCE.md)). This hook never sees a session end, so under a managed install such an
+approval ends only at its time limit.
+
 | OS | `bapedge managed install` | OS-level containment of allowed commands |
 |---|---|---|
 | Windows 11 | Unit tested, not yet run on a real machine | Not built. Alternative: run the agent as a separate standard user |
