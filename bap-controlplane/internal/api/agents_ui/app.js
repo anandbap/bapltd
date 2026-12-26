@@ -171,9 +171,12 @@ function picker(key, values, label, text) {
   return s;
 }
 
-const waiting = q => q.status === "pending" && (agentOf(q.instance_id) || {}).status === "active";
-const accessState = q => q.status === "pending" && !waiting(q) ? "agent gone" : q.status === "pending" ? "needs decision" : q.status;
-const accessPill = q => pill(accessState(q), {active: "ok", "needs decision": "warn", "agent gone": ""}[accessState(q)] ?? "no");
+// An agent that exited can still be decided for: its next run takes the answer. A revoked one cannot.
+const waiting = q => q.status === "pending" && ((agentOf(q.instance_id) || {}).status === "active" ||
+  (!!q.program_key && (agentOf(q.instance_id) || {}).status === "ended"));
+// The server still lists a request as pending after its agent exited only if the next run can take it.
+const accessState = q => q.status === "pending" && !waiting(q) ? "agent gone" : q.status === "pending" ? "needs decision" : q.carry && q.status === "active" ? "waiting for next run" : q.status;
+const accessPill = q => pill(accessState(q), {active: "ok", "needs decision": "warn", "waiting for next run": "warn", "agent gone": ""}[accessState(q)] ?? "no");
 const send = (q, verb, body) => api("/api/v1/access-requests/" + encodeURIComponent(q.id) + "/" + verb, body);
 
 // The admin token names no person, so deciding needs a sign-in; revoking does not.
@@ -189,7 +192,9 @@ function signInLink(text) {
 function accessActions(q) {
   if (q.status === "active") return [button("Revoke", "danger", () => send(q, "revoke", {}))];
   if (q.status !== "pending") return [];
-  if (!signin().email) return [signin().on ? signInLink("Sign in to decide") : el("span", "sub", "Sign-in is not set up")];
+  // Clearing only takes access away, so it needs no named person.
+  if (!signin().email) return [signin().on ? signInLink("Sign in to decide") : el("span", "sub", "Sign-in is not set up"),
+    button("Clear", "danger", () => send(q, "revoke", {}))];
   const out = [];
   if (waiting(q)) {
     const length = picker("access " + q.id, [q.minutes, ...[240, 60, 30, 15].filter(m => m < q.minutes)], "Allow for", m => m + " min");

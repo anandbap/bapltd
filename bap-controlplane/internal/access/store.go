@@ -56,6 +56,11 @@ type Request struct {
 	RevokedBy   string    `json:"revoked_by,omitempty"`
 	// Until ends an active access.
 	Until time.Time `json:"until,omitzero"`
+	// Program names the code, host and person that asked, so a later run of the same program can
+	// pick the request up. Empty means it never moves.
+	Program string `json:"program_key,omitempty"`
+	// Carry marks an access approved after its agent had exited: the next run of Program takes it.
+	Carry bool `json:"carry,omitempty"`
 }
 
 // Store keeps the requests. All methods return copies.
@@ -121,9 +126,36 @@ func (s *Store) Open(in Request) (Request, error) {
 		return Request{}, ErrTooMany
 	}
 	r := &Request{ID: "ar-" + hex.EncodeToString(random), InstanceID: in.InstanceID, Requester: in.Requester, Action: in.Action,
-		Resource: in.Resource, Purpose: purpose, Minutes: in.Minutes, Status: Pending, RequestedAt: now}
+		Resource: in.Resource, Purpose: purpose, Minutes: in.Minutes, Status: Pending, RequestedAt: now, Program: in.Program}
 	s.requests[r.ID] = r
 	return *r, nil
+}
+
+// Adopt moves a request left by an exited run of the same program to instanceID: one still waiting,
+// or one approved after that run ended. It moves once, and keeps the time it was given.
+func (s *Store) Adopt(program, instanceID, action, resource string, exited func(string) bool) (Request, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	for _, r := range s.requests {
+		c := current(r, now)
+		if program == "" || c.Program != program || c.Action != action || c.Resource != resource ||
+			!(c.Status == Pending || c.Status == Active && c.Carry) || c.InstanceID == instanceID || !exited(c.InstanceID) {
+			continue
+		}
+		r.InstanceID, r.Carry = instanceID, false
+		return current(r, now), true
+	}
+	return Request{}, false
+}
+
+// Carry keeps an active access for the next run of its program.
+func (s *Store) Carry(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.requests[id]; ok && r.Status == Active && r.Program != "" {
+		r.Carry = true
+	}
 }
 
 // Decide records an approver's answer. Zero minutes means as long as was asked.

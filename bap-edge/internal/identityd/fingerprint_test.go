@@ -77,7 +77,8 @@ func TestOnlyTheAcceptedFormsNameAScript(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"cmd.exe", "bash", "rbash", "sh", "zsh", "dash", "ash", "ksh", "csh", "tcsh", "fish",
-		"busybox", "wsl.exe", "pwsh-preview", "powershell_ise.exe", "ruby", "perl", "java", "javaw", "deno", "bun"} {
+		"busybox", "wsl.exe", "pwsh-preview", "powershell_ise.exe", "ruby", "perl", "java", "javaw", "deno", "bun",
+		"env", "conhost.exe", "sudo", "nohup", "timeout.exe", "xargs"} {
 		other := write(name)
 		for _, args := range [][]string{{other}, {other, py}, {other, "/c", ps1}, {other, "-NoProfile", "-File", ps1}} {
 			if fp, _ := fingerprintOf(other, args); fp != "" {
