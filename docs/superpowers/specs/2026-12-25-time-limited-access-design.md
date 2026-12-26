@@ -1,6 +1,6 @@
 # Time-limited, approved access (story 3)
 
-Status: built; Go tests pass, dashboard not yet tried. Added while building: a subagent cannot ask for what the agent that started it could not use; the request is refused and that agent must ask.
+Status: built; Go tests pass. Request, approval, grant and revocation checked live on 2026-12-25. Added while building: a subagent cannot ask for what the agent that started it could not use; the request is refused and that agent must ask.
 
 ## Why
 
