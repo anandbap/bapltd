@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -34,15 +35,87 @@ type AgentApproval struct {
 	// RequestedAs is the name the program asks under, which an admin may have answered with another role.
 	RequestedAs string `json:"requested_as,omitempty"`
 	LocalID     string `json:"local_id,omitempty"` // the uncertified ID the program ran under meanwhile
+	// Replaces is an approved or blocked record for an earlier version of the same file.
+	Replaces string `json:"replaces,omitempty"`
+	// Env names the variables, beyond what every program needs, that the agent may be given.
+	Env []string `json:"env,omitempty"`
+	// Runtimes are the interpreter builds approved with a script. An interpreter listed by any live
+	// approval runs every approved script; alone it gives no identity.
+	Runtimes []string `json:"runtimes,omitempty"`
 }
 
 // asked reports whether this record answers a program asking under name.
 func (a AgentApproval) asked(name string) bool { return a.Name == name || a.RequestedAs == name }
 
+// lists reports whether this record was made for a launch like c.
+func (a AgentApproval) lists(c RoleCaller) bool {
+	if c.Runtime == "" {
+		return len(a.Runtimes) == 0 && a.namesAll(c.Env)
+	}
+	return slices.Contains(a.Runtimes, c.Runtime) && a.namesAll(c.Env)
+}
+
+func (a AgentApproval) namesAll(env []string) bool {
+	return !slices.ContainsFunc(env, func(name string) bool { return !slices.Contains(a.Env, name) })
+}
+
+func (a AgentApproval) live() bool { return a.Status == "approved" && time.Now().Before(a.Until) }
+
+// fitsLocked reports whether an approval of this code covers how it was launched. A program has no
+// interpreter. A script needs one that some live approval lists, not necessarily this one.
+func (s *Store) fitsLocked(a AgentApproval, c RoleCaller) bool {
+	if !a.namesAll(c.Env) {
+		return false
+	}
+	if c.Runtime == "" {
+		return len(a.Runtimes) == 0
+	}
+	for _, other := range s.agentApprovals {
+		if other.live() && slices.Contains(other.Runtimes, c.Runtime) {
+			return true
+		}
+	}
+	return false
+}
+
+// Uncovered reports that this code has a live approval, but none for how it was launched.
+func (s *Store) Uncovered(c RoleCaller) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	approved := false
+	for _, a := range s.agentApprovals {
+		if a.live() && a.Fingerprint == c.Fingerprint && (c.Name == "" || a.asked(c.Name)) {
+			if s.fitsLocked(a, c) {
+				return false
+			}
+			approved = true
+		}
+	}
+	return approved
+}
+
+// DismissAgentRequest drops a waiting request. Unlike a block it leaves approvals of the file alone.
+func (s *Store) DismissAgentRequest(id string) (AgentApproval, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.agentApprovals[id]
+	if !ok || a.Status != "pending" {
+		return a, ErrAgentApproval
+	}
+	delete(s.agentApprovals, id)
+	err := s.saveSettingsLocked()
+	if err != nil {
+		s.agentApprovals[id] = a
+	}
+	return a, err
+}
+
 // RoleCaller is what is known about a process asking for a role. Name is the role it asks for, or "".
 type RoleCaller struct {
 	Name, Fingerprint, Host, ParentRole string
 	LocalID                             string
+	Runtime                             string   // a script's interpreter; empty for a program
+	Env                                 []string // variables the agent has beyond the base list
 }
 
 func (r AgentRole) trusts(c RoleCaller) bool {
@@ -52,7 +125,7 @@ func (r AgentRole) trusts(c RoleCaller) bool {
 }
 
 const (
-	maxAgentApprovals = 500
+	maxAgentApprovals = 5000
 	maxPendingPerHost = 20
 )
 
@@ -143,7 +216,7 @@ func (s *Store) AssumableRole(c RoleCaller) (string, bool) {
 		switch {
 		case a.Status == "blocked":
 			blocked[a.Name] = true
-		case a.Status == "approved" && time.Now().Before(a.Until):
+		case a.live() && s.fitsLocked(a, c):
 			approved[a.Name] = true
 		}
 	}
@@ -173,7 +246,7 @@ func (s *Store) AgentDecision(c RoleCaller) (decision, requestID string) {
 		case a.Status == "blocked":
 			return DecisionBlocked, a.ID
 		// Also an approval whose role does not trust this caller now: an admin has to act, not the user.
-		case a.Status == "pending" || time.Now().Before(a.Until):
+		case a.Status == "pending" && a.lists(c), a.live() && s.fitsLocked(a, c):
 			decision, requestID = DecisionPending, a.ID
 		}
 	}
@@ -192,14 +265,24 @@ func (s *Store) RequestAgentApproval(c RoleCaller, program string) (AgentApprova
 		}
 	}
 	for _, a := range s.agentApprovals {
+		if a.asked(c.Name) && a.Fingerprint == c.Fingerprint && a.Status == "blocked" {
+			return a, nil
+		}
+	}
+	for _, a := range s.agentApprovals {
 		if !a.asked(c.Name) || a.Fingerprint != c.Fingerprint {
 			continue
 		}
-		if a.Status == "approved" && !time.Now().Before(a.Until) {
-			a.Status, a.Until, a.RequestedAt, a.LocalID = "pending", time.Time{}, time.Now().UTC(), c.LocalID
-			return a, s.putAgentApprovalLocked(a)
+		if a.lists(c) {
+			if a.Status == "approved" && !a.live() {
+				a.Status, a.Until, a.RequestedAt, a.LocalID = "pending", time.Time{}, time.Now().UTC(), c.LocalID
+				return a, s.putAgentApprovalLocked(a)
+			}
+			return a, nil
 		}
-		return a, nil
+		if a.live() && s.fitsLocked(a, c) {
+			return a, nil
+		}
 	}
 	if waiting >= maxPendingPerHost || len(s.agentApprovals) >= maxAgentApprovals {
 		return AgentApproval{}, errors.New("too many agent approval requests are waiting")
@@ -212,7 +295,13 @@ func (s *Store) RequestAgentApproval(c RoleCaller, program string) (AgentApprova
 		return AgentApproval{}, err
 	}
 	a := AgentApproval{ID: "agent-" + hex.EncodeToString(id), Name: c.Name, RequestedAs: c.Name, Fingerprint: c.Fingerprint,
-		Program: program, Host: c.Host, LocalID: c.LocalID, Status: "pending", RequestedAt: time.Now().UTC()}
+		Program: program, Host: c.Host, LocalID: c.LocalID, Status: "pending", RequestedAt: time.Now().UTC(), Env: c.Env}
+	if c.Runtime != "" {
+		a.Runtimes = []string{c.Runtime}
+	}
+	if old, ok := s.previousLocked(c, program); ok {
+		a.Replaces = old.ID
+	}
 	return a, s.putAgentApprovalLocked(a)
 }
 
@@ -288,4 +377,34 @@ func (s *Store) AgentApprovals() []AgentApproval {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RequestedAt.Before(out[j].RequestedAt) })
 	return out
+}
+
+// fileName is the last part of a path reported by a workstation, whichever system it runs.
+func fileName(program string) string {
+	return strings.ToLower(program[strings.LastIndexAny(program, `/\`)+1:])
+}
+
+// previousLocked finds a decided record for a file of the same name and role with other content: a
+// blocked one before an approved one, then the newest. The path comes from the workstation: it labels
+// a request for the admin and never grants anything.
+func (s *Store) previousLocked(c RoleCaller, program string) (AgentApproval, bool) {
+	var best AgentApproval
+	for _, a := range s.agentApprovals {
+		if a.Fingerprint == c.Fingerprint || (a.Status != "approved" && a.Status != "blocked") ||
+			fileName(a.Program) != fileName(program) || (c.Name != "" && !a.asked(c.Name)) {
+			continue
+		}
+		if best.ID == "" || (a.Status == "blocked" && best.Status != "blocked") ||
+			(a.Status == best.Status && a.RequestedAt.After(best.RequestedAt)) {
+			best = a
+		}
+	}
+	return best, best.ID != ""
+}
+
+// PreviousVersion reports whether this program changed since an admin decided about it.
+func (s *Store) PreviousVersion(c RoleCaller, program string) (AgentApproval, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.previousLocked(c, program)
 }

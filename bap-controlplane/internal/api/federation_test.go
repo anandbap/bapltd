@@ -33,9 +33,9 @@ func TestInstanceSVIDIssue(t *testing.T) {
 	approveProgram(t, s, "codex", "fp-codex")
 	regBody, _ := json.Marshal(map[string]any{
 		"fingerprint": "fp-codex",
-		"definition": "codex",
-		"public_key": base64.StdEncoding.EncodeToString(pub),
-		"proof":      regProof,
+		"definition":  "codex",
+		"public_key":  base64.StdEncoding.EncodeToString(pub),
+		"proof":       regProof,
 	})
 	regReq := httptest.NewRequest(http.MethodPost, "/api/v1/instances/register", bytes.NewReader(regBody))
 	regReq.Header.Set("Authorization", "Bearer "+hostToken)

@@ -326,6 +326,7 @@ func RunSessionEnd(args []string) error {
 		_ = postJSONQuick(serverURL+"/api/v1/sessions/end", endPayload)
 	}
 
+	forgetSessionApprovals(sessionID)
 	cleanupSessionMarker(sessionID, 0)
 	_ = os.Remove(".bap-prompt.txt")
 	_ = os.Remove("../.bap-prompt.txt")

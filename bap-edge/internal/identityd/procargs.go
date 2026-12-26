@@ -28,3 +28,22 @@ func parseProcArgs(raw []byte) ([]string, error) {
 	}
 	return args, nil
 }
+
+// parseProcEnv reads the variables, which follow the arguments up to an empty string. macOS hides
+// those of some protected programs; nothing is then returned, and the caller refuses.
+func parseProcEnv(raw []byte) ([]string, error) {
+	args, err := parseProcArgs(raw)
+	if err != nil {
+		return nil, err
+	}
+	_, rest, _ := bytes.Cut(raw[4:], []byte{0})
+	parts := bytes.Split(bytes.TrimLeft(rest, "\x00"), []byte{0})
+	var out []string
+	for _, p := range parts[len(args):] {
+		if len(p) == 0 {
+			break
+		}
+		out = append(out, string(p))
+	}
+	return out, nil
+}

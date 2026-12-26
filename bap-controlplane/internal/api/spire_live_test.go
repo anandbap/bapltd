@@ -121,15 +121,18 @@ func TestSPIRELiveLaunch(t *testing.T) {
 		run.Stderr = os.Stderr
 		return run
 	}
-	// The first launch is refused and files the request an admin approves.
+	// A native program cannot ask for approval: the launch is refused until an admin adds its fingerprint.
 	if out, err := launch("off").Output(); err == nil {
 		t.Fatalf("an unapproved agent was started: %s", out)
 	}
-	for _, a := range s.policyStore.AgentApprovals() {
-		if _, err := s.policyStore.DecideAgentApproval(a.ID, "approve", 1, "", true); err != nil {
-			t.Fatal(err)
-		}
+	show := exec.Command(edge, "identity", "fingerprint", agent)
+	show.Env, show.Stderr = env, os.Stderr
+	out, err := show.Output()
+	_, fingerprint, _ := strings.Cut(string(out), "fingerprint: ")
+	if fingerprint = strings.TrimSpace(fingerprint); err != nil || fingerprint == "" {
+		t.Fatalf("no fingerprint for %s: %v %s", agent, err, out)
 	}
+	approveProgram(t, s, "billing", fingerprint)
 	for spire, want := range map[string]string{"on": "attested", "off": "process"} {
 		out, err := launch(spire).Output()
 		var who struct {

@@ -78,8 +78,9 @@ bap run claude-code [args...] # Alias
 * `--server=<url>`: Override control plane URL for this session (defaults to global setting in `bap-config.json`).
 * `--no-hooks`: Restricted development option in the shared parser; requires developer override. The deterministic Claude launcher rejects it even with override.
 
-Claude does not start without an identity. `bap run` does not support Codex, Copilot,
+Claude does not start without an identity. `bap run` does not support Copilot,
 OpenCode or Antigravity yet: their hooks are not verified.
+
 Claude owns `--settings` and `--setting-sources`; downstream flags that
 conflict with its registration ownership are rejected. It selects one effective BAP
 registration per lifecycle event, reuses managed registrations, preserves source
@@ -89,6 +90,23 @@ reconciliation. Mandatory managed conflicts remain explicit errors. Network/5xx
 outages during a session retain local enforcement and queued reporting; a new launch needs
 the control plane, for the identity. Revocation, missing
 authority and enrollment failures are not converted into permission to run.
+
+```powershell
+bap run codex [args...]       # Launch Codex under a managed install
+```
+
+`bap run codex` is **not yet proven on a real install**: it checks that the managed files are in
+place and that the installed hook answers, not that Codex loads them. It starts Codex only when:
+
+* `bapedge managed install --clients codex ...` has been run, by this version of bapedge (Windows and
+  Linux only);
+* the identity service gives Codex an identity. Unapproved, it can request registration but does not
+  run, restricted or otherwise.
+
+It adds `--no-daemon`, so that Codex does not hand the work to its shared background server, which
+has no identity. It refuses the flags and subcommands that switch the hook or sandbox off or move the
+run elsewhere or run another program as Codex, such as `--yolo`, `--disable`, `-c`, `--profile`, `--remote`, `--trust`, `sandbox` and
+`--sandbox danger-full-access`.
 
 #### `bap client`
 
@@ -156,7 +174,8 @@ Explicit shell selection does not silently fall back. Additional parser options:
 `--mode enforce|audit|shadow`, `--prompt`, `--skill`, `--verify-pins`,
 `--decision-only`/`--check-only`, and `--cmd-b64`. Native integration handoff also
 uses `--reporting-layer`, `--caller-binary`, `--caller-hash`, `--tool`, `--target`,
-`--consume`, `--tool-use-id`, `--tool-input-sha256`, `--tool-outcome`, and
+`--consume`, `--tool-use-id`, `--tool-input-sha256`, `--tool-outcome`, `--argument-command` (a connector
+tool's `command` argument, which only adds refusals no approval lifts), and
 `--stepup-decision`. These metadata flags are not approval credentials. Workspace
 and enterprise policy can prohibit changing enforcement, pin verification or audit
 settings; documenting a parser option does not authorize bypassing those rules.
@@ -245,7 +264,7 @@ would prevent agents from requesting legitimate grants.
 | `bap zsp playback` | `[--limit <n>] [--json]` | Replay recorded grants across the workstation; default limit 50. Does not accept `--all-sessions`. |
 | `bap zsp authorize` | `--session-id <id> --mission <m> --goal "<text>" --actions <a,b> [--resources <r>] [--max-uses N] [--ttl <dur>] [--authorized-by <email>] [--client <c>] [--json]` | Submit a 4-Tuple Task Authorization Envelope to the policy engine. Defaults: `--mission TASK_EXECUTION`, `--resources workspace://current`, `--max-uses 1`, `--ttl 300s`. Run it as a **standalone** command (no `&&`, `;` or `\|`). A grant is minted, **or** a human-approval request id is raised, **or** the request is denied. |
 | `bap zsp approvals` | *(none)* | Read-only list of pending requests; humans and agents may inspect. Decisions remain guarded. |
-| `bap zsp approve` | `<req-id> [--once] [--hours 1-12] \| --remember [--days 1-30]` | Human only: approve a pending request. Requires a one-time code typed in the developer's own terminal. Blocked for agents. For `go test` and `go vet`, approval covers that command in that folder for the rest of the session (4 h; `--session` says the same); `--once` covers only this request. `--remember` also permits that exact command again without asking (default 7 days); see [APPROVAL_COACH.md](APPROVAL_COACH.md). |
+| `bap zsp approve` | `<req-id> [--once] [--hours 1-12] \| --remember [--days 1-30]` | Human only: approve a pending request. Requires a one-time code typed in the developer's own terminal. Blocked for agents. For `go test` and `go vet`, approval covers that command in that folder for the rest of the session (4 h; `--session` says the same); `--once` covers only this request. For a connector (MCP) tool or another tool with no file, approval covers that tool **with any arguments** for the session (4 h, `--hours` up to 12); `--once` covers one call. BAP checks the tool's name, not what it does. `--remember` also permits that exact command again without asking (default 7 days); see [APPROVAL_COACH.md](APPROVAL_COACH.md). |
 | `bap zsp deny` | `<req-id>` | Human only: deny a pending request. Blocked for agents. Also removes a remembered rule for that command. |
 | `bap zsp coach` | `[list] \| forget <rule-id> \| forget --all` | Remembered commands and suggestions; forgetting only tightens. |
 | `bap zsp autoapprove` | `[status]` | Inspect the bounded approve-tier window; no subcommand defaults to `status`. |
@@ -419,7 +438,7 @@ and do not replace signed policy or corporate egress requirements.
 
 | Command | Flags / operands | Behavior |
 |---|---|---|
-| `bap run` | `claude [args...]`, or `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | An agent name launches it under governance; after `--`, execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
+| `bap run` | `claude [args...]`, `codex [args...]`, or `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | An agent name launches it under governance; after `--`, execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
 | `bap egress list` | *(none)* | Show the current workspace profile and allowed destinations. |
 | `bap egress allow` | `<host[:port]>` or `<*.domain>`, `[--months 1\|3\|6\|9\|12]` | Persist an operator-approved profile destination and approval event for `--months` (default 1); run it again to renew. A host without a port covers ports 80 and 443 only; name any other port (`db.example.com:5432`). Does not authorize bypassing a required enterprise gateway. |
 | `bap egress serve` | `[--addr <address>]` | Start the standalone profile proxy; default `127.0.0.1:3128`. A proxy alone does not close other network paths. |
@@ -501,16 +520,21 @@ operating system's connection table, not from anything the caller sends. Assuran
 | Command | Purpose |
 |---|---|
 | `bapedge identity serve` | `[--listen 127.0.0.1:0] [--controlplane <url>] [--credentials <file>] [--binary-hash <sha256>] [--addr-file <file>]`; run the on-host identity service. `--listen` must be a loopback address. Prints its address. |
-| `bapedge identity run` | `--definition <name> [--addr <host:port>] -- <command...>`; register a new instance and run the command as its root process. Every descendant is that instance. Sets `BAP_IDENTITY_ADDR`. |
+| `bapedge identity run` | `--definition <name> [--env <NAME>]... [--addr <host:port>] -- <command...>`; register a new instance and run the command as its root process. Every descendant is that instance. Sets `BAP_IDENTITY_ADDR`. Only these forms get an identity: `powershell -NoProfile -File <script.ps1>` (or `pwsh`; `-NonInteractive`, `-NoLogo` and `-ExecutionPolicy <value>` may also precede `-File`), `python -I <script.py>`, `node <script.js>` (`.mjs`, `.cjs`), or a native program an administrator added. Shells, other interpreters, batch files, `#!` scripts, and links or copies of them are refused. A script nobody has approved files a request; a program nobody added cannot. A changed file is refused and marked as changed. The agent gets a built environment: what a program needs, plus names given with `--env` (or `BAP_PASS_ENV`), which its approval has to list. Variables that change what code runs are refused. |
 | `bapedge agent` | Linux. `[--name <definition>] [--gateway http://127.0.0.1:<port>] [--allow <host>]... [--read <path>]... [--env <NAME>]... [--workspace <dir>] [--addr <host:port>] -- <command...>`; `identity run` inside a bubblewrap sandbox: workspace-only files, no network except the gateway and any `--allow` hosts. Revoking the instance stops its processes. Refuses to run without bubblewrap. Windows only, experimental: `[--no-children]` starts the agent so that it can start no programs. |
 | `bapedge run` | `[--request-registration] <program> [args...]` runs a program under governance. An approved program gets a `spiffe://` identity. An unknown one asks to be registered and, until an admin approves it, runs restricted (Windows): a `local:` ID, no identity, no network but its model, the project folder only and no child programs. `-- <command>` is the plain sandbox. |
 | `bapedge identity spawn` | `--definition <name> -- <command...>`; from inside an instance, register a subagent whose parent is the caller's instance. A child is never above its parent's assurance. |
+| `bapedge identity fingerprint` | `<path>`; print a native program's path and SHA-256, which an administrator adds on `/agents` so that it may run as an agent. |
+| `bapedge identity scan` | `<dir>...`; list scripts, native programs and batch launchers under those folders as JSON (paths and hashes only), for an administrator to import on `/agents`. It approves nothing. |
 | `bapedge identity whoami` | `[--wait <duration>]`; print the caller's instance ID, definition, key thumbprint and assurance. Refuses a caller that is not inside an instance. |
 | `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N] [--session <id>] [--audience <aud>] [--addr <host:port>]`; request a grant bound to the caller's own key. |
+| `bapedge access request` | `--action <a> --resource <r> --why <text> [--for 1h]`; a running agent asks, for at most 8h, for one exact operation no grant rule permits it or its subagents. It grants nothing: a signed-in administrator approves, denies or revokes it on the `/agents` page, and by default may not approve their own request. A forbid rule, blocked role, scope or kill switch still refuses. |
 | `bapedge identity present` | Sign a proof for a grant with the caller's key (also used by `bapedge grant present` inside an instance). Refuses a grant bound to another instance's key. |
 | `bapedge identity mcp` | `--gateway <url> [--addr <host:port>] [--log <file>]`; stdio MCP server for the agent, with tools `bap_list` and `bap_request`. Each call gets a one-use grant as the calling instance, is signed, and is sent to the gateway. See [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md). |
 
 The workstation key no longer mints or presents grants. The control plane issues only grants bound to a registered agent instance (`/api/v1/instances/grants`, or token exchange with the instance key; the workstation key and `/api/v1/grants/acquire` get 403), delegation needs an instance-bound parent and a registered child instance, and the gateway rejects any grant with no `instance` claim. `bapedge grant present` outside `bapedge identity run` refuses with "not inside an agent instance". Enrollment and `--no-token` proofs still use the host key. `bapedge delegate` cannot sign for an instance yet: start a subagent with `bapedge identity spawn` and request its grant with `bapedge identity grant`. Python SDK: `acquire_grant` outside an instance raises and names `bapedge identity run`. `bapedge identity run` starts the identity service if none is running.
+
+**Upgrading to 1.16.0.** Approve script agents again: a script is now identified by its own contents, with its interpreter approved separately, so earlier script approvals no longer match. Agents no longer inherit API keys, proxy settings or custom certificates; name each one with `--env` or `BAP_PASS_ENV` and approve it. After replacing `bapedge`, run `bapedge login` again on each machine.
 
 Gateway option: `bapgateway --min-assurance label|process|isolated|attested` rejects grants below that level.
 Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes the instance, its subtree and their grants). Instances are stored in the control plane's database, so they survive a restart.

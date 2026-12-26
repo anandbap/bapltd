@@ -258,7 +258,7 @@ def main():
                     body["parent_proof"] = dpop_proof(parent_key, "POST", reg_url, credential)
             if claim:
                 body["assurance_claim"] = claim
-            body.update(fingerprint="demo-" + definition, program=definition, request_approval=True)
+            body.update(fingerprint="demo-" + definition, program=definition, kind="script", request_approval=True)
             return call(reg_url, "POST", body, host_hdr if headers is None else headers)
 
         def instance_grant(inst, ikey, session, proof_key=None, max_uses=3):
@@ -464,7 +464,7 @@ def main():
                 running = []
                 for name, other, definition, spawn in (("A", "B", "claude-code", True), ("B", "A", "opencode", False)):
                     cmd = [edge_bin, "identity", "run", "--definition", definition, "--addr", addr, "--",
-                           sys.executable, agent_py, "--edge", edge_bin, "--dir", adir, "--name", name,
+                           sys.executable, "-I", agent_py, "--edge", edge_bin, "--dir", adir, "--name", name,
                            "--other", other, "--gateway", gw, "--resource", RECORDS] + (["--spawn"] if spawn else [])
                     approve_first(cmd, cp, ADMIN_TOKEN, edge_env, tmp)
                     running.append(subprocess.Popen(cmd, env=edge_env, cwd=tmp, stdout=subprocess.PIPE,

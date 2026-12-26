@@ -84,8 +84,7 @@ func (s *Server) machinePassValid(p machinePass) bool {
 
 var machinePage = template.Must(template.New("machine").Parse(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>This machine's sessions</title>
-<style>body{font:15px system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%}
-td,th{text-align:left;vertical-align:top;padding:.3rem .6rem;border-bottom:1px solid #ccc;overflow-wrap:anywhere}</style></head><body>
+<style>` + pageStyle + `</style></head><body>
 <h1>This machine's sessions</h1><p>Actions and outcomes only. Prompts and replies are not shown here.</p>
 {{if .Timeline}}<p><a href="/my/machine">All sessions</a></p><table><tr><th>Time</th><th>What</th><th>Outcome</th></tr>
 {{range .Timeline.Entries}}<tr><td>{{.Time}}</td><td>{{.Attempted}}</td><td>{{.Outcome}}</td></tr>{{end}}</table>

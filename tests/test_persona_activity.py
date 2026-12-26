@@ -84,6 +84,8 @@ class TestPersonaAndActivityService(unittest.TestCase):
         cls.proc = subprocess.Popen(
             [
                 server,
+                "-mode",
+                "dev",  # the default is prod, which refuses to start without a policy budget
                 "-port",
                 str(CP_PORT),
                 "-admin-token",

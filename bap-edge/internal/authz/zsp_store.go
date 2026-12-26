@@ -92,6 +92,28 @@ func HasUnquotedControlOperator(cmd string) bool {
 	return inSingle || inDouble
 }
 
+// plainArguments reports that no shell could expand or run anything in the command. Filing an access
+// request carries free text past the broker, so it may hold no variables, escapes or subexpressions.
+func plainArguments(command string) bool {
+	if strings.ContainsAny(command, "$%`\\\r\n“”„‘’‚‛") {
+		return false
+	}
+	var quote rune
+	for _, ch := range command {
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '"' || ch == '\'':
+			quote = ch
+		case strings.ContainsRune("(){}@;|&<>", ch):
+			return false
+		}
+	}
+	return quote == 0
+}
+
 func isBAPControlExecutable(token string) bool {
 	execBase := strings.ToLower(filepath.Base(strings.ReplaceAll(strings.Trim(token, `"'`), `\`, "/")))
 	switch execBase {
@@ -146,6 +168,8 @@ func IsZSPControlCommand(fullCommand string) bool {
 	}
 	sub := strings.ToLower(strings.Trim(tokens[1], "\"'"))
 	switch sub {
+	case "access":
+		return len(tokens) >= 3 && tokens[2] == "request" && plainArguments(trimmed)
 	case "zsp", "status", "why", "version":
 		return true
 	case "policy":
@@ -590,6 +614,9 @@ func submitTaskEnvelopeBound(
 	if delegationType == DelegationRememberedRule && binding != nil {
 		// Matched again here, so that naming the delegation type alone authorizes nothing.
 		engine.rememberedRule = matchRule(zspDir, sessionID, promptText, binding.WorkspaceRoot, binding.Shell)
+		if engine.rememberedRule == nil && len(actions) == 1 && strings.HasPrefix(promptText, "tool:") {
+			engine.rememberedRule = matchToolRule(zspDir, sessionID, actions[0], binding.WorkspaceRoot)
+		}
 	}
 	grant, err := engine.AuthorizeTaskEnvelope(env, maxUses, ttl)
 	if err != nil {
@@ -1153,7 +1180,7 @@ func ResolveZSPActionAndResource(fullCommand, executable, args, toolName, target
 			}
 		}
 		switch normTool {
-		case "write", "edit", "multi_edit", "replace_file_content", "write_to_file":
+		case "write", "edit", "multi_edit", "multiedit", "notebookedit", "replace_file_content", "write_to_file":
 			return "fs:file:write", canonRes, escapes
 		case "read", "view", "view_file", "grep", "grep_search", "glob", "find_by_name", "ls", "list_dir", "listdirectory":
 			return "fs:read", canonRes, escapes

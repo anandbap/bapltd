@@ -31,6 +31,10 @@ recorded run naming the client version and OS.
 | Call is blocked if the hook **crashes** | BAP denies on its own errors (unit tested); `onFailure: block` needs Claude Code 2.1.295 or later | BAP denies on its own errors; if the process cannot start, vendor behaviour is undocumented | BAP denies on its own errors; if the process cannot start, vendor behaviour not verified | Not supported by tool (fails open) |
 | Call is blocked if the hook **hangs** | BAP denies at 25 s, before the client's 60 s timeout (unit tested) | Same | Same (Copilot itself lets a call through on timeout) | Not supported by tool |
 
+A connector (MCP) tool is judged by its name and needs approval once per session (see `bap zsp approve` in
+the [CLI reference](CLI_REFERENCE.md)). This hook never sees a session end, so under a managed install such an
+approval ends only at its time limit.
+
 | OS | `bapedge managed install` | OS-level containment of allowed commands |
 |---|---|---|
 | Windows 11 | Unit tested, not yet run on a real machine | Not built. Alternative: run the agent as a separate standard user |
@@ -46,10 +50,17 @@ and the client's own prompts apply as before.
 
 ### Codex
 
-Two assumptions on the Codex side have not been checked against Codex itself:
+`bap run codex` starts Codex only if this install is in place and its hook answers when run the way
+Codex runs it. It cannot tell whether Codex loads the managed settings; that has not been proven on a
+real install. Codex run any other way has no identity from BAP.
 
-- BAP expects the shell command as a string. If Codex sends an argv array, BAP will deny every
-  Codex shell call (it fails closed, but Codex would be unusable).
+With a hook installed for the user (not through `managed install`), Codex 0.180.0 on Windows ran the
+hook in PowerShell and let the call run when the hook command failed to start. Once it started, a
+read of `.env` was denied, an ordinary read, `git status` and an `apply_patch` edit were allowed, and
+a shell write was handed to a person.
+
+One assumption on the Codex side has not been checked against Codex itself:
+
 - The rewritten command runs inside Codex's own sandbox. In `workspace-write` or `read-only` mode
   bapedge may not be able to write its state in the user's profile.
 

@@ -35,7 +35,7 @@ func TestE2E_StaleGrantRefusalRaisesARequestInsteadOfSelfAuthorization(t *testin
 			if resp.Allowed {
 				t.Fatal("a spent grant authorized another command")
 			}
-			if !strings.Contains(resp.Reason, "HumanApprovalRequired") || !strings.Contains(resp.Suggestion, "Pending Request ID: req-") {
+			if !strings.Contains(resp.Reason, "HumanApprovalRequired") || !strings.Contains(resp.Suggestion, "\nRun: bapedge zsp approve req-") {
 				t.Fatalf("no request to approve: reason=%q suggestion=%q", resp.Reason, resp.Suggestion)
 			}
 			if strings.Contains(resp.Suggestion, "ask the developer to run this in their own terminal, then retry: bapedge zsp authorize") {

@@ -292,6 +292,15 @@ func (c *GrantClaims) Workload() string {
 	return c.Sub
 }
 
+// NotAfter ends a grant no later than t. The zero time changes nothing.
+func NotAfter(t time.Time) ClaimMod {
+	return func(c *GrantClaims) {
+		if !t.IsZero() && t.Unix() < c.Exp {
+			c.Exp = t.Unix()
+		}
+	}
+}
+
 // ForInstance binds a grant to an agent instance. The instance's key, not the host's, is the one
 // the presenter must prove (the caller passes an agent copy carrying that key).
 func ForInstance(instanceSPIFFE, parentInstanceSPIFFE, assurance string) ClaimMod {
@@ -402,6 +411,10 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	}
 	for _, mod := range mods {
 		mod(&claims)
+	}
+	// A mod may bring the expiry forward; report the one the token carries.
+	if claims.Exp < expiresAt.Unix() {
+		expiresAt = time.Unix(claims.Exp, 0)
 	}
 	if tokenUse == "workstation" {
 		// Enrollment authenticates the agent to this control plane only.
@@ -671,12 +684,18 @@ type DelegateOption func(*delegateOptions)
 type delegateOptions struct {
 	childJKT                        string
 	instance, parentInst, assurance string
+	notAfter                        time.Time
 }
 
 // WithChildInstance makes the child grant belong to a registered agent instance. The caller must
 // already have checked that the instance is active, is a child of the parent's instance and holds the key.
 func WithChildInstance(id, parent, assurance string) DelegateOption {
 	return func(o *delegateOptions) { o.instance, o.parentInst, o.assurance = id, parent, assurance }
+}
+
+// WithNotAfter ends the child grant no later than t. The zero time changes nothing.
+func WithNotAfter(t time.Time) DelegateOption {
+	return func(o *delegateOptions) { o.notAfter = t }
 }
 
 // WithChildKey binds the child grant to the RFC 7638 thumbprint of the child's own key. The caller
@@ -795,6 +814,9 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 	parentExp := time.Unix(parentClaims.Exp, 0).UTC()
 	if expiresAt.After(parentExp) {
 		expiresAt = parentExp
+	}
+	if !options.notAfter.IsZero() && options.notAfter.Before(expiresAt) {
+		expiresAt = options.notAfter
 	}
 
 	idBytes := make([]byte, 8)

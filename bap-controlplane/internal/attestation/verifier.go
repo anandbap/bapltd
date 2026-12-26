@@ -40,7 +40,7 @@ func VerifyBinaryImage(agent *types.RegisteredAgent, candidateHash string) error
 
 	// If no hashes specified in Dev, Trust On First Use (TOFU) or if already enrolled, verify it matches enrolled
 	if agent.EnrolledBinaryHash != "" && !strings.EqualFold(agent.EnrolledBinaryHash, candidateHash) {
-		return fmt.Errorf("binary hash mismatch with enrolled development hash: got %s, expected %s", candidateHash, agent.EnrolledBinaryHash)
+		return fmt.Errorf("binary hash mismatch with enrolled development hash: got %s, expected %s (if bapedge was updated, sign in again with `bapedge login`)", candidateHash, agent.EnrolledBinaryHash)
 	}
 
 	return nil

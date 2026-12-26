@@ -464,7 +464,7 @@ func runPluginAdapter(args []string) error {
 
 	// 6. Check Deduplication against recent standalone hook execution
 	cmdHash := computeCommandHash(command+"|"+toolName, targetFile)
-	if cached, ok := checkDedup(sessionID, cmdHash); command != "" && ok {
+	if cached, ok := checkDedup(sessionID, cmdHash); command != "" && ok && !authz.IsConnectorTool(toolName) {
 		// Output cached decision directly
 		emitPluginDecisionWithSuggestion(client, event, cached.Decision, cached.Reason, cached.Suggestion, cached.Receipt)
 		return nil
@@ -487,6 +487,10 @@ func runPluginAdapter(args []string) error {
 	}
 	if input == nil {
 		input = rawPayload["parameters"]
+	}
+	// A connector's arguments, and those of any tool approved by name, are scanned for credential paths.
+	if authz.IsConnectorTool(toolName) || (command == "" && targetFile == "" && authz.JudgedByName(toolName)) {
+		targetFile = credentialArgument(input)
 	}
 	digest, digestErr := authz.NativeToolInputDigest(input)
 	if digestErr != nil {
@@ -1731,6 +1735,10 @@ func extractCommandAndFile(payload map[string]any) (command, filePath string) {
 		}
 		if p, ok := ti["file_path"].(string); ok && p != "" {
 			filePath = p
+		} else if p, ok := ti["notebook_path"].(string); ok && p != "" {
+			filePath = p
+		} else if p, ok := ti["filePath"].(string); ok && p != "" {
+			filePath = p
 		} else if p, ok := ti["path"].(string); ok && p != "" {
 			filePath = p
 		}
@@ -1811,6 +1819,11 @@ func unwrapPluginBrokerCommand(command, expectedSessionID string) (brokerCommand
 	if len(words) >= 2 && !strings.Contains(stripped, "--cmd-b64") {
 		sub := strings.ToLower(strings.Trim(words[1], `"'`))
 		switch sub {
+		case "access":
+			// Filing a request grants nothing; deciding it needs a signed-in administrator.
+			if authz.IsZSPControlCommand(stripped) {
+				return brokerCommand{Command: stripped}, nil
+			}
 		case "zsp", "status", "why", "version":
 			return brokerCommand{Command: stripped}, nil
 		case "policy":
@@ -1982,6 +1995,13 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 	wsRoot := authz.GetWorkspaceRoot()
 	normClient := normalizeClientAppID(client)
 
+	if authz.IsConnectorTool(toolName) {
+		if refusal := refuseConnectorArguments(sessionID, client, command, filePath); refusal != nil {
+			return *refusal
+		}
+		command, filePath = "", ""
+	}
+
 	declaredShell := ""
 	if command != "" {
 		unwrapped, unwrapErr := unwrapPluginBrokerCommand(command, sessionID)
@@ -2122,8 +2142,12 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 		var svid *types.CryptographicAgentSVID
 		var grant *types.TaskGrant
 		var zspErr error
-		if command == "" && len(invocation) > 0 && invocation[0].ID != "" {
-			svid, grant, _, zspErr = authz.AuthorizeNativeToolInvocation(authz.ResolveZSPDir(), sessionID, normClient, toolName, filePath, wsRoot, invocation[0])
+		var nativeCall authz.NativeToolInvocation
+		if len(invocation) > 0 {
+			nativeCall = invocation[0]
+		}
+		if command == "" && (nativeCall.ID != "" || authz.IsConnectorTool(toolName)) {
+			svid, grant, _, zspErr = authz.AuthorizeNativeToolInvocation(authz.ResolveZSPDir(), sessionID, normClient, toolName, filePath, wsRoot, nativeCall)
 		} else {
 			svid, grant, _, zspErr = authz.AuthorizeSessionCommandBatch(
 				authz.ResolveZSPDir(), sessionID, normClient, command, wsRoot, zspChecks, consumeHere, nil,
@@ -2170,7 +2194,9 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 						reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, wsRoot, sessionID)
 						if len(decision.Denied) > 0 {
 							reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
-							suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), "Action(s) "+suggestedActions+" are")
+							suggestion = authz.PolicyDenialSuggestion(authz.ActionList(decision.Denied), "Action(s) "+suggestedActions+" are")
+						} else if errors.Is(zspErr, authz.ErrMintCapExceeded) {
+							suggestion = permitCapSuggestion
 						} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
 							suggestion = authz.UngrantableNativeSuggestion(zspErr, suggestedActions)
 						} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) ||
@@ -2179,7 +2205,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 							if command != "" {
 								pending = raiseShellHITLRequest(command, wsRoot, shell, sessionID, normClient, reqActions, reqResources, zspErr)
 							} else {
-								pending = raiseHITLRequest(sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, 1, 300*time.Second, zspErr, sessionID)
+								pending = raiseNativeHITLRequest(wsRoot, sessionID, normClient, "TASK_EXECUTION", goalTarget, reqActions, reqResources, zspErr)
 							}
 							if pending != nil {
 								reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)
@@ -2241,11 +2267,14 @@ func emitPluginZSPContext(event, sessionID string) {
 		sessionID, sessionID,
 	)
 	if os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" {
-		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is broker-mediated for session %q. Submit routine command batches normally: BAP checks every operation and can automatically issue a short-lived, exact-batch grant when policy permits every effect. A batch containing push, publishing, destructive operations, credential access, unknown syntax or an unapproved effect is not automatically granted. Under broker-mediated ZSP, autonomous agents do NOT run 'bapedge zsp authorize': the broker evaluates policy and registers pending approval requests in the ZSP inbox automatically. If BAP reports a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself.", sessionID)
+		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is broker-mediated for session %q. Submit routine command batches normally. If BAP asks for approval, give the developer the command it shows and wait. Never approve or authorize anything yourself.", sessionID)
 	}
-	ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it."
 	if authz.HandoffEnabled() {
 		ctx += " " + authz.HandOverGuidance
+	}
+	if !guidanceDue(event, sessionID, ctx) {
+		emitPluginSuccess("claude-code", event)
+		return
 	}
 	out := map[string]any{
 		"status":   "ok",
@@ -2257,6 +2286,21 @@ func emitPluginZSPContext(event, sessionID string) {
 	}
 	data, _ := json.Marshal(out)
 	fmt.Println(string(data))
+}
+
+// guidanceDue says whether to add the permit guidance: at every session start (which follows a
+// compaction), and on a prompt only if this session has not had this text. If the marker cannot be
+// kept, the guidance is repeated rather than lost.
+func guidanceDue(event, sessionID, text string) bool {
+	path := filepath.Join(authz.ResolveZSPDir(), "guidance", fmt.Sprintf("%x", sha256.Sum256([]byte(sessionID))))
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+	if had, err := os.ReadFile(path); err == nil && string(had) == want && event != "SessionStart" {
+		return false
+	}
+	if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
+		_ = os.WriteFile(path, []byte(want), 0o600)
+	}
+	return true
 }
 
 func emitPluginSuccess(client, event string) {
@@ -2294,13 +2338,17 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 	isInvariant := strings.Contains(reason, "Security Invariant Violation") ||
 		strings.Contains(reason, "sensitive credential") ||
 		strings.Contains(reason, "tampering")
-	denyContext := "Action blocked by enterprise zero-trust policy. CEASE attempts to access this resource."
-	if !isInvariant {
-		if suggestion != "" {
-			denyContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s. SUGGESTION: %s", reason, suggestion)
-		} else {
-			denyContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s", reason)
-		}
+	// A refusal is said once; an invariant also carries the order to stop trying.
+	if decision != "allow" && !isInvariant {
+		reason = authz.AgentMessage(reason, suggestion)
+	}
+	denyOutput := map[string]any{
+		"hookEventName":            event,
+		"permissionDecision":       "deny",
+		"permissionDecisionReason": reason,
+	}
+	if isInvariant {
+		denyOutput["additionalContext"] = "Action blocked by enterprise zero-trust policy. CEASE attempts to access this resource."
 	}
 
 	norm := normalizeClientAppID(client)
@@ -2319,15 +2367,10 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 			fmt.Println(string(data))
 		} else {
 			out := map[string]any{
-				"status":     "deny",
-				"continue":   !isInvariant && !halt,
-				"stopReason": stopReason,
-				"hookSpecificOutput": map[string]any{
-					"hookEventName":            event,
-					"permissionDecision":       "deny",
-					"permissionDecisionReason": reason,
-					"additionalContext":        denyContext,
-				},
+				"status":             "deny",
+				"continue":           !isInvariant && !halt,
+				"stopReason":         stopReason,
+				"hookSpecificOutput": denyOutput,
 			}
 			data, _ := json.Marshal(out)
 			fmt.Println(string(data))
@@ -2348,14 +2391,7 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 			if isInvariant {
 				fmt.Fprintln(os.Stderr, "[CRITICAL SECURITY INVARIANT] Access to this resource is permanently prohibited by enterprise zero-trust policy.")
 			}
-			out := map[string]any{
-				"hookSpecificOutput": map[string]any{
-					"hookEventName":            event,
-					"permissionDecision":       "deny",
-					"permissionDecisionReason": reason,
-					"additionalContext":        denyContext,
-				},
-			}
+			out := map[string]any{"hookSpecificOutput": denyOutput}
 			data, _ := json.Marshal(out)
 			fmt.Println(string(data))
 		}
@@ -2389,7 +2425,9 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 			fmt.Println(`{"allowed":true}`)
 		} else {
 			fmt.Fprintf(os.Stderr, "[COPILOT BLOCKED BY POLICY] %s\n", reason)
-			fmt.Fprintln(os.Stderr, "[CRITICAL SECURITY INVARIANT] Access to this resource is permanently prohibited by enterprise zero-trust policy.")
+			if isInvariant {
+				fmt.Fprintln(os.Stderr, "[CRITICAL SECURITY INVARIANT] Access to this resource is permanently prohibited by enterprise zero-trust policy.")
+			}
 			out := map[string]any{
 				"allowed": false,
 				"reason":  reason,

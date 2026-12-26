@@ -18,14 +18,14 @@ func TestASandboxIsNeverWhatGetsApproved(t *testing.T) {
 			"--setenv", "X", "--", "--"}, strings.Fields(command)...)
 	}
 	for command, want := range map[string]string{
-		"/usr/bin/one":                     "/usr/bin/one",
-		"/usr/bin/two --flag":              "/usr/bin/two",
-		capability.BoxEdge + " __shim --forward a=b --socket /s -- /usr/bin/one":                                "/usr/bin/one",
+		"/usr/bin/one":        "/usr/bin/one",
+		"/usr/bin/two --flag": "/usr/bin/two",
+		capability.BoxEdge + " __shim --forward a=b --socket /s -- /usr/bin/one":                                 "/usr/bin/one",
 		capability.BoxEdge + " __shim --socket /s -- " + capability.BoxEdge + " __confine --ask -- /usr/bin/one": "/usr/bin/one",
-		"one":                              "", // not a full path
-		"/ws/.env":                         "", // another file is mounted there
-		"/usr/bin/python3 /ws/.env":        "",
-		capability.BoxEdge + " exec ls":    "",
+		"one":                           "", // not a full path
+		"/ws/.env":                      "", // another file is mounted there
+		"/usr/bin/python3 /ws/.env":     "",
+		capability.BoxEdge + " exec ls": "",
 	} {
 		got, _, ok := unwrap("/usr/bin/bwrap", box(command))
 		if got != want || ok != (want != "") {
@@ -36,7 +36,7 @@ func TestASandboxIsNeverWhatGetsApproved(t *testing.T) {
 		exe  string
 		args []string
 	}{
-		"bare bwrap":              {"/usr/bin/bwrap", []string{"/usr/bin/bwrap"}},
+		"bare bwrap":               {"/usr/bin/bwrap", []string{"/usr/bin/bwrap"}},
 		"an option BAP never uses": {"/usr/bin/bwrap", []string{"bwrap", "--args", "3", "--", "/usr/bin/one"}},
 		"a bwrap of one's own":     {"/home/u/bwrap", box("/usr/bin/one")},
 		"no sandbox-exec profile":  {"/usr/bin/sandbox-exec", []string{"sandbox-exec"}},
@@ -53,6 +53,9 @@ func TestASandboxIsNeverWhatGetsApproved(t *testing.T) {
 
 func TestMacOSArgumentsAreRead(t *testing.T) {
 	got, err := parseProcArgs([]byte("\x02\x00\x00\x00/bin/x\x00\x00\x00x\x00/s.py\x00HOME=/h\x00"))
+	if env, _ := parseProcEnv([]byte("\x01\x00\x00\x00/bin/x\x00x\x00HOME=/h\x00A=1\x00\x00junk")); strings.Join(env, " ") != "HOME=/h A=1" {
+		t.Fatalf("environment %q", env)
+	}
 	if err != nil || strings.Join(got, " ") != "x /s.py" {
 		t.Fatalf("%q %v", got, err)
 	}

@@ -47,7 +47,7 @@ def _register(cp, session_token, definition, claim, more):
     def attempt():
         return _post(url, {"definition": definition, "public_key": pub, "assurance_claim": claim,
                            "fingerprint": hashlib.sha256(definition.encode()).hexdigest(), "program": definition,
-                           "request_approval": True, "proof": dpop_proof(key, "POST", url, session_token),
+                           "request_approval": True, "kind": "script", "proof": dpop_proof(key, "POST", url, session_token),
                            **more(url)},
                      {"Authorization": "Bearer " + session_token})
 

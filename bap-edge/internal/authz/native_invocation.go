@@ -141,6 +141,9 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 	}
 	if invocation.ID == "" {
 		// Legacy clients do not get guessed IDs or content/time-based reuse.
+		if target == "" && action == "tool:"+tool && approvableTool(tool) {
+			return verifyToolCall(dir, session, client, action, resource, command, workspace, escapes)
+		}
 		return VerifyOrConsumeSessionZSP(dir, session, client, action, resource, command, workspace, escapes, true, nil)
 	}
 	digest, err := hex.DecodeString(invocation.InputDigest)
@@ -155,11 +158,12 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 		command = "tool:" + tool + " " + target
 		canonical = target
 	} else if target == "" {
-		// Only the listed tools are meaningful without a file. Their grant names the tool
+		// A tool with no file is permitted by its name. Its grant names the tool
 		// ("tool:websearch") for the workspace and is spent like any other; it is not tied to the
 		// call's arguments.
-		// Harness-only tools reach here when the machine requires grants for reads.
-		if !targetlessGrantableTools[tool] && !harnessOnlyTools[tool] {
+		// Harness-only tools reach here when the machine requires grants for reads. A file tool
+		// (fs:...) with no file stays refused.
+		if !targetlessGrantableTools[tool] && !harnessOnlyTools[tool] && !(action == "tool:"+tool && approvableTool(tool)) {
 			return nil, nil, nil, fmt.Errorf("%w: %w: native tool %q has no file target, so no permit can cover it", ErrNativeUngrantable, ErrResourceNotGranted, tool)
 		}
 	} else if escapes || LooksLikeCredentialPath(target) || isCredentialStorePath(canonical) || IsFilesystemRootTarget(canonical) ||
@@ -229,7 +233,11 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 			return err
 		}
 		var verifyErr error
-		_, grant, proof, verifyErr = VerifyOrConsumeSessionZSP(dir, session, client, action, resource, command, workspace, false, true, nil)
+		if target == "" && action == "tool:"+tool && approvableTool(tool) {
+			_, grant, proof, verifyErr = verifyToolCall(dir, session, client, action, resource, command, workspace, escapes)
+		} else {
+			_, grant, proof, verifyErr = VerifyOrConsumeSessionZSP(dir, session, client, action, resource, command, workspace, false, true, nil)
+		}
 		if verifyErr != nil {
 			// Renew only ordinary in-workspace native edits whose policy tier is
 			// allow. Interpreter, deletion, publish and approval tiers never enter.

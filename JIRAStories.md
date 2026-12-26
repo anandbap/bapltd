@@ -7,19 +7,37 @@ These are drafts kept in the repository; the real Jira was not checked. Ticket t
 
 ## Active, in order
 
+### Connector tools: checked everywhere, and approvable (NEW-41 item 5)
+Done 2026-12-25: Go tests and a live `bapedge run claude` check passed. Developer approves once per tool per session
+([design](docs/superpowers/specs/2026-12-25-connector-tool-approval-design.md),
+[plan](docs/superpowers/plans/2026-12-25-connector-tool-approval.md)). The problem was:
+- The standalone hook (`cchook/interceptor.go`) allows a tool that is not a shell and names no command or
+  target, a connector tool that sends or deletes included. From reading the code.
+- `bap run claude` and the managed hook refuse such a tool, and no approval or rule can allow it
+  (`TestUngrantableNativeToolRaisesNoApprovalRequest`).
+- The adapter takes `tool_input.command` as a shell command whatever the tool is called, so a connector
+  call carrying a harmless command may pass as a local read. From reading the code, not tested.
+
+**On hold:** `bap run` for Copilot ([plan](docs/superpowers/plans/2026-12-25-bap-run-copilot.md)), OpenCode
+and Antigravity.
+
 ### 1. Quieter approval prompts
-Was to ship with handoff; handoff is done and this was not part of its plan.
-- One copy of the permit guidance per session; command output before a short receipt.
+Done 2026-12-25 ([say less](docs/superpowers/specs/2026-12-25-quieter-prompts-design.md)): one copy of the
+permit guidance per session, short refusals said once, each action once (NEW-12), and "do not nest". Go tests
+and the HITL and ZSP Python tests passed. Left:
+- Command output before a short receipt.
 - Count approvals per session and how many are accepted unchanged.
-- Each action listed once in a refusal (NEW-12); compound commands recorded by their real actions (NEW-13).
+- Compound commands recorded by their real actions (NEW-13).
 - Decide which other checks can be approved for a session (NEW-22).
 - Read the session's own tool results; do not word a quoting refusal as permanent; `bapedge version` and
-  `status` are read-only; say "do not nest" for `bapedge` inside `bapedge exec` (NEW-41 items 1 to 4).
+  `status` are read-only (NEW-41).
 
 ### 2. Permission layers checked in one place (NEW-59)
 - One function evaluates the five layers for every caller (token exchange, delegation, SVID, database
   certificate, database sessions, and any other found).
 - It logs which layer refused. No change to what is allowed.
+- [Design](docs/superpowers/specs/2026-12-25-permission-layers-design.md). First, one change: database certificates
+  and open sessions now recheck the role, as other paths do (tests pass). The shared function is built (tests pass).
 
 ### 3. Time-limited, approved access
 Starts after story 2, so expiry is checked in one place.
@@ -28,6 +46,53 @@ Starts after story 2, so expiry is checked in one place.
 - Access expires on its own, can be revoked, and covers subagents. Shown on the dashboard and in the audit.
 - Look first at what to reuse: `internal/writeapproval` and `internal/governance`.
 - Expiry of standing permissions is done (below). Requests with a purpose and a second approver are not.
+- [Design](docs/superpowers/specs/2026-12-25-time-limited-access-design.md): built; Go tests pass and checked live on 2026-12-25.
+
+### 4. Shell agents and time-limited access: open limits and usability
+
+Found while checking both live on 2026-12-26.
+
+Limits:
+- Approval names a file, not everything that runs: PowerShell profiles (unless `-NoProfile`), variables such as `NODE_OPTIONS`, and a script's imports are not covered. Profiles and variables not yet tested.
+- A script is hashed once, at registration, and read by the interpreter just after.
+- A launcher that starts other programs (`env`, `conhost`) should not be approved; nothing refuses it.
+- A shell that is not on `PATH` and has another name is not recognised.
+- `scripts/identity_linux_check.py` was changed and has not been run on Linux.
+- `identity_demo.py --strict` reports one gap (S2): `bap-edge/internal/identity/cryptographic_agent.go`
+  signs with a shared secret. Not yet checked whether that code is still used.
+
+Usability:
+- An access request is lost if its agent exits before an administrator decides.
+- A missing script file and no script at all give the same refusal.
+- Without sign-in set up, the `/agents` page cannot revoke or clear a pending access request.
+- The MCP tool and Python SDK do not say how to ask for access.
+- `scripts/check_cli_reference.py` fails on the hidden `__confine` and `__helper` commands.
+- A control plane without durable mode forgets enrolled hosts on restart and only says "Host is not enrolled".
+
+### 5. Agent launch rules: accept only listed forms
+
+Built and committed 2026-12-26 (`08a51ce3`); both modules' Go tests pass. The six live checks
+(extra variable, changed script, native add, scan import, `bap run claude`, `bap run codex`) passed
+on the portable setup. The demos are not rerun.
+
+- Only listed script forms, or a native program an administrator added, get an identity.
+- A changed file is refused and marked as changed.
+- The agent gets a built environment; extra variables have to be approved.
+- `bapedge identity scan` output can be imported on the approvals page.
+- Every control plane page uses the same console layout.
+- Open: fleet-wide scan collection (it would send file paths from laptops).
+
+## Waiting on a machine that can be reset
+
+**Prove `bap run codex` on a real `managed install`** (deferred 2026-12-25). Built and committed in
+`0089be0c`; Codex is not to be called supported, or merged to `main`, until this passes.
+- Install with `bapedge managed install --clients codex` in Windows Sandbox or on a spare machine.
+- `bap run codex` prints an identity; `.env` is blocked, `git status` runs, `git push` is handed over.
+- Show that Codex loads the managed settings and that a user cannot turn the hook off.
+- End or revoke the launcher's session and record what hook calls do: the hook reports Codex's own
+  session ID.
+- Then: handoff guidance at session start (Task 2 of the
+  [plan](docs/superpowers/plans/2026-12-25-bap-run-codex.md)).
 
 ## Done
 

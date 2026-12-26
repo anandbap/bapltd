@@ -38,8 +38,8 @@ type agentOptions struct {
 	// localID marks an unapproved program: it is not registered and gets no identity socket.
 	localID string
 	onEnd   func() // called however the run ends (Windows)
-	profile    capability.Profile
-	command    []string
+	profile capability.Profile
+	command []string
 }
 
 // RunAgent implements `bapedge agent [options] -- COMMAND [ARGS...]`: the command runs as a registered
@@ -62,13 +62,7 @@ func fullPaths(command []string) []string {
 			out[0] = abs
 		}
 	}
-	if len(out) > 1 {
-		if st, err := os.Stat(out[1]); err == nil && st.Mode().IsRegular() {
-			if abs, err := filepath.Abs(out[1]); err == nil {
-				out[1] = abs
-			}
-		}
-	}
+	absoluteScript(out)
 	return out
 }
 

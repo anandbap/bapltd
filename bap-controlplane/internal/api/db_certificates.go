@@ -12,7 +12,6 @@ import (
 
 	"bap-controlplane/internal/attestation"
 	"bap-controlplane/internal/audit"
-	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/dbcert"
 )
 
@@ -74,6 +73,9 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 	}
 	agent, hostToken, status, msg := s.hostFromBearer(r)
 	if status != 0 {
+		if msg == "Fleet is frozen" {
+			s.auditRefusal(layerKillSwitch, "DB_CERTIFICATE", "db-certificate", msg)
+		}
 		writeError(w, status, msg)
 		return
 	}
@@ -132,24 +134,38 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 		refuse(err.Error())
 		return
 	}
-	rules := s.policyStore.GrantDecider()
-	if !rules.Enforced() {
-		refuse("grant rules: database certificates are issued only while grant rules are enforced")
+	// The kill switch was checked with the host credential.
+	if layer, reason := s.permissionRefusal(permissionQuery{inst: inst, action: dbcert.Action, resource: req.Resource,
+		scopes: agent.PermittedScopes, skipKillSwitch: true,
+		notEnforced: "grant rules: database certificates are issued only while grant rules are enforced"}); layer != "" {
+		s.auditDatabaseCertificate("DENY", inst.ID, withLayer(layer, reason))
+		if layer == layerScopes {
+			reason = "Host scopes: " + reason
+		}
+		writeError(w, http.StatusForbidden, reason)
 		return
 	}
-	if reason := s.lineageRefusal(rules, inst, dbcert.Action, req.Resource); reason != "" {
-		refuse(reason)
-		return
+	ttl := time.Duration(req.TTLSecs) * time.Second
+	use := s.accessFor(inst, dbcert.Action, req.Resource)
+	if !use.until.IsZero() {
+		left := time.Until(use.until)
+		if left < dbcert.MinTTL {
+			refuse("grant rules: the approved access has ended")
+			return
+		}
+		if ttl == 0 {
+			ttl = dbcert.DefaultTTL
+		}
+		if ttl > left {
+			ttl = left
+		}
 	}
-	if err := authz.CheckBoundedTarget(agent.PermittedScopes, dbcert.Action, req.Resource); err != nil {
-		refuse("Host scopes: " + err.Error())
-		return
-	}
-	issued, err := ca.Issue([]byte(req.CSR), target, inst.ID, time.Duration(req.TTLSecs)*time.Second)
+	issued, err := ca.Issue([]byte(req.CSR), target, inst.ID, ttl)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.auditAccessGrant(use, inst.ID, issued.Serial)
 	s.auditDatabaseCertificate("ALLOW", inst.ID, fmt.Sprintf("database certificate %s for %s, expires %s",
 		issued.Serial, req.Resource, issued.ExpiresAt.Format(time.RFC3339)))
 	writeJSON(w, http.StatusOK, map[string]any{
