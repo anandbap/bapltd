@@ -1784,6 +1784,13 @@ var subagentTools = map[string]bool{
 	"invoke_subagent": true, "run_subagent": true, "runsubagent": true,
 }
 
+// bapTools are BAP's own MCP tools under their bare names; its server checks each call itself.
+var bapTools = map[string]bool{
+	"bap_execute": true, "bap_explain_policy": true, "bap_status": true, "bap_write_file": true,
+	"bap_read_file": true, "bap_edit_file": true, "bap_list_dir": true, "bap_request_task_grant": true,
+	"bap_zsp_status": true,
+}
+
 func isSafeSubagentOrInspectionTool(toolLower string) bool {
 	if strings.Contains(toolLower, "search") || strings.Contains(toolLower, "subagent") ||
 		strings.Contains(toolLower, "agent") || strings.Contains(toolLower, "task") ||
@@ -3235,6 +3242,9 @@ func evaluateNativeToolWithBapedge(sessionID, callerSource, toolName, targetPath
 		callerSource = "claude-code"
 	}
 	args := []string{"check", "--source", callerSource, "--session-id", sessionID, "--json", "--tool", toolName, "--consume"}
+	if len(invocation) > 0 && isConnectorTool(toolName) && invocation[0].ToolInput.Command != "" {
+		args = append(args, "--argument-command", invocation[0].ToolInput.Command)
+	}
 	if len(invocation) > 0 && invocation[0].ToolUseID != "" {
 		args = append(args, "--tool-use-id", invocation[0].ToolUseID, "--tool-input-sha256", invocation[0].NativeInputDigest)
 	}
@@ -3459,10 +3469,29 @@ func main() {
 
 	workspaceRoot := resolveWorkspaceRoot()
 
+	if isConnectorTool(payload.ToolName) {
+		if credential := credentialArgument(connectorArguments(payload.ToolInput)); credential != "" {
+			outputDecision("deny", fmt.Sprintf("Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
+			return
+		}
+		if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, "", payload); !ok {
+			outputDecision("deny", denyReason, ctxMsg)
+			return
+		}
+		outputDecision("allow", "", "Connector tool authorized by BAP policy")
+		return
+	}
+
 	// 4. Intercept direct file inspection/modification tools (Read, View, Edit, Write)
 	targetFile := payload.ToolInput.FilePath
 	if targetFile == "" {
 		targetFile = payload.ToolInput.Path
+	}
+	if targetFile == "" {
+		targetFile = payload.ToolInput.FilePathCamel
+	}
+	if targetFile == "" {
+		_ = json.Unmarshal(payload.ToolInput.Extra["notebook_path"], &targetFile)
 	}
 	if targetFile != "" {
 		normPath := strings.ToLower(filepath.ToSlash(targetFile))
@@ -3576,7 +3605,7 @@ func main() {
 
 		// Subagents & directory/search tools still require ZSP verification when targeting resources
 		if isSafeSubagentOrInspectionTool(toolLower) {
-			if !strings.HasPrefix(toolLower, "bap_") && !subagentTools[toolLower] {
+			if !bapTools[toolLower] && !subagentTools[toolLower] {
 				if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, targetFile, payload); !ok {
 					outputDecision("deny", denyReason, ctxMsg)
 					return
@@ -3586,9 +3615,17 @@ func main() {
 			return
 		}
 
-		// Allow any non-shell tool (e.g. MCP tools, model query tools)
+		// Any other non-shell tool is decided by bapedge under its own name.
 		if payload.ToolName != "" && !isShellTool(toolLower) {
-			outputDecision("allow", "", fmt.Sprintf("Non-shell tool %q not checked by this hook; another hook may still refuse it", payload.ToolName))
+			if credential := credentialArgument(connectorArguments(payload.ToolInput)); credential != "" {
+				outputDecision("deny", fmt.Sprintf("Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
+				return
+			}
+			if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, targetFile, payload); !ok {
+				outputDecision("deny", denyReason, ctxMsg)
+				return
+			}
+			outputDecision("allow", "", fmt.Sprintf("Tool %q authorized by BAP policy", payload.ToolName))
 			return
 		}
 

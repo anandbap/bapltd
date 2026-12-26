@@ -76,6 +76,8 @@ type managedCheck struct {
 	command string
 	tool    string // set for everything else
 	target  string
+	// argumentCommand is a connector's command argument; bapedge applies only unconditional refusals to it.
+	argumentCommand string
 }
 
 type managedRunner func(ctx context.Context, path string, args []string, dir string, env []string) ([]byte, error)
@@ -142,6 +144,7 @@ func managedRewrite(client, configDir string, call managedCall, c managedCheck) 
 		return managedDeny(client, "BAP cannot find its own program to run this command through. The call was not run.")
 	}
 	lower := strings.ToLower(call.tool)
+
 	hint, invoke := "bash", "'"+filepath.ToSlash(self)+"'"
 	switch {
 	case c.shell == "cmd":
@@ -288,6 +291,9 @@ func managedDecide(client, configDir string, stdin io.Reader, environ []string, 
 			args = append(args, "--shell", c.shell, "--cmd-b64", base64.StdEncoding.EncodeToString([]byte(c.command)))
 		} else {
 			args = append(args, "--tool", c.tool)
+			if c.argumentCommand != "" {
+				args = append(args, "--argument-command", c.argumentCommand)
+			}
 			if c.target != "" {
 				args = append(args, "--target", c.target)
 			}
@@ -485,6 +491,13 @@ func managedChecks(call managedCall) ([]managedCheck, error) {
 	}
 	lower := strings.ToLower(call.tool)
 
+	if isConnectorTool(call.tool) {
+		if credential := credentialArgument(call.input); credential != "" {
+			return nil, fmt.Errorf("an argument names a credential file: %q", credential)
+		}
+		return []managedCheck{{tool: call.tool, argumentCommand: text("command")}}, nil
+	}
+
 	if shell := managedShell(call.tool); shell != "" {
 		command := text("command", "cmd", "script", "input")
 		if command == "" {
@@ -524,7 +537,10 @@ func managedChecks(call managedCall) ([]managedCheck, error) {
 		return []managedCheck{{tool: canonical, target: target}}, nil
 	}
 
-	// Everything else, MCP tools included, is put to policy under its own name.
+	// Everything else is put to policy under its own name, after its arguments are scanned.
+	if credential := credentialArgument(call.input); credential != "" {
+		return nil, fmt.Errorf("an argument names a credential file: %q", credential)
+	}
 	return []managedCheck{{tool: call.tool, target: text("url")}}, nil
 }
 

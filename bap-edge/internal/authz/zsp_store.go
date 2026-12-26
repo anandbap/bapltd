@@ -590,6 +590,9 @@ func submitTaskEnvelopeBound(
 	if delegationType == DelegationRememberedRule && binding != nil {
 		// Matched again here, so that naming the delegation type alone authorizes nothing.
 		engine.rememberedRule = matchRule(zspDir, sessionID, promptText, binding.WorkspaceRoot, binding.Shell)
+		if engine.rememberedRule == nil && len(actions) == 1 && strings.HasPrefix(promptText, "tool:") {
+			engine.rememberedRule = matchToolRule(zspDir, sessionID, actions[0], binding.WorkspaceRoot)
+		}
 	}
 	grant, err := engine.AuthorizeTaskEnvelope(env, maxUses, ttl)
 	if err != nil {
@@ -1153,7 +1156,7 @@ func ResolveZSPActionAndResource(fullCommand, executable, args, toolName, target
 			}
 		}
 		switch normTool {
-		case "write", "edit", "multi_edit", "replace_file_content", "write_to_file":
+		case "write", "edit", "multi_edit", "multiedit", "notebookedit", "replace_file_content", "write_to_file":
 			return "fs:file:write", canonRes, escapes
 		case "read", "view", "view_file", "grep", "grep_search", "glob", "find_by_name", "ls", "list_dir", "listdirectory":
 			return "fs:read", canonRes, escapes

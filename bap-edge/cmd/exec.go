@@ -1111,6 +1111,7 @@ func RunExec(args []string) {
 	consumeFlag := fs.Bool("consume", false, "Consume one TaskGrant use during a decision-only check, for a caller that runs the command or tool itself")
 	toolUseID := fs.String("tool-use-id", "", "Stable native tool invocation ID")
 	toolInputDigest := fs.String("tool-input-sha256", "", "SHA-256 of complete canonical native input")
+	argumentCommand := fs.String("argument-command", "", "A connector tool's command argument: only refusals no approval lifts apply to it")
 	toolOutcome := fs.String("tool-outcome", "", "Close a native invocation after success or failure")
 
 	defaultShell := os.Getenv("BAP_SHELL")
@@ -1382,6 +1383,15 @@ func RunExec(args []string) {
 			ec.cmdArguments = *targetFlag
 			action, res, escapes := authz.ResolveZSPActionAndResource("", "", "", *toolNameFlag, *targetFlag, wsRoot)
 
+			if *argumentCommand != "" && authz.IsConnectorTool(*toolNameFlag) {
+				if refusal := refuseConnectorArguments(ec.sessionID, ec.source, *argumentCommand, ""); refusal != nil {
+					refusal.Mode = ec.enforcementMode
+					if ec.refuse(*refusal) {
+						return
+					}
+				}
+			}
+
 			if *targetFlag != "" && (authz.IsFilesystemRootTarget(*targetFlag) || authz.IsFilesystemRootTarget(authz.ResolveCanonicalPath(*targetFlag, wsRoot))) {
 				resp := types.ExecResponse{
 					Allowed:    false,
@@ -1404,7 +1414,7 @@ func RunExec(args []string) {
 				var svid *types.CryptographicAgentSVID
 				var grant *types.TaskGrant
 				var zspErr error
-				if *consumeFlag && *toolUseID != "" {
+				if *consumeFlag && (*toolUseID != "" || authz.IsConnectorTool(*toolNameFlag)) {
 					svid, grant, _, zspErr = authz.AuthorizeNativeToolInvocation(authz.ResolveZSPDir(), ec.sessionID, ec.source, *toolNameFlag, *targetFlag, wsRoot, authz.NativeToolInvocation{ID: *toolUseID, InputDigest: *toolInputDigest})
 				} else {
 					svid, grant, _, zspErr = authz.VerifyOrConsumeSessionZSP(
@@ -1427,12 +1437,14 @@ func RunExec(args []string) {
 									[]authz.ZSPActionCheck{{Action: action, CanonicalResource: res, EscapesWorkspace: escapes}}, wsRoot, ec.sessionID)
 								if len(decision.Denied) > 0 {
 									suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), fmt.Sprintf("Native tool action %s on %s is", action, *targetFlag))
+								} else if errors.Is(zspErr, authz.ErrMintCapExceeded) {
+									suggestion = permitCapSuggestion
 								} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
 									suggestion = authz.UngrantableNativeSuggestion(zspErr, action)
 								} else if len(decision.NeedsApproval) > 0 || errors.Is(zspErr, authz.ErrHighRiskApprovalRequired) {
 									if refusal := authz.NativeApprovalRefusal(*targetFlag, res, reqResources[0], wsRoot); refusal != nil {
 										suggestion = fmt.Sprintf("BAP BOUNDARY: %v. No approval request was raised for %s. AGENT: stop and tell the developer; do not retry.", refusal, *targetFlag)
-									} else if pending := raiseHITLRequest(ec.sessionID, ec.source, "NATIVE_TOOL", *toolNameFlag+" "+*targetFlag, reqActions, reqResources, 1, 300*time.Second, zspErr, ec.sessionID); pending != nil {
+									} else if pending := raiseNativeHITLRequest(wsRoot, ec.sessionID, ec.source, "NATIVE_TOOL", *toolNameFlag+" "+*targetFlag, reqActions, reqResources, zspErr); pending != nil {
 										suggestion = authz.ApprovalNoticeFor(pending, fmt.Sprintf("Native tool action %s on %s requires human approval.", action, *targetFlag), "retry once approved.")
 									}
 								}

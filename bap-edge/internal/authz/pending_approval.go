@@ -265,6 +265,11 @@ func ApprovalNoticeFor(p *PendingApproval, detail, agentTail string) string {
 		id, cmd = p.ID, p.Command
 	}
 	tip := ""
+	if p != nil {
+		if tool, ok := SessionApprovableTool(*p); ok {
+			tip = fmt.Sprintf("DEVELOPER TIP: approving allows %s with any arguments for the rest of this session (4h at most). BAP checks this tool's name, not what it does; 'bapedge zsp approve %s --once' covers only this request.\n", tool, id)
+		}
+	}
 	if cmd != "" {
 		if scope, err := SessionScope(cmd); err == nil {
 			tip = fmt.Sprintf("DEVELOPER TIP: approving allows %s for the rest of this session (4h); 'bapedge zsp approve %s --once' covers only this request.\n", scope, id)

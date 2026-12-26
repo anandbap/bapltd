@@ -383,6 +383,7 @@ func EnsureSessionEnded(sessionID, reason string) error {
 	if sessionID == "" {
 		return nil
 	}
+	forgetSessionApprovals(sessionID)
 	ep := config.ResolveEndpoints()
 	serverURL := ep.ControlPlaneURL
 	if serverURL == "" {
