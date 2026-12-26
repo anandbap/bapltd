@@ -26,12 +26,13 @@ Done 2026-12-25 ([say less](docs/superpowers/specs/2026-12-25-quieter-prompts-de
 permit guidance per session, short refusals said once, each action once (NEW-12), and "do not nest". Go tests
 and the HITL and ZSP Python tests passed. Left:
 - Command output before a short receipt.
-- Compound commands recorded by their real actions (NEW-13): written 2026-12-26, not yet tested. The audit
+- Compound commands recorded by their real actions (NEW-13): done 2026-12-26, Go tests pass. The audit
   records the most consequential part (one action per record).
-- Approval counts: written 2026-12-26 as `bapedge zsp stats`, not yet tested.
+- Approval counts: done 2026-12-26 as `bapedge zsp stats`, Go tests pass.
 - Decide which other checks can be approved for a session (NEW-22).
-- Read the session's own tool results; do not word a quoting refusal as permanent; `bapedge version` and
-  `status` are read-only (NEW-41).
+- Read the session's own tool results (NEW-41 item 1). Items 2 (a quoting refusal no longer reads as
+  permanent) and 4 (`bapedge version` and `status` run without approval) were found already fixed on
+  2026-12-26.
 
 ### 2. Permission layers checked in one place (NEW-59)
 - One function evaluates the five layers for every caller (token exchange, delegation, SVID, database
@@ -56,7 +57,7 @@ Found while checking both live on 2026-12-26.
 Limits:
 - Approval names a file, not everything that runs: PowerShell profiles (unless `-NoProfile`), variables such as `NODE_OPTIONS`, and a script's imports are not covered. Profiles and variables not yet tested.
 - A script is hashed once, at registration, and read by the interpreter just after.
-- Launchers (`env`, `conhost`, `sudo` and others on a fixed list) are refused: written 2026-12-26, not yet tested.
+- Launchers (`env`, `conhost`, `sudo` and others on a fixed list) are refused: done 2026-12-26, Go tests pass.
 - A shell that is not on `PATH` and has another name is not recognised.
 - `scripts/identity_linux_check.py` was changed and has not been run on Linux.
 - `identity_demo.py --strict` reports one gap (S2): `bap-edge/internal/identity/cryptographic_agent.go`
@@ -65,12 +66,12 @@ Limits:
   same user can read (gap S3). It needs the identity service with its own account (backlog).
 
 Usability:
-- Written 2026-12-26, not yet tested: a request survives its agent exiting and the next run of the same
+- Done 2026-12-26, Go tests pass (the `/agents` page and Python SDK not yet tried): a request survives its agent exiting and the next run of the same
   program picks it up; a missing script has its own refusal; `/agents` can clear a pending request without
   sign-in; the MCP server has `bap_request_access` and the Python SDK `request_access`.
-- `scripts/check_cli_reference.py` fails on the hidden `__confine` and `__helper` commands.
+- `scripts/check_cli_reference.py` skips hidden `__` commands (changed 2026-12-26, not yet run).
 - A control plane without durable mode forgets enrolled hosts on restart. The refusal now says so and how to
-  enroll again (2026-12-26, not yet tested).
+  enroll again (2026-12-26, Go tests pass).
 
 ### 5. Agent launch rules: accept only listed forms
 

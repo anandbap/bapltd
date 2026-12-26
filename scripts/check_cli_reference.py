@@ -13,9 +13,9 @@ def main():
     commands = [re.findall(r'"([^"]+)"', line)[0]
                 for line in re.findall(r'^\s*case [^\n]+:', dispatch, re.M)]
     missing = []
+    # A leading "__" marks a command BAP starts itself; nobody types it, so it is not documented.
+    commands = [command for command in commands if not command.startswith("__")]
     for command in commands:
-        if command == "__shim":
-            continue
         if not re.search(r'\bbap(?:edge)? ' + re.escape(command) + r'(?![\w-])', docs):
             missing.append("command: " + command)
     # These are the controls most likely to strand an operator when syntax drifts.
@@ -33,7 +33,7 @@ def main():
     if missing:
         print("CLI reference gaps:\n" + "\n".join("- " + item for item in sorted(set(missing))))
         return 1
-    print(f"CLI reference covers {len(commands)-1} public edge commands and core trust/pin/ZSP parser options.")
+    print(f"CLI reference covers {len(commands)} public edge commands and core trust/pin/ZSP parser options.")
     return 0
 
 
