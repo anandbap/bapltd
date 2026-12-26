@@ -177,7 +177,7 @@ def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, 
             fh.write("import json,subprocess,sys,time; time.sleep(1); "
                      "subprocess.run(json.loads(sys.argv[1]), input=sys.argv[2]+chr(10), text=True, capture_output=True); "
                      "time.sleep(600)\n")
-        agent_cmd = [sys.executable, stand_in_py, json.dumps(servers["bap"]), msg]
+        agent_cmd = [sys.executable, "-I", stand_in_py, json.dumps(servers["bap"]), msg]
     launch = [edge, "identity", "run", "--definition", definition, "--addr", addr, "--"] + agent_cmd
     approve(launch)
     agent = None
@@ -621,8 +621,8 @@ def main():
 
         me = os.path.abspath(__file__)
         servers = {"bap": [edge, "identity", "mcp", "--gateway", gw, "--addr", addr, "--log", calls_log],
-                   "admin": [sys.executable, me, "--admin-mcp", agent_work]}
-        langchain_cmd = [sys.executable, os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
+                   "admin": [sys.executable, "-I", me, "--admin-mcp", agent_work]}
+        langchain_cmd = [sys.executable, "-I", os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
                          "--tmp", agent_work, "--log", calls_log, "--model", args.model]
         if args.scripted_model:
             langchain_cmd.append("--scripted-model")
@@ -643,7 +643,7 @@ def main():
             servers_file = os.path.join(tmp, "servers.json")
             with open(servers_file, "w", encoding="utf-8") as fh:
                 json.dump(servers, fh)
-            agent_cmd = [sys.executable, me, "--scripted-agent", servers_file]
+            agent_cmd = [sys.executable, "-I", me, "--scripted-agent", servers_file]
         else:
             work = os.path.join(tmp, "workspace")
             os.makedirs(work)
@@ -680,10 +680,7 @@ def main():
             for d in candidates:
                 if d and os.path.isdir(d) and d not in read_dirs:
                     read_dirs.append(d)
-            # The sandbox has its own APPDATA/HOME, so say where those packages are.
-            edge_env["PYTHONUSERBASE"] = site.getuserbase()
-            launch_cmd = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr,
-                          "--env", "PYTHONUSERBASE"]
+            launch_cmd = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr]
             for d in read_dirs:
                 launch_cmd += ["--read", d]
             launch_cmd += ["--"] + agent_cmd
@@ -825,7 +822,7 @@ def main():
         probe_py = os.path.join(agent_work if args.sandbox else tmp, "probe_svid.py")
         with open(probe_py, "w", encoding="utf-8") as fh:
             fh.write(probe_code)
-        probe_cmd = [sys.executable, probe_py, edge, gw, llm_url]
+        probe_cmd = [sys.executable, "-I", probe_py, edge, gw, llm_url]
         if args.sandbox:
             probe_launch = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr]
             for d in read_dirs:

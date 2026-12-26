@@ -10,7 +10,7 @@ func TestPermitGuidanceIsAddedOncePerSession(t *testing.T) {
 	}{
 		{"UserPromptSubmit", "no-start", "a", true}, // a client that sends no session start
 		{"UserPromptSubmit", "no-start", "a", false},
-		{"SessionStart", "no-start", "a", true}, // again after a compaction
+		{"SessionStart", "no-start", "a", true},     // again after a compaction
 		{"UserPromptSubmit", "no-start", "b", true}, // the text changed
 		{"UserPromptSubmit", "other", "a", true},
 	} {

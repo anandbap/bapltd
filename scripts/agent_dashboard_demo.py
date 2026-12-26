@@ -163,7 +163,7 @@ def main():
 
         calls_log = os.path.join(tmp, "calls.jsonl")
         launch = [edge, "identity", "run", "--definition", "support-bot", "--addr", addr, "--",
-                  sys.executable, os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
+                  sys.executable, "-I", os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
                   "--tmp", tmp, "--log", calls_log, "--scripted-model", "--chat"]
         approve_first(launch, cp, g.ADMIN_TOKEN, edge_env, tmp)
         proc, out_path = start("agent", launch, edge_env, subprocess.PIPE)

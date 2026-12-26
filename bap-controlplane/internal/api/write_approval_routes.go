@@ -49,8 +49,7 @@ type approverSession struct {
 	Exp      int64    `json:"exp"`
 }
 
-var (
-)
+var ()
 
 // getApproverCookieKey is the same on every node that has the same signing secret, so an approver
 // signed in on one is signed in on all of them.
@@ -199,7 +198,6 @@ func (s *Server) handleApproverOIDCStart(w http.ResponseWriter, r *http.Request)
 	verifier, nonce := signIn.Verifier, signIn.Nonce
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-
 
 	redirectURI := approverRedirectURI(r)
 	maxAge := policy.DefaultSignInMaxAge
@@ -633,10 +631,7 @@ func (s *Server) handleWriteApprovalUI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var b strings.Builder
 	b.WriteString(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>BAP Degraded-Write Approvals</title>
-<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:32px}
-table{border-collapse:collapse;width:100%;margin-top:16px}th,td{border:1px solid #334155;padding:8px;text-align:left;font-size:13px}
-th{background:#1e293b}button{padding:6px 12px;border:none;border-radius:6px;cursor:pointer;margin-right:6px}
-.app{background:#10b981;color:#052e16}.den{background:#ef4444;color:#fff}.btn{display:inline-block;padding:8px 14px;background:#3b82f6;color:#fff;text-decoration:none;border-radius:6px}</style></head><body>`)
+<style>` + pageStyle + `body>*{max-width:none}</style></head><body>`)
 	b.WriteString(`<h1>Degraded-Write Approvals (ADR-011)</h1>`)
 	if err != nil {
 		b.WriteString(`<p>Not signed in as an approver. <a class="btn" href="/api/v1/write-approvals/auth/start">Sign in with OIDC</a></p></body></html>`)

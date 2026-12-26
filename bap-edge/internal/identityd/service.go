@@ -356,6 +356,11 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	}
 	s.mu.Unlock()
 
+	// Its variables are the operator's own, so only those that change what code runs are refused.
+	if _, err := launchEnv(pid); err != nil {
+		return nil, pid, err
+	}
+
 	host, err := s.hostToken()
 	if err != nil {
 		return nil, pid, err
@@ -369,11 +374,13 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	if err != nil {
 		return nil, pid, err
 	}
-	fp, program := fingerprint(pid)
+	fp, runtimeHash, program, kind := fingerprint(pid)
 	body := map[string]any{
 		// Nobody is there to ask about a workload, so its request is filed for an admin.
 		"request_approval": true,
 		"fingerprint":      fp,
+		"kind":             kind,
+		"runtime":          runtimeHash,
 		"program":          program,
 		"definition":       rule.Definition,
 		"public_key":       proofkey.PublicKeyB64(key),
@@ -614,7 +621,10 @@ func (s *Service) register(definition string, rootPID int, parent *Instance, spi
 	}
 	body := map[string]any{"definition": definition, "public_key": proofkey.PublicKeyB64(key), "proof": proof,
 		"assurance_claim": "process"}
-	body["fingerprint"], body["program"] = fingerprint(rootPID)
+	body["fingerprint"], body["runtime"], body["program"], body["kind"] = fingerprint(rootPID)
+	if body["env"], err = launchEnv(rootPID); err != nil {
+		return nil, err
+	}
 	if spireSVID != "" {
 		body["spire_jwt_svid"] = spireSVID
 	}

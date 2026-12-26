@@ -464,7 +464,10 @@ func RunClaude(args []string) (result error) {
 			return nil, err
 		}
 		child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-		child.Env = append(os.Environ(), "LTD_SOURCE=claude-code", "BAP_SESSION_ID="+session, "BAP_SERVER_URL="+server, "BAP_CONTROL_PLANE_URL="+server, "BAP_BOUNDARY_GUIDANCE="+coverage.Guidance,
+		if child.Env, err = agentEnviron(nil); err != nil {
+			return nil, err
+		}
+		child.Env = append(child.Env, "LTD_SOURCE=claude-code", "BAP_SESSION_ID="+session, "BAP_SERVER_URL="+server, "BAP_CONTROL_PLANE_URL="+server, "BAP_BOUNDARY_GUIDANCE="+coverage.Guidance,
 			// Last, so that nothing already on PATH is replaced by what is beside bapedge.
 			"PATH="+os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(exe))
 		child.Env = append(append(child.Env, mirrors...), shellEnv...)

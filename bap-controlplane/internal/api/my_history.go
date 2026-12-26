@@ -113,8 +113,7 @@ func (s *Server) finishMySignIn(w http.ResponseWriter, r *http.Request, email, p
 
 var myPage = template.Must(template.New("my").Parse(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My history</title>
-<style>body{font:15px system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%}
-td,th{text-align:left;vertical-align:top;padding:.3rem .6rem;border-bottom:1px solid #ccc}.text{white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body>
+<style>` + pageStyle + `</style></head><body>
 <h1>My history</h1>
 {{if not .Email}}<p>Sign in to see your own sessions.</p><ul>{{range .Providers}}<li><a href="/my/signin?provider={{.}}">Sign in with {{.}}</a></li>{{end}}</ul>
 {{else}}<p>Signed in as {{.Email}}.</p>

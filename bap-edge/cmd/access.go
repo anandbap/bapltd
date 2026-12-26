@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,6 +35,18 @@ func RunAccess(args []string) error {
 		return err
 	}
 	_, _ = os.Stdout.Write(data)
-	fmt.Fprintln(os.Stderr, "Waiting for an administrator to decide on the dashboard. Retry the grant once it is approved.")
+	fmt.Fprintln(os.Stderr, "\n"+accessAdvice(data))
 	return nil
+}
+
+// accessAdvice says what to do next: asking again returns the request that is already there.
+func accessAdvice(data []byte) string {
+	var got struct {
+		Status string    `json:"status"`
+		Until  time.Time `json:"until"`
+	}
+	if json.Unmarshal(data, &got) == nil && got.Status == "active" {
+		return "Access is approved until " + got.Until.Local().Format("15:04") + ". Retry the grant."
+	}
+	return "Waiting for an administrator to decide on the dashboard. Retry the grant once it is approved. The request ends if this agent exits."
 }

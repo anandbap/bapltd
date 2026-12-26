@@ -89,7 +89,7 @@ func TestUnapprovedCodexNeverRuns(t *testing.T) {
 	restrictedRun = func(*unapproved, []string, string) error { t.Fatal("ran restricted"); return nil }
 	canPrompt = func() bool { return false }
 	for _, decision := range []string{identityd.DecisionPending, identityd.DecisionUnknown} {
-		u := &unapproved{"codex", "codex.exe", &identityd.Refusal{Decision: decision}}
+		u := &unapproved{definition: "codex", program: "codex.exe", refusal: &identityd.Refusal{Decision: decision}}
 		if err := runUnapproved(u, nil, false); err == nil || !strings.Contains(err.Error(), "codex was not started") {
 			t.Errorf("%s: %v", decision, err)
 		}

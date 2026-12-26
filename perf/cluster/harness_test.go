@@ -228,7 +228,7 @@ func (c cluster) approveAgent(t *testing.T, node string, ws workstation) {
 	k := newKey(t)
 	registerURL := c.issuer.String() + "/api/v1/instances/register"
 	raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": k.std(), "assurance_claim": "process",
-		"fingerprint": "perf-agent", "program": "perf-agent", "request_approval": true,
+		"fingerprint": "perf-agent", "program": "perf-agent", "kind": "script", "request_approval": true,
 		"proof": k.proof("POST", registerURL, ws.credential)})
 	r := c.call(t, node, "POST", "/api/v1/instances/register", map[string]string{"Content-Type": "application/json",
 		"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", registerURL, ws.credential)}, string(raw))

@@ -38,8 +38,8 @@ type agentOptions struct {
 	// localID marks an unapproved program: it is not registered and gets no identity socket.
 	localID string
 	onEnd   func() // called however the run ends (Windows)
-	profile    capability.Profile
-	command    []string
+	profile capability.Profile
+	command []string
 }
 
 // RunAgent implements `bapedge agent [options] -- COMMAND [ARGS...]`: the command runs as a registered

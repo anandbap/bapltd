@@ -227,7 +227,7 @@ def main():
         def start_agent():
             procs.append(subprocess.Popen(
                 [edge, "identity", "run", "--definition", AGENT, "--addr", addr, "--",
-                 sys.executable, os.path.join(HERE, "spiffe_demo_agent.py"), edge],
+                 sys.executable, "-I", os.path.join(HERE, "spiffe_demo_agent.py"), edge],
                 env=edge_env, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True))
             return procs[-1]
 
@@ -262,7 +262,7 @@ def main():
             return send(url, ask(do="present", url=url, token=token))
 
         def rogue(mode, token="", extra=(), as_type=None):
-            cmd = [sys.executable, os.path.join(HERE, "spiffe_demo_rogue.py"), mode, url, *extra]
+            cmd = [sys.executable, "-I", os.path.join(HERE, "spiffe_demo_rogue.py"), mode, url, *extra]
             if as_type:
                 cmd = [edge, "identity", "run", "--definition", as_type, "--addr", addr, "--", *cmd]
             r = subprocess.run(cmd, input=token, env={**edge_env, "BAP_IDENTITY_ADDR": addr}, cwd=tmp,
@@ -328,7 +328,7 @@ def main():
              "The service checks which process is calling.")
 
         # The agent even hands its child a fresh grant: the child still cannot sign with it.
-        tries = ask(do="child", token=new_grant(), cmd=[sys.executable, os.path.join(HERE, "spiffe_demo_rogue.py"), "ask", url, edge])["tries"]
+        tries = ask(do="child", token=new_grant(), cmd=[sys.executable, "-I", os.path.join(HERE, "spiffe_demo_rogue.py"), "ask", url, edge])["tries"]
         step("The agent itself launches the rogue", "rogue script, child of " + AGENT, "DENIED",
              all(t["rc"] != 0 and "share its identity" in t["body"] for t in tries),
              "\n".join(f"{t['command']}: exit {t['rc']}: {t['body'][:200]}" for t in tries),

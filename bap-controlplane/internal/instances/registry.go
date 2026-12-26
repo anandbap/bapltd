@@ -61,7 +61,9 @@ type Instance struct {
 	held    map[string]int64
 	pruneAt int
 	// Fingerprint of the code the identity service saw, kept so an approval can be rechecked.
-	Fingerprint string `json:"fingerprint,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	Runtime     string   `json:"runtime,omitempty"`
+	Env         []string `json:"env,omitempty"`
 	// AttestedBy is the SPIFFE ID SPIRE vouched for when this instance registered.
 	AttestedBy string `json:"attested_by,omitempty"`
 }
@@ -176,6 +178,8 @@ type Request struct {
 	PublicKey   string
 	Claim       string
 	Fingerprint string
+	Runtime     string
+	Env         []string
 	// AttestedBy is the SPIFFE ID of an attestation the server has verified. Never from the caller.
 	AttestedBy string
 }
@@ -245,7 +249,7 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	in := &Instance{
 		ID: id, Host: q.Host, Definition: def, Parent: q.Parent, Depth: depth, JKT: q.JKT,
 		PublicKey: q.PublicKey, Assurance: granted, Status: "active", CreatedAt: time.Now().UTC(),
-		Fingerprint: q.Fingerprint, AttestedBy: q.AttestedBy,
+		Fingerprint: q.Fingerprint, Runtime: q.Runtime, Env: q.Env, AttestedBy: q.AttestedBy,
 	}
 	if claim != granted && q.AttestedBy == "" {
 		in.Claimed = claim

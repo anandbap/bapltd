@@ -41,7 +41,7 @@ func TestARoleExistsBeforeItCanBeAskedForAndSaysWhoMayAssumeIt(t *testing.T) {
 	var reply string
 	register := func(name, parent string, parentKey ed25519.PrivateKey) (int, string, ed25519.PrivateKey) {
 		pub, key, _ := ed25519.GenerateKey(rand.Reader)
-		body := map[string]any{"definition": name, "fingerprint": "v1", "program": name, "request_approval": true,
+		body := map[string]any{"definition": name, "fingerprint": "v1", "program": name, "kind": "script", "request_approval": true,
 			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": prove(key)}
 		if parent != "" {
 			body["parent_instance"], body["parent_proof"] = parent, prove(parentKey)

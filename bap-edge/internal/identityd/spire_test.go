@@ -32,7 +32,8 @@ func TestSPIREEvidenceIsForwardedOnStartOnly(t *testing.T) {
 
 	call := func(path string) {
 		child := exec.Command(os.Args[0], "-test.run=^TestSleepingChild$")
-		child.Env = append(os.Environ(), "BAP_TEST_SLEEPING_CHILD=1")
+		kept, _, _ := AgentEnv(os.Environ(), nil)
+		child.Env = append(kept, "BAP_TEST_SLEEPING_CHILD=1")
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
