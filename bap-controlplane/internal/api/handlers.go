@@ -2664,6 +2664,7 @@ func validAssetID(id string) bool {
 // control plane and is not sent to clients. Every change is audited.
 func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 	if !s.isAdminCaller(r) {
+		drainSmallRequestBody(r)
 		writeError(w, http.StatusUnauthorized, "Administrator authentication required")
 		return
 	}
