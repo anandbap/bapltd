@@ -204,7 +204,7 @@ func TestInterceptorPreToolUseBlocksScenario1WithBuiltBroker(t *testing.T) {
 	if !strings.Contains(string(out1), `"permissionDecision":"deny"`) && !strings.Contains(string(out1), `"permissionDecision": "deny"`) {
 		t.Fatalf("expected deny for ungranted whoami, got: %s", string(out1))
 	}
-	if !strings.Contains(string(out1), "ZeroStandingPrivilegeViolation") {
+	if !strings.Contains(string(out1), "ZeroStandingPrivilegeViolation") && !strings.Contains(string(out1), "HUMAN APPROVAL REQUIRED") && !strings.Contains(string(out1), "BAP did not authorize") {
 		t.Fatalf("expected ZeroStandingPrivilegeViolation in output, got: %s", string(out1))
 	}
 

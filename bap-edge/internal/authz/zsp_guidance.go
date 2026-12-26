@@ -60,8 +60,8 @@ func FormatOutOfWorkspaceSuggestion(target, action, workspaceRoot string) string
 	folder := trustFolderFor(target)
 	if err := ValidateTrustTarget(folder); err != nil {
 		return fmt.Sprintf(
-			"BAP BOUNDARY: \"%s\" is outside the workspace (%s) and cannot be trusted: %v. "+
-				"AGENT: stop and tell the developer. The developer can copy the file(s) you need into the workspace, or trust a specific, narrower folder with `bap trust \"<folder>\"` in their own terminal.",
+			"BAP BOUNDARY: \"%s\" is outside the workspace (%s) and cannot be trusted: %v.\n"+
+				"AGENT: stop and tell the developer, who can copy the file into the workspace or `bap trust \"<folder>\"` a narrower folder in their own terminal.",
 			target, workspaceRoot, err)
 	}
 	access := "read access"
@@ -69,14 +69,10 @@ func FormatOutOfWorkspaceSuggestion(target, action, workspaceRoot string) string
 		access = t + " access (and read access)"
 	}
 	return fmt.Sprintf(
-		"BAP BOUNDARY: \"%s\" is outside the workspace (%s) and needs %s. BAP never lets an agent widen its own boundary.\n"+
-			"DEVELOPER ACTION REQUIRED: run ONE of these in your own terminal (not through the agent), then ask the agent to retry:\n"+
-			"    bap trust \"%s\" --project     # this project only\n"+
-			"    bap trust \"%s\" --session     # this session only\n"+
-			"    bap trust \"%s\" --global      # every project on this workstation\n"+
-			"A trusted folder is readable under a normal task permit; writes and deletes also need the matching trust action (default: write,delete). Credential files such as .env, .ssh and .aws stay blocked inside trusted folders.\n"+
-			"AGENT: do not run `bap trust` and do not edit .bap/ files (both are blocked). Stop, relay the command above to the developer, and wait. If the file is needed only once, the developer can instead copy it into the workspace.",
-		target, workspaceRoot, access, folder, folder, folder)
+		"BAP BOUNDARY: \"%s\" is outside the workspace (%s) and needs %s.\n"+
+			"DEVELOPER ACTION REQUIRED: in your own terminal run: bap trust \"%s\" --project   (or --session, or --global for every project)\n"+
+			"AGENT: do not run `bap trust` or edit .bap/ files. Relay that command and wait.",
+		target, workspaceRoot, access, folder)
 }
 
 // ZSPDenialSuggestion chooses the right remediation text for a ZSP refusal.
@@ -85,7 +81,8 @@ func ZSPDenialSuggestion(err error, principal, sessionID, goal, actions string, 
 		if target, action, ok := OutOfWorkspaceTarget(checks); ok {
 			return FormatOutOfWorkspaceSuggestion(target, action, workspaceRoot)
 		}
-		return fmt.Sprintf("The permit does not cover the resource BAP resolved for this operation: %v. Stop repeating the same workspace permit request. Have the operator review the classified action/resource and authorize the required scope if appropriate; do not widen it yourself or bypass the refusal.", err)
+		return fmt.Sprintf("BAP BOUNDARY: the permit does not cover the resource of this operation: %s.\n"+
+			"AGENT: stop and tell the developer; do not repeat the request or widen it yourself.", withoutAgentIDs(fmt.Sprint(err)))
 	}
 	return AgentRefusalSuggestion(err, principal, sessionID, goal, actions, len(checks))
 }

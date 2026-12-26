@@ -320,7 +320,7 @@ func managedDecide(client, configDir string, stdin io.Reader, environ []string, 
 				reason = "denied by BAP policy"
 			}
 			if s := strings.TrimSpace(resp.Suggestion); s != "" {
-				reason += ". " + s
+				reason = agentMessage(reason, s)
 			}
 			return managedDeny(client, reason)
 		}

@@ -11,6 +11,7 @@ import (
 )
 
 func TestPluginStartupAndPromptAgreeOnGrantMode(t *testing.T) {
+	t.Setenv("BAP_ZSP_DIR", t.TempDir())
 	for _, auto := range []string{"0", "1"} {
 		t.Setenv("BAP_ZSP_AUTO_GRANTS", auto)
 		for _, event := range []string{"SessionStart", "UserPromptSubmit"} {
@@ -20,7 +21,7 @@ func TestPluginStartupAndPromptAgreeOnGrantMode(t *testing.T) {
 			}
 			old := os.Stdout
 			os.Stdout = w
-			emitPluginZSPContext(event, "fresh-session")
+			emitPluginZSPContext(event, "fresh-session-"+auto+event)
 			w.Close()
 			os.Stdout = old
 			out, err := io.ReadAll(r)

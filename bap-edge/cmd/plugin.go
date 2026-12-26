@@ -2189,7 +2189,7 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 						reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, wsRoot, sessionID)
 						if len(decision.Denied) > 0 {
 							reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
-							suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), "Action(s) "+suggestedActions+" are")
+							suggestion = authz.PolicyDenialSuggestion(authz.ActionList(decision.Denied), "Action(s) "+suggestedActions+" are")
 						} else if errors.Is(zspErr, authz.ErrMintCapExceeded) {
 							suggestion = permitCapSuggestion
 						} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
@@ -2262,11 +2262,14 @@ func emitPluginZSPContext(event, sessionID string) {
 		sessionID, sessionID,
 	)
 	if os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" {
-		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is broker-mediated for session %q. Submit routine command batches normally: BAP checks every operation and can automatically issue a short-lived, exact-batch grant when policy permits every effect. A batch containing push, publishing, destructive operations, credential access, unknown syntax or an unapproved effect is not automatically granted. Under broker-mediated ZSP, autonomous agents do NOT run 'bapedge zsp authorize': the broker evaluates policy and registers pending approval requests in the ZSP inbox automatically. If BAP reports a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself.", sessionID)
+		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is broker-mediated for session %q. Submit routine command batches normally. If BAP asks for approval, give the developer the command it shows and wait. Never approve or authorize anything yourself.", sessionID)
 	}
-	ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it."
 	if authz.HandoffEnabled() {
 		ctx += " " + authz.HandOverGuidance
+	}
+	if !guidanceDue(event, sessionID, ctx) {
+		emitPluginSuccess("claude-code", event)
+		return
 	}
 	out := map[string]any{
 		"status":   "ok",
@@ -2278,6 +2281,21 @@ func emitPluginZSPContext(event, sessionID string) {
 	}
 	data, _ := json.Marshal(out)
 	fmt.Println(string(data))
+}
+
+// guidanceDue says whether to add the permit guidance: at every session start (which follows a
+// compaction), and on a prompt only if this session has not had this text. If the marker cannot be
+// kept, the guidance is repeated rather than lost.
+func guidanceDue(event, sessionID, text string) bool {
+	path := filepath.Join(authz.ResolveZSPDir(), "guidance", fmt.Sprintf("%x", sha256.Sum256([]byte(sessionID))))
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
+	if had, err := os.ReadFile(path); err == nil && string(had) == want && event != "SessionStart" {
+		return false
+	}
+	if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
+		_ = os.WriteFile(path, []byte(want), 0o600)
+	}
+	return true
 }
 
 func emitPluginSuccess(client, event string) {
@@ -2315,13 +2333,17 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 	isInvariant := strings.Contains(reason, "Security Invariant Violation") ||
 		strings.Contains(reason, "sensitive credential") ||
 		strings.Contains(reason, "tampering")
-	denyContext := "Action blocked by enterprise zero-trust policy. CEASE attempts to access this resource."
-	if !isInvariant {
-		if suggestion != "" {
-			denyContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s. SUGGESTION: %s", reason, suggestion)
-		} else {
-			denyContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s", reason)
-		}
+	// A refusal is said once; an invariant also carries the order to stop trying.
+	if decision != "allow" && !isInvariant {
+		reason = authz.AgentMessage(reason, suggestion)
+	}
+	denyOutput := map[string]any{
+		"hookEventName":            event,
+		"permissionDecision":       "deny",
+		"permissionDecisionReason": reason,
+	}
+	if isInvariant {
+		denyOutput["additionalContext"] = "Action blocked by enterprise zero-trust policy. CEASE attempts to access this resource."
 	}
 
 	norm := normalizeClientAppID(client)
@@ -2340,15 +2362,10 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 			fmt.Println(string(data))
 		} else {
 			out := map[string]any{
-				"status":     "deny",
-				"continue":   !isInvariant && !halt,
-				"stopReason": stopReason,
-				"hookSpecificOutput": map[string]any{
-					"hookEventName":            event,
-					"permissionDecision":       "deny",
-					"permissionDecisionReason": reason,
-					"additionalContext":        denyContext,
-				},
+				"status":             "deny",
+				"continue":           !isInvariant && !halt,
+				"stopReason":         stopReason,
+				"hookSpecificOutput": denyOutput,
 			}
 			data, _ := json.Marshal(out)
 			fmt.Println(string(data))
@@ -2369,14 +2386,7 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 			if isInvariant {
 				fmt.Fprintln(os.Stderr, "[CRITICAL SECURITY INVARIANT] Access to this resource is permanently prohibited by enterprise zero-trust policy.")
 			}
-			out := map[string]any{
-				"hookSpecificOutput": map[string]any{
-					"hookEventName":            event,
-					"permissionDecision":       "deny",
-					"permissionDecisionReason": reason,
-					"additionalContext":        denyContext,
-				},
-			}
+			out := map[string]any{"hookSpecificOutput": denyOutput}
 			data, _ := json.Marshal(out)
 			fmt.Println(string(data))
 		}
@@ -2410,7 +2420,9 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 			fmt.Println(`{"allowed":true}`)
 		} else {
 			fmt.Fprintf(os.Stderr, "[COPILOT BLOCKED BY POLICY] %s\n", reason)
-			fmt.Fprintln(os.Stderr, "[CRITICAL SECURITY INVARIANT] Access to this resource is permanently prohibited by enterprise zero-trust policy.")
+			if isInvariant {
+				fmt.Fprintln(os.Stderr, "[CRITICAL SECURITY INVARIANT] Access to this resource is permanently prohibited by enterprise zero-trust policy.")
+			}
 			out := map[string]any{
 				"allowed": false,
 				"reason":  reason,
