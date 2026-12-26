@@ -423,6 +423,14 @@ func allIn(values, allowed []string) bool {
 // this command and its effects. matched is false when there is no such rule.
 func authorizeRememberedRule(zspDir, sessionID, clientType, command, workspace string, checks []ZSPActionCheck, consume bool, ancestry []string, shell ...string) (svid *types.CryptographicAgentSVID, grant *types.TaskGrant, proof *types.AuditLineageProof, matched bool, err error) {
 	rule := matchRule(zspDir, sessionID, command, workspace, shell...)
+	delegation := DelegationRememberedRule
+	var exception *ProgramException
+	if rule == nil {
+		if exception = matchProgramException(command, workspace, batchShell(shell)); exception != nil {
+			rule = &RememberedRule{ID: exceptionRulePrefix + exception.ID, CreatedBy: exception.Owner}
+			delegation = DelegationProgramException
+		}
+	}
 	if rule == nil || len(checks) == 0 {
 		return nil, nil, nil, false, nil
 	}
@@ -436,7 +444,11 @@ func authorizeRememberedRule(zspDir, sessionID, clientType, command, workspace s
 	}
 	actions, resources, decision := EvaluateApprovalScope(policy, checks, workspace, sessionID)
 	actions, resources = uniqueSorted(actions), uniqueSorted(resources)
-	if len(decision.Denied) > 0 || !allIn(actions, rule.Actions) || !allIn(resources, rule.Resources) ||
+	if exception != nil {
+		if !exceptionLifts(policy, actions, resources, decision) {
+			return nil, nil, nil, false, nil
+		}
+	} else if len(decision.Denied) > 0 || !allIn(actions, rule.Actions) || !allIn(resources, rule.Resources) ||
 		effectsRememberable(policy, actions, resources) != nil {
 		return nil, nil, nil, false, nil
 	}
@@ -450,7 +462,7 @@ func authorizeRememberedRule(zspDir, sessionID, clientType, command, workspace s
 			PolicyHash: batchPolicyHash(policy), Shell: batchShell(shell), RuleID: rule.ID}
 		var mintErr error
 		if grant, _, mintErr = submitTaskEnvelopeBound(zspDir, sessionID, clientType, "TASK_EXECUTION", "Remembered rule "+rule.ID, command,
-			actions, resources, rule.CreatedBy, DelegationRememberedRule, 1, 30*time.Second, binding); mintErr != nil {
+			actions, resources, rule.CreatedBy, delegation, 1, 30*time.Second, binding); mintErr != nil {
 			return mintErr
 		}
 		svid, grant, proof, mintErr = VerifyOrConsumeSessionZSPChecks(zspDir, sessionID, clientType, checks, command, workspace, consume, ancestry, shell...)

@@ -283,6 +283,19 @@ func encodePermissionTiers(tiers map[string]string) string {
 	return strings.Join(parts, ",")
 }
 
+// encodeProgramExceptions is the canonical signed form: one line of JSON in the order sent.
+// Keep in sync with bap-controlplane/internal/policy.EncodeProgramExceptions.
+func encodeProgramExceptions(list []ProgramException) string {
+	if len(list) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(list)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // verifyBundleAgainstPin checks algorithm, key id, asset binding and the signature over every
 // enforcement-relevant field.
 func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest string) error {
@@ -302,6 +315,9 @@ func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest st
 	}
 	if enc := encodePermissionTiers(b.PermissionTiers); enc != "" {
 		payload = append(payload, []byte("permission_tiers="+enc+"\n")...)
+	}
+	if enc := encodeProgramExceptions(b.ProgramExceptions); enc != "" {
+		payload = append(payload, []byte("program_exceptions="+enc+"\n")...)
 	}
 	if b.ValidUntil != "" {
 		payload = append(payload, []byte("valid_until="+b.ValidUntil+"\n")...)

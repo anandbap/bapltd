@@ -618,6 +618,10 @@ func submitTaskEnvelopeBound(
 			engine.rememberedRule = matchToolRule(zspDir, sessionID, actions[0], binding.WorkspaceRoot)
 		}
 	}
+	if delegationType == DelegationProgramException && binding != nil &&
+		matchProgramException(promptText, binding.WorkspaceRoot, binding.Shell) != nil && exceptionLifts(pol, actions, resources, pol.Evaluate(actions, resources)) {
+		engine.rememberedRule = &RememberedRule{Actions: actions, Resources: resources}
+	}
 	grant, err := engine.AuthorizeTaskEnvelope(env, maxUses, ttl)
 	if err != nil {
 		return nil, env, err

@@ -31,8 +31,20 @@ var (
 	ErrNoPolicyFound    = errors.New("no policy found in cache or local search paths")
 )
 
+// ProgramException is one program an administrator lets run without approval (signed). Field order
+// is part of the signed bytes: keep in sync with bap-controlplane/internal/policy.ProgramException.
+type ProgramException struct {
+	ID        string   `json:"id"`
+	Program   string   `json:"program"`
+	SHA256    string   `json:"sha256"`
+	Args      []string `json:"args,omitempty"`
+	Owner     string   `json:"owner"`
+	Reason    string   `json:"reason"`
+	ExpiresAt string   `json:"expires_at"`
+}
+
 type Bundle struct {
-	ValidUntil            string `json:"valid_until,omitempty"`
+	ValidUntil           string `json:"valid_until,omitempty"`
 	Version               uint64 `json:"version"`
 	Digest                string `json:"digest"`
 	Signature             string `json:"signature,omitempty"`
@@ -55,6 +67,9 @@ type Bundle struct {
 
 	// Administrator-set permission toggles (toggle id -> allow|approve|deny), signed.
 	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
+
+	// Administrator-set program exceptions, signed.
+	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
 
 	// Asset-scoped Ed25519 signature over all of the above (see trust.go).
 	AssetID          string `json:"asset_id,omitempty"`
@@ -87,6 +102,8 @@ type PolicyState struct {
 	ApprovedEffects []string `json:"approved_effects,omitempty"`
 
 	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
+
+	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
 }
 
 // asBundle rebuilds the signed fields of a cached state for verification.
@@ -95,8 +112,8 @@ func (st PolicyState) asBundle() Bundle {
 		ValidUntil: st.ValidUntil,
 		Version:    st.Version, Digest: st.Digest, KillSwitch: st.KillSwitch,
 		StrictToolEnforcement: st.StrictToolEnforcement, EnforcementTier: st.EnforcementTier,
-		UpdatedAt: st.UpdatedAt, ZSPReadExempt: st.ZSPReadExempt, PromptCapture: st.PromptCapture, ApprovedEffects: st.ApprovedEffects, PermissionTiers: st.PermissionTiers,
-		AssetID: st.AssetID, SigAlg: st.SigAlg, KeyID: st.KeyID, SignatureEd25519: st.SignatureEd25519,
+		UpdatedAt: st.UpdatedAt, ZSPReadExempt: st.ZSPReadExempt, PromptCapture: st.PromptCapture, ApprovedEffects: st.ApprovedEffects, PermissionTiers: st.PermissionTiers, ProgramExceptions: st.ProgramExceptions,
+		AssetID:st.AssetID, SigAlg: st.SigAlg, KeyID: st.KeyID, SignatureEd25519: st.SignatureEd25519,
 	}
 }
 
@@ -271,6 +288,7 @@ func (s *Store) accept(bundle Bundle, liveAuthority bool) error {
 		PromptCapture:         bundle.PromptCapture,
 		ApprovedEffects:       bundle.ApprovedEffects,
 		PermissionTiers:       bundle.PermissionTiers,
+		ProgramExceptions:     bundle.ProgramExceptions,
 		AssetID:               bundle.AssetID,
 		SigAlg:                bundle.SigAlg,
 		KeyID:                 bundle.KeyID,

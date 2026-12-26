@@ -225,6 +225,7 @@
         renderWriteApproval(data.write_approval);
         renderGrantRules(data);
         renderPermissions(data);
+        renderExceptions(data);
         renderDanger(data);
         loadSuggestions();
       }
@@ -282,6 +283,52 @@
       showMessage('permStatus', $('permStatus').textContent + ' Saved.');
     }).catch(function (err) { if (run === epoch) { renderPermissions(permData); showMessage('permStatus', 'Not saved: ' + err.message); } })
       .finally(function () { if (run === epoch) { permBusy = false; permControls(); } });
+  }
+  var peBusy = false;
+  function peControls() {
+    var allow = authorized() && !peBusy;
+    $('peAdd').disabled = !allow;
+    Array.prototype.forEach.call($('peList').querySelectorAll ? $('peList').querySelectorAll('button') : [], function (el) { el.disabled = !allow; });
+  }
+  function renderExceptions(data) {
+    if (!data || !$('peList')) return;
+    var list = data.program_exceptions || [];
+    $('peList').innerHTML = list.map(function (e) {
+      var ended = new Date(e.expires_at) <= new Date();
+      return '<div style="display:flex;gap:12px;align-items:center;justify-content:space-between;margin:8px 0">' +
+        '<span><b>' + esc(e.id) + '</b> <code>' + esc([e.program].concat(e.args || []).join(' ')) + '</code>' + (ended ? ' <span class="chip">ended</span>' : '') +
+        '<br><small>' + esc(e.reason) + ' · owner ' + esc(e.owner) + ' · ends ' + esc(e.expires_at.slice(0, 10)) + ' · SHA-256 ' + esc(e.sha256) + '</small></span>' +
+        '<button class="btn" data-pe-remove="' + esc(e.id) + '">Remove</button></div>';
+    }).join('');
+    showMessage('peStatus', list.length ? list.length + ' exception(s).' : 'No exceptions.');
+    peControls();
+  }
+  function saveException(body) {
+    if (!authorized() || peBusy) return Promise.resolve();
+    var run = epoch;
+    peBusy = true; peControls(); showMessage('peStatus', 'Saving...');
+    return post('/api/v1/admin/policy/settings', {program_exception: body}).then(function (data) {
+      if (run !== epoch) return;
+      if (!data || !data.program_exceptions) throw new Error((data && (data.error || data.message)) || 'the control plane did not confirm the change');
+      renderExceptions(data);
+      if (body.add) ['peId', 'peProgram', 'peSha', 'peArgs', 'peReason'].forEach(function (id) { $(id).value = ''; });
+    }).catch(function (err) { if (run === epoch) showMessage('peStatus', 'Not saved: ' + err.message); })
+      .finally(function () { if (run === epoch) { peBusy = false; peControls(); } });
+  }
+  function addException() {
+    var days = Number($('peDays').value);
+    if (!(days >= 1 && days <= 365)) { showMessage('peStatus', 'Not saved: days must be from 1 to 365.'); return Promise.resolve(); }
+    var add = {id: $('peId').value.trim(), program: $('peProgram').value.trim(), sha256: $('peSha').value.trim(),
+      args: $('peArgs').value.split(/\s+/).filter(Boolean), owner: $('peOwner').value.trim(), reason: $('peReason').value.trim(),
+      expires_at: new Date(Date.now() + days * 86400000).toISOString()};
+    if (!root.confirm('Let "' + add.program + '" run without approval on every machine for ' + days + ' days?')) return Promise.resolve();
+    return saveException({add: add});
+  }
+  function onExceptionClick(event) {
+    var b = event.target && event.target.closest ? event.target.closest('button') : event.target;
+    var id = b && b.getAttribute && b.getAttribute('data-pe-remove');
+    if (!id || !root.confirm('Remove the exception "' + id + '"?')) return Promise.resolve();
+    return saveException({remove: id});
   }
   var sugKinds = {loosen: 'Prompts keep coming', review: 'High risk: review', tighten: 'Review: possible misuse'};
   function renderSuggestions(data) {
@@ -497,6 +544,7 @@
     grantRules = null; grantBusy = false; if ($('grList')) { $('grList').innerHTML = ''; $('grEnforce').checked = false; showMessage('grStatus', 'Not loaded.'); }
     dangerData = null; dangerBusy = false; if ($('dzAsset')) { $('dzInfo').innerHTML = ''; $('dzAsset').innerHTML = ''; $('dzOption').innerHTML = ''; $('dzAccept').checked = false; showMessage('dzStatus', 'Not loaded.'); }
     refreshEventsView();
+    peBusy = false; if ($('peList')) { $('peList').innerHTML = ''; showMessage('peStatus', 'Not loaded.'); }
     if ($('permSuggestions')) { $('permSuggestions').innerHTML = ''; showMessage('permSuggestStatus', 'Not loaded.'); }
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
@@ -515,6 +563,7 @@
       if ($('permPresets')) $('permPresets').addEventListener('click', onPermClick);
       if ($('permSuggestRefresh')) $('permSuggestRefresh').addEventListener('click', loadSuggestions);
       if ($('permSuggestions')) $('permSuggestions').addEventListener('click', onSuggestClick);
+      if ($('peList')) { $('peAdd').addEventListener('click', addException); $('peList').addEventListener('click', onExceptionClick); }
       if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
       if ($('grList')) { $('grEnforce').addEventListener('change', onGrantEnforce); $('grAdd').addEventListener('click', addGrantRule); $('grList').addEventListener('click', onGrantRemove); }
       if ($('dzAsset')) {
