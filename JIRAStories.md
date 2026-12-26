@@ -48,6 +48,25 @@ Starts after story 2, so expiry is checked in one place.
 - Expiry of standing permissions is done (below). Requests with a purpose and a second approver are not.
 - [Design](docs/superpowers/specs/2026-12-25-time-limited-access-design.md): built; Go tests pass and checked live on 2026-12-25.
 
+### 4. Shell agents and time-limited access: open limits and usability
+
+Found while checking both live on 2026-12-26.
+
+Limits:
+- Approval names a file, not everything that runs: PowerShell profiles (unless `-NoProfile`), variables such as `NODE_OPTIONS`, and a script's imports are not covered. Profiles and variables not yet tested.
+- A script is hashed once, at registration, and read by the interpreter just after.
+- A launcher that starts other programs (`env`, `conhost`) should not be approved; nothing refuses it.
+- A shell that is not on `PATH` and has another name is not recognised.
+- `scripts/identity_linux_check.py` was changed and has not been run on Linux.
+
+Usability:
+- An access request is lost if its agent exits before an administrator decides.
+- A missing script file and no script at all give the same refusal.
+- Without sign-in set up, the `/agents` page cannot revoke or clear a pending access request.
+- The MCP tool and Python SDK do not say how to ask for access.
+- `scripts/check_cli_reference.py` fails on the hidden `__confine` and `__helper` commands.
+- A control plane without durable mode forgets enrolled hosts on restart and only says "Host is not enrolled".
+
 ## Waiting on a machine that can be reset
 
 **Prove `bap run codex` on a real `managed install`** (deferred 2026-12-25). Built and committed in
