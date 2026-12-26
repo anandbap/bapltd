@@ -17,20 +17,25 @@ var claudeIdentityService = func() (string, error) { return ensureIdentityServic
 // startClaude starts Claude with an agent instance of its own, so that it can be revoked. Claude's
 // tools do not share that identity. No identity, no start.
 func startClaude(build func() (*exec.Cmd, error)) (*exec.Cmd, error) {
+	return startAgentProcess("claude", "Claude", build)
+}
+
+// startAgentProcess is startClaude for any agent: definition is what is approved, name what is said.
+func startAgentProcess(definition, name string, build func() (*exec.Cmd, error)) (*exec.Cmd, error) {
 	child, err := build()
 	if err != nil {
 		return nil, err
 	}
-	held, id, assurance, err := registerHeld(child, "claude", identityd.Ask{})
+	held, id, assurance, err := registerHeld(child, definition, identityd.Ask{})
 	if err == nil {
-		// Said while Claude is still held, so that its screen does not draw over the line.
-		sayIdentity("32", fmt.Sprintf("identity %s (assurance %s)", id, assurance))
+		// Said while the agent is still held, so that its screen does not draw over the line.
+		sayIdentity(name, "32", fmt.Sprintf("identity %s (assurance %s)", id, assurance))
 		if err = held.Release(); err != nil {
 			held.Abort()
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("Claude was not started: %w", notApproved("claude", child.Path, err))
+		return nil, fmt.Errorf("%s was not started: %w", name, notApproved(definition, child.Path, err))
 	}
 	return child, nil
 }
@@ -90,8 +95,8 @@ func registerHeld(child *exec.Cmd, definition string, ask identityd.Ask) (*ident
 }
 
 // sayIdentity prints a launch line, in the ANSI colour when stderr is a terminal and NO_COLOR is unset.
-func sayIdentity(colour, message string) {
-	line := "BAP Claude: " + message
+func sayIdentity(name, colour, message string) {
+	line := "BAP " + name + ": " + message
 	if info, err := os.Stderr.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 && os.Getenv("NO_COLOR") == "" {
 		line = "\x1b[" + colour + "m" + line + "\x1b[0m"
 	}

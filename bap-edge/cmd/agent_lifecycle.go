@@ -20,8 +20,6 @@ type governedAgentSpec struct {
 
 func governedAgent(client string) (governedAgentSpec, bool) {
 	switch normalizeClientAppID(client) {
-	case "codex":
-		return governedAgentSpec{"codex", []string{"codex", "codex.exe", "codex.cmd"}, []string{"run_codex_cli_bap.ps1", "run_codex_cli_bap.bat"}, []string{"run_codex_cli_bap.sh"}}, true
 	case "antigravity":
 		return governedAgentSpec{"antigravity", []string{"agy", "antigravity", "agy.exe", "agy.cmd"}, []string{"run_antigravity_cli_bap.ps1", "run_antigravity_cli_bap.bat"}, []string{"run_antigravity_cli_bap.sh"}}, true
 	case "copilot":
@@ -32,7 +30,7 @@ func governedAgent(client string) (governedAgentSpec, bool) {
 	return governedAgentSpec{}, false
 }
 
-// All supported non-Claude entry points share session identity, offline
+// The entry points other than Claude and Codex share session identity, offline
 // startup behavior and teardown. Native adapters remain client-specific.
 func runGovernedAgent(client string, args []string) error {
 	spec, ok := governedAgent(client)
@@ -88,16 +86,6 @@ func runGovernedAgent(client string, args []string) error {
 	return child.Run()
 }
 
-func RunCodex(args []string) error {
-	useSandbox, agentArgs, err := buildSandboxedAgentArgs("codex", args)
-	if err != nil {
-		return err
-	}
-	if useSandbox {
-		return RunAgent(agentArgs)
-	}
-	return runGovernedAgent("codex", args)
-}
 func RunAntigravity(args []string) error { return runGovernedAgent("antigravity", args) }
 func RunCopilot(args []string) error     { return runGovernedAgent("copilot", args) }
 func RunOpenCode(args []string) error    { return runGovernedAgent("opencode", args) }

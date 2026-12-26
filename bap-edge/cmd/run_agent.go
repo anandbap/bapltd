@@ -50,6 +50,8 @@ func runGoverned(program string, args []string, request bool) error {
 		if downstream, _, _, _, parseErr := parseLauncherArgs(args); parseErr == nil {
 			args = downstream
 		}
+	case agent == "codex":
+		err = RunCodex(args)
 	case known:
 		return fmt.Errorf("bap run %s is not supported yet: its hooks are not verified", agent)
 	default:
@@ -121,6 +123,12 @@ func runUnapproved(u *unapproved, args []string, request bool) error {
 	if err != nil {
 		return err
 	}
+	// A restricted Codex run is not offered: that it can edit with no child programs is unproven.
+	restricts := u.definition != "codex"
+	meanwhile := " It runs restricted until an admin approves it."
+	if !restricts {
+		meanwhile = " It does not run until an admin approves it."
+	}
 	switch u.refusal.Decision {
 	case identityd.DecisionPending:
 		fmt.Fprintf(os.Stderr, "BAP: %s is waiting for an admin to approve it (request %s).\n", u.definition, u.refusal.RequestID)
@@ -129,7 +137,7 @@ func runUnapproved(u *unapproved, args []string, request bool) error {
 			if !canPrompt() {
 				return fmt.Errorf("%s was not started: it is not registered; run `bap run --request-registration %s` to ask for approval", u.definition, u.definition)
 			}
-			fmt.Fprintf(os.Stderr, "%s is not registered with your organisation.\nRequest registration? It runs restricted until an admin approves it. [y/N] ", u.definition)
+			fmt.Fprintf(os.Stderr, "%s is not registered with your organisation.\nRequest registration?%s [y/N] ", u.definition, meanwhile)
 			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 			if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
 				return fmt.Errorf("%s was not started, and nothing was requested", u.definition)
@@ -140,6 +148,9 @@ func runUnapproved(u *unapproved, args []string, request bool) error {
 		}
 	default:
 		return fmt.Errorf("%s was not started: %w", u.definition, u)
+	}
+	if !restricts {
+		return fmt.Errorf("%s was not started: it is waiting for an admin to approve it", u.definition)
 	}
 	return restrictedRun(u, args, localID)
 }
