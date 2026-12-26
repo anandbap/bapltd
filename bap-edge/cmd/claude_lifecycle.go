@@ -20,6 +20,7 @@ import (
 
 	"bap-edge/internal/config"
 	"bap-edge/internal/coverage"
+	"bap-edge/internal/state"
 )
 
 var claudeEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SessionEnd"}
@@ -351,14 +352,14 @@ func claudeSettingsPaths(workspace, home string) ([]string, map[string]bool) {
 }
 
 func RunClaude(args []string) (result error) {
-	useSandbox, agentArgs, err := buildSandboxedAgentArgs("claude", args)
+	useSandbox, _, err := buildSandboxedAgentArgs("claude", args)
 	if err != nil {
 		return err
 	}
 	if useSandbox {
-		return RunAgent(agentArgs)
+		return fmt.Errorf("--sandbox is not supported by bap run yet: drop it and unset BAP_AGENT_SANDBOX, or use bapedge agent")
 	}
-	if handled, err := reexecUnderWinpty("claude", args); handled {
+	if handled, err := reexecUnderWinpty("run", append([]string{"claude"}, args...)); handled {
 		return err
 	}
 	downstream, disabled, _, server, err := parseLauncherArgs(args)
@@ -449,13 +450,24 @@ func RunClaude(args []string) (result error) {
 	defer func() { _ = EnsureSessionEnded(session, "launcher exited") }()
 	journal.transition("verified", 0, "")
 	fmt.Fprintf(os.Stderr, "BAP Claude: %d existing registrations reused; process-scoped hook selection verified. Session %s\n", reused, session)
+	mirrors, err := mirrorEnv(os.Getenv("BAP_NEXUS_URL"), filepath.Join(state.Dir(), "mirrors"))
+	if err != nil {
+		return fmt.Errorf("corporate mirror settings: %w", err)
+	}
+	shellEnv, err := claudeShellEnv()
+	if err != nil {
+		return err
+	}
 	child, err := startClaude(func() (*exec.Cmd, error) {
 		child, err := claudeCLICommand(ctx, bin, append(launchArgs, downstream...)...)
 		if err != nil {
 			return nil, err
 		}
 		child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-		child.Env = append(os.Environ(), "LTD_SOURCE=claude-code", "BAP_SESSION_ID="+session, "BAP_SERVER_URL="+server, "BAP_CONTROL_PLANE_URL="+server, "BAP_BOUNDARY_GUIDANCE="+coverage.Guidance)
+		child.Env = append(os.Environ(), "LTD_SOURCE=claude-code", "BAP_SESSION_ID="+session, "BAP_SERVER_URL="+server, "BAP_CONTROL_PLANE_URL="+server, "BAP_BOUNDARY_GUIDANCE="+coverage.Guidance,
+			// Last, so that nothing already on PATH is replaced by what is beside bapedge.
+			"PATH="+os.Getenv("PATH")+string(os.PathListSeparator)+filepath.Dir(exe))
+		child.Env = append(append(child.Env, mirrors...), shellEnv...)
 		return child, nil
 	})
 	if err != nil {

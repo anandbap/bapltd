@@ -5,13 +5,15 @@ import (
 	"encoding/hex"
 	"path/filepath"
 	"strings"
+
+	"bap-edge/internal/egress"
 )
 
 // A program run by one of these is identified by its script: approving the interpreter would
 // approve every script.
 var interpreters = map[string]bool{"python": true, "pythonw": true, "node": true, "ruby": true, "perl": true,
 	"java": true, "javaw": true, "powershell": true, "pwsh": true, "cmd": true, "bash": true, "sh": true,
-	"zsh": true, "deno": true, "bun": true}
+	"zsh": true, "dash": true, "ash": true, "ksh": true, "fish": true, "busybox": true, "deno": true, "bun": true}
 
 // IsInterpreter reports whether the program at path runs whatever script it is given.
 func IsInterpreter(path string) bool {
@@ -28,10 +30,23 @@ func fingerprint(pid int) (string, string) {
 		return "", ""
 	}
 	args, _ := commandLine(pid)
-	// On Linux a held agent is still this program, waiting to exec: bapedge PATH ARGV...
-	if len(args) >= 3 && isBAPClient(pid) {
+	switch {
+	// On Windows the sandbox relay is what is registered: bapedge __shim ... -- PROGRAM ARGS...
+	case len(args) >= 3 && args[1] == "__shim" && isBAPClient(pid):
+		_, rest := egress.ParseShimArgs(args[2:])
+		if len(rest) == 0 || !filepath.IsAbs(rest[0]) {
+			return "", exe
+		}
+		exe, args = rest[0], rest
+	// On Linux and macOS a held agent is still this program, waiting to exec: bapedge PATH ARGV...
+	case len(args) >= 3 && isBAPClient(pid):
 		exe, args = args[1], args[2:]
 	}
+	inner, innerArgs, ok := unwrap(exe, args)
+	if !ok {
+		return "", exe
+	}
+	exe, args = inner, innerArgs
 	// Another bapedge build holding the agent is not the agent: approving it would approve anything.
 	if strings.HasPrefix(strings.ToLower(filepath.Base(exe)), "bapedge") {
 		return "", exe

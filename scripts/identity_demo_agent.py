@@ -67,11 +67,18 @@ def main():
     put(a.dir, a.name + ".own", {"rc": own.returncode, "headers": own.stdout.strip(), "err": own.stderr.strip()})
 
     if a.spawn:
-        child = run(a.edge, ["identity", "spawn", "--definition", "subagent", "--",
-                             sys.executable, "-c",
-                             "import subprocess,sys;"
-                             "r=subprocess.run([sys.argv[1],'identity','whoami','--wait','15s'],capture_output=True,text=True);"
-                             "print(r.stdout or r.stderr)", a.edge])
+        # A file, not -c: a subagent is approved by its script. It is refused until an admin approves it.
+        whoami = os.path.join(a.dir, "whoami.py")
+        with open(whoami, "w", encoding="utf-8") as fh:
+            fh.write("import subprocess,sys\n"
+                     "r = subprocess.run([sys.argv[1], 'identity', 'whoami', '--wait', '15s'], capture_output=True, text=True)\n"
+                     "print(r.stdout or r.stderr)\n")
+        until = time.time() + 45
+        while True:
+            child = run(a.edge, ["identity", "spawn", "--definition", "subagent", "--", sys.executable, whoami, a.edge])
+            if child.returncode == 0 or time.time() > until:
+                break
+            time.sleep(1)
         put(a.dir, a.name + ".sub", child.stdout.strip() or child.stderr.strip())
 
     # Stay alive until the harness is done reading, so the instance exists while it checks.

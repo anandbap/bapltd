@@ -1214,12 +1214,23 @@ function Invoke-BapGovernedSession {
             Write-RecoveryRecord -Record $RecoveryRecord -ManifestPath $ManifestPath
         }
 
+        # Claude Code finds Git Bash from the git on PATH. The git shim below hides it, and plugin hooks
+        # that need bash then fail, so name it while the real git is still first.
+        if (-not $env:CLAUDE_CODE_GIT_BASH_PATH) {
+            $execPath = try { (git --exec-path 2>$null) } catch { $null }
+            if ($execPath) {
+                $bash = [System.IO.Path]::GetFullPath((Join-Path $execPath '..\..\..\bin\bash.exe'))
+                if (Test-Path -LiteralPath $bash) { $env:CLAUDE_CODE_GIT_BASH_PATH = $bash }
+            }
+        }
+
         # 8B. Layer 3: Setup Tool Call & Terminal Interceptor Shims
         $ShimDir = $null
         $origPath = $env:PATH
         if (-not [string]::IsNullOrWhiteSpace($BapEdgeBin)) {
             $ShimDir = Initialize-BapShims -Workspace $Workspace -BapEdgeBin $BapEdgeBin -AgentId $AgentId -SessionId $SessionId
-            $env:PATH = "$ShimDir;$origPath"
+            # The agent is told to run `bapedge`. Its folder goes last, so it cannot shadow a shim or a tool.
+            $env:PATH = "$ShimDir;$origPath;$(Split-Path -Parent $BapEdgeBin)"
             Write-Host "[+] Layer 3 shims active in $ShimDir (git, python, curl, powershell, cat)." -ForegroundColor Gray
         }
 

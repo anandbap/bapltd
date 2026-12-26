@@ -108,6 +108,10 @@ func isLimitedEvent(e audit.Event) bool {
 }
 
 func isFailedExec(e audit.Event) bool {
+	// A command waiting for a person never ran, whatever exit code the refusal carried.
+	if d := strings.ToLower(e.Decision); d == "handed_off" || d == "pending_approval" {
+		return false
+	}
 	r := strings.ToLower(e.Reason)
 	return strings.Contains(r, "command execution failed") || (e.ExitCode != 0 && !isDenyDecision(e.Decision))
 }

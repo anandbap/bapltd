@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"bap-controlplane/internal/policy"
 	"bap-controlplane/pkg/jose"
 )
 
@@ -20,10 +19,6 @@ func TestARoleExistsBeforeItCanBeAskedForAndSaysWhoMayAssumeIt(t *testing.T) {
 	s := setupTestServer()
 	s.SetAdminSecurity("admin-secret-test", true)
 	host, _ := enroll(t, s, "workstation", "wkstn-1", "asset")
-	on := true
-	if w := setGrantRules(t, s, "admin-secret-test", policy.GrantRules{ApproveAgents: &on}); w.Code != http.StatusOK {
-		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
-	}
 	call := func(path, bearer string, body any) (int, string) {
 		raw, _ := json.Marshal(body)
 		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
@@ -46,7 +41,7 @@ func TestARoleExistsBeforeItCanBeAskedForAndSaysWhoMayAssumeIt(t *testing.T) {
 	var reply string
 	register := func(name, parent string, parentKey ed25519.PrivateKey) (int, string, ed25519.PrivateKey) {
 		pub, key, _ := ed25519.GenerateKey(rand.Reader)
-		body := map[string]any{"definition": name, "fingerprint": "v1", "program": name,
+		body := map[string]any{"definition": name, "fingerprint": "v1", "program": name, "request_approval": true,
 			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": prove(key)}
 		if parent != "" {
 			body["parent_instance"], body["parent_proof"] = parent, prove(parentKey)
@@ -71,8 +66,8 @@ func TestARoleExistsBeforeItCanBeAskedForAndSaysWhoMayAssumeIt(t *testing.T) {
 		t.Fatalf("no request for %s", name)
 	}
 
-	if code, _, _ := register("planner", "", nil); code != http.StatusForbidden || !strings.Contains(reply, "agent approval required") || len(s.policyStore.AgentApprovals()) != 0 {
-		t.Fatalf("a role nobody created was recorded: %d %s", code, reply)
+	if code, _, _ := register("planner", "", nil); code != http.StatusForbidden || !strings.Contains(reply, "agent approval required") || len(s.policyStore.AgentApprovals()) != 1 {
+		t.Fatalf("a program with no role could not ask: %d %s", code, reply)
 	}
 	if code, _ := call("/api/v1/admin/agent-roles", host, map[string]any{"name": "planner"}); code != http.StatusForbidden {
 		t.Fatalf("a workstation made itself a role: %d", code)
@@ -81,8 +76,8 @@ func TestARoleExistsBeforeItCanBeAskedForAndSaysWhoMayAssumeIt(t *testing.T) {
 		t.Fatal("an unusable parent_role was accepted")
 	}
 	role(map[string]any{"name": "planner", "workstations": []string{"another-machine"}})
-	if code, _, _ := register("planner", "", nil); code != http.StatusForbidden || len(s.policyStore.AgentApprovals()) != 0 {
-		t.Fatalf("a workstation the role does not name could ask: %d", code)
+	if code, _, _ := register("planner", "", nil); code != http.StatusForbidden {
+		t.Fatalf("a workstation the role does not name was admitted: %d", code)
 	}
 	role(map[string]any{"name": "planner"})
 	role(map[string]any{"name": "other"})
@@ -94,7 +89,7 @@ func TestARoleExistsBeforeItCanBeAskedForAndSaysWhoMayAssumeIt(t *testing.T) {
 	_, planner, plannerKey := register("planner", "", nil)
 	_, other, otherKey := register("other", "", nil)
 
-	if code, _, _ := register("builder", other, otherKey); code != http.StatusForbidden || !strings.Contains(reply, "no role") {
+	if code, _, _ := register("builder", other, otherKey); code != http.StatusForbidden || !strings.Contains(reply, "agent approval required") {
 		t.Fatalf("builder under the wrong parent: %d %s", code, reply)
 	}
 	register("builder", planner, plannerKey)

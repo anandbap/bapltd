@@ -77,6 +77,10 @@ func setupZSPHookTestEnv(t *testing.T) (repoRoot, bapOut, interOut string) {
 	t.Setenv("BAP_POLICY_DIR", "")
 	t.Setenv("BAP_CREDENTIALS", "")
 	t.Setenv("BAP_ZSP_DIR", zspDir)
+	// These tests cover the grant and approval flow, which is `approval ask`; handoff is the default.
+	if err := os.WriteFile(filepath.Join(stateDir, "config.json"), []byte(`{"approval":"ask"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// These tests exercise the task-grant flow using read-only commands (git status/log), which are
 	// exempt by default. Strict mode restores the grant requirement so the flow stays under test.
 	t.Setenv("BAP_ZSP_STRICT_READS", "1")

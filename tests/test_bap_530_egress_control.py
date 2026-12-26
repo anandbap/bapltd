@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 
 from _presenter import new_presenter_key, presenter_headers
+import _instance
 from _instance import acquire
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -74,6 +75,7 @@ def http_req(url, method="GET", data=None, headers=None, retries=3):
 class TestBAP530EgressControl(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        _instance.ADMIN_TOKEN = TEST_ADMIN_TOKEN  # this server's admin approves the agents
         cls.temp_dir = tempfile.mkdtemp(prefix="bap_530_egress_")
         cls.db_path = os.path.join(cls.temp_dir, "cp_530.db")
 

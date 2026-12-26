@@ -70,7 +70,7 @@ func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
 			return
 		}
-		if s.policyStore != nil && s.policyStore.GrantRules().ApprovalRequired() && !s.stillTrusted(inst) {
+		if s.policyStore != nil && !s.stillTrusted(inst) {
 			writeError(w, http.StatusForbidden, "agent approval required: "+inst.Definition+" is not approved")
 			return
 		}

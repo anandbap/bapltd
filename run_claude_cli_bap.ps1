@@ -34,13 +34,13 @@ $configureFiles = {
     $claudeSettings = [ordered]@{
         disableAllHooks = $false
         hooks = [ordered]@{
-            SessionStart     = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = 'interceptor.exe'; args = @() } ) } )
-            UserPromptSubmit = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = 'interceptor.exe'; args = @() } ) } )
-            PreToolUse       = @( [ordered]@{ matcher = '*'; hooks = @( [ordered]@{ type = 'command'; command = 'interceptor.exe'; args = @() } ) } )
-            PostToolUse      = @( [ordered]@{ matcher = '*'; hooks = @( [ordered]@{ type = 'command'; command = 'interceptor.exe'; args = @() } ) } )
-            PostToolUseFailure = @( [ordered]@{ matcher = '*'; hooks = @( [ordered]@{ type = 'command'; command = 'interceptor.exe'; args = @() } ) } )
-            Stop          = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = 'interceptor.exe'; args = @() } ) } )
-            SessionEnd       = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = 'interceptor.exe'; args = @() } ) } )
+            SessionStart     = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = $interceptorBin; args = @() } ) } )
+            UserPromptSubmit = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = $interceptorBin; args = @() } ) } )
+            PreToolUse       = @( [ordered]@{ matcher = '*'; hooks = @( [ordered]@{ type = 'command'; command = $interceptorBin; args = @() } ) } )
+            PostToolUse      = @( [ordered]@{ matcher = '*'; hooks = @( [ordered]@{ type = 'command'; command = $interceptorBin; args = @() } ) } )
+            PostToolUseFailure = @( [ordered]@{ matcher = '*'; hooks = @( [ordered]@{ type = 'command'; command = $interceptorBin; args = @() } ) } )
+            Stop          = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = $interceptorBin; args = @() } ) } )
+            SessionEnd       = @( [ordered]@{ hooks = @( [ordered]@{ type = 'command'; command = $interceptorBin; args = @() } ) } )
         }
     }
 

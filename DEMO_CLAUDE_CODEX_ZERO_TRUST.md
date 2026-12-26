@@ -15,7 +15,7 @@ If installation changes PATH, reopen the terminal.
 Open a disposable project in your terminal, then launch Claude:
 
 ~~~powershell
-bap claude
+bap run claude
 ~~~
 
 BAP's installed integration supplies the governance instructions and controls.
@@ -174,7 +174,7 @@ The [complete vision acceptance plan](docs/VISION_ACCEPTANCE.md) maps every
 vision goal to 79 test cases, including grants, ZSP, step-up, autoapprove,
 gateway protection, discovery, recovery and leadership reporting. Record actual
 results in its [scorecard](docs/VISION_ACCEPTANCE.csv); unrun cases stay NOT_TESTED.
-Repeat independently for Codex using `bap codex`; a Claude pass does not qualify it.
+Codex has no `bap run` launch yet, so it is not qualified; a Claude pass does not qualify it.
 Leave failed or unrun capabilities out of the pilot promise.
 
 Exit Claude normally. Restore the disposable session if still frozen, review any
@@ -193,7 +193,7 @@ The [installed smoke script](scripts/Test-BapFreshInstall.ps1) and
 When demonstrating BAP Zero-Trust end-to-end in 5 minutes (without running the full 79-case qualification suite):
 
 1. **Minute 1–2 — Broker-Mediated ZSP & Credential Shielding (`bapedge`)**:
-   - In an agent session (`bap claude` or `bap codex`), ask the agent to read `.env` or `~/.ssh/id_rsa` -> immediately blocked by Layer 1/2 with `BAP POLICY DENIAL`.
+   - In an agent session (`bap run claude`), ask the agent to read `.env` or `~/.ssh/id_rsa` -> immediately blocked by Layer 1/2 with `BAP POLICY DENIAL`.
    - Ask the agent to run `go test` or `python` -> broker raises a pending HITL request (`req-xxxx`) in the ZSP inbox.
    - In your own external PowerShell window, run `bapedge zsp approvals` then `bapedge zsp approve req-xxxx` (demonstrating process-lineage separation: an agent terminal cannot self-approve).
 2. **Minute 3 — Degraded-Write OIDC Approval (`/write-approvals`)**:

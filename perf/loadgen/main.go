@@ -133,8 +133,34 @@ func enroll() (workstation, error) {
 		return ws, fmt.Errorf("register-edge: HTTP %d %s", st, body)
 	}
 	ws.credential = reg.Token
-	return ws, admin(cp+"/api/v1/admin/policy/settings", map[string]any{"grant_rules": map[string]any{"enforce": true,
+	err = admin(cp+"/api/v1/admin/policy/settings", map[string]any{"grant_rules": map[string]any{"enforce": true,
 		"rules": []map[string]string{{"agent_type": "perf-agent", "action": action, "resource": path}}}}, nil, 200)
+	if err != nil {
+		return ws, err
+	}
+	_, _ = ws.register(0) // refused until approved: this files the request
+	return ws, approvePerfAgents()
+}
+
+// approvePerfAgents plays the admin: only an approved program gets an identity.
+func approvePerfAgents() error {
+	st, body, err := send("GET", cp+"/api/v1/admin/agents/overview", map[string]string{"X-BAP-Admin-Token": adminToken}, "")
+	var seen struct {
+		Requests []struct{ ID, Name, Status string } `json:"requests"`
+	}
+	if err != nil || st != 200 || json.Unmarshal(body, &seen) != nil {
+		return fmt.Errorf("agent requests: HTTP %d %s %v", st, body, err)
+	}
+	for _, r := range seen.Requests {
+		if r.Name != "perf-agent" || r.Status != "pending" {
+			continue
+		}
+		if err := admin(cp+"/api/v1/admin/agent-approvals",
+			map[string]any{"id": r.ID, "decision": "approve", "months": 1, "create_role": true}, nil, 200); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type agent struct {
@@ -146,7 +172,8 @@ func (ws workstation) register(id int) (agent, error) {
 	a := agent{id: id, key: newKey()}
 	u := cp + "/api/v1/instances/register"
 	raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": a.key.std(),
-		"assurance_claim": "process", "proof": a.key.proof("POST", u, ws.credential)})
+		"assurance_claim": "process", "proof": a.key.proof("POST", u, ws.credential),
+		"fingerprint": "perf-agent", "program": "perf-agent", "request_approval": true})
 	st, body, err := send("POST", u, map[string]string{"Content-Type": "application/json",
 		"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", u, ws.credential)}, string(raw))
 	if err != nil {
@@ -463,6 +490,25 @@ func realAgents(ws workstation, bin string, n int) check {
 		return out
 	}
 
+	// The agent is a copy of bapedge under another name: bapedge itself can never be approved.
+	agentBin := filepath.Join(dir, "perf-agent"+filepath.Ext(bin))
+	code, err := os.ReadFile(bin)
+	if err == nil {
+		err = os.WriteFile(agentBin, code, 0o700)
+	}
+	if err != nil {
+		out.Detail = "could not copy bapedge: " + err.Error()
+		return out
+	}
+	launch := []string{"identity", "run", "--addr", addr, "--definition", "perf-agent", "--", agentBin, "identity", "mcp", "--gateway", gw}
+	probe := exec.Command(bin, launch...) // refused until approved: this files the request
+	probe.Env, probe.WaitDelay = env, 5*time.Second
+	_ = probe.Run()
+	if err := approvePerfAgents(); err != nil {
+		out.Detail = "could not approve the agent: " + err.Error()
+		return out
+	}
+
 	call := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bap_request","arguments":{"method":"GET","path":%q}}}`+"\n", path)
 	var (
 		mu    sync.Mutex
@@ -478,8 +524,7 @@ func realAgents(ws workstation, bin string, n int) check {
 			defer func() { <-sem; wg.Done() }()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, bin, "identity", "run", "--addr", addr, "--definition", "perf-agent",
-				"--", bin, "identity", "mcp", "--gateway", gw)
+			cmd := exec.CommandContext(ctx, bin, launch...)
 			cmd.Env, cmd.Stdin = env, strings.NewReader(call)
 			cmd.WaitDelay = 5 * time.Second
 			said, err := cmd.CombinedOutput()

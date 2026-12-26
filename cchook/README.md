@@ -19,7 +19,6 @@ cchook/
 ├── ltd-agent.exe                  # Compiled ltd-agent binary (Windows)
 ├── policy.cedar                   # Cedar authorization policy
 ├── schema.json                    # Cedar schema
-├── test_hook.sh                   # Comprehensive verification script
 └── README.md                      # Documentation
 ```
 
@@ -100,11 +99,6 @@ run_all_tests.bat
 ```cmd
 echo {"tool_input": {"command": "ls -al"}} | interceptor.exe
 echo {"tool_input": {"command": "cat .env"}} | interceptor.exe
-```
-
-### On Linux / WSL
-```bash
-./test_hook.sh
 ```
 
 👉 For the full test matrix and security architecture, see the root [TESTING_GUIDE.md](../TESTING_GUIDE.md).

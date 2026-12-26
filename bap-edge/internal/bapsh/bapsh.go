@@ -309,7 +309,8 @@ func detectMode(script string, envList []string) ShellMode {
 // Returns "" when no PowerShell is available on the host.
 func resolvePowerShellExe() string {
 	// 1. PATH lookup (works on Linux, macOS, and Windows)
-	for _, name := range []string{"pwsh", "pwsh.exe", "powershell", "powershell.exe"} {
+	// The .exe names come first: a launcher puts a powershell.cmd shim at the front of PATH.
+	for _, name := range []string{"pwsh.exe", "pwsh", "powershell.exe", "powershell"} {
 		if p, err := exec.LookPath(name); err == nil {
 			return p
 		}
@@ -660,6 +661,9 @@ func bapGuard(
 		shadow.Record(fmt.Sprintf("%q: %s", fullLine, authz.ShadowVerdict(zspDir, sess, client, ws, zspChecks, zspErr)))
 		return nil
 	}
+	if errors.Is(zspErr, authz.ErrHandoff) {
+		return authz.HandOverError(fullLine)
+	}
 
 	// Load permission policy for decision routing
 	var policy *authz.PermissionPolicy
@@ -733,6 +737,10 @@ func Run(ctx context.Context, script string, opts Options) error {
 	if len(envList) == 0 {
 		envList = os.Environ()
 	}
+
+	// Mark children as brokered, as the sandbox does. Each command is checked here, so a launcher's
+	// PATH shim must run the real program instead of starting a second bapedge.
+	envList = append(envList[:len(envList):len(envList)], "BAP_IN_BROKER=1")
 
 	// Resolve the shell mode
 	mode := opts.Mode
@@ -870,6 +878,10 @@ func runPOSIX(
 		}
 		// nil means permitted (or, in shadow mode, recorded). Non-nil means denied or needs approval.
 		if err := opts.block(bapGuard(originalArgs, ws, sess, client, timeout, opts.Authorization, opts.Shadow)); err != nil {
+			// A handover must reach the caller even from a pipeline or subshell.
+			if errors.Is(err, authz.ErrHandoff) {
+				return refuse(err)
+			}
 			return err
 		}
 

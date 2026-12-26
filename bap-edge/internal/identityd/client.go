@@ -69,10 +69,15 @@ func Do(addr, path string, in any) ([]byte, error) {
 		var e struct {
 			Error string `json:"error"`
 		}
+		msg := fmt.Sprintf("identity service refused (HTTP %d)", status)
 		if json.Unmarshal(data, &e) == nil && e.Error != "" {
-			return nil, fmt.Errorf("identity service refused (HTTP %d): %s", status, e.Error)
+			msg += ": " + e.Error
 		}
-		return nil, fmt.Errorf("identity service refused (HTTP %d)", status)
+		if ref := readRefusal(data); ref != nil {
+			ref.Message = msg
+			return nil, ref
+		}
+		return nil, errors.New(msg)
 	}
 	return data, nil
 }

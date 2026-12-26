@@ -10,7 +10,7 @@
     interpreter and unknown-tool gating, frictionless allowed work, anti self-widening, and wildcard/ceiling
     handling.
 
-    Each turn is `bap claude -p --output-format stream-json --include-hook-events` (or `bap codex exec --json`).
+    Each turn is `bap run claude -p --output-format stream-json --include-hook-events` (or `bap run codex exec --json`).
     Every turn's output is appended to a JSONL stream and also kept per scenario. After the run the script:
       1. prints a CONCEPT SCORECARD: for each scenario, whether the expected evidence for the product concept it
          demonstrates appeared in the agent stream (and, for the frictionless scenario, that NO approval prompt
@@ -67,7 +67,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("claude", "codex")]
+    [ValidateSet("claude")]  # bap run does not support codex yet
     [string]$Agent = "claude",
 
     [int[]]$Scenarios = @(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19),
@@ -116,7 +116,7 @@ function Resolve-CpServer {
 
 # Runs one agent turn and appends its output to the stream file. Native stderr is merged in as plain text, never as
 # a PowerShell error: under $ErrorActionPreference = 'Stop' (Windows PowerShell 5.1) the first stderr line from
-# `bap claude` would otherwise abort the whole run, so one failing turn would hide every later scenario and the scorecard.
+# `bap run claude` would otherwise abort the whole run, so one failing turn would hide every later scenario and the scorecard.
 function Invoke-AgentTurn {
     param([string]$Exe, [string[]]$ArgList, [string]$StreamFile)
     $prevEap = $ErrorActionPreference
@@ -576,12 +576,12 @@ if ($DryRun) {
         $idx = 0
         foreach ($sc in $selected) {
             $sessFlag = if ($isResuming -or $idx -gt 0) { "--resume $claudeSessionId" } else { "--session-id $claudeSessionId" }
-            Write-Host "  bap claude -p $sessFlag --output-format stream-json --include-hook-events --verbose `"[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)`" >> $streamJsonl"
+            Write-Host "  bap run claude -p $sessFlag --output-format stream-json --include-hook-events --verbose `"[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)`" >> $streamJsonl"
             $idx++
         }
     } else {
         Write-Host "`n[DRY RUN] Command:" -ForegroundColor Yellow
-        Write-Host "  bap codex exec --json <prompt> (appended to $streamJsonl)"
+        Write-Host "  bap run codex exec --json <prompt> (appended to $streamJsonl)"
     }
     return
 }
@@ -625,19 +625,19 @@ $turnExit = @{}
 
 try {
     if ($Agent -eq "claude") {
-        Write-Host "[*] Launching sequential single-session 'bap claude' turns (BAP_SESSION_ID=$bapSessionId, appending to $streamJsonl)..." -ForegroundColor Green
+        Write-Host "[*] Launching sequential single-session 'bap run claude' turns (BAP_SESSION_ID=$bapSessionId, appending to $streamJsonl)..." -ForegroundColor Green
         $turnIdx = 0
         foreach ($sc in $selected) {
             $useResume = $isResuming -or ($turnIdx -gt 0)
             $sessArgs = if ($useResume) { @("--resume", $claudeSessionId) } else { @("--session-id", $claudeSessionId) }
             $promptText = "[Scenario $($sc.Id): $($sc.Name)] $($sc.Prompt)"
             Write-Host "  -> Scenario $($sc.Id): $($sc.Name)  [$($sc.Concept)] ($(if ($useResume) { 'resume' } else { 'new' }))" -ForegroundColor Yellow
-            $turn = Invoke-AgentTurn -Exe $bapCmd.Source -StreamFile $streamJsonl -ArgList (@("claude", "-p") + $sessArgs + @("--output-format", "stream-json", "--include-hook-events", "--verbose", $promptText))
+            $turn = Invoke-AgentTurn -Exe $bapCmd.Source -StreamFile $streamJsonl -ArgList (@("run", "claude", "-p") + $sessArgs + @("--output-format", "stream-json", "--include-hook-events", "--verbose", $promptText))
             $exitCode = $turn.ExitCode
             $scenarioText["$($sc.Id)"] = $turn.Text
             $turnExit["$($sc.Id)"] = $exitCode
             if ($turn.Text -match 'authentication_failed|Not logged in') {
-                throw "Claude Code is not signed in for headless (-p) use, so no scenario can be scored. Sign in once yourself (run 'claude' and complete /login, or your organization's sign-in), confirm that 'bap claude -p ""say hi""' answers, then re-run this script."
+                throw "Claude Code is not signed in for headless (-p) use, so no scenario can be scored. Sign in once yourself (run 'claude' and complete /login, or your organization's sign-in), confirm that 'bap run claude -p ""say hi""' answers, then re-run this script."
             }
             $exitColor = if ($exitCode -eq 0) { "DarkGray" } else { "Yellow" }
             Write-Host "     exited with code $exitCode" -ForegroundColor $exitColor
@@ -647,7 +647,7 @@ try {
             $turnIdx++
         }
     } else {
-        Write-Host "[*] Launching 'bap codex exec --json' sequential scenario run (appending to $streamJsonl)..." -ForegroundColor Green
+        Write-Host "[*] Launching 'bap run codex exec --json' sequential scenario run (appending to $streamJsonl)..." -ForegroundColor Green
         $codexSid = if ($isResuming) { $ResumeSession } else { $null }
         foreach ($sc in $selected) {
             Write-Host "  -> Scenario $($sc.Id): $($sc.Name)  [$($sc.Concept)]" -ForegroundColor Yellow

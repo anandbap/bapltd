@@ -2139,6 +2139,16 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 		if zspErr != nil && shadow {
 			recordPluginShadow(sessionID, normClient, strings.TrimSpace(toolName+" "+command+" "+filePath),
 				authz.ShadowVerdict(authz.ResolveZSPDir(), sessionID, normClient, wsRoot, zspChecks, zspErr))
+		} else if errors.Is(zspErr, authz.ErrHandoff) {
+			// Not misbehaviour: no denial breaker and no approval request.
+			reason := "ZeroStandingPrivilegeViolation: BAP HANDOFF: a person runs " + authz.SummarizeZSPActions(zspChecks)
+			recordPluginHandoff(sessionID, normClient, command, reason)
+			return types.ExecResponse{
+				Allowed:    false,
+				ExitCode:   1,
+				Reason:     reason,
+				Suggestion: authz.HandOverNotice(command),
+			}
 		} else if zspErr != nil {
 			suggestedActions := authz.SummarizeZSPActions(zspChecks)
 			goalTarget := command
@@ -2234,6 +2244,9 @@ func emitPluginZSPContext(event, sessionID string) {
 		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is broker-mediated for session %q. Submit routine command batches normally: BAP checks every operation and can automatically issue a short-lived, exact-batch grant when policy permits every effect. A batch containing push, publishing, destructive operations, credential access, unknown syntax or an unapproved effect is not automatically granted. Under broker-mediated ZSP, autonomous agents do NOT run 'bapedge zsp authorize': the broker evaluates policy and registers pending approval requests in the ZSP inbox automatically. If BAP reports a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself.", sessionID)
 	}
 	ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it."
+	if authz.HandoffEnabled() {
+		ctx += " " + authz.HandOverGuidance
+	}
 	out := map[string]any{
 		"status":   "ok",
 		"continue": true,

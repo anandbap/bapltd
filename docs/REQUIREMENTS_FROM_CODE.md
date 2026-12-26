@@ -341,7 +341,8 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - **Agent instances** (`internal/instances`): one instance = one process tree of one agent, with its own key. Instances form a tree (max depth enforced); revoking one revokes its subtree and its grants. Assurance levels are ordered and capped at what the server will vouch for. Persisted to SQLite when attached.
   - `POST /api/v1/instances/register` (subagent: the parent key must also prove), `/instances/grants`, `/instances/status`, `/instances/revoke` (admin), `GET /instances`.
 - **Program approval** (`policy/agent_approvals.go`): an admin first creates a role (name, allowed workstations, optional parent role; `/api/v1/admin/agent-roles`). Only a workstation a role allows may ask, and a request for no such role is not recorded. An approval says one code fingerprint may use one role, so changed code is a new request. Only an admin decides: approve for up to 30 days, or block (`/api/v1/admin/agent-approvals`, or the `/agents` page). The refusal text `agent approval required` is a protocol string: `bapedge` runs the program anyway, without an identity.
-  - The gate is the grant-rules setting `approve_agents`; without it none of this is required.
+  - Approval is always required. There is no setting that turns it off; `approve_agents` in stored settings is ignored.
+  - A sandboxed agent is approved by the program inside the sandbox, never by the sandbox.
   - A role's name is the `agent_type` that grant rules give permissions to.
   - A caller that names no role gets the only one that trusts it and approves its code; several is a refusal.
   - A block beats an approval. Role conditions are rechecked at every grant and SVID, for the instance and every instance above it, so blocking a parent's role also stops its subagents.

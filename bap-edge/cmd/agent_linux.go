@@ -112,7 +112,7 @@ func runBoxedAgent(o agentOptions) error {
 	if err != nil {
 		return err
 	}
-	data, err = startAgent(addr, o.definition, child.Process.Pid)
+	data, err = startAgent(addr, o.definition, child.Process.Pid, identityd.Ask{RequestApproval: true})
 	if err != nil {
 		held.Abort()
 		return err

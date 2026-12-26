@@ -88,6 +88,7 @@ type ReviewTotals struct {
 	Events          int `json:"events"`
 	Allowed         int `json:"allowed"`
 	Blocked         int `json:"blocked"`
+	HandedOff       int `json:"handed_off"`
 	RealSessions    int `json:"real_sessions"`
 	FixtureSessions int `json:"fixture_sessions"`
 }
@@ -247,6 +248,8 @@ func Review(rows []Row, opts ReviewOptions) *Report {
 			c := ClassifyReason(r.Reason)
 			rep.ByReason[c]++
 			blockedReasons[r.SessionID+"|"+c]++
+		case r.Decision == "handed_off":
+			rep.Totals.HandedOff++
 		case isAllowed(r.Decision):
 			s.Allowed++
 			rep.Totals.Allowed++
@@ -358,8 +361,8 @@ func RenderReview(w io.Writer, r *Report, ledgers []string) {
 		fmt.Fprintf(w, "Window: since %s\n", r.Since)
 	}
 	t := r.Totals
-	fmt.Fprintf(w, "\nTotals (real sessions only): %d event(s), %d allowed, %d blocked; %d real and %d fixture session(s)\n",
-		t.Events, t.Allowed, t.Blocked, t.RealSessions, t.FixtureSessions)
+	fmt.Fprintf(w, "\nTotals (real sessions only): %d event(s), %d allowed, %d blocked, %d handed to a person; %d real and %d fixture session(s)\n",
+		t.Events, t.Allowed, t.Blocked, t.HandedOff, t.RealSessions, t.FixtureSessions)
 	if len(r.ByReason) > 0 {
 		fmt.Fprintln(w, "\nRefusals by cause:")
 		keys := make([]string, 0, len(r.ByReason))

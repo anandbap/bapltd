@@ -11,11 +11,28 @@ import (
 
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/instances"
+	"bap-controlplane/internal/policy"
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
 )
 
 // Every grant belongs to an agent instance, so tests that need a grant register an instance first.
+
+// approveProgram does what an admin does before a program can have an identity.
+func approveProgram(t *testing.T, s *Server, definition, fingerprint string) {
+	t.Helper()
+	caller := policy.RoleCaller{Name: definition, Fingerprint: fingerprint}
+	if _, ok := s.policyStore.AssumableRole(caller); ok {
+		return
+	}
+	a, err := s.policyStore.RequestAgentApproval(caller, definition)
+	if err == nil {
+		_, err = s.policyStore.DecideAgentApproval(a.ID, "approve", 1, "", true)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 // testInstance registers (or returns) an instance of the agent's host that holds pub.
 func testInstance(t *testing.T, s *Server, agent *types.RegisteredAgent, pub, parent string) *instances.Instance {
@@ -27,8 +44,9 @@ func testInstance(t *testing.T, s *Server, agent *types.RegisteredAgent, pub, pa
 			return &cp
 		}
 	}
+	approveProgram(t, s, "test", "fp-test")
 	in, err := s.instances.Register(instances.Request{
-		Host: agent.AgentID, Definition: "test", Parent: parent,
+		Host: agent.AgentID, Definition: "test", Parent: parent, Fingerprint: "fp-test",
 		JKT: jkt, PublicKey: pub, Claim: instances.AssuranceProcess,
 	})
 	if err != nil {

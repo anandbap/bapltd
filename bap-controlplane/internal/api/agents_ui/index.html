@@ -87,12 +87,16 @@
       </section>
       <section>
         <h2>1. Roles</h2>
-        <p><label><input type="checkbox" id="require"> Only approved programs get an identity</label></p>
+        <p>Only approved programs get an identity. An admin approves each one below.</p>
         <div id="roles"></div>
         <form id="addrole" class="add">
           <input id="rolename" placeholder="Role name, e.g. planner" required>
           <select id="rolehost" aria-label="Who may ask"></select>
           <select id="roleparent" aria-label="Parent role"></select>
+          <select id="rolemonths" aria-label="Role lasts">
+            <option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option>
+            <option value="9">9 months</option><option value="12" selected>12 months</option>
+          </select>
           <button class="primary">Create or update role</button>
         </form>
       </section>

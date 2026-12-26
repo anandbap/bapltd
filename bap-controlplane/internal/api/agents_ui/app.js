@@ -148,7 +148,6 @@ function button(text, cls, fn) {
 }
 
 function renderRoles() {
-  $("require").checked = state.approval_required;
   // Not while the admin is typing: a refresh would throw away what they have not saved.
   if (!document.activeElement || !["nets", "proxies"].includes(document.activeElement.id)) {
     $("neton").checked = trust().enforce;
@@ -159,12 +158,13 @@ function renderRoles() {
   options("roleparent", [["", "No parent needed"], ...state.roles.map(r => [r.name, "Only as a subagent of " + r.name])]);
   options("rulerole", state.roles.map(r => [r.name, r.name]));
 
-  fill("roles", state.roles, "No roles yet. Nothing can be requested until you create one.", r => {
+  fill("roles", state.roles, "No roles yet. Approving a request can create one.", r => {
     const row = el("div", "row");
     const info = el("div", "grow");
     const who = r.workstations ? r.workstations.map(hostName).join(", ") : "any workstation";
     info.append(el("strong", "", r.name),
-      el("div", "sub", "may be asked for by " + who + (r.parent_role ? ", only as a subagent of " + r.parent_role : "")));
+      el("div", "sub", "may be asked for by " + who + (r.parent_role ? ", only as a subagent of " + r.parent_role : "")),
+      el("div", "sub", live(r) ? "until " + new Date(r.until).toLocaleDateString() : "EXPIRED: create it again to renew it"));
     row.append(info, button("Delete", "danger", () =>
       confirm("Delete role " + r.name + " and its approvals? Running " + r.name + " agents lose access.")
         ? api("/api/v1/admin/agent-roles", {name: r.name, delete: true}) : null));
@@ -179,12 +179,23 @@ function renderRoles() {
       el("div", "sub", q.program + "  on  " + hostName(q.host)),
       el("div", "sub", "code " + q.fingerprint.slice(0, 16) + (q.status === "approved" ? "  ·  until " + new Date(q.until).toLocaleDateString() : "")));
     row.append(info, el("span", "pill " + (q.status === "approved" ? "ok" : "no"), q.status));
-    const decide = decision => api("/api/v1/admin/agent-approvals", {id: q.id, decision});
-    if (q.status !== "approved" && q.name) row.appendChild(button("Approve", "primary", () => decide("approve")));
+    const decide = (decision, more) => api("/api/v1/admin/agent-approvals", {id: q.id, decision, ...more});
+    if (q.status !== "approved" && q.name) {
+      const months = el("select");
+      months.setAttribute("aria-label", "Approve for");
+      for (const m of [1, 3, 6, 9, 12]) months.add(new Option(m + (m === 1 ? " month" : " months"), m));
+      row.append(months, button("Approve", "primary", () => {
+        const create = !state.roles.some(r => r.name === q.name && live(r));
+        if (create && !confirm("There is no current role " + q.name + ". Create it for " + months.value + " month(s), open to any workstation?")) return null;
+        return decide("approve", {months: Number(months.value), create_role: create});
+      }));
+    }
     if (q.status !== "blocked") row.appendChild(button("Block", "danger", () => decide("block")));
     return row;
   });
 }
+
+const live = r => new Date(r.until) > new Date();
 
 const ranges = text => text.split(/[\s,]+/).filter(Boolean);
 const trust = () => state.host_trust || {enforce: false, networks: [], proxies: []};
@@ -195,14 +206,12 @@ const saveTrust = enforce => act(() => api("/api/v1/admin/policy/settings",
 $("neton").onchange = () => saveTrust($("neton").checked);
 $("netform").onsubmit = e => { e.preventDefault(); saveTrust($("neton").checked); };
 
-$("require").onchange = () => act(() =>
-  api("/api/v1/admin/policy/settings", {grant_rules: {enforce: state.enforce, rules: state.rules.map(plain), approve_agents: $("require").checked}}));
 
 $("addrole").onsubmit = e => {
   e.preventDefault();
   act(async () => {
     const host = $("rolehost").value;
-    await api("/api/v1/admin/agent-roles", {name: $("rolename").value.trim(), workstations: host ? [host] : [], parent_role: $("roleparent").value});
+    await api("/api/v1/admin/agent-roles", {name: $("rolename").value.trim(), workstations: host ? [host] : [], parent_role: $("roleparent").value, months: Number($("rolemonths").value)});
     e.target.reset(); // a parent left selected would silently apply to the next role
   });
 };

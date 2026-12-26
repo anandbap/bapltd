@@ -9,7 +9,7 @@
 Without per-instance identity, any process running as the same OS user could read the workstation's shared proof key (`proof_key.json`) and present grants issued to another agent. BAP solves this in two layers:
 
 1. **`bapedge identity` (`identityd`):** An on-host identity service that holds a **separate, in-memory Ed25519 keypair per running agent instance**. Agents never see their private key; `identityd` attributes every local request using OS-reported peer PIDs and kernel process-groupings, and signs DPoP (`RFC 9449`) + HTTP Message Signatures (`RFC 9421`) on the caller's behalf.
-2. **`bapedge agent` (and `bap codex --sandbox` / `bap claude --sandbox`):** Wraps the agent process inside a kernel-enforced OS sandbox (**Windows AppContainer**, **macOS Seatbelt**, **Linux bubblewrap**) with no direct internet access, communicating with `identityd`, `bap-gateway`, and the allowlisting egress proxy solely over controlled Unix domain sockets.
+2. **`bapedge agent` (and `bapedge agent -- codex` / `-- claude`):** Wraps the agent process inside a kernel-enforced OS sandbox (**Windows AppContainer**, **macOS Seatbelt**, **Linux bubblewrap**) with no direct internet access, communicating with `identityd`, `bap-gateway`, and the allowlisting egress proxy solely over controlled Unix domain sockets.
 
 ---
 
@@ -43,7 +43,7 @@ When a request arrives, `identityd` identifies the calling instance in `s.attrib
 
 ## 3. Cross-Platform OS Sandbox & Identity Implementations (`bapedge agent`)
 
-Common CLI parsing lives in [bap-edge/cmd/agent_cmd.go](file:///c:/Users/User/pyprj/bapltd/bap-edge/cmd/agent_cmd.go) (`parseAgentArgs`), which rejects any `--workspace` containing the user's home directory (`pathContains(absWS, home)`). One-command wrappers (`bap codex --sandbox`, `bap claude --sandbox`, or `BAP_AGENT_SANDBOX=1`) are implemented in [agent_sandbox_launcher.go](file:///c:/Users/User/pyprj/bapltd/bap-edge/cmd/agent_sandbox_launcher.go).
+Common CLI parsing lives in [bap-edge/cmd/agent_cmd.go](file:///c:/Users/User/pyprj/bapltd/bap-edge/cmd/agent_cmd.go) (`parseAgentArgs`), which rejects any `--workspace` containing the user's home directory (`pathContains(absWS, home)`). The former `--sandbox` wrapper flags, now refused by `bap run claude`, are parsed in [agent_sandbox_launcher.go](file:///c:/Users/User/pyprj/bapltd/bap-edge/cmd/agent_sandbox_launcher.go).
 
 | Capability | Windows | macOS | Linux |
 |---|---|---|---|
