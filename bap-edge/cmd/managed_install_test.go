@@ -112,6 +112,17 @@ func TestManagedClientFiles(t *testing.T) {
 	if strings.Contains(string(codex.data), "danger-full-access") {
 		t.Error("codex must not be offered full access")
 	}
+	l.goos, l.installDir = "windows", `C:\Program Files\BAP`
+	windows, err := l.clientFile("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// PowerShell runs the command: without & a quoted path is a parse error and Codex runs the call anyway.
+	for _, want := range []string{`command_windows = '& "C:\Program Files\BAP`, `interceptor.exe" managed-hook --client codex'`} {
+		if !strings.Contains(string(windows.data), want) {
+			t.Errorf("codex Windows configuration is missing %s:\n%s", want, windows.data)
+		}
+	}
 	copilot, err := l.clientFile("copilot")
 	if err != nil || !json.Valid(copilot.data) || !strings.Contains(string(copilot.data), "preToolUse") {
 		t.Fatalf("copilot: %v %s", err, copilot.data)
