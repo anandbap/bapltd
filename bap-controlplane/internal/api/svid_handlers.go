@@ -24,7 +24,8 @@ func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "A workstation credential is required")
 		return
 	}
-	if s.policyStore != nil && s.policyStore.GetBundle().KillSwitch {
+	if s.policyStore != nil && s.fleetFrozen() {
+		s.auditRefusal(layerKillSwitch, "SVID", "svid for "+claims.AgentID, "the fleet is frozen")
 		writeError(w, http.StatusForbidden, "SVID issuance is disabled while the fleet kill-switch is active")
 		return
 	}
@@ -70,9 +71,12 @@ func (s *Server) handleSVIDIssue(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
 			return
 		}
-		if s.policyStore != nil && !s.stillTrusted(inst) {
-			writeError(w, http.StatusForbidden, "agent approval required: "+inst.Definition+" is not approved")
-			return
+		if s.policyStore != nil {
+			if layer, reason := s.permissionRefusal(permissionQuery{inst: inst, skipKillSwitch: true, skipRules: true, skipScopes: true}); layer != "" {
+				s.auditRefusal(layer, "SVID", "svid for "+inst.ID, reason)
+				writeError(w, http.StatusForbidden, reason)
+				return
+			}
 		}
 		hostToken := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		if err := s.proveKey(r.Header.Get("DPoP"), "/api/v1/svid/jwt", hostToken, inst.JKT); err != nil {

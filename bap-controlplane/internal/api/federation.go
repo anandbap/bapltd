@@ -106,7 +106,8 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		writeOAuthError(w, http.StatusUnauthorized, "invalid_grant", "federated JWT-SVID rejected: "+err.Error())
 		return true
 	}
-	if s.policyStore != nil && s.policyStore.GetBundle().KillSwitch {
+	if s.policyStore != nil && s.fleetFrozen() {
+		s.auditRefusal(layerKillSwitch, "TOKEN_EXCHANGE", "federated "+svidClaims.Sub, "Fleet is frozen")
 		writeOAuthError(w, http.StatusForbidden, "access_denied", "Fleet is frozen")
 		return true
 	}

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"bap-controlplane/internal/audit"
-	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/dbcert"
 	"bap-controlplane/pkg/types"
 )
@@ -61,10 +60,14 @@ func (s *Server) handleDatabaseSessions(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 	// Decide first, so a connection that is refused is not also recorded as opened.
-	refused := map[string]string{}
+	refused, layers := map[string]string{}, map[string]string{}
 	for _, p := range req.Sessions {
 		if err := s.databaseAccess(p.InstanceID, p.Resource); err != nil {
 			refused[p.Serial] = err.Error()
+			var by *layerError
+			if errors.As(err, &by) {
+				layers[p.Serial] = by.layer
+			}
 		}
 	}
 	for _, e := range req.Events {
@@ -79,6 +82,9 @@ func (s *Server) handleDatabaseSessions(w http.ResponseWriter, r *http.Request) 
 	}
 	for _, p := range req.Sessions {
 		if reason, no := refused[p.Serial]; no {
+			if layer := layers[p.Serial]; layer != "" {
+				reason = withLayer(layer, reason)
+			}
 			record(p, dbcert.Action, "DENY", "database session refused", reason)
 		}
 	}
@@ -108,23 +114,22 @@ func (s *Server) databaseAccess(instanceID, resource string) error {
 	if err != nil || host.Status != types.StatusActive || host.RecoveryOnly {
 		return errors.New("the agent's host is not active")
 	}
-	if s.policyStore.GetBundle().KillSwitch {
-		return errors.New("the fleet is frozen")
+	if layer, reason := s.permissionRefusal(permissionQuery{skipRoleTrust: true, skipRules: true, skipScopes: true}); layer != "" {
+		return &layerError{layer, reason}
 	}
 	for _, owner := range []string{host.UserEmail, host.OwnerEmail} {
 		if owner != "" && s.sessionStore != nil && s.sessionStore.IsUserRevoked(owner) {
 			return errors.New("the owner's access is revoked")
 		}
 	}
-	rules := s.policyStore.GrantDecider()
-	if !rules.Enforced() {
-		return errors.New("grant rules are not enforced")
+	if layer, reason := s.permissionRefusal(permissionQuery{inst: inst, action: dbcert.Action, resource: resource,
+		scopes: host.PermittedScopes, skipKillSwitch: true, notEnforced: "grant rules are not enforced"}); layer != "" {
+		return &layerError{layer, reason}
 	}
-	if !s.stillTrusted(inst) {
-		return errors.New("agent approval required: " + inst.Definition + " is not approved")
-	}
-	if reason := s.lineageRefusal(rules, inst, dbcert.Action, resource); reason != "" {
-		return errors.New(reason)
-	}
-	return authz.CheckBoundedTarget(host.PermittedScopes, dbcert.Action, resource)
+	return nil
 }
+
+// layerError is a refusal that knows which permission layer made it.
+type layerError struct{ layer, reason string }
+
+func (e *layerError) Error() string { return e.reason }

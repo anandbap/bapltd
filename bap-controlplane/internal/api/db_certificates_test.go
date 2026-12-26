@@ -203,6 +203,15 @@ func TestDatabaseCertificateNeedsAnEnforcedGrantRule(t *testing.T) {
 	if _, body := check("proxy-token", inst.ID); allowed(body) {
 		t.Fatalf("session of a blocked role allowed: %s", body)
 	}
+	named := map[string]bool{}
+	for _, e := range s.auditStore.List(100) {
+		if strings.Contains(e.Reason, "[layer: role_trust]") {
+			named[e.Executable] = true
+		}
+	}
+	if !named["DB_CERTIFICATE"] || !named["DB_PROXY"] {
+		t.Fatalf("the audit does not name the role layer on both database paths: %v", named)
+	}
 	decide("approve")
 	if _, body := check("proxy-token", inst.ID); !allowed(body) {
 		t.Fatalf("session refused after the role was approved again: %s", body)

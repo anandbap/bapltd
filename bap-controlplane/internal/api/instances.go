@@ -39,7 +39,7 @@ func (s *Server) hostFromBearer(r *http.Request) (*types.RegisteredAgent, string
 	if agent.Status != types.StatusActive || agent.RecoveryOnly {
 		return nil, "", http.StatusForbidden, "Host is not active"
 	}
-	if s.policyStore.GetBundle().KillSwitch {
+	if s.fleetFrozen() {
 		return nil, "", http.StatusForbidden, "Fleet is frozen"
 	}
 	return agent, token, 0, ""
@@ -167,6 +167,9 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	agent, hostToken, status, msg := s.hostFromBearer(r)
 	if status != 0 {
+		if msg == "Fleet is frozen" {
+			s.auditRefusal(layerKillSwitch, "ISSUE_GRANT", "instance grant", msg)
+		}
 		writeError(w, status, msg)
 		return
 	}
