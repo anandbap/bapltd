@@ -60,7 +60,9 @@ against a target of 500; three nodes add little because writes share one lock.
 
 ## `bap run` for the other agents
 
-Status: not started (2026-12-25). Claude is done. Codex, Copilot, OpenCode and Antigravity still start from
+Status: on hold (2026-12-25). Claude is done. Codex is built and waits for a real-install proof
+([JIRAStories.md](../JIRAStories.md)). Copilot is planned; OpenCode and Antigravity are not. The last three
+still start from
 scripts, which are removed once each has moved ([design](superpowers/specs/2026-12-25-bap-run-design.md)).
 
 ## Shadow AI and offline starts

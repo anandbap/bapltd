@@ -7,6 +7,19 @@ These are drafts kept in the repository; the real Jira was not checked. Ticket t
 
 ## Active, in order
 
+### Connector tools: checked everywhere, and approvable (NEW-41 item 5)
+Chosen 2026-12-25 for design; no code yet.
+- The standalone hook (`cchook/interceptor.go`) allows a tool that is not a shell and names no command or
+  target, a connector tool that sends or deletes included. From reading the code.
+- `bap run claude` and the managed hook refuse such a tool, and no approval or rule can allow it
+  (`TestUngrantableNativeToolRaisesNoApprovalRequest`).
+- The adapter takes `tool_input.command` as a shell command whatever the tool is called, so a connector
+  call carrying a harmless command may pass as a local read. From reading the code, not tested.
+- Open: ask once per session for each server and tool, always refuse, or allow and record.
+
+**On hold:** `bap run` for Copilot ([plan](docs/superpowers/plans/2026-12-25-bap-run-copilot.md)), OpenCode
+and Antigravity.
+
 ### 1. Quieter approval prompts
 Was to ship with handoff; handoff is done and this was not part of its plan.
 - One copy of the permit guidance per session; command output before a short receipt.
@@ -28,6 +41,18 @@ Starts after story 2, so expiry is checked in one place.
 - Access expires on its own, can be revoked, and covers subagents. Shown on the dashboard and in the audit.
 - Look first at what to reuse: `internal/writeapproval` and `internal/governance`.
 - Expiry of standing permissions is done (below). Requests with a purpose and a second approver are not.
+
+## Waiting on a machine that can be reset
+
+**Prove `bap run codex` on a real `managed install`** (deferred 2026-12-25). Built and committed in
+`0089be0c`; Codex is not to be called supported, or merged to `main`, until this passes.
+- Install with `bapedge managed install --clients codex` in Windows Sandbox or on a spare machine.
+- `bap run codex` prints an identity; `.env` is blocked, `git status` runs, `git push` is handed over.
+- Show that Codex loads the managed settings and that a user cannot turn the hook off.
+- End or revoke the launcher's session and record what hook calls do: the hook reports Codex's own
+  session ID.
+- Then: handoff guidance at session start (Task 2 of the
+  [plan](docs/superpowers/plans/2026-12-25-bap-run-codex.md)).
 
 ## Done
 
