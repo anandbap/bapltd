@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"bap-controlplane/internal/access"
 	"bap-controlplane/internal/attestation"
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
@@ -135,6 +136,8 @@ type Server struct {
 	telemetryToken   string
 	// writeApprovals holds approvals of degraded writes (ADR-011).
 	writeApprovals *writeapproval.Store
+	// access holds time-limited, approved exceptions to the grant rules.
+	access         *access.Store
 	workloadIssuer *workload.Issuer
 }
 
@@ -210,6 +213,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		intentMgr:       intent.NewIntentManager(minter.DeriveKey("bap/intent-attestation/v1")),
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
 		writeApprovals:  writeapproval.NewStore(),
+		access:          access.NewStore(),
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
 		instances:       instances.New(),
 		agentActivity:   newAgentActivity(sessStore.PersistenceDB()),
@@ -411,6 +415,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
 	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)
 	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
+	s.mux.HandleFunc("/api/v1/instances/access-requests", s.handleAccessRequest)
+	s.mux.HandleFunc("/api/v1/access-requests", s.requireAdminViewer(s.handleListAccess))
+	s.mux.HandleFunc("/api/v1/access-requests/", s.requireAdminAuth(s.handleAccessDecision))
 	s.mux.HandleFunc("/api/v1/instances/status", s.handleInstanceStatus)
 	s.mux.HandleFunc("/api/v1/instances/end", s.handleEndInstance)
 	s.mux.HandleFunc("/api/v1/instances/db-certificate", s.handleDatabaseCertificate)
@@ -2079,6 +2086,8 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delegateOpts = append(delegateOpts, authz.WithChildInstance(childInst.ID, childInst.Parent, childInst.Assurance))
+	use := s.accessFor(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource))
+	delegateOpts = append(delegateOpts, authz.WithNotAfter(use.until))
 
 	requestedScopes := req.RequestedScopes
 	if len(requestedScopes) == 0 {
@@ -2113,6 +2122,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	// Recorded against the subagent, so that revoking it or narrowing its type's rules reaches this grant.
 	s.instances.RecordGrant(childInst.ID, childGrantID, expiresAt)
+	s.auditAccessGrant(use, childInst.ID, childGrantID)
 	s.recordAgentCall(childInst, childClaims.Action, childClaims.Resource, "")
 
 	// An existing session keeps its record; delegation only creates the child's.

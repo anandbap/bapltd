@@ -287,6 +287,9 @@ func identityGrant(args []string) error {
 	data, err := identityd.Do(identityAddr(*addrFlag), "/v1/grant", map[string]any{
 		"action": *action, "resource": *resource, "session_id": *session, "audience": *audience, "max_uses": *maxUses})
 	if err != nil {
+		if strings.Contains(err.Error(), "is not allowed action") {
+			return fmt.Errorf("%w\nTo ask for it for a limited time: bapedge access request --action %q --resource %q --why \"...\"", err, *action, *resource)
+		}
 		return err
 	}
 	_, _ = os.Stdout.Write(data)

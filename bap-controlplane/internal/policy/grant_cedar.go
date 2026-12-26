@@ -100,20 +100,32 @@ func (d *GrantDecider) Enforced() bool { return d.enforce }
 
 // Refusal returns why the subject may not be given this operation, or "" when it may.
 func (d *GrantDecider) Refusal(sub GrantSubject, action, resource string) string {
+	reason, _ := d.decide(sub, action, resource)
+	return reason
+}
+
+// Unmatched reports that the operation is refused only because no policy permits it: not by a forbid,
+// an error or an unnamed target. Only such a refusal may be filled by an approved access.
+func (d *GrantDecider) Unmatched(sub GrantSubject, action, resource string) bool {
+	_, unmatched := d.decide(sub, action, resource)
+	return unmatched
+}
+
+func (d *GrantDecider) decide(sub GrantSubject, action, resource string) (reason string, unmatched bool) {
 	if !d.enforce {
-		return ""
+		return "", false
 	}
 	// A grant that does not name its operation and target could be used for anything the host
 	// may do, which is what the rules exist to prevent.
 	if action == "" || resource == "" {
-		return "grant rules: a grant must name its action and its resource"
+		return "grant rules: a grant must name its action and its resource", false
 	}
 	if d.err != nil {
-		return "grant rules: the policies do not compile, so no grant is issued"
+		return "grant rules: the policies do not compile, so no grant is issued", false
 	}
 	// An admin's forbid on a path must not be escapable by spelling the path with "..".
 	if d.custom && strings.Contains(resource, "..") {
-		return `grant rules: a resource may not contain ".."`
+		return `grant rules: a resource may not contain ".."`, false
 	}
 	uid := func(kind, id string) cedartypes.EntityUID {
 		return cedar.NewEntityUID(cedartypes.EntityType(kind), cedartypes.String(id))
@@ -134,12 +146,12 @@ func (d *GrantDecider) Refusal(sub GrantSubject, action, resource string) string
 	})
 	// Cedar skips a policy that errors. If that policy is a forbid, skipping it would allow.
 	if len(diag.Errors) > 0 {
-		return "grant rules: a policy failed to evaluate, so the grant is refused: " + diag.Errors[0].Message
+		return "grant rules: a policy failed to evaluate, so the grant is refused: " + diag.Errors[0].Message, false
 	}
 	if decision == cedar.Allow {
-		return ""
+		return "", false
 	}
-	return fmt.Sprintf("grant rules: agent type %q is not allowed action %q on %q", sub.AgentType, action, resource)
+	return fmt.Sprintf("grant rules: agent type %q is not allowed action %q on %q", sub.AgentType, action, resource), len(diag.Reasons) == 0
 }
 
 func (g GrantRules) cedarText() string {

@@ -109,6 +109,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/v1/start", s.handleStart)
 	mux.HandleFunc("/v1/spawn", s.handleSpawn)
 	mux.HandleFunc("/v1/grant", s.handleGrant)
+	mux.HandleFunc("/v1/access", s.handleAccessRequest)
 	mux.HandleFunc("/v1/svid", s.handleSVID)
 	mux.HandleFunc("/v1/present", s.handlePresent)
 	mux.HandleFunc("/v1/my-link", s.handleMyLink)
@@ -123,6 +124,7 @@ func (s *Service) boxedHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/whoami", s.handleWhoami)
 	mux.HandleFunc("/v1/grant", s.handleGrant)
+	mux.HandleFunc("/v1/access", s.handleAccessRequest)
 	mux.HandleFunc("/v1/svid", s.handleSVID)
 	mux.HandleFunc("/v1/present", s.handlePresent)
 	return mux
@@ -371,12 +373,12 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	body := map[string]any{
 		// Nobody is there to ask about a workload, so its request is filed for an admin.
 		"request_approval": true,
-		"fingerprint":     fp,
-		"program":         program,
-		"definition":      rule.Definition,
-		"public_key":      proofkey.PublicKeyB64(key),
-		"proof":           proof,
-		"assurance_claim": "process",
+		"fingerprint":      fp,
+		"program":          program,
+		"definition":       rule.Definition,
+		"public_key":       proofkey.PublicKeyB64(key),
+		"proof":            proof,
+		"assurance_claim":  "process",
 	}
 	var out registration
 	if err := s.post(uri, host, "", body, &out); err != nil {

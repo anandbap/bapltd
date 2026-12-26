@@ -92,6 +92,28 @@ func HasUnquotedControlOperator(cmd string) bool {
 	return inSingle || inDouble
 }
 
+// plainArguments reports that no shell could expand or run anything in the command. Filing an access
+// request carries free text past the broker, so it may hold no variables, escapes or subexpressions.
+func plainArguments(command string) bool {
+	if strings.ContainsAny(command, "$%`\\\r\n“”„‘’‚‛") {
+		return false
+	}
+	var quote rune
+	for _, ch := range command {
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '"' || ch == '\'':
+			quote = ch
+		case strings.ContainsRune("(){}@;|&<>", ch):
+			return false
+		}
+	}
+	return quote == 0
+}
+
 func isBAPControlExecutable(token string) bool {
 	execBase := strings.ToLower(filepath.Base(strings.ReplaceAll(strings.Trim(token, `"'`), `\`, "/")))
 	switch execBase {
@@ -146,6 +168,8 @@ func IsZSPControlCommand(fullCommand string) bool {
 	}
 	sub := strings.ToLower(strings.Trim(tokens[1], "\"'"))
 	switch sub {
+	case "access":
+		return len(tokens) >= 3 && tokens[2] == "request" && plainArguments(trimmed)
 	case "zsp", "status", "why", "version":
 		return true
 	case "policy":

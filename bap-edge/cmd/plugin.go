@@ -1819,6 +1819,11 @@ func unwrapPluginBrokerCommand(command, expectedSessionID string) (brokerCommand
 	if len(words) >= 2 && !strings.Contains(stripped, "--cmd-b64") {
 		sub := strings.ToLower(strings.Trim(words[1], `"'`))
 		switch sub {
+		case "access":
+			// Filing a request grants nothing; deciding it needs a signed-in administrator.
+			if authz.IsZSPControlCommand(stripped) {
+				return brokerCommand{Command: stripped}, nil
+			}
 		case "zsp", "status", "why", "version":
 			return brokerCommand{Command: stripped}, nil
 		case "policy":

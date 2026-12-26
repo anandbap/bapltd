@@ -44,6 +44,7 @@ function signedOut(message) {
 async function refresh() {
   try {
     const next = await api("/api/v1/admin/agents/overview");
+    next.access = (await api("/api/v1/access-requests")).requests;
     state = next;
     const text = JSON.stringify(next);
     if (text !== last) { last = text; render(); }
@@ -163,6 +164,30 @@ function renderRoles() {
   options("roleparent", [["", "No parent needed"], ...state.roles.map(r => [r.name, "Only as a subagent of " + r.name])]);
   options("rulerole", state.roles.map(r => [r.name, r.name]));
 
+  fill("access", state.access, "No agent has asked for access.", q => {
+    const row = el("div", "row");
+    const info = el("div", "grow");
+    const agent = state.agents.find(a => a.instance_id === q.instance_id);
+    const first = el("div");
+    first.append(el("strong", "", agent ? agent.agent_type : q.instance_id), document.createTextNode(" asks to "), el("code", "", q.action),
+      document.createTextNode(" on "), el("code", "", q.resource), document.createTextNode(" for " + q.minutes + " min"));
+    info.append(first, el("div", "sub", "Purpose (written by the agent): " + q.purpose),
+      el("div", "sub", "requested by " + (q.requester || "unknown") + (q.decided_by ? "  ·  decided by " + q.decided_by : "") +
+        (q.status === "active" ? "  ·  until " + new Date(q.until).toLocaleTimeString() : "")));
+    row.append(info, el("span", "pill " + (q.status === "active" ? "ok" : "no"), q.status));
+    const send = (verb, body) => api("/api/v1/access-requests/" + encodeURIComponent(q.id) + "/" + verb, body);
+    if (q.status === "pending") {
+      const length = el("select");
+      length.setAttribute("aria-label", "Allow for");
+      for (const m of [q.minutes, ...[240, 60, 30, 15].filter(m => m < q.minutes)]) length.add(new Option(m + " min", m));
+      row.append(length, button("Approve", "primary", () => send("decide", {approve: true, minutes: Number(length.value)})),
+        button("Deny", "danger", () => send("decide", {approve: false})));
+    } else if (q.status === "active") {
+      row.appendChild(button("Revoke", "danger", () => send("revoke", {})));
+    }
+    return row;
+  });
+
   fill("roles", state.roles, "No roles yet. Approving a request can create one.", r => {
     const row = el("div", "row");
     const info = el("div", "grow");
@@ -270,4 +295,5 @@ $("login").onsubmit = e => {
   sessionStorage.setItem("bap_admin_token", token);
   start();
 };
-token ? start() : signedOut();
+// Without a token, try the identity provider sign-in before asking for one.
+token ? start() : api("/api/v1/admin/agents/overview").then(start, () => signedOut());

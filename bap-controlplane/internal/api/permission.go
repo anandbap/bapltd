@@ -60,7 +60,7 @@ func (s *Server) permissionRefusal(q permissionQuery) (layer, reason string) {
 		if q.inst == nil {
 			return layerGrantRules, "grant rules: there is no agent instance"
 		}
-		if reason := s.lineageRefusal(rules, q.inst, q.action, q.resource); reason != "" {
+		if reason, _ := s.lineageRefusal(rules, q.inst, q.action, q.resource); reason != "" {
 			return layerGrantRules, reason
 		}
 	}

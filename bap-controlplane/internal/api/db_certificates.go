@@ -145,11 +145,27 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusForbidden, reason)
 		return
 	}
-	issued, err := ca.Issue([]byte(req.CSR), target, inst.ID, time.Duration(req.TTLSecs)*time.Second)
+	ttl := time.Duration(req.TTLSecs) * time.Second
+	use := s.accessFor(inst, dbcert.Action, req.Resource)
+	if !use.until.IsZero() {
+		left := time.Until(use.until)
+		if left < dbcert.MinTTL {
+			refuse("grant rules: the approved access has ended")
+			return
+		}
+		if ttl == 0 {
+			ttl = dbcert.DefaultTTL
+		}
+		if ttl > left {
+			ttl = left
+		}
+	}
+	issued, err := ca.Issue([]byte(req.CSR), target, inst.ID, ttl)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.auditAccessGrant(use, inst.ID, issued.Serial)
 	s.auditDatabaseCertificate("ALLOW", inst.ID, fmt.Sprintf("database certificate %s for %s, expires %s",
 		issued.Serial, req.Resource, issued.ExpiresAt.Format(time.RFC3339)))
 	writeJSON(w, http.StatusOK, map[string]any{

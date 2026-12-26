@@ -206,7 +206,8 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	scoped.PublicKey = inst.PublicKey
 	acquire := req.AcquireGrantRequest
 	acquire.AgentID = agent.AgentID
-	resp, st, m := s.issueGrant(r, &scoped, acquire, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance))
+	use := s.accessFor(inst, req.Action, req.Resource)
+	resp, st, m := s.issueGrant(r, &scoped, acquire, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance), authz.NotAfter(use.until))
 	if st != http.StatusOK {
 		if m == "" {
 			return
@@ -221,6 +222,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.instances.RecordGrant(inst.ID, resp.GrantID, resp.ExpiresAt)
+	s.auditAccessGrant(use, inst.ID, resp.GrantID)
 	s.recordAgentCall(inst, req.Action, req.Resource, "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"grant": resp, "instance_id": inst.ID, "assurance": inst.Assurance,
