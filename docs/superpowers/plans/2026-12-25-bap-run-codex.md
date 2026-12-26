@@ -94,7 +94,7 @@ It returns nil only when `interceptor`, `bapedge`, `policy.cedar` and `managed-h
 
 ### Task 4: `bap run codex`
 
-Built 2026-12-25. Ruling: the launcher passes `--no-daemon` (in the 0.180.0 binary's own help), so the background server, which has no identity, is not used. Not yet run live, including with `exec`.
+Built 2026-12-25. Ruling: the launcher passes `--no-daemon` (in the 0.180.0 binary's own help), so the background server, which has no identity, is not used. Live with a user hook and `--no-daemon`: `.env` was blocked, `git status` ran and no Codex process was left after quitting; `exec --no-daemon` was only checked with `--help`.
 
 **Files:** Create `bap-edge/cmd/codex_launch.go`, `codex_launch_test.go`. Modify `run_agent.go`, `claude_identity.go`, `agent_lifecycle.go`, `run_agent_test.go`.
 
