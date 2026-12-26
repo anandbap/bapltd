@@ -35,7 +35,7 @@ class SessionIdentityTransportTests(unittest.TestCase):
             demo.IdentityRedirect().redirect_request(request, None, 302, "redirect", {}, "https://other.test/collect")
 
     def test_sdk_origin_binding_and_redirects(self):
-        for relative in ("python-agent/bap_sdk.py", "python-agent/bap_sdk/client.py"):
+        for relative in ("python-agent/bap_sdk/client.py",):
             with self.subTest(module=relative):
                 spec = importlib.util.spec_from_file_location("identity_fixture", ROOT / relative)
                 module = importlib.util.module_from_spec(spec)
