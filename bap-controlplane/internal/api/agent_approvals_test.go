@@ -124,3 +124,10 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 		}
 	}
 }
+
+func TestRefusedShellIsToldTheOnlyAllowedForm(t *testing.T) {
+	_, refused := setupTestServer().approvalRefusal(policy.RoleCaller{Name: "tester"}, "", false)
+	if refused == nil || refused.Decision != "" || !strings.Contains(refused.Error, "only PowerShell with a script file is allowed: powershell -File") {
+		t.Fatalf("%+v", refused)
+	}
+}
