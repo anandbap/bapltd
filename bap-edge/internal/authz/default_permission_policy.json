@@ -79,6 +79,7 @@
       "tier": "approve",
       "scope": "any",
       "match": ["git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete"],
+      "no_auto_approve": true,
       "reason": "discarding local work (reset --hard, clean, rm, branch -D) requires human approval"
     },
     {

@@ -118,9 +118,10 @@ continue to apply; automation does not convert `approve` or `deny` into `allow`.
   Auto-approve (BAP-1100) never raises a ceiling.
 
 * `no_auto_approve` on an approve-tier rule (BAP-1104) means step-up auto-approve can never satisfy it.
-  The default policy sets it on `approve-destructive-and-admin` (push, delete, drop, admin) and
-  `approve-network-egress`, so those always need a real human even while auto-approve is on. A mixed
-  ask is refused as a whole.
+  The default policy sets it on `approve-destructive-and-admin` (delete, drop, admin),
+  `approve-git-push`, `approve-git-rewrite` (`reset --hard`, `clean`, `rm`, `branch -D`) and
+  `approve-network-egress`, so those always need a real human even while auto-approve is on, and none
+  of them can be remembered. A mixed ask is refused as a whole.
 * `..` anywhere in a resource is never considered in-boundary.
 
 ### Variables in front of a command
