@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -160,6 +161,7 @@ func findHealIssues(env healEnv) []healIssue {
 	out = append(out, healOrphanCursors(env)...)
 	out = append(out, healExpiredApprovals(env)...)
 	out = append(out, healStaleIdentityAddr(env)...)
+	out = append(out, healOutdatedHookCopies(env)...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
@@ -423,6 +425,43 @@ func healStaleIdentityAddr(env healEnv) []healIssue {
 	}}
 }
 
+// HEAL-006: a plugin's hook runs its own copy of bapedge, which only plugin setup refreshes. A copy left
+// behind by an upgrade keeps enforcing the old rules without saying so. Only Windows has these .exe copies.
+// shortcut: looks under the user bin folder only, add other plugin folders if setup starts writing there.
+func healOutdatedHookCopies(env healEnv) []healIssue {
+	installed := filepath.Join(env.UserBin, "bapedge.exe")
+	want, err := os.ReadFile(installed)
+	if err != nil {
+		return nil
+	}
+	copies, _ := filepath.Glob(filepath.Join(env.UserBin, "plugins", "*", "scripts", "bap-hook-adapter.exe"))
+	var stale, detail []string
+	for _, c := range copies {
+		if have, err := os.ReadFile(c); err == nil && !bytes.Equal(have, want) {
+			stale = append(stale, c)
+			detail = append(detail, c+" differs from "+installed)
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	return []healIssue{{
+		ID: "HEAL-006", Class: healConfig, Title: fmt.Sprintf("%d hook program copy(ies) differ from the installed bapedge", len(stale)),
+		Detail: detail, Fix: "copy " + installed + " over each of them (the old copy is kept in quarantine)", Paths: stale,
+		apply: func(q *quarantine) error {
+			for _, c := range stale {
+				if err := q.keepCopy(c, "hook program before heal refreshed it"); err != nil {
+					return err
+				}
+				if err := syncBinaryIfChanged(installed, c); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}}
+}
+
 // ---- reporting used by status, the review and doctor ----
 
 // healHintLines is the "SELF-HEAL" section of status.
@@ -498,7 +537,7 @@ func runHeal(args []string, out io.Writer, env healEnv, in *bufio.Reader, record
 			actions = append(actions, "heal:"+i.ID)
 			resources = append(resources, i.Paths...)
 		}
-		if healHumanChallenge("heal", actions, resources, "rewrite BAP hook settings (originals are kept in quarantine)", in) {
+		if healHumanChallenge("heal", actions, resources, "change BAP hook settings or hook programs (originals are kept in quarantine)", in) {
 			for _, i := range configIssues {
 				failed += applyHeal(out, i, q, record)
 			}
