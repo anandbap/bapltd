@@ -58,6 +58,8 @@ Limits:
 - A launcher that starts other programs (`env`, `conhost`) should not be approved; nothing refuses it.
 - A shell that is not on `PATH` and has another name is not recognised.
 - `scripts/identity_linux_check.py` was changed and has not been run on Linux.
+- `identity_demo.py --strict` reports one gap (S2): `bap-edge/internal/identity/cryptographic_agent.go`
+  signs with a shared secret. Not yet checked whether that code is still used.
 
 Usability:
 - An access request is lost if its agent exits before an administrator decides.
