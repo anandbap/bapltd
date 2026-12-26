@@ -36,8 +36,11 @@ func restrictedOptions(definition, program string, args []string, localID, works
 	}
 	command := append([]string{program}, args...)
 	if definition == "claude" {
-		// Last wins. Its auto mode blocks file edits in the sandbox.
-		command = append(command, "--permission-mode", "default")
+		// It can start nothing here, so its hooks (a plugin's included) and the tools that need a process only
+		// fail; turn them off. Windows is the limit, these flags are not. Last wins, and its auto mode
+		// blocks file edits in the sandbox.
+		command = append(command, "--settings", `{"disableAllHooks":true}`, "--disallowedTools", "Bash,PowerShell,Glob,Grep",
+			"--permission-mode", "default")
 	}
 	o, err := parseAgentArgs(append(append(own, "--"), command...), workspace)
 	if err != nil {
@@ -68,7 +71,7 @@ func runRestricted(u *unapproved, args []string, localID string) error {
 	if err := record("started"); err != nil {
 		return fmt.Errorf("%s was not started: the run cannot be recorded: %w", u.definition, err)
 	}
-	fmt.Fprintf(os.Stderr, "BAP: running %s restricted as %s: files in this folder only, no programs, no network but its model.\n", u.definition, localID)
+	fmt.Fprintf(os.Stderr, "BAP: running %s restricted as %s: it reads and edits files you name in this folder. No shell, search or other programs, and no network but its model.\n", u.definition, localID)
 	o.onEnd = func() {
 		if err := record("ended"); err != nil {
 			fmt.Fprintf(os.Stderr, "BAP: the end of %s was not recorded: %v\n", localID, err)
