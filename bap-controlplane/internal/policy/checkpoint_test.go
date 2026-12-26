@@ -22,7 +22,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 		Recommendations: []Recommendation{{}},
 		WriteApproval:   &WriteApprovalSettings{Approver: "self", Enforce: true},
 		GrantRules: &GrantRules{Enforce: true, Cedar: &cedar,
-			Rules: []GrantRule{{AgentType: "a", Action: "b", Resource: "c"}}},
+			Rules: []GrantRule{{AgentType: "a", Action: "b", Resource: "c", Until: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}}},
 		Danger:         map[string]map[string]DangerEntry{"asset": {"option": {Until: time.Now().Add(time.Hour).Format(time.RFC3339), By: "admin"}}},
 		AgentApprovals: map[string]AgentApproval{"id": {ID: "id", Name: "role", Status: "approved"}},
 		AgentRoles:     map[string]AgentRole{"role": {Name: "role"}},

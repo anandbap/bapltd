@@ -19,6 +19,10 @@ import (
 
 func setGrantRules(t *testing.T, s *Server, token string, rules policy.GrantRules) *httptest.ResponseRecorder {
 	t.Helper()
+	// A rule must say how long it lasts.
+	for i := range rules.Rules {
+		rules.Rules[i].Months = 1
+	}
 	body, _ := json.Marshal(map[string]any{"grant_rules": rules})
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/admin/policy/settings", strings.NewReader(string(body)))
 	r.Header.Set("Authorization", "Bearer "+token)

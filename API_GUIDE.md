@@ -312,7 +312,7 @@ own:
 
 ```json
 {"grant_rules": {"enforce": true, "rules": [
-  {"agent_type": "finance-agent", "action": "financial.records.read", "resource": "/api/v1/financial-records"}
+  {"agent_type": "finance-agent", "action": "financial.records.read", "resource": "/api/v1/financial-records", "months": 1}
 ]}}
 ```
 

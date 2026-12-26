@@ -13,10 +13,13 @@ package policy
 //	context.assurance   string  what the control plane vouches for about the instance
 //	context.subagent    bool    true when another instance started this one
 //	context.depth       long    0 for a root instance
+//	context.now         long    unix seconds; each rule permits only before its own expiry
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cedar-policy/cedar-go"
 	cedartypes "github.com/cedar-policy/cedar-go/types"
@@ -45,7 +48,8 @@ var cedarStringEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 var cedarPatternEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `*`, `\*`)
 
 func ruleToCedar(r GrantRule) string {
-	var when []string
+	// Checked at each request, not at compile time: the compiled set is kept until the rules change.
+	when := []string{"context.now < " + strconv.FormatInt(r.Until.Unix(), 10)}
 	if r.AgentType != "*" {
 		when = append(when, `context.agent_type == "`+cedarStringEscaper.Replace(r.AgentType)+`"`)
 	}
@@ -60,9 +64,6 @@ func ruleToCedar(r GrantRule) string {
 		} else {
 			when = append(when, `context.resource == "`+cedarStringEscaper.Replace(r.Resource)+`"`)
 		}
-	}
-	if len(when) == 0 {
-		return "permit(principal, action, resource);\n"
 	}
 	return "permit(principal, action, resource) when { " + strings.Join(when, " && ") + " };\n"
 }
@@ -128,6 +129,7 @@ func (d *GrantDecider) Refusal(sub GrantSubject, action, resource string) string
 			"assurance":  cedar.String(sub.Assurance),
 			"subagent":   cedar.Boolean(sub.Subagent),
 			"depth":      cedar.Long(sub.Depth),
+			"now":        cedar.Long(time.Now().Unix()),
 		}),
 	})
 	// Cedar skips a policy that errors. If that policy is a forbid, skipping it would allow.

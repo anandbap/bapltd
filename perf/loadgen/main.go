@@ -134,7 +134,7 @@ func enroll() (workstation, error) {
 	}
 	ws.credential = reg.Token
 	err = admin(cp+"/api/v1/admin/policy/settings", map[string]any{"grant_rules": map[string]any{"enforce": true,
-		"rules": []map[string]string{{"agent_type": "perf-agent", "action": action, "resource": path}}}}, nil, 200)
+		"rules": []map[string]any{{"agent_type": "perf-agent", "action": action, "resource": path, "months": 1}}}}, nil, 200)
 	if err != nil {
 		return ws, err
 	}

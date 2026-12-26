@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 )
 
 // GrantRule allows one type of agent one operation on one resource.
@@ -12,6 +13,15 @@ type GrantRule struct {
 	AgentType string `json:"agent_type"` // the instance's definition, or "*" for any
 	Action    string `json:"action"`     // or "*"
 	Resource  string `json:"resource"`   // exact, "*", or a prefix ending in "*"
+	// Months is how an admin says how long: 1, 3, 6, 9 or 12. Saving turns it into Until.
+	Months int `json:"months,omitempty"`
+	// Until is when the rule stops allowing anything. A rule with none allows nothing.
+	Until time.Time `json:"until,omitzero"`
+}
+
+// Key identifies what a rule allows, however long for.
+func (r GrantRule) Key() GrantRule {
+	return GrantRule{AgentType: r.AgentType, Action: r.Action, Resource: r.Resource}
 }
 
 // GrantRules decide which grants agent instances may be given. They only narrow what the host
@@ -59,12 +69,12 @@ func (g GrantRules) Narrowed(next GrantRules) []string {
 	}
 	kept := map[GrantRule]bool{}
 	for _, r := range next.Rules {
-		kept[r] = true
+		kept[r.Key()] = true
 	}
 	var out []string
 	seen := map[string]bool{}
 	for _, r := range g.Rules {
-		if !kept[r] && !seen[r.AgentType] {
+		if !kept[r.Key()] && !seen[r.AgentType] {
 			seen[r.AgentType] = true
 			out = append(out, r.AgentType)
 		}
@@ -84,17 +94,24 @@ func normalizeGrantRules(in GrantRules) (GrantRules, error) {
 	if len(in.Rules) > maxGrantRules {
 		return out, fmt.Errorf("%w: at most %d rules", ErrGrantRule, maxGrantRules)
 	}
-	seen := map[GrantRule]bool{}
+	seen := map[GrantRule]int{} // where each rule's key sits in out.Rules
 	for _, r := range in.Rules {
-		r = GrantRule{AgentType: strings.ToLower(strings.TrimSpace(r.AgentType)), Action: strings.TrimSpace(r.Action), Resource: strings.TrimSpace(r.Resource)}
+		// Until is never taken from the caller: it comes from Months, or from the rule already stored.
+		r = GrantRule{AgentType: strings.ToLower(strings.TrimSpace(r.AgentType)), Action: strings.TrimSpace(r.Action), Resource: strings.TrimSpace(r.Resource), Months: r.Months}
+		if r.Months != 0 && !ValidMonths(r.Months) {
+			return out, fmt.Errorf("%w: a rule lasts 1, 3, 6, 9 or 12 months", ErrGrantRule)
+		}
 		for _, v := range []string{r.AgentType, r.Action, r.Resource} {
 			if v == "" || len(v) > maxGrantRuleText || strings.ContainsAny(v, " \t\r\n") {
 				return out, fmt.Errorf("%w: agent type, action and resource are required and may not contain spaces", ErrGrantRule)
 			}
 		}
-		if !seen[r] {
-			seen[r] = true
+		// The same rule twice is one rule, and the copy that says how long renews it.
+		if i, ok := seen[r.Key()]; !ok {
+			seen[r.Key()] = len(out.Rules)
 			out.Rules = append(out.Rules, r)
+		} else if r.Months != 0 {
+			out.Rules[i] = r
 		}
 	}
 	return out, nil
@@ -160,6 +177,21 @@ func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	before = s.grantRulesLocked()
+	// Every save carries the whole list, so only Months may move an expiry.
+	stored := map[GrantRule]time.Time{}
+	for _, r := range before.Rules {
+		stored[r.Key()] = r.Until
+	}
+	for i, r := range next.Rules {
+		until, known := stored[r.Key()]
+		switch {
+		case r.Months != 0:
+			until = time.Now().UTC().AddDate(0, r.Months, 0)
+		case !known:
+			return before, fmt.Errorf("%w: say how long the rule for %q lasts: months 1, 3, 6, 9 or 12", ErrGrantRule, r.AgentType)
+		}
+		next.Rules[i].Months, next.Rules[i].Until = 0, until
+	}
 	if keep {
 		next.Cedar = before.Cedar
 	}

@@ -9,10 +9,13 @@ package capability
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Profile is the declarative boundary for one agent run. The zero value is the safest one: workspace
@@ -26,6 +29,10 @@ type Profile struct {
 	ProxyAddr   string   `json:"proxy_addr,omitempty"`   // egress proxy the sandbox is pointed at
 	Image       string   `json:"image,omitempty"`        // container image (docker provider)
 	ShimPath    string   `json:"-"`                      // path of this binary, mounted as the in-sandbox relay (bwrap)
+
+	// Until is when each saved egress_allow or extra_write entry stops holding. Load drops the ones
+	// that have; hosts named for one run never pass through Load.
+	Until map[string]time.Time `json:"until,omitempty"`
 
 	// Seatbelt only: macOS has no network namespace, so each reachable loopback port is named.
 	LoopbackPorts []int    `json:"-"`
@@ -191,17 +198,47 @@ func isFSRoot(p string) bool {
 
 // AddEgress returns a copy with host added after validation. Used by the learning loop and `egress allow`.
 func (p Profile) AddEgress(pat string) (Profile, error) {
+	return p.AddEgressFor(pat, 1)
+}
+
+// AddEgressFor is AddEgress for 1, 3, 6, 9 or 12 months.
+func (p Profile) AddEgressFor(pat string, months int) (Profile, error) {
+	if !slices.Contains([]int{1, 3, 6, 9, 12}, months) {
+		return p, fmt.Errorf("a host is allowed for 1, 3, 6, 9 or 12 months, not %d", months)
+	}
 	if err := ValidateEgressPattern(pat); err != nil {
 		return p, err
 	}
-	for _, e := range p.EgressAllow {
-		if strings.EqualFold(e, pat) {
-			return p, nil
+	pat = strings.ToLower(pat)
+	// Allowing a host again renews it.
+	p.Until = maps.Clone(p.Until)
+	if p.Until == nil {
+		p.Until = map[string]time.Time{}
+	}
+	p.Until[pat] = time.Now().UTC().AddDate(0, months, 0)
+	if !slices.ContainsFunc(p.EgressAllow, func(e string) bool { return strings.EqualFold(e, pat) }) {
+		p.EgressAllow = append(append([]string(nil), p.EgressAllow...), pat)
+		sort.Strings(p.EgressAllow)
+	}
+	return p, p.Validate()
+}
+
+// Live reports whether a saved entry still holds. One with no expiry, or one more than 12 months off,
+// never does.
+func Live(until time.Time) bool {
+	now := time.Now()
+	return now.Before(until) && until.Before(now.AddDate(0, 12, 1))
+}
+
+// dropExpired keeps the entries that still hold.
+func (p Profile) dropExpired(entries []string) []string {
+	var out []string
+	for _, e := range entries {
+		if Live(p.Until[e]) {
+			out = append(out, e)
 		}
 	}
-	p.EgressAllow = append(append([]string(nil), p.EgressAllow...), strings.ToLower(pat))
-	sort.Strings(p.EgressAllow)
-	return p, p.Validate()
+	return out
 }
 
 // Load reads a profile JSON file. A missing file yields the safest default for workspace.
@@ -220,6 +257,7 @@ func Load(path, workspace string) (Profile, error) {
 	if p.Workspace == "" {
 		p.Workspace = workspace
 	}
+	p.EgressAllow, p.ExtraWrite = p.dropExpired(p.EgressAllow), p.dropExpired(p.ExtraWrite)
 	if len(p.EnvAllow) == 0 {
 		p.EnvAllow = append([]string(nil), DefaultEnvAllow...)
 	}
