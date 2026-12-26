@@ -9,7 +9,9 @@ package api
 import (
 	"database/sql"
 	"log"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 
 const (
 	maxRecentAgentCalls  = 500
+	maxEndedShown        = 500
 	maxAgentObservations = 5000
 )
 
@@ -227,6 +230,7 @@ func (s *Server) handleAgentOverview(w http.ResponseWriter, r *http.Request) {
 		AgentType string    `json:"agent_type"`
 		Parent    string    `json:"parent,omitempty"`
 		Status    string    `json:"status"`
+		Host      string    `json:"host,omitempty"`
 		CreatedAt time.Time `json:"created_at"`
 	}
 	agents := []agentRow{}
@@ -235,9 +239,17 @@ func (s *Server) handleAgentOverview(w http.ResponseWriter, r *http.Request) {
 		if status == "active" && !s.instances.Usable(in.ID) {
 			status = "revoked"
 		}
-		agents = append(agents, agentRow{in.ID, in.Definition, in.Parent, status, in.CreatedAt})
+		agents = append(agents, agentRow{in.ID, in.Definition, in.Parent, status, in.Host, in.CreatedAt})
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].CreatedAt.After(agents[j].CreatedAt) })
+	// Ended instances are kept for good, so only the newest are listed. Running ones always are.
+	total, past := len(agents), 0
+	agents = slices.DeleteFunc(agents, func(a agentRow) bool {
+		if a.Status != "active" {
+			past++
+		}
+		return a.Status != "active" && past > maxEndedShown
+	})
 	type workstation struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -249,7 +261,44 @@ func (s *Server) handleAgentOverview(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(workstations, func(i, j int) bool { return workstations[i].ID < workstations[j].ID })
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enforce": rules.Enforce, "rules": rules.Rules, "suggested": suggested, "agents": agents, "calls": calls,
+		"agents_total": total,
+		// Who may decide an access request: only a person signed in at an identity provider.
+		"signin":     s.signInState(r),
 		"host_trust": rules.HostTrust, "roles": s.policyStore.AgentRoles(),
-		"requests": s.policyStore.AgentApprovals(), "workstations": workstations,
+		"requests": s.approvalsWithLaptops(), "workstations": workstations,
 	})
+}
+
+// approvalsWithLaptops adds to each approval how many laptops run that code now, and names a few.
+func (s *Server) approvalsWithLaptops() any {
+	hosts := map[string]map[string]bool{}
+	for _, in := range s.instances.List("") {
+		if in.Status != "active" || !s.instances.Usable(in.ID) {
+			continue
+		}
+		if hosts[in.Fingerprint] == nil {
+			hosts[in.Fingerprint] = map[string]bool{}
+		}
+		hosts[in.Fingerprint][in.Host] = true
+	}
+	type row struct {
+		policy.AgentApproval
+		Laptops int      `json:"laptops,omitempty"`
+		Hosts   []string `json:"hosts,omitempty"`
+	}
+	out := []row{}
+	for _, a := range s.policyStore.AgentApprovals() {
+		names := slices.Sorted(maps.Keys(hosts[a.Fingerprint]))
+		out = append(out, row{a, len(names), names[:min(len(names), 3)]})
+	}
+	return out
+}
+
+// signInState says whether administrator sign-in is set up here, and who this browser is signed in as.
+func (s *Server) signInState(r *http.Request) map[string]any {
+	email := ""
+	if who, ok := s.signedIn(r); ok && who.Role == roleAdmin {
+		email = who.Email
+	}
+	return map[string]any{"on": adminSignInOn() && len(s.signInProviders()) > 0, "email": email}
 }

@@ -1448,29 +1448,7 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BAP Zero-Trust Device Authorization</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 32px; max-width: 440px; width: 100%%; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); }
-    h1 { font-size: 20px; margin: 0 0 8px 0; color: #38bdf8; display: flex; align-items: center; gap: 8px; }
-    p { font-size: 14px; color: #94a3b8; line-height: 1.5; margin: 0 0 20px 0; }
-    .badge { display: inline-block; padding: 3px 10px; border-radius: 4px; font-size: 11px; font-weight: bold; background: #0369a1; color: #e0f2fe; margin-bottom: 12px; text-transform: uppercase; }
-    label { font-size: 12px; font-weight: 600; text-transform: uppercase; color: #94a3b8; display: block; margin-bottom: 6px; }
-    .code-box { font-family: monospace; font-size: 22px; font-weight: bold; letter-spacing: 4px; text-align: center; width: 100%%; box-sizing: border-box; padding: 12px; background: #0f172a; border: 1px solid #475569; border-radius: 8px; color: #38bdf8; margin-bottom: 20px; }
-    .btn { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%%; box-sizing: border-box; padding: 12px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer; transition: all 0.2s; margin-bottom: 12px; border: none; }
-    .btn-google { background: #ffffff; color: #1f2937; border: 1px solid #d1d5db; }
-    .btn-google:hover { background: #f3f4f6; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.2); }
-    .btn-github { background: #24292f; color: #ffffff; border: 1px solid #4b5563; }
-    .btn-github:hover { background: #1b1f24; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.2); }
-    .btn-email { background: #2563eb; color: #ffffff; margin-top: 8px; }
-    .btn-email:hover { background: #1d4ed8; }
-    .divider { display: flex; align-items: center; text-align: center; margin: 20px 0; color: #64748b; font-size: 12px; font-weight: 600; text-transform: uppercase; }
-    .divider::before, .divider::after { content: ''; flex: 1; border-bottom: 1px solid #334155; }
-    .divider::before { margin-right: 12px; }
-    .divider::after { margin-left: 12px; }
-    input[type="email"], input[type="text"] { width: 100%%; box-sizing: border-box; padding: 10px 12px; background: #0f172a; border: 1px solid #475569; border-radius: 6px; color: #fff; font-size: 14px; }
-    input:focus { outline: none; border-color: #38bdf8; }
-    .footer { margin-top: 24px; font-size: 12px; color: #64748b; text-align: center; border-top: 1px solid #334155; padding-top: 16px; }
-  </style>
+  <style>{{STYLE}}</style>
 </head>
 <body>
   <div class="card">
@@ -1481,7 +1459,7 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
     <label for="codeDisplay">Verification Code</label>
     <input type="text" id="codeDisplay" class="code-box" value="{{USER_CODE}}" placeholder="XXXX-XXXX" />
 
-    <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#cbd5e1;margin-bottom:16px;text-align:left;cursor:pointer;">
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:16px;cursor:pointer;">
       <input type="checkbox" id="confirmOwnDevice" />
       <span>I initiated this sign-in from my own workstation (do not approve forwarded links).</span>
     </label>
@@ -1528,9 +1506,9 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
   </script>
 </body>
 </html>`
-	page := strings.ReplaceAll(htmlTmpl, "{{USER_CODE}}", html.EscapeString(userCode))
+	page := strings.ReplaceAll(htmlTmpl, "{{STYLE}}", pageStyle)
+	page = strings.ReplaceAll(page, "{{USER_CODE}}", html.EscapeString(userCode))
 	page = strings.ReplaceAll(page, "{{CONFIRM_TOKEN}}", confirmToken)
-	page = strings.ReplaceAll(page, "100%%", "100%")
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -1762,15 +1740,7 @@ func (s *Server) handleDeviceSuccess(w http.ResponseWriter, r *http.Request) {
 <head>
   <meta charset="UTF-8">
   <title>BAP Authorization Success</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
-    .card { background: #1e293b; border: 1px solid #10b981; border-radius: 14px; padding: 36px; max-width: 440px; width: 100%%; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); text-align: center; }
-    .icon { width: 56px; height: 56px; background: #064e3b; color: #34d399; border-radius: 50%%; display: flex; align-items: center; justify-content: center; font-size: 28px; margin: 0 auto 16px auto; }
-    h1 { font-size: 22px; color: #34d399; margin: 0 0 8px 0; }
-    p { font-size: 14px; color: #94a3b8; line-height: 1.5; margin: 0 0 20px 0; }
-    .info-box { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 14px; text-align: left; font-size: 13px; font-family: monospace; color: #38bdf8; margin-bottom: 24px; word-break: break-all; }
-    .terminal-tip { background: #022c22; border: 1px solid #059669; border-radius: 8px; padding: 12px; font-size: 13px; color: #6ee7b7; font-weight: 500; }
-  </style>
+  <style>%s</style>
 </head>
 <body>
   <div class="card">
@@ -1787,7 +1757,7 @@ func (s *Server) handleDeviceSuccess(w http.ResponseWriter, r *http.Request) {
     </div>
   </div>
 </body>
-</html>`, html.EscapeString(email), html.EscapeString(provider))
+</html>`, pageStyle, html.EscapeString(email), html.EscapeString(provider))
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

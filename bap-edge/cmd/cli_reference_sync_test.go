@@ -83,7 +83,7 @@ func TestCLIReferenceDescribesTheKeyFlagsAndSubcommands(t *testing.T) {
 		"bapedge heal", "--apply", "quarantine",
 		"history --review", "--since",
 		"zsp approve", "--session", "--remember", "autoapprove",
-		"identity serve", "identity run", "identity whoami", "identity grant",
+		"identity serve", "identity run", "identity whoami", "identity grant", "identity fingerprint", "identity scan",
 		"bapedge grant",
 		"dev-override",
 		"verify-log",

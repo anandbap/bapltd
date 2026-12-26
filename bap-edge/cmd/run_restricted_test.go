@@ -105,9 +105,13 @@ func TestOnlyAPendingProgramRunsRestrictedWithoutAsking(t *testing.T) {
 	var ran []string
 	restrictedRun = func(_ *unapproved, _ []string, localID string) error { ran = append(ran, localID); return nil }
 	run := func(decision string) error {
-		return runUnapproved(&unapproved{"tool", "tool.exe", &identityd.Refusal{Decision: decision, Message: decision}}, nil, false)
+		return runUnapproved(&unapproved{definition: "tool", program: "tool.exe", refusal: &identityd.Refusal{Decision: decision, Message: decision}}, nil, false)
 	}
 
+	if err := run(identityd.DecisionNotAdded); err != nil || len(ran) != 1 {
+		t.Fatalf("a program that was not added runs restricted: %v %v", err, ran)
+	}
+	ran = nil
 	for _, decision := range []string{identityd.DecisionBlocked, ""} {
 		if err := run(decision); err == nil || len(ran) != 0 {
 			t.Fatalf("decision %q: err %v, ran %v", decision, err, ran)

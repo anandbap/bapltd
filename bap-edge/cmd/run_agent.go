@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"bap-edge/internal/identityd"
@@ -83,14 +84,9 @@ func runProgram(program string, args []string) error {
 	if path, err = filepath.Abs(path); err != nil {
 		return err
 	}
-	// The identity service fingerprints a script from the process's arguments, so it needs a full path.
-	if len(args) > 0 {
-		if st, err := os.Stat(args[0]); err == nil && st.Mode().IsRegular() {
-			if abs, err := filepath.Abs(args[0]); err == nil {
-				args[0] = abs
-			}
-		}
-	}
+	argv := append([]string{path}, args...)
+	absoluteScript(argv)
+	args = argv[1:]
 	definition := programName(path)
 	if agent, ok := GovernedAgentName(definition); ok {
 		return fmt.Errorf("%s was not started: that is %s, which is started with `bap run %s`", program, agent, agent)
@@ -99,7 +95,7 @@ func runProgram(program string, args []string) error {
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	held, id, assurance, err := registerHeld(child, definition, identityd.Ask{})
 	if err != nil {
-		return fmt.Errorf("%s was not started: %w", definition, notApproved(definition, path, err))
+		return fmt.Errorf("%s was not started: %w", definition, notApproved(definition, path, append([]string{path}, args...), err))
 	}
 	fmt.Fprintf(os.Stderr, "BAP: %s has identity %s (assurance %s). It has no BAP hooks, so its actions are not checked one by one.\n", definition, id, assurance)
 	if err := held.Release(); err != nil {
@@ -130,6 +126,15 @@ func runUnapproved(u *unapproved, args []string, request bool) error {
 		meanwhile = " It does not run until an admin approves it."
 	}
 	switch u.refusal.Decision {
+	case identityd.DecisionNotAdded:
+		// Nothing to ask for: an administrator adds a native program, from the steps in the refusal.
+		fmt.Fprintf(os.Stderr, "BAP: %s\n", u.refusal.Message)
+		if fp, err := identityd.ProgramFingerprint(u.program); err == nil {
+			fmt.Fprintf(os.Stderr, "BAP: ask an admin to add it on /agents: program %s, fingerprint %s\n", u.program, fp)
+		}
+		if restricts {
+			fmt.Fprintln(os.Stderr, "BAP: it runs restricted until then.")
+		}
 	case identityd.DecisionPending:
 		fmt.Fprintf(os.Stderr, "BAP: %s is waiting for an admin to approve it (request %s).\n", u.definition, u.refusal.RequestID)
 	case identityd.DecisionUnknown:
@@ -157,7 +162,13 @@ func runUnapproved(u *unapproved, args []string, request bool) error {
 
 // fileRequest holds the same file again only long enough to ask for its approval. It never runs it.
 func fileRequest(u *unapproved, args []string, localID string) error {
-	child := exec.Command(u.program, args...)
+	argv := u.argv
+	if len(argv) == 0 {
+		argv = append([]string{u.program}, args...)
+	}
+	argv = slices.Clone(argv)
+	absoluteScript(argv)
+	child := exec.Command(u.program, argv[1:]...)
 	held, _, _, err := registerHeld(child, u.definition, identityd.Ask{RequestApproval: true, LocalID: localID})
 	if err == nil {
 		held.Abort()

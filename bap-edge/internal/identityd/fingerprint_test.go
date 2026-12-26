@@ -16,15 +16,15 @@ func TestFingerprintNamesTheScriptNotTheInterpreter(t *testing.T) {
 		}
 		return p
 	}
-	python, tool, script := write("python3.12.exe", "py"), write("tool.exe", "py"), write("a.py", "one")
+	python, tool, script := write("python3.12.exe", "py"), write("tool.exe", "MZ tool"), write("a.py", "one")
 
-	one, _ := fingerprintOf(python, []string{python, script})
+	one, _ := fingerprintOf(python, []string{python, "-I", script})
 	write("a.py", "two")
-	two, _ := fingerprintOf(python, []string{python, script})
+	two, _ := fingerprintOf(python, []string{python, "-I", script})
 	if one == "" || two == "" || one == two {
 		t.Fatalf("an edited script must change the fingerprint: %q %q", one, two)
 	}
-	for _, args := range [][]string{{python}, {python, "-c", "print()"}, {python, "a.py"}, {python, dir}} {
+	for _, args := range [][]string{{python}, {python, script}, {python, "-c", "print()"}, {python, "-I", "a.py"}, {python, "-I", dir}} {
 		if fp, _ := fingerprintOf(python, args); fp != "" {
 			t.Errorf("%v: no script is named, got %q", args, fp)
 		}
@@ -44,7 +44,7 @@ func TestCommandLineOfThisProcess(t *testing.T) {
 	}
 }
 
-func TestOnlyPowerShellWithFileNamesAShellScript(t *testing.T) {
+func TestOnlyTheAcceptedFormsNameAScript(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string) string {
 		p := filepath.Join(dir, name)
@@ -53,39 +53,44 @@ func TestOnlyPowerShellWithFileNamesAShellScript(t *testing.T) {
 		}
 		return p
 	}
-	script := write("agent.ps1")
-	for _, name := range []string{"powershell.exe", "pwsh"} {
-		shell := write(name)
-		for _, args := range [][]string{
-			{shell, "-File", script},
-			{shell, "-file", script, ";", "extra"},
-			{shell, "-NoProfile", "-NonInteractive", "-NoLogo", "-ExecutionPolicy", "Bypass", "-File", script},
-		} {
-			if fp, program := fingerprintOf(shell, args); fp == "" || program != script {
-				t.Errorf("%v: refused", args)
-			}
+	ps1, py, js := write("agent.ps1"), write("agent.py"), write("agent.js")
+	ps, pwsh, python, node := write("powershell.exe"), write("pwsh"), write("python"), write("node")
+	for _, args := range [][]string{
+		{ps, "-NoProfile", "-File", ps1},
+		{pwsh, "-noprofile", "-file", ps1, ";", "extra"},
+		{ps, "-NonInteractive", "-NoProfile", "-NoLogo", "-ExecutionPolicy", "Bypass", "-File", ps1},
+		{python, "-I", py, "--flag"},
+		{node, js, "--flag"},
+	} {
+		if fp, _ := fingerprintOf(args[0], args); fp == "" {
+			t.Errorf("%v: refused", args)
 		}
-		for _, args := range [][]string{
-			{shell}, {shell, script}, {shell, script, ";", "extra"}, {shell, "-NoExit", "-File", script},
-			{shell, "-Command", script}, {shell, "-File"}, {shell, "-File", "-"}, {shell, "-File", "agent.ps1"},
-			{shell, "-File", filepath.Join(dir, "missing.ps1")},
-		} {
-			if fp, _ := fingerprintOf(shell, args); fp != "" {
-				t.Errorf("%v: was identified", args)
-			}
+	}
+	for _, args := range [][]string{
+		{ps}, {ps, ps1}, {ps, "-File", ps1}, {ps, "-NoProfile", ps1}, {ps, "-NoProfile", "-NoExit", "-File", ps1},
+		{ps, "-NoProfile", "-Command", ps1}, {ps, "-NoProfile", "-File"}, {ps, "-NoProfile", "-File", "-"},
+		{ps, "-NoProfile", "-File", "agent.ps1"}, {ps, "-NoProfile", "-File", filepath.Join(dir, "missing.ps1")},
+		{python, py}, {python, "-c", "print()"}, {python, "-I", ps1}, {node, "-e", "1"}, {node, "--require", js, js},
+	} {
+		if fp, _ := fingerprintOf(args[0], args); fp != "" {
+			t.Errorf("%v: was identified", args)
 		}
 	}
 	for _, name := range []string{"cmd.exe", "bash", "rbash", "sh", "zsh", "dash", "ash", "ksh", "csh", "tcsh", "fish",
-		"busybox", "wsl.exe", "pwsh-preview", "powershell_ise.exe"} {
-		shell := write(name)
-		for _, args := range [][]string{{shell}, {shell, script}, {shell, "/c", script}, {shell, "-File", script}} {
-			if fp, _ := fingerprintOf(shell, args); fp != "" {
-				t.Errorf("%v: a shell was identified", args)
+		"busybox", "wsl.exe", "pwsh-preview", "powershell_ise.exe", "ruby", "perl", "java", "javaw", "deno", "bun"} {
+		other := write(name)
+		for _, args := range [][]string{{other}, {other, py}, {other, "/c", ps1}, {other, "-NoProfile", "-File", ps1}} {
+			if fp, _ := fingerprintOf(other, args); fp != "" {
+				t.Errorf("%v: was identified", args)
 			}
 		}
-		if !IsInterpreter(shell) {
+		if !IsInterpreter(other) {
 			t.Errorf("%s must stay barred from workload rules", name)
 		}
+	}
+	batch := write("launch.cmd")
+	if fp, _ := fingerprintOf(batch, []string{batch}); fp != "" {
+		t.Error("a batch file was identified as a program")
 	}
 }
 
@@ -116,7 +121,7 @@ func TestARenamedCopyOfAShellIsStillAShell(t *testing.T) {
 		}
 		return p
 	}
-	shell, copied, hard := write(name, "a shell"), write("agent.exe", "a shell"), filepath.Join(dir, "linked.exe")
+	shell, copied, hard := write(name, "MZ a shell"), write("agent.exe", "MZ a shell"), filepath.Join(dir, "linked.exe")
 	if err := os.Link(shell, hard); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +131,7 @@ func TestARenamedCopyOfAShellIsStillAShell(t *testing.T) {
 			t.Errorf("%s: a renamed shell was identified", filepath.Base(p))
 		}
 	}
-	if other := write("tool.exe", "another"); func() string { fp, _ := fingerprintOf(other, []string{other}); return fp }() == "" {
+	if other := write("tool.exe", "MZ another"); func() string { fp, _ := fingerprintOf(other, []string{other}); return fp }() == "" {
 		t.Error("an ordinary program is identified by itself")
 	}
 }

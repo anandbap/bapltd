@@ -75,7 +75,7 @@ def main():
                      "print(r.stdout or r.stderr)\n")
         until = time.time() + 45
         while True:
-            child = run(a.edge, ["identity", "spawn", "--definition", "subagent", "--", sys.executable, whoami, a.edge])
+            child = run(a.edge, ["identity", "spawn", "--definition", "subagent", "--", sys.executable, "-I", whoami, a.edge])
             if child.returncode == 0 or time.time() > until:
                 break
             time.sleep(1)

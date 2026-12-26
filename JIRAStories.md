@@ -67,6 +67,15 @@ Usability:
 - `scripts/check_cli_reference.py` fails on the hidden `__confine` and `__helper` commands.
 - A control plane without durable mode forgets enrolled hosts on restart and only says "Host is not enrolled".
 
+### 5. Agent launch rules: accept only listed forms
+
+Part 1 built 2026-12-26; `go vet` and `go test` pass for both modules. Not tried live, and the demos are not rerun.
+
+- Only listed script forms, or a native program an administrator added, get an identity.
+- A changed file is refused and marked as changed.
+- Environment rules, the interpreter split, the approvals page and `bapedge identity scan` are written; not yet compiled or tried.
+- Open: fleet-wide scan collection (it would send file paths from laptops).
+
 ## Waiting on a machine that can be reset
 
 **Prove `bap run codex` on a real `managed install`** (deferred 2026-12-25). Built and committed in

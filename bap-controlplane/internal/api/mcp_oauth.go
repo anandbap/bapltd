@@ -257,7 +257,7 @@ func (s *Server) mcpKey(purpose string) string {
 
 var mcpConsentPage = template.Must(template.New("consent").Parse(`<!doctype html>
 <meta charset="utf-8"><title>Allow access</title>
-<style>body{font:16px system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem}</style>
+<style>` + pageStyle + `body>*{max-width:32rem}</style>
 <h1>Allow {{.Client}}?</h1>
 <p><b>{{.Client}}</b> wants to use <b>{{.Resource}}</b> as you.</p>
 <p>After you sign in, you are sent back to <b>{{.Host}}</b>. Continue only if you started this yourself.</p>

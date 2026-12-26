@@ -313,7 +313,7 @@ def main():
 
         me = os.path.abspath(__file__)
         if args.no_codex:
-            agent_cmd = [sys.executable, me, "--scripted-agent", cfg_path]
+            agent_cmd = [sys.executable, "-I", me, "--scripted-agent", cfg_path]
         else:
             work = os.path.join(tmp, "workspace")
             os.makedirs(work)

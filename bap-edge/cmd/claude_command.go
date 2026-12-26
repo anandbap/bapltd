@@ -18,6 +18,11 @@ var claudeExecutableResolver = func() string { return findExecutable([]string{"c
 // cmd.exe's expansion and quoting rules.
 func claudeCLICommand(ctx context.Context, binary string, args ...string) (*exec.Cmd, error) {
 	ext := strings.ToLower(filepath.Ext(binary))
+	if target, err := filepath.EvalSymlinks(binary); err == nil && runtime.GOOS != "windows" && strings.HasSuffix(target, ".js") {
+		if node := findExecutable([]string{"node"}); node != "" {
+			return exec.CommandContext(ctx, node, append([]string{target}, args...)...), nil
+		}
+	}
 	if runtime.GOOS != "windows" || (ext != ".cmd" && ext != ".bat") {
 		return exec.CommandContext(ctx, binary, args...), nil
 	}

@@ -457,14 +457,14 @@ try:
 
     def approve(script):
         """An agent is approved by its script: the first launch is refused, and an admin approves it."""
-        approve_first(launch + ["--", AGENT_PYTHON, script], cp, g.ADMIN_TOKEN, agent_env, ws)
+        approve_first(launch + ["--", AGENT_PYTHON, "-I", script], cp, g.ADMIN_TOKEN, agent_env, ws)
 
     print("\nBefore any agent runs, an admin has to approve it")
     approve("probe.py")
     approve("stubborn.py")
 
     print("\nThe agent runs, with the API's address AND its password")
-    r = subprocess.run(launch + ["--", AGENT_PYTHON, "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
+    r = subprocess.run(launch + ["--", AGENT_PYTHON, "-I", "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
                        env=agent_env, cwd=ws, capture_output=True, text=True, timeout=240)
     if not os.path.exists(f"{ws}/result.json"):
         check("the agent ran in the box", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
@@ -495,7 +495,7 @@ try:
     print("\n5. an admin kills the agent")
     log_path = f"{tmp}/stubborn.log"
     with open(log_path, "w") as log:
-        agent = subprocess.Popen(launch + ["--", AGENT_PYTHON, "stubborn.py"], env=agent_env, cwd=ws,
+        agent = subprocess.Popen(launch + ["--", AGENT_PYTHON, "-I", "stubborn.py"], env=agent_env, cwd=ws,
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     procs.append(agent)
     deadline = time.time() + 60
@@ -532,7 +532,7 @@ try:
         approve("shell_probe.py")
         log_path = f"{tmp}/bapsh.log"
         with open(log_path, "w") as log:
-            agent = subprocess.Popen(launch + ["--bapsh", "--", AGENT_PYTHON, "shell_probe.py"], env=agent_env,
+            agent = subprocess.Popen(launch + ["--bapsh", "--", AGENT_PYTHON, "-I", "shell_probe.py"], env=agent_env,
                                      cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         procs.append(agent)
         if not wait_for_file(f"{ws}/shell1.json", agent, 180):
@@ -565,7 +565,7 @@ try:
         for flags in ([], ["--confine"]):
             if os.path.exists(f"{ws}/confine.json"):
                 os.remove(f"{ws}/confine.json")
-            r = subprocess.run(launch + flags + ["--", AGENT_PYTHON, "confine_probe.py"], env=agent_env, cwd=ws,
+            r = subprocess.run(launch + flags + ["--", AGENT_PYTHON, "-I", "confine_probe.py"], env=agent_env, cwd=ws,
                                capture_output=True, text=True, timeout=120)
             if not os.path.exists(f"{ws}/confine.json"):
                 check(f"the agent ran {' '.join(flags)}", False, f"exit={r.returncode}\nstdout: {r.stdout[-1500:]}\nstderr: {r.stderr[-1500:]}")
@@ -591,7 +591,7 @@ try:
         approve("ask_probe.py")
         log_path = f"{tmp}/ask.log"
         with open(log_path, "w") as log:
-            agent = subprocess.Popen(launch + ["--confine", "--", AGENT_PYTHON, "ask_probe.py"], env=agent_env,
+            agent = subprocess.Popen(launch + ["--confine", "--", AGENT_PYTHON, "-I", "ask_probe.py"], env=agent_env,
                                      cwd=ws, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         procs.append(agent)
         if not wait_for_file(f"{ws}/ask1.json", agent, 180):

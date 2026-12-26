@@ -173,7 +173,7 @@ func (ws workstation) register(id int) (agent, error) {
 	u := cp + "/api/v1/instances/register"
 	raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": a.key.std(),
 		"assurance_claim": "process", "proof": a.key.proof("POST", u, ws.credential),
-		"fingerprint": "perf-agent", "program": "perf-agent", "request_approval": true})
+		"fingerprint": "perf-agent", "program": "perf-agent", "kind": "script", "request_approval": true})
 	st, body, err := send("POST", u, map[string]string{"Content-Type": "application/json",
 		"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", u, ws.credential)}, string(raw))
 	if err != nil {
