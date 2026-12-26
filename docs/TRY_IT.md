@@ -54,13 +54,13 @@ Example Cedar body. Agents of type `claude-code` may read orders, except private
 {
   "grant_rules": {
     "enforce": true,
-    "rules": [{"agent_type": "claude-code", "action": "HTTP:GET", "resource": "/orders/*"}],
+    "rules": [{"agent_type": "claude-code", "action": "HTTP:GET", "resource": "/orders/*", "months": 1}],
     "cedar": "forbid(principal, action, resource) when { context.resource like \"/orders/private/*\" };"
   }
 }
 ```
 
-A policy can test `context.agent_type`, `context.action` (lower case), `context.resource`, `context.assurance`, `context.subagent` and `context.depth`. Leaving `cedar` out of an update keeps the current policies; `""` removes them.
+A policy can test `context.agent_type`, `context.action` (lower case), `context.resource`, `context.assurance`, `context.subagent`, `context.depth` and `context.now` (unix seconds). Each rule in the list lasts the `months` it was saved with (1, 3, 6, 9 or 12); your own `permit` policies do not expire by themselves. Leaving `cedar` out of an update keeps the current policies; `""` removes them.
 
 For GitHub, use a fine-grained token limited to one throwaway repository. An agent then calls the gateway at `/api/v1/egress/proxy` with its grant and `X-BAP-Target-URL: https://api.github.com/repos/<owner>/<repo>/...`. Only `/repos/...` paths are forwarded.
 

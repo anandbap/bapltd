@@ -246,7 +246,7 @@ func (c cluster) approveAgent(t *testing.T, node string, ws workstation) {
 func (c cluster) allow(t *testing.T, node string) {
 	t.Helper()
 	r := c.admin(t, node, "POST", "/api/v1/admin/policy/settings", map[string]any{"grant_rules": map[string]any{"enforce": true,
-		"rules": []map[string]string{{"agent_type": "perf-agent", "action": action, "resource": resource}}}})
+		"rules": []map[string]any{{"agent_type": "perf-agent", "action": action, "resource": resource, "months": 1}}}})
 	if r.status != http.StatusOK {
 		t.Fatalf("policy settings on %s: %s", node, r)
 	}

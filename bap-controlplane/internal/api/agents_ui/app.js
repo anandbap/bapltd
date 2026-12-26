@@ -12,7 +12,8 @@ function el(tag, cls, text) {
   return e;
 }
 const keyOf = r => JSON.stringify([r.agent_type, r.action, r.resource]);
-const plain = r => ({agent_type: r.agent_type, action: r.action, resource: r.resource});
+// months is only there when the admin picked one; without it the rule keeps its expiry.
+const plain = r => ({agent_type: r.agent_type, action: r.action, resource: r.resource, months: r.months});
 
 async function api(path, body) {
   const opts = {headers: {"X-BAP-Admin-Token": token}, cache: "no-store"};
@@ -63,6 +64,7 @@ function ruleText(r) {
   const d = el("div", "grow");
   d.append(el("strong", "", r.agent_type), document.createTextNode(" may "), el("code", "", r.action),
            document.createTextNode(" on "), el("code", "", r.resource));
+  if (r.until) d.appendChild(el("div", "sub", live(r) ? "until " + new Date(r.until).toLocaleDateString() : "EXPIRED: renew it"));
   return d;
 }
 
@@ -117,7 +119,10 @@ function render() {
     const row = el("div", "row");
     const del = el("button", "", "Remove");
     del.onclick = () => act(() => setRules(state.enforce, state.rules.filter(x => keyOf(x) !== keyOf(r))));
-    row.append(ruleText(r), del);
+    const months = el("select");
+    months.setAttribute("aria-label", "Renew for");
+    for (const m of [1, 3, 6, 9, 12]) months.add(new Option(m + (m === 1 ? " month" : " months"), m));
+    row.append(ruleText(r), months, button("Renew", "", () => setRules(state.enforce, state.rules.concat([{...r, months: Number(months.value)}]))), del);
     return row;
   });
 }
@@ -219,7 +224,7 @@ $("addrole").onsubmit = e => {
 $("addrule").onsubmit = e => {
   e.preventDefault();
   act(async () => {
-    const rule = {agent_type: $("rulerole").value, action: $("ruleaction").value.trim(), resource: $("ruleresource").value.trim()};
+    const rule = {agent_type: $("rulerole").value, action: $("ruleaction").value.trim(), resource: $("ruleresource").value.trim(), months: Number($("rulemonths").value)};
     await setRules(state.enforce, state.rules.concat([rule]));
     $("ruleresource").value = "";
   });
@@ -242,7 +247,8 @@ $("toggle").onclick = () => act(() => {
 $("approve").onclick = () => act(() => {
   const chosen = state.suggested.filter(r => !unticked.has(keyOf(r)));
   if (!confirm("Add " + chosen.length + " rule(s) and refuse anything no rule allows?")) return null;
-  return setRules(true, state.rules.concat(chosen));
+  const months = Number($("suggestmonths").value);
+  return setRules(true, state.rules.concat(chosen.map(r => ({...r, months}))));
 });
 
 function start() {
