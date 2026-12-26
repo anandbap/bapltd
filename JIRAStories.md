@@ -69,11 +69,15 @@ Usability:
 
 ### 5. Agent launch rules: accept only listed forms
 
-Part 1 built 2026-12-26; `go vet` and `go test` pass for both modules. Not tried live, and the demos are not rerun.
+Built and committed 2026-12-26 (`08a51ce3`); both modules' Go tests pass. The six live checks
+(extra variable, changed script, native add, scan import, `bap run claude`, `bap run codex`) passed
+on the portable setup. The demos are not rerun.
 
 - Only listed script forms, or a native program an administrator added, get an identity.
 - A changed file is refused and marked as changed.
-- Environment rules, the interpreter split, the approvals page and `bapedge identity scan` are written; not yet compiled or tried.
+- The agent gets a built environment; extra variables have to be approved.
+- `bapedge identity scan` output can be imported on the approvals page.
+- Every control plane page uses the same console layout.
 - Open: fleet-wide scan collection (it would send file paths from laptops).
 
 ## Waiting on a machine that can be reset
