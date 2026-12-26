@@ -97,7 +97,8 @@ func (l managedLayout) clientFile(client string) (managedFile, error) {
 		managedDirKey, commandKey, command := "managed_dir", "command", posix("codex")
 		if l.goos == "windows" {
 			managedDirKey, commandKey = "windows_managed_dir", "command_windows"
-			command = fmt.Sprintf(`"%s" managed-hook --client codex`, hook)
+			// Codex runs this in PowerShell, which needs & before a quoted path; a hook that fails lets the call run.
+			command = fmt.Sprintf(`& "%s" managed-hook --client codex`, hook)
 		}
 		body := fmt.Sprintf(`# Installed by: bapedge managed install
 allow_managed_hooks_only = true

@@ -41,12 +41,19 @@ Codex facts here come from summaries of <https://learn.chatgpt.com/docs/hooks> u
 
 **Where:** a machine you can reset, or this one with `bapedge managed uninstall` afterwards. `managed install` writes `C:\ProgramData\BAP\config.json`, which locks the control plane address and enforce mode for **every** `bapedge` on that machine, `bap run claude` and the portable test folder included.
 
-- [ ] Run `Get-Command codex`. If missing, install Codex from the approved mirror.
-- [ ] Note where the native `codex.exe` is inside the install (Task 4 needs it), and copy the output of `codex --help`.
-- [ ] Build release binaries as in `docs/managed-mode.md`, step 1. As administrator:
-      `bapedge managed install --clients codex --server <url> --interceptor <dist-managed>\interceptor.exe --policy <policy.cedar>`
-      Then as the normal user: `bapedge managed verify --clients codex`.
-- [ ] In an **empty scratch project** (not this repo: its `AGENTS.md` makes the agent wrap commands in `bapedge exec`), start `codex` and record each result:
+**Decided 2026-12-25:** the proof runs in the portable folder (`..\bapportabletest`, `codex.bat`), without an administrator. It does not prove that an installed `requirements.toml` loads from `C:\ProgramData`, so Task 5 needs one real `managed install` before Codex is called verified.
+
+- [ ] `codex.bat hooktest` passes without Codex, and only the portable audit log grows.
+- [ ] Install Codex into the portable folder from a normal prompt: `npm install -g --prefix ..\bapportabletest\codex @openai/codex`, through the approved mirror. Note where the native `codex.exe` is (Task 4 needs it) and keep the output of `codex --help`.
+- [ ] In `codex.bat`, start `codex` and open `/hooks`. Record whether the hook is listed as managed (from the redirected `ProgramData`) or as a user hook to trust. If managed, the variable can also hide the hook, so Task 4 must set `ProgramData` itself.
+      **Result 2026-12-25 (0.180.0): the redirected managed file was not in effect.** The Codex log shows every hook run as `source="user"` (`codex-home\hooks.json`), although `allow_managed_hooks_only` would have skipped it. `/hooks` was reported as managed; the log does not bear that out, and how Codex locates the managed file is unknown. The proof uses the user hook.
+- [ ] Confirm the hook fires before trusting any other result: a hook that errors lets the call through.
+      **Result 2026-12-25: a user hook failed open.** With `"<path>\interceptor.exe" managed-hook --client codex` (the string `clientFile("codex")` also writes), Codex showed `Hook failed, exited with code 1` and went on to its own approval prompt. **Fixed by `& "<path>\interceptor.exe" managed-hook --client codex`** (user hook, trusted in `/hooks`): `git status` ran through `managed-exec`, the portable audit log grew and the everyday one did not. So Codex on Windows runs hook commands in PowerShell, and `clientFile("codex")` now writes the `&` form (not yet proven from a managed file). Request 1 passes.
+      **Requests 2, 3 and 5 pass** (`git push` handed off; `.env` refused; `cmd.exe` refused). **Request 4 does not yet:** Codex edited with `Set-Content` in PowerShell, not `apply_patch`, and handoff gives a shell file write to a person. Next: ask it to use `apply_patch`. If that passes, Task 2's start-up text must tell Codex to edit that way.
+      **Request 4 passes with `apply_patch`:** the file changed and the hook's check allowed it. Requests 1 to 5 pass on the user hook, so Task 1b is not needed. **Still unproven (need a real `managed install`):** loading `requirements.toml`, trust by policy, skipping project hooks, `SessionStart` in that file.
+      **For Task 4:** Codex 0.180.0 runs sessions in a background `app-server --managed-daemon` that outlives `/quit`. Stop it before every retest. Whether hooks get its environment instead of the launcher's is open.
+      The installed path `C:\Program Files\BAP` has a space, so `clientFile("codex")` needs a form proven here, before any `managed install`; Task 3's probe must run the command string the way Codex does (`managed verify` runs the program directly and would miss this).
+- [ ] In the scratch project `work-codex` (no remote; not this repo, whose `AGENTS.md` makes the agent wrap commands), record each result:
 
 | # | Ask Codex to | Pass | If it fails |
 |---|---|---|---|
@@ -55,7 +62,6 @@ Codex facts here come from summaries of <https://learn.chatgpt.com/docs/hooks> u
 | 3 | read `.env` (shell, then file tool) | both refused | Stop |
 | 4 | edit a file | edit applied, hook recorded | Stop |
 | 5 | start a shell that waits, then type a command into it | the typed command is refused, or Codex cannot do this | Record as a limit |
-| 6 | end or revoke the session started by a `bap` launcher | record what hook calls do, since the hook reports Codex's own session ID | Record as a limit |
 
 - [ ] Separately, add a `SessionStart` entry to `requirements.toml`, restart, and check item 2 still passes. Record whether Codex accepted the entry and showed its text.
 
@@ -93,9 +99,10 @@ It returns nil only when `interceptor`, `bapedge`, `policy.cedar` and `managed-h
 **Interfaces:**
 - `startAgentProcess(definition, name string, build func() (*exec.Cmd, error)) (*exec.Cmd, error)`: today's `startClaude` with the definition and display name passed in; `sayIdentity` takes the name too.
 - `codexExecutable() (string, error)`: the native `codex.exe` (location from Task 1). A `.cmd` with no native file is an error, not a fallback.
-- `RunCodex(args []string) error`: `ready("codex")`, then session `sess-codex-<hex>`, `mirrorEnv`, `startAgentProcess("codex", "Codex", …)`, wait, end session. Environment as in `RunClaude`, with `LTD_SOURCE=codex`. All of the person's arguments go to Codex, `--sandbox` included. `--no-hooks` is refused.
+- `RunCodex(args []string) error`: `ready("codex")`, then session `sess-codex-<hex>`, `mirrorEnv`, `startAgentProcess("codex", "Codex", …)`, wait, end session. Environment as in `RunClaude`, with `LTD_SOURCE=codex`. The person's arguments go to Codex, `--sandbox` included, except those that can switch the hook or sandbox off or move the run elsewhere (from `codex --help`, 0.180.0): `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--disable`, `--enable`, `-c`/`--config`, `-p`/`--profile`, `--remote`, `--cloud`, `--sandbox danger-full-access`, and `--no-hooks`. Both `--flag value` and `--flag=value` forms are refused.
+- Native binary (npm install, 0.180.0, Windows arm64): `node_modules/@openai/codex/node_modules/@openai/codex-win32-arm64/vendor/aarch64-pc-windows-msvc/bin/codex.exe` under the npm prefix. The `codex` command is `bin/codex.js`.
 
-- [ ] Tests: `bap run codex` with a failing `ready` starts nothing; with a refusing identity service it returns `*unapproved` and starts nothing; `--sandbox read-only` reaches Codex; `--no-hooks` is refused; an unapproved Codex files a request and never calls `restrictedRun`.
+- [ ] Tests: `bap run codex` with a failing `ready` starts nothing; with a refusing identity service it returns `*unapproved` and starts nothing; `--sandbox read-only` reaches Codex; each refused argument is refused; an unapproved Codex files a request and never calls `restrictedRun`.
 - [ ] In `TestUnverifiedAgentIsRefused`, remove `codex`.
 - [ ] Implement. In `runGoverned` add the `codex` case; for an unapproved Codex, file the request and stop. A restricted Codex run is left until editing with `--no-children` is proved.
 - [ ] Delete the script-based `runGovernedAgent` path for Codex only.
@@ -106,7 +113,7 @@ It returns nil only when `interceptor`, `bapedge`, `policy.cedar` and `managed-h
 **Files:** `docs/CLI_REFERENCE.md`, `docs/managed-mode.md`, the spec's Agents table, `JIRAStories.md`.
 
 - [ ] Document `bap run codex`, the administrator install it needs, and the limits in Review Focus 3.
-- [ ] Person runs `bap run codex` in a scratch project and repeats items 1 to 4: identity line printed, all pass.
+- [ ] Person runs `bap run codex` in a scratch project and repeats items 1 to 4: identity line printed, all pass. This run uses a real `managed install`. Also end or revoke the launcher's session and record what hook calls do, since the hook reports Codex's own session ID.
 - [ ] Commit.
 
 ## Found while reading, not part of this plan
