@@ -7,23 +7,8 @@ These are drafts kept in the repository; the real Jira was not checked. Ticket t
 
 ## Active, in order
 
-### 1. Handoff: a person runs what is risky (new)
-[Design](docs/superpowers/specs/2026-12-25-handoff-design.md), awaiting approval.
-How approval is handled: `handoff` (the new default) or `ask` (today's behaviour), with enforcement still on.
-- The agent is told at session start which kinds of command a person runs, so it does not try and fail first.
-  The list comes from the classifier, so it cannot drift.
-- The agent hands over one batch: exact commands in order, what each affects, what result to expect.
-  No approval request is created.
-- Reads and already approved session commands run as today.
-- Permanent refusals (credentials, policy files, self-approval, `dev-override`) are never handed over.
-- Only a person can change the setting.
-- Every place that writes approval text is covered (Claude Code, `cchook`, MCP, Codex, Copilot).
-- A person updates and re-pins the agent instruction files.
-
-Decided: the person runs plain commands and the agent checks with reads or pasted output.
-
-### 2. Quieter approval prompts
-Ships with story 1.
+### 1. Quieter approval prompts
+Was to ship with handoff; handoff is done and this was not part of its plan.
 - One copy of the permit guidance per session; command output before a short receipt.
 - Count approvals per session and how many are accepted unchanged.
 - Each action listed once in a refusal (NEW-12); compound commands recorded by their real actions (NEW-13).
@@ -31,17 +16,18 @@ Ships with story 1.
 - Read the session's own tool results; do not word a quoting refusal as permanent; `bapedge version` and
   `status` are read-only; say "do not nest" for `bapedge` inside `bapedge exec` (NEW-41 items 1 to 4).
 
-### 3. Permission layers checked in one place (NEW-59)
+### 2. Permission layers checked in one place (NEW-59)
 - One function evaluates the five layers for every caller (token exchange, delegation, SVID, database
   certificate, database sessions, and any other found).
 - It logs which layer refused. No change to what is allowed.
 
-### 4. Time-limited, approved access
-Starts after story 3, so expiry is checked in one place.
+### 3. Time-limited, approved access
+Starts after story 2, so expiry is checked in one place.
 - A request with a purpose, approved by someone else; a solo developer can use the existing
   "requester after sign-in" setting.
 - Access expires on its own, can be revoked, and covers subagents. Shown on the dashboard and in the audit.
 - Look first at what to reuse: `internal/writeapproval` and `internal/governance`.
+- Expiry of standing permissions is done (below). Requests with a purpose and a second approver are not.
 
 ## Done
 
@@ -58,6 +44,24 @@ Starts after story 3, so expiry is checked in one place.
 | NEW-45 to 55 | Agent identity, roles, fewer approvals | Commits in the 12-20 ticket file |
 
 The sections below were moved from `PENDWORK.md`.
+
+## 2026-12-25: zero standing privileges
+
+Ticket numbers are not assigned yet.
+
+| What | Evidence |
+|---|---|
+| **Handoff** (was story 1): a person runs what is risky, by default; the agent is told up front ([design](docs/superpowers/specs/2026-12-25-handoff-design.md)) | `2f0a226d`, `629100df`; tried by the developer |
+| **`bap run claude`**: an identity at launch or no start; Claude's sign-in host allowed in the sandbox | `c6470557`, `2bfe9d81` |
+| **Registration**: an unknown program can ask to be registered and runs restricted (files only, `local:` ID) until approved | `dfe03767`, `f45b7ada`, `042e5845`, `6fa39b68` |
+| **Approval for every agent identity**, federated workloads included, with no switch to turn it off | `6c23ee11`, PR #67 merged |
+| **Expiry**: trusted paths, egress allows and grant rules expire; a record with no date grants nothing | `1ce2ec2b`, PR #68 |
+| Identity and grant gaps from the spec assessment; identity shown at launch | `dab9a7c4`, `e577b7f1`, `28323335` |
+| Sign-in and views: administrators by email, My history, `bapedge mysessions`, pages by role, new installs strict | `b0f584fc`, `6fb5834c`, `fe14de0d`, `3fb70e44`, `444822aa` |
+| SPIRE: interop and key rotation tests, launch attestation, live trust bundles; shared state between nodes | `4c5a4442`, `840300a5`, `5e082107`, `720ec0fa` |
+| Performance and CI: fewer signature checks and writes under the lock, lock timings, fewer CI runs | `f11a9a74`, `94b1d023`, `e5599bfe` |
+
+Developer test runs for the last three changes passed (Windows). PR #68's CI result is not recorded here.
 
 ## 2026-12-19: simpler danger zone and Events tab (BAP-1749)
 

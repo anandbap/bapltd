@@ -58,6 +58,29 @@ against a target of 500; three nodes add little because writes share one lock.
 - Measure the commit and handler time under the lock before changing anything.
 - Then decide on steps 2 and 3 of [ADR-017](adr/ADR-017-Signature-Work-Outside-The-Authority-Lock.md).
 
+## `bap run` for the other agents
+
+Status: not started (2026-12-25). Claude is done. Codex, Copilot, OpenCode and Antigravity still start from
+scripts, which are removed once each has moved ([design](superpowers/specs/2026-12-25-bap-run-design.md)).
+
+## Shadow AI and offline starts
+
+Status: requirements only (2026-12-25, same design). `bapedge doctor` brings unregistered agents into
+compliance. A signed cache per machine lets an approved agent start while the control plane is down, for
+7 days after the last sync unless the company changes it.
+
+## Expiry: what is left
+
+Status: not started (2026-12-25).
+
+- `permit` lines in an administrator's own Cedar text never expire.
+- A session's `approved_commands` and a saved profile's read-only folders have no date.
+- Nobody is warned before something expires.
+
+## Fine-grained permission groups
+
+Status: proposed, not approved (2026-12-25). Each company picks which kinds of command need a person.
+
 ## Ready now
 
 No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and the ticket files; not
