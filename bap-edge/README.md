@@ -217,9 +217,6 @@ This runs 21 automated checks:
 ```bash
 # Go unit tests (authorizer, cedar parsing)
 go test -v ./...
-
-# End-to-end integration test (9 test cases)
-./test_e2e.sh
 ```
 
 ---

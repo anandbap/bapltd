@@ -56,11 +56,15 @@ func TestUnapprovedProgramAsksOnlyWhenAllowed(t *testing.T) {
 		t.Skip("no identity service on this platform")
 	}
 	var asked []bool
+	sentID := ""
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		filed := body["request_approval"] == true
 		asked = append(asked, filed)
+		if filed {
+			sentID, _ = body["local_id"].(string)
+		}
 		w.WriteHeader(http.StatusForbidden)
 		decision := "unknown"
 		if filed {
@@ -89,5 +93,40 @@ func TestUnapprovedProgramAsksOnlyWhenAllowed(t *testing.T) {
 	}
 	if !slices.Equal(asked, []bool{false, true}) || !strings.Contains(ran, "local:") {
 		t.Fatalf("with the flag: requests %v, ran %q", asked, ran)
+	}
+	if sentID == "" || !strings.HasSuffix(ran, " "+sentID) {
+		t.Fatalf("the admin was told %q, but the run was %q", sentID, ran)
+	}
+}
+
+func TestOnlyAPendingProgramRunsRestrictedWithoutAsking(t *testing.T) {
+	oldRun := restrictedRun
+	defer func() { restrictedRun = oldRun }()
+	var ran []string
+	restrictedRun = func(_ *unapproved, _ []string, localID string) error { ran = append(ran, localID); return nil }
+	run := func(decision string) error {
+		return runUnapproved(&unapproved{"tool", "tool.exe", &identityd.Refusal{Decision: decision, Message: decision}}, nil, false)
+	}
+
+	for _, decision := range []string{identityd.DecisionBlocked, ""} {
+		if err := run(decision); err == nil || len(ran) != 0 {
+			t.Fatalf("decision %q: err %v, ran %v", decision, err, ran)
+		}
+	}
+	for range 2 {
+		if err := run(identityd.DecisionPending); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ran) != 2 || ran[0] == ran[1] || !strings.HasPrefix(ran[0], "local:") {
+		t.Fatalf("each run needs its own local ID: %v", ran)
+	}
+}
+
+// Restricting an interpreter would not restrict the agent it runs.
+func TestAnInterpretedAgentIsNotRunRestricted(t *testing.T) {
+	err := runRestricted(&unapproved{definition: "tool", program: "node.exe"}, nil, "local:h/tool/1")
+	if err == nil || !strings.Contains(err.Error(), "was not started") {
+		t.Fatalf("%v", err)
 	}
 }

@@ -109,7 +109,10 @@ while True:
     "Ready."
     "  Admin page:   $cp/agents"
     "  Admin token:  $token"
-    "  Next:         create a role on that page, then run  .\scripts\try_identity.ps1 agent"
+    "  Next:         run  .\scripts\try_identity.ps1 agent"
+    "                Approval is required: that first run is refused and files a request."
+    "                Approve it on the admin page, then run the same command again."
+    "                The child command inside needs its own approval (role builder) the same way."
 }
 finally {
     Get-ChildItem env:BAP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }

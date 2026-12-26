@@ -39,15 +39,6 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "fingerprint": fingerprint, "program": "order.py",
 			"request_approval": true})
 	}
-	on, off := true, false
-	gate := func(v *bool) {
-		if w := setGrantRules(t, s, "admin-secret-test", policy.GrantRules{ApproveAgents: v}); w.Code != http.StatusOK {
-			t.Fatalf("settings: %d %s", w.Code, w.Body.String())
-		}
-	}
-
-	gate(&on)
-	gate(nil) // editing rules without naming the gate must not switch it off
 	for _, role := range []string{"order-demo", "report-tool"} {
 		if err := s.policyStore.PutAgentRole(policy.AgentRole{Name: role}); err != nil {
 			t.Fatal(err)
@@ -124,12 +115,12 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 	if reason := s.grantRuleRefusal(inst, "HTTP:GET", "/orders/1"); !strings.Contains(reason, "not approved") {
 		t.Fatalf("a blocked agent already running still gets grants: %q", reason)
 	}
-	gate(&off)
-	if code, body := register(""); code != http.StatusOK {
-		t.Fatalf("gate off: %d %s", code, body)
-	}
-	name = ""
-	if code, body := register("code-v1"); code != http.StatusForbidden || !strings.Contains(body, "--definition") {
-		t.Fatalf("gate off, no name: %d %s", code, body)
+	// There is no switch: asking to turn approval off changes nothing.
+	call(http.MethodPost, "/api/v1/admin/policy/settings", "admin-secret-test",
+		map[string]any{"grant_rules": map[string]any{"approve_agents": false, "rules": []any{}}})
+	for _, fp := range []string{"", "code-v9"} {
+		if code, body := register(fp); code != http.StatusForbidden {
+			t.Fatalf("approval was switched off for %q: %d %s", fp, code, body)
+		}
 	}
 }

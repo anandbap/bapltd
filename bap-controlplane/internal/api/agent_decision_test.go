@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,10 +21,6 @@ func TestRegistrationAnswersWithADecisionAndFilesOnlyWhenAsked(t *testing.T) {
 	s := setupTestServer()
 	s.SetAdminSecurity("admin-secret-test", true)
 	host, _ := enroll(t, s, "workstation", "wkstn-1", "asset")
-	on := true
-	if w := setGrantRules(t, s, "admin-secret-test", policy.GrantRules{ApproveAgents: &on}); w.Code != http.StatusOK {
-		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
-	}
 	register := func(name, fingerprint string, ask bool) (int, map[string]any) {
 		pub, key, _ := ed25519.GenerateKey(rand.Reader)
 		proof, err := jose.NewDPoP(key, http.MethodPost, s.minter.Issuer()+"/api/v1/instances/register", host, time.Now())
@@ -91,5 +88,46 @@ func TestRegistrationAnswersWithADecisionAndFilesOnlyWhenAsked(t *testing.T) {
 	}
 	if code, out := register("one-too-many", "v1", true); code != http.StatusForbidden || out["decision"] != nil {
 		t.Fatalf("a 21st pending request: %d %v", code, out)
+	}
+}
+
+// A local ID is only a note on the request. It cannot pose as an identity, and it earns none.
+func TestALocalIDIsNeverAnIdentity(t *testing.T) {
+	s := setupTestServer()
+	s.SetAdminSecurity("admin-secret-test", true)
+	host, _ := enroll(t, s, "workstation", "wkstn-1", "asset")
+	register := func(localID string) (int, map[string]any) {
+		pub, key, _ := ed25519.GenerateKey(rand.Reader)
+		proof, err := jose.NewDPoP(key, http.MethodPost, s.minter.Issuer()+"/api/v1/instances/register", host, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]any{"definition": "tool", "fingerprint": "v1", "program": "tool",
+			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "request_approval": true, "local_id": localID})
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/instances/register", bytes.NewReader(raw))
+		r.Header.Set("Authorization", "Bearer "+host)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+
+	for name, localID := range map[string]string{
+		"a SPIFFE ID": "spiffe://bap.local/role/tool/session/1",
+		"no prefix":   "wkstn-1/tool/1",
+		"too long":    "local:" + strings.Repeat("x", 300),
+	} {
+		if code, out := register(localID); code != http.StatusBadRequest {
+			t.Errorf("%s: %d %v", name, code, out)
+		}
+	}
+	if n := len(s.policyStore.AgentApprovals()); n != 0 {
+		t.Fatalf("a refused local ID left %d request(s)", n)
+	}
+
+	code, out := register("local:wkstn-1/tool/1")
+	if code != http.StatusForbidden || out["decision"] != "pending" || out["instance_id"] != nil {
+		t.Fatalf("waiting for approval: %d %v", code, out)
 	}
 }

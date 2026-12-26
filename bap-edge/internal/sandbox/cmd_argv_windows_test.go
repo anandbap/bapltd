@@ -36,6 +36,7 @@ func TestExplicitCMDPreservesQuotedNativeArguments(t *testing.T) {
 	}
 	root := t.TempDir()
 	helper := filepath.Join(root, "argv helper with spaces.exe")
+	removeWhenReleased(t, helper)
 	if err := os.WriteFile(helper, data, 0700); err != nil {
 		t.Fatal(err)
 	}

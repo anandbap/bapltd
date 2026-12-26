@@ -317,7 +317,6 @@ def main():
         print(f"\n  {CYAN}Run any of the following to produce your first governed session:{RESET}")
         print(f"{GRAY}    1. bap run claude                             - Launch a governed Claude session{RESET}")
         print(f"{GRAY}    2. bap exec \"git status\"               - Execute a command through the BAP Zero-Trust broker{RESET}")
-        print(f"{GRAY}    3. ./tests/test_claude_holistic.sh    - Run the automated test suite{RESET}")
         print(f"\n  {WHITE}If you ran your agent in a specific workspace directory, specify it directly:{RESET}")
         print(f"     {CYAN}./review_session.sh --path /path/to/workspace{RESET}\n")
         sys.exit(0)

@@ -34,6 +34,7 @@ mkdir -p bin
 (cd ../../bap-edge && CGO_ENABLED=0 GOOS=linux go test -c -o ../perf/spire/bin/edge.test ./internal/spireapi)
 (cd ../../bap-controlplane && CGO_ENABLED=0 GOOS=linux go test -c -o ../perf/spire/bin/controlplane.test ./internal/api)
 (cd ../../bap-edge && CGO_ENABLED=0 GOOS=linux go build -o ../perf/spire/bin/bapedge .)
+cp bin/bapedge bin/billing-agent # an agent to launch: bapedge under its own name is never approved
 rm -f bin/rotated.svid
 
 compose down -v --remove-orphans # a run that was cut off leaves a server that already has the entry

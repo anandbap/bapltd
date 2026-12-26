@@ -127,6 +127,13 @@ func TestSPIREBundlesFollowKeyRotation(t *testing.T) {
 }
 
 // exchangeSVID asks for a grant with a JWT-SVID and a new proof key.
+// approveFederated does what an admin does before a listed workload gets grants.
+func approveFederated(t *testing.T, s *Server, spiffeID string) {
+	t.Helper()
+	td, _, _ := strings.Cut(strings.TrimPrefix(spiffeID, "spiffe://"), "/")
+	approveProgram(t, s, "federated-"+td, federatedFingerprint(spiffeID))
+}
+
 func exchangeSVID(t *testing.T, s *Server, subject string) *httptest.ResponseRecorder {
 	t.Helper()
 	return exchangeAs(t, s, subject, proofKey(t), ordersRead, "")
@@ -186,6 +193,7 @@ func TestSPIRELive(t *testing.T) {
 		t.Fatalf("an unlisted SPIFFE ID got %d: %s", w.Code, w.Body.String())
 	}
 	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
+	approveFederated(t, s, id)
 	if w := exchangeSVID(t, s, svids[0]); w.Code != http.StatusOK {
 		t.Fatalf("a listed SPIFFE ID got %d: %s", w.Code, w.Body.String())
 	}
@@ -226,6 +234,7 @@ func TestSPIFFEGrantAllowlist(t *testing.T) {
 			if c.live {
 				s.liveBundles, s.liveAt = bundles, time.Now()
 			}
+			approveFederated(t, s, c.sub) // so a refusal here is the list's
 			w := exchangeSVID(t, s, sign(c.sub, s.minter.Issuer()))
 			if got := w.Code == http.StatusOK; got != c.want {
 				t.Fatalf("status %d: %s", w.Code, w.Body.String())

@@ -212,7 +212,7 @@ func runBoxedAgent(o agentOptions) error {
 
 	var stopWatch = func() {}
 	if o.localID == "" {
-		data, err := startAgent(addr, o.definition, proc.PID(), identityd.Ask{})
+		data, err := startAgent(addr, o.definition, proc.PID(), identityd.Ask{RequestApproval: true})
 		if err != nil {
 			proc.Kill()
 			return err

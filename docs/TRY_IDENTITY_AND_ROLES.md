@@ -43,9 +43,11 @@ get there from the admin dashboard (<http://127.0.0.1:18080/dashboard/v3/>): cli
 
 In **1. Roles**:
 
-1. Tick **Only approved programs get an identity**.
-2. Type `planner`, keep "Any workstation may ask" and "No parent needed", click **Create or update role**.
-3. Type `builder`, choose **Only as a subagent of planner**, click again.
+Approval is always required: only an approved program gets an identity, and there is no switch. A
+program's first launch is refused and files a request; approve it on this page, then launch it again.
+
+1. Type `planner`, keep "Any workstation may ask" and "No parent needed", click **Create or update role**.
+2. Type `builder`, choose **Only as a subagent of planner**, click again.
 
 Under **Rules**, add what each may do: role `planner`, action `GET`, resource `/orders/*`, then the
 same for `builder`. Click **Start blocking** at the top and confirm, so the rules are enforced.

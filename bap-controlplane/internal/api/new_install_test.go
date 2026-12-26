@@ -12,7 +12,7 @@ import (
 	"bap-controlplane/internal/session"
 )
 
-// A new installation starts with grant rules enforced and agents needing approval. One that already
+// A new installation starts with grant rules enforced. One that already
 // has an authority keeps what it had.
 func TestOnlyANewInstallStartsStrict(t *testing.T) {
 	start := func(dir string, newInstall bool) policy.GrantRules {
@@ -37,7 +37,7 @@ func TestOnlyANewInstallStartsStrict(t *testing.T) {
 		}
 		return s.policyStore.GrantRules()
 	}
-	strict := func(g policy.GrantRules) bool { return g.Enforce && g.ApprovalRequired() }
+	strict := func(g policy.GrantRules) bool { return g.Enforce }
 
 	fresh := t.TempDir()
 	if g := start(fresh, true); !strict(g) {
@@ -48,7 +48,7 @@ func TestOnlyANewInstallStartsStrict(t *testing.T) {
 	}
 	existing := t.TempDir()
 	start(existing, false)
-	if g := start(existing, true); g.Enforce || g.ApprovalRequired() {
+	if g := start(existing, true); g.Enforce {
 		t.Fatalf("an existing install was changed: %+v", g)
 	}
 }

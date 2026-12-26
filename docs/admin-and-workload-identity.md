@@ -74,8 +74,11 @@ Set `SPIFFE_ENDPOINT_SOCKET=unix:///...` (only `unix:` sockets; not Windows name
   with a new key must ask for one with an extra audience of its own (the control plane's issuer plus
   a random one), or wait for SPIRE to rotate it.
 
+- **Approval:** a listed workload's first exchange is refused and files a request, named by its SPIFFE
+  ID. An admin approves it on the `/agents` page, for 1 to 12 months. There is no switch.
+
 **Upgrading:** list your federated workloads in `BAP_SPIFFE_GRANT_IDS`, and have them name an action
-and an identifier, before you deploy this version.
+and an identifier, before you deploy this version. Then approve each one after its first attempt.
 - **Edge:** `bapedge agent`, `bapedge identity run` and `bapedge run claude` send the launcher's own JWT-SVID, so the
   instance is `attested`. SPIRE attests the launcher process, so write its selectors for the user,
   pod or `bapedge` binary that launches. Subagents and `--workload` matches stay `process`.

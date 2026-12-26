@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
+import _instance
 from _instance import acquire, register
 from _presenter import (dpop_proof, host_proof_headers,jwk_thumbprint, new_presenter_key, parse_jws, presenter_headers,
                         public_jwk, token_claims, verify_jws)
@@ -85,6 +86,7 @@ def wait_healthy(url, proc):
 class TestStandardGrantsEndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        _instance.ADMIN_TOKEN = ADMIN_TOKEN  # this server's admin approves the agents
         cls.keys = {}
         cls.tmp = tempfile.mkdtemp(prefix="bap_std_grants_")
         cp_port, gw_port = free_port(), free_port()

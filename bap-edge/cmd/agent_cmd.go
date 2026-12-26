@@ -49,7 +49,27 @@ func RunAgent(args []string) error {
 	if err != nil {
 		return err
 	}
+	opts.command = fullPaths(opts.command)
 	return runBoxedAgent(opts)
+}
+
+// fullPaths names the program, and a script it is given, in full: an approval is for their contents, and
+// the identity service reads them from the process's own command line.
+func fullPaths(command []string) []string {
+	out := append([]string(nil), command...)
+	if found, err := exec.LookPath(out[0]); err == nil {
+		if abs, err := filepath.Abs(found); err == nil {
+			out[0] = abs
+		}
+	}
+	if len(out) > 1 {
+		if st, err := os.Stat(out[1]); err == nil && st.Mode().IsRegular() {
+			if abs, err := filepath.Abs(out[1]); err == nil {
+				out[1] = abs
+			}
+		}
+	}
+	return out
 }
 
 func parseAgentArgs(args []string, workspace string) (agentOptions, error) {

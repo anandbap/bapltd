@@ -41,6 +41,7 @@ AGENT_PYTHON = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import grant_demo as g
+from _approval import approve_first
 from _presenter import b64u, new_presenter_key, public_jwk
 from codex_api_demo import APIS, BACKEND_TOKEN, OrdersAPI
 from identity_demo import _raw_params, build_edge
@@ -454,6 +455,14 @@ try:
     check("the dummy key is readable from here", read(dummy_key) == "this-is-not-a-real-key")
     OrdersAPI.reached.clear()
 
+    def approve(script):
+        """An agent is approved by its script: the first launch is refused, and an admin approves it."""
+        approve_first(launch + ["--", AGENT_PYTHON, script], cp, g.ADMIN_TOKEN, agent_env, ws)
+
+    print("\nBefore any agent runs, an admin has to approve it")
+    approve("probe.py")
+    approve("stubborn.py")
+
     print("\nThe agent runs, with the API's address AND its password")
     r = subprocess.run(launch + ["--", AGENT_PYTHON, "probe.py", backend, cp, BACKEND_TOKEN, dummy_key],
                        env=agent_env, cwd=ws, capture_output=True, text=True, timeout=240)
@@ -520,6 +529,7 @@ try:
             fh.write(SHELL_PROBE)
         with open(f"{ws}/once.py", "w") as fh:
             fh.write('open("ran.txt", "a").write("x")\n')
+        approve("shell_probe.py")
         log_path = f"{tmp}/bapsh.log"
         with open(log_path, "w") as log:
             agent = subprocess.Popen(launch + ["--bapsh", "--", AGENT_PYTHON, "shell_probe.py"], env=agent_env,
@@ -551,6 +561,7 @@ try:
         print("\n7. with --confine, the agent cannot start other programs itself")
         with open(f"{ws}/confine_probe.py", "w") as fh:
             fh.write(CONFINE_PROBE)
+        approve("confine_probe.py")
         for flags in ([], ["--confine"]):
             if os.path.exists(f"{ws}/confine.json"):
                 os.remove(f"{ws}/confine.json")
@@ -577,6 +588,7 @@ try:
         with open(f"{ws}/ls", "w") as fh:
             fh.write("#!/bin/sh\necho x > own-ls-ran\n")
         os.chmod(f"{ws}/ls", 0o755)
+        approve("ask_probe.py")
         log_path = f"{tmp}/ask.log"
         with open(log_path, "w") as log:
             agent = subprocess.Popen(launch + ["--confine", "--", AGENT_PYTHON, "ask_probe.py"], env=agent_env,

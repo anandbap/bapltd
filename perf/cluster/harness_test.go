@@ -217,7 +217,30 @@ func (c cluster) enroll(t *testing.T, node string) workstation {
 		t.Fatalf("register-edge on %s: %s", node, r)
 	}
 	c.allow(t, node)
+	c.approveAgent(t, node, ws)
 	return ws
+}
+
+// approveAgent plays the admin: only an approved program gets an identity. The first registration
+// files the request.
+func (c cluster) approveAgent(t *testing.T, node string, ws workstation) {
+	t.Helper()
+	k := newKey(t)
+	registerURL := c.issuer.String() + "/api/v1/instances/register"
+	raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": k.std(), "assurance_claim": "process",
+		"fingerprint": "perf-agent", "program": "perf-agent", "request_approval": true,
+		"proof": k.proof("POST", registerURL, ws.credential)})
+	r := c.call(t, node, "POST", "/api/v1/instances/register", map[string]string{"Content-Type": "application/json",
+		"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", registerURL, ws.credential)}, string(raw))
+	if r.status == http.StatusOK {
+		return
+	}
+	id, _ := r.json()["request_id"].(string)
+	r = c.admin(t, node, "POST", "/api/v1/admin/agent-approvals",
+		map[string]any{"id": id, "decision": "approve", "months": 1, "create_role": true})
+	if r.status != http.StatusOK {
+		t.Fatalf("approve the agent on %s: %s", node, r)
+	}
 }
 
 func (c cluster) allow(t *testing.T, node string) {
@@ -242,7 +265,7 @@ func (c cluster) request(t *testing.T, node string, ws workstation, uses int) (g
 	g := grant{key: newKey(t), session: unique("sess")}
 	registerURL := c.issuer.String() + "/api/v1/instances/register"
 	raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": g.key.std(),
-		"assurance_claim": "process", "proof": g.key.proof("POST", registerURL, ws.credential)})
+		"assurance_claim": "process", "fingerprint": "perf-agent", "proof": g.key.proof("POST", registerURL, ws.credential)})
 	r := c.call(t, node, "POST", "/api/v1/instances/register", map[string]string{"Content-Type": "application/json",
 		"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", registerURL, ws.credential)}, string(raw))
 	if r.status != http.StatusOK {

@@ -26,6 +26,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+import _instance
 from _instance import acquire
 from _presenter import host_proof_headers, new_presenter_key, presenter_headers, save_proof_key
 
@@ -109,6 +110,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        _instance.ADMIN_TOKEN = TEST_ADMIN_TOKEN  # this server's admin approves the agents
         cls.tmp_dir = tempfile.mkdtemp(prefix="bap_matrix_")
         db_path = os.path.join(cls.tmp_dir, "test-matrix.db")
 

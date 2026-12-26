@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import grant_demo as g
+from _approval import approve_first
 from identity_demo import _raw_params, build_edge
 from _presenter import b64u, new_presenter_key, public_jwk
 
@@ -162,6 +163,13 @@ try:
     edge_env = {**os.environ, "BAP_STATE_DIR": tmp + "/edge-state"}
     addr = serve(cp, creds, edge_env, "identity")
 
+    # Every program an agent is started as needs an admin's approval: each is refused once, then approved.
+    open(f"{tmp}/marker.sh", "w").write(f"echo ran > {tmp}/agent-ran\n")
+    open(f"{tmp}/exit.sh", "w").write("echo hello; exit 7\n")
+    for command in ([sys.executable, f"{tmp}/agent.py"], ["true"], ["sh", f"{tmp}/exit.sh"]):
+        approve_first([EDGE, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + command,
+                      cp, g.ADMIN_TOKEN, edge_env, tmp)
+
     print("1. an agent orphans a child process (double fork + setsid)")
     out, r = agent(addr, edge_env, "detach")
     root = read(out + "/root")
@@ -189,12 +197,12 @@ try:
     threading.Thread(target=slow.serve_forever, daemon=True).start()
     addr2 = serve(f"http://127.0.0.1:{slow.server_address[1]}", creds, edge_env, "identity2")
     marker = tmp + "/agent-ran"
-    out, r = agent(addr2, edge_env, "unregistered", ["sh", "-c", f"echo ran > {marker}"])
+    out, r = agent(addr2, edge_env, "unregistered", ["sh", f"{tmp}/marker.sh"])
     check("the run is refused", r.returncode != 0, r.stderr.strip()[-300:])
     check("the agent never executed", not os.path.exists(marker), read(marker))
 
     print("5. ordinary things still work")
-    out, r = agent(addr, edge_env, "exitcode", ["sh", "-c", "echo hello; exit 7"])
+    out, r = agent(addr, edge_env, "exitcode", ["sh", f"{tmp}/exit.sh"])
     check("output and exit code come through", r.returncode == 7 and "hello" in r.stdout, f"exit={r.returncode} out={r.stdout!r} err={r.stderr[-300:]!r}")
 finally:
     for p in procs:

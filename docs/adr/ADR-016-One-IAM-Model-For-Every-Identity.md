@@ -5,8 +5,7 @@ Date: December 20, 2026
 Status: **Proposed.** Built so far: agent sessions use the `role/<name>/session/<random>` ID,
 every ID is kept inside the SPIFFE character set, and roles are created by an admin with their
 trust conditions. BAP is not live, so old IDs get no
-aliases. While `approve_agents` is off, the role in an ID is what the caller asked for, not
-what an admin assigned.
+aliases. Approval is always required, so the role in an ID is one an admin assigned.
 
 Would replace the ID shapes of ADR-013 and phases 3, 4 and 6 of
 [ADR-015](ADR-015-Identity-Following-SPIRE.md). The process pinning and ending rules of
@@ -77,8 +76,8 @@ Default deny at the role layer needs `grant_rules.enforce` on.
    permissions. A request no role allows is refused and not recorded. An approval then says one
    code fingerprint may use one role. A block beats an approval, and role conditions are
    rechecked at every grant and SVID, for the instance and every instance above it. So blocking
-   a parent also stops its subagents, and deleting a role removes its approvals. All of this
-   needs `approve_agents`. Not built: a publisher condition (the identity service does not send
+   a parent also stops its subagents, and deleting a role removes its approvals. Approval is
+   always required. Not built: a publisher condition (the identity service does not send
    a signature).
 2. **One place for permissions.** Evaluate the five layers in one function, and log which
    layer refused.
@@ -103,6 +102,6 @@ Default deny at the role layer needs `grant_rules.enforce` on.
 
 | Decision | Recommendation |
 |---|---|
-| Require a role for an identity (`approve_agents`) by default? | Yes, after step 5 |
+| Require a role for an identity? | Decided: always, with no switch |
 | Enforce role permissions by default? | Yes, at the same time |
 | Keep roles until removed, instead of at most 30 days? | Yes; only sessions expire |

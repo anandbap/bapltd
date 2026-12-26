@@ -369,6 +369,8 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 	}
 	fp, program := fingerprint(pid)
 	body := map[string]any{
+		// Nobody is there to ask about a workload, so its request is filed for an admin.
+		"request_approval": true,
 		"fingerprint":     fp,
 		"program":         program,
 		"definition":      rule.Definition,
