@@ -26,7 +26,7 @@ func (s *Server) approvalRefusal(caller policy.RoleCaller, program string, file 
 	caller.Name = instances.Definition(caller.Name)
 	// No decision: nothing can be requested for code that cannot be named.
 	if caller.Fingerprint == "" {
-		return "", &refusal{Error: "agent approval required: this program could not be fingerprinted (an interpreter needs the script as its first argument)"}
+		return "", &refusal{Error: "agent approval required: this program could not be fingerprinted. Shells cannot be agents; only PowerShell with a script file is allowed: powershell -File C:/full/path/agent.ps1 (or pwsh -File). Give python, node and other interpreters their script first, as a full path to a file that exists"}
 	}
 	if role, ok := s.policyStore.AssumableRole(caller); ok {
 		return role, nil

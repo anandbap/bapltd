@@ -177,10 +177,19 @@ func identityStart(path string, args []string) error {
 		return err
 	}
 	// The service fingerprints a script from the process's own arguments, so it needs a full path.
-	if len(command) > 1 {
-		if st, err := os.Stat(command[1]); err == nil && st.Mode().IsRegular() {
-			if abs, err := filepath.Abs(command[1]); err == nil {
-				command[1] = abs
+	script := 1
+	if identityd.IsPowerShell(command[0]) {
+		for i, a := range command {
+			if strings.EqualFold(a, "-File") {
+				script = i + 1
+				break
+			}
+		}
+	}
+	if script < len(command) {
+		if st, err := os.Stat(command[script]); err == nil && st.Mode().IsRegular() {
+			if abs, err := filepath.Abs(command[script]); err == nil {
+				command[script] = abs
 			}
 		}
 	}
