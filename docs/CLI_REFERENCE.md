@@ -526,6 +526,7 @@ operating system's connection table, not from anything the caller sends. Assuran
 | `bapedge identity spawn` | `--definition <name> -- <command...>`; from inside an instance, register a subagent whose parent is the caller's instance. A child is never above its parent's assurance. |
 | `bapedge identity whoami` | `[--wait <duration>]`; print the caller's instance ID, definition, key thumbprint and assurance. Refuses a caller that is not inside an instance. |
 | `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N] [--session <id>] [--audience <aud>] [--addr <host:port>]`; request a grant bound to the caller's own key. |
+| `bapedge access request` | `--action <a> --resource <r> --why <text> [--for 1h]`; a running agent asks, for at most 8h, for one exact operation no grant rule permits it or its subagents. It grants nothing: a signed-in administrator approves, denies or revokes it on the `/agents` page, and by default may not approve their own request. A forbid rule, blocked role, scope or kill switch still refuses. |
 | `bapedge identity present` | Sign a proof for a grant with the caller's key (also used by `bapedge grant present` inside an instance). Refuses a grant bound to another instance's key. |
 | `bapedge identity mcp` | `--gateway <url> [--addr <host:port>] [--log <file>]`; stdio MCP server for the agent, with tools `bap_list` and `bap_request`. Each call gets a one-use grant as the calling instance, is signed, and is sent to the gateway. See [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md). |
 

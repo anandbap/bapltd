@@ -176,6 +176,14 @@ func attenuateConstraints(parent, child *types.GrantConstraints) (*types.GrantCo
 	return &out, nil
 }
 
+// CheckPermittedTarget reports why the registered scopes would refuse a grant for this operation.
+func CheckPermittedTarget(scopes []string, action, resource string) error {
+	if err := checkActionPermitted(scopes, action); err != nil {
+		return err
+	}
+	return checkResourcePermitted(scopes, resource)
+}
+
 // CheckBoundedTarget reports why a host with these scopes may not perform action on resource.
 func CheckBoundedTarget(scopes []string, action, resource string) error {
 	return checkBoundedTarget(scopes, action, resource)

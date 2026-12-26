@@ -407,12 +407,14 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 	}
 	scoped := *agent
 	scoped.PublicKey = inst.PublicKey
-	resp, status, msg := s.issueGrant(r, &scoped, req, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance))
+	use := s.accessFor(inst, req.Action, req.Resource)
+	resp, status, msg := s.issueGrant(r, &scoped, req, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance), authz.NotAfter(use.until))
 	if status != http.StatusOK {
 		writeOAuthError(w, status, "access_denied", msg)
 		return
 	}
 	s.instances.RecordGrant(inst.ID, resp.GrantID, resp.ExpiresAt)
+	s.auditAccessGrant(use, inst.ID, resp.GrantID)
 	s.recordAgentCall(inst, req.Action, req.Resource, "")
 	issued, _ := s.minter.Verify(resp.Token)
 	out := map[string]any{

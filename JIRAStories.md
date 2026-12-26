@@ -46,6 +46,7 @@ Starts after story 2, so expiry is checked in one place.
 - Access expires on its own, can be revoked, and covers subagents. Shown on the dashboard and in the audit.
 - Look first at what to reuse: `internal/writeapproval` and `internal/governance`.
 - Expiry of standing permissions is done (below). Requests with a purpose and a second approver are not.
+- [Design](docs/superpowers/specs/2026-12-25-time-limited-access-design.md): built; Go tests pass, dashboard not yet tried.
 
 ## Waiting on a machine that can be reset
 

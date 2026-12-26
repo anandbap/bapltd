@@ -240,7 +240,8 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 	if s.policyStore != nil {
 		policyVersion = "v" + strings.TrimSpace(bundlePolicy.Digest)
 	}
-	token, _, _, err := s.minter.MintGrant(
+	use := s.accessFor(inst, action, d.Identifier)
+	token, _, grantID, err := s.minter.MintGrant(
 		federatedAgent,
 		"",
 		[]string{action}, // the form's scope is ignored: a grant covers the operation it names
@@ -251,6 +252,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		policyVersion,
 		audience,
 		authz.ForInstance(inst.ID, "", inst.Assurance),
+		authz.NotAfter(use.until),
 		func(c *authz.GrantClaims) {
 			if c.CnfJKT == "" {
 				c.CnfJKT = dpopRes.JKT
@@ -263,6 +265,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 	}
 	issued, _ := s.minter.Verify(token)
 	s.instances.RecordGrant(inst.ID, issued.GrantID, time.Unix(issued.Exp, 0))
+	s.auditAccessGrant(use, inst.ID, grantID)
 	s.recordAgentCall(inst, action, d.Identifier, "")
 	ttl := int(time.Until(time.Unix(issued.Exp, 0)).Seconds())
 	if ttl < 0 {
