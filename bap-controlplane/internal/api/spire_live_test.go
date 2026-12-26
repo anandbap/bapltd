@@ -50,6 +50,7 @@ func TestSPIRELiveRotation(t *testing.T) {
 	s := durableFixture(t, t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	approveFederated(t, s, spireWorkload)
 	go s.FollowSPIREBundles(ctx, socket, time.Second)
 	eventually(t, "the first SVID to be accepted", func() bool { return exchangeSVID(t, s, before).Code == http.StatusOK })
 
@@ -111,13 +112,26 @@ func TestSPIRELiveLaunch(t *testing.T) {
 		return addr != ""
 	})
 
-	// The agent is bapedge itself, asking who it is.
-	for spire, want := range map[string]string{"on": "attested", "off": "process"} {
-		run := exec.Command(edge, "identity", "run", "--addr", addr, "--definition", "billing", "--",
-			edge, "identity", "whoami", "--wait", "10s")
+	// The agent is a copy of bapedge under another name (run.sh makes it), asking who it is: bapedge
+	// itself can never be approved. A copy needs no shell, which this container does not have.
+	agent := filepath.Join(filepath.Dir(edge), "billing-agent")
+	launch := func(spire string) *exec.Cmd {
+		run := exec.Command(edge, "identity", "run", "--addr", addr, "--definition", "billing", "--", agent, "identity", "whoami", "--wait", "10s")
 		run.Env = append(env, "BAP_SPIRE="+spire)
 		run.Stderr = os.Stderr
-		out, err := run.Output()
+		return run
+	}
+	// The first launch is refused and files the request an admin approves.
+	if out, err := launch("off").Output(); err == nil {
+		t.Fatalf("an unapproved agent was started: %s", out)
+	}
+	for _, a := range s.policyStore.AgentApprovals() {
+		if _, err := s.policyStore.DecideAgentApproval(a.ID, "approve", 1, "", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for spire, want := range map[string]string{"on": "attested", "off": "process"} {
+		out, err := launch(spire).Output()
 		var who struct {
 			Assurance string `json:"assurance"`
 		}

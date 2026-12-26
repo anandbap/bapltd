@@ -1164,7 +1164,8 @@ func ResolveZSPActionAndResource(fullCommand, executable, args, toolName, target
 
 	decomp := Decompose(executable, fullCommand, args)
 	action := decomp.CanonicalAction
-	if strings.EqualFold(executable, "git") {
+	// Only a read may be renamed: after `-C log push`, the first word without a dash is a folder.
+	if strings.EqualFold(executable, "git") && isLocalReadAction(action) {
 		for _, tok := range strings.Fields(args) {
 			if strings.HasPrefix(tok, "-") {
 				continue

@@ -30,7 +30,9 @@ func TestInstanceSVIDIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	approveProgram(t, s, "codex", "fp-codex")
 	regBody, _ := json.Marshal(map[string]any{
+		"fingerprint": "fp-codex",
 		"definition": "codex",
 		"public_key": base64.StdEncoding.EncodeToString(pub),
 		"proof":      regProof,
@@ -108,6 +110,7 @@ func TestFederatedSVIDIsBoundToItsFirstKey(t *testing.T) {
 	key.Use = svid.KeyUse
 	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
 	s := durableFixture(t, t.TempDir())
+	approveFederated(t, s, id)
 	s.SetFederatedBundles(map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}})
 	first := sign(id, s.minter.Issuer())
 	owner, thief := proofKey(t), proofKey(t)
@@ -124,6 +127,33 @@ func TestFederatedSVIDIsBoundToItsFirstKey(t *testing.T) {
 	want("another key again", first, thief, http.StatusUnauthorized)
 }
 
+// Being listed lets a workload ask. It gets grants only once an admin has approved it.
+func TestAListedFederatedWorkloadStillNeedsApproval(t *testing.T) {
+	const id = "spiffe://corp.test/worker"
+	sign, key := workloadKey(t)
+	key.Use = svid.KeyUse
+	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
+	s := durableFixture(t, t.TempDir())
+	s.SetFederatedBundles(map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}})
+	token, owner := sign(id, s.minter.Issuer()), proofKey(t)
+
+	if w := exchangeAs(t, s, token, owner, ordersRead, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("unapproved: %d %s", w.Code, w.Body.String())
+	} else if w.Header().Get("X-BAP-Durability") != "committed" {
+		t.Fatal("the request an admin has to approve was not saved")
+	}
+	waiting := s.policyStore.AgentApprovals()
+	if len(waiting) != 1 || waiting[0].Status != "pending" || waiting[0].Program != id {
+		t.Fatalf("requests: %+v", waiting)
+	}
+	if _, err := s.policyStore.DecideAgentApproval(waiting[0].ID, "approve", 1, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if w := exchangeAs(t, s, token, owner, ordersRead, ""); w.Code != http.StatusOK {
+		t.Fatalf("approved: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // A token first shown by a key that is already known is bound to it as well.
 func TestFederatedSVIDRenewedByAKnownKeyIsBoundToo(t *testing.T) {
 	const id = "spiffe://corp.test/worker"
@@ -131,6 +161,7 @@ func TestFederatedSVIDRenewedByAKnownKeyIsBoundToo(t *testing.T) {
 	key.Use = svid.KeyUse
 	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
 	s := durableFixture(t, t.TempDir())
+	approveFederated(t, s, id)
 	s.SetFederatedBundles(map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}})
 	owner := proofKey(t)
 	first := sign(id, s.minter.Issuer())
@@ -154,6 +185,7 @@ func TestFederatedExchangeNamesItsOperation(t *testing.T) {
 	key.Use = svid.KeyUse
 	t.Setenv("BAP_SPIFFE_GRANT_IDS", id)
 	s := durableFixture(t, t.TempDir())
+	approveFederated(t, s, id)
 	s.SetFederatedBundles(map[string]jose.JWKS{"corp.test": {Keys: []jose.JWK{key}}})
 	detail := func(action, identifier string) string {
 		return `[{"type":"urn:bap:operation:v1","actions":["` + action + `"],"identifier":"` + identifier + `"}]`
@@ -193,6 +225,7 @@ func TestFederatedExchangeNamesItsOperation(t *testing.T) {
 func TestFederatedSPIRETokenExchange(t *testing.T) {
 	t.Setenv("BAP_SPIFFE_GRANT_IDS", "spiffe://spire.corp.internal/ns/prod/sa/payments-worker")
 	s := durableFixture(t, t.TempDir())
+	approveFederated(t, s, "spiffe://spire.corp.internal/ns/prod/sa/payments-worker")
 
 	// Simulate an external SPIRE server keypair for trust domain "spire.corp.internal".
 	spireIssuer, err := svid.NewIssuer("external-spire-server-signing-secret-32b")

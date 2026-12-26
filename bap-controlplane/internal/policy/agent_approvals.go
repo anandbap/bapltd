@@ -17,6 +17,8 @@ type AgentRole struct {
 	Name         string   `json:"name"`
 	Workstations []string `json:"workstations,omitempty"` // empty: any enrolled workstation
 	ParentRole   string   `json:"parent_role,omitempty"`  // only a subagent of this role may assume it
+	// Until is when the role stops trusting anybody. A role without one is expired.
+	Until time.Time `json:"until,omitempty"`
 }
 
 // An approval says one piece of code may use one role. Changed code is a new request.
@@ -29,29 +31,48 @@ type AgentApproval struct {
 	Status      string    `json:"status"` // pending | approved | blocked
 	RequestedAt time.Time `json:"requested_at"`
 	Until       time.Time `json:"until,omitempty"`
+	// RequestedAs is the name the program asks under, which an admin may have answered with another role.
+	RequestedAs string `json:"requested_as,omitempty"`
+	LocalID     string `json:"local_id,omitempty"` // the uncertified ID the program ran under meanwhile
 }
+
+// asked reports whether this record answers a program asking under name.
+func (a AgentApproval) asked(name string) bool { return a.Name == name || a.RequestedAs == name }
 
 // RoleCaller is what is known about a process asking for a role. Name is the role it asks for, or "".
 type RoleCaller struct {
 	Name, Fingerprint, Host, ParentRole string
+	LocalID                             string
 }
 
 func (r AgentRole) trusts(c RoleCaller) bool {
-	return (len(r.Workstations) == 0 || slices.Contains(r.Workstations, c.Host)) &&
+	return time.Now().Before(r.Until) &&
+		(len(r.Workstations) == 0 || slices.Contains(r.Workstations, c.Host)) &&
 		(r.ParentRole == "" || r.ParentRole == c.ParentRole)
 }
 
 const (
-	maxAgentApprovals  = 500
-	maxAgentApprovalOn = 30 // days
+	maxAgentApprovals = 500
+	maxPendingPerHost = 20
 )
+
+// The decisions a program that asks can be told. Everything that grants access expires.
+const (
+	DecisionApproved = "approved"
+	DecisionBlocked  = "blocked"
+	DecisionPending  = "pending"
+	DecisionUnknown  = "unknown"
+)
+
+// ValidMonths reports whether access may be given for this long.
+func ValidMonths(months int) bool { return slices.Contains([]int{1, 3, 6, 9, 12}, months) }
 
 var (
 	ErrAgentApproval = errors.New("invalid agent approval")
-	ErrNoAgentRole   = errors.New("no role of that name lets this caller ask: an admin creates the role first")
+	ErrNoAgentRole   = errors.New("there is no role of that name: an admin creates it first")
 )
 
-// PutAgentRole creates a role or replaces its conditions.
+// PutAgentRole creates a role or replaces its conditions. One given no expiry gets 12 months.
 func (s *Store) PutAgentRole(r AgentRole) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -62,6 +83,9 @@ func (s *Store) PutAgentRole(r AgentRole) error {
 	next := maps.Clone(old)
 	if next == nil {
 		next = map[string]AgentRole{}
+	}
+	if r.Until.IsZero() {
+		r.Until = time.Now().UTC().AddDate(0, 12, 0)
 	}
 	next[r.Name] = r
 	s.agentRoles = next
@@ -113,7 +137,7 @@ func (s *Store) AssumableRole(c RoleCaller) (string, bool) {
 	approved, blocked := map[string]bool{}, map[string]bool{}
 	for _, a := range s.agentApprovals {
 		role, ok := s.agentRoles[a.Name]
-		if !ok || !role.trusts(c) || a.Fingerprint != c.Fingerprint || (c.Name != "" && a.Name != c.Name) {
+		if !ok || !role.trusts(c) || a.Fingerprint != c.Fingerprint || (c.Name != "" && !a.asked(c.Name)) {
 			continue
 		}
 		switch {
@@ -136,32 +160,49 @@ func (s *Store) AssumableRole(c RoleCaller) (string, bool) {
 	return found, found != ""
 }
 
-// RequestAgentApproval records that a program wants a role and returns the request. Nothing is recorded
-// unless a role the admin made already trusts this caller.
+// AgentDecision says how a caller that may not have an identity stands, without recording anything.
+func (s *Store) AgentDecision(c RoleCaller) (decision, requestID string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	decision = DecisionUnknown
+	for _, a := range s.agentApprovals {
+		if a.Fingerprint != c.Fingerprint || (c.Name != "" && !a.asked(c.Name)) {
+			continue
+		}
+		switch {
+		case a.Status == "blocked":
+			return DecisionBlocked, a.ID
+		// Also an approval whose role does not trust this caller now: an admin has to act, not the user.
+		case a.Status == "pending" || time.Now().Before(a.Until):
+			decision, requestID = DecisionPending, a.ID
+		}
+	}
+	return decision, requestID
+}
+
+// RequestAgentApproval records that a program wants to be approved and returns the request. No role
+// has to exist yet: the admin creates or picks one when approving.
 func (s *Store) RequestAgentApproval(c RoleCaller, program string) (AgentApproval, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	open := false
-	for name, role := range s.agentRoles {
-		if (c.Name == "" || c.Name == name) && role.trusts(c) {
-			open = true
+	waiting := 0
+	for _, a := range s.agentApprovals {
+		if a.Status == "pending" && a.Host == c.Host {
+			waiting++
 		}
 	}
-	if !open {
-		return AgentApproval{}, ErrNoAgentRole
-	}
 	for _, a := range s.agentApprovals {
-		if a.Name != c.Name || a.Fingerprint != c.Fingerprint {
+		if !a.asked(c.Name) || a.Fingerprint != c.Fingerprint {
 			continue
 		}
 		if a.Status == "approved" && !time.Now().Before(a.Until) {
-			a.Status, a.Until, a.RequestedAt = "pending", time.Time{}, time.Now().UTC()
+			a.Status, a.Until, a.RequestedAt, a.LocalID = "pending", time.Time{}, time.Now().UTC(), c.LocalID
 			return a, s.putAgentApprovalLocked(a)
 		}
 		return a, nil
 	}
-	if len(s.agentApprovals) >= maxAgentApprovals {
-		return AgentApproval{}, errors.New("too many agent approval requests")
+	if waiting >= maxPendingPerHost || len(s.agentApprovals) >= maxAgentApprovals {
+		return AgentApproval{}, errors.New("too many agent approval requests are waiting")
 	}
 	if len(program) > 300 {
 		program = program[len(program)-300:]
@@ -170,21 +211,22 @@ func (s *Store) RequestAgentApproval(c RoleCaller, program string) (AgentApprova
 	if _, err := rand.Read(id); err != nil {
 		return AgentApproval{}, err
 	}
-	a := AgentApproval{ID: "agent-" + hex.EncodeToString(id), Name: c.Name, Fingerprint: c.Fingerprint,
-		Program: program, Host: c.Host, Status: "pending", RequestedAt: time.Now().UTC()}
+	a := AgentApproval{ID: "agent-" + hex.EncodeToString(id), Name: c.Name, RequestedAs: c.Name, Fingerprint: c.Fingerprint,
+		Program: program, Host: c.Host, LocalID: c.LocalID, Status: "pending", RequestedAt: time.Now().UTC()}
 	return a, s.putAgentApprovalLocked(a)
 }
 
-// DecideAgentApproval approves a request for some days, or blocks it. A name replaces the one the
-// program asked under; a program that asked under none needs one. Only an existing role can be approved.
-func (s *Store) DecideAgentApproval(id, decision string, days int, name string) (AgentApproval, error) {
-	if days == 0 {
-		days = maxAgentApprovalOn
+// DecideAgentApproval approves a request for some months (1 when not said), or blocks it. A name
+// replaces the role the program is approved for; a program that asked under none needs one. createRole
+// creates that role, or renews an expired one, for the same length.
+func (s *Store) DecideAgentApproval(id, decision string, months int, name string, createRole bool) (AgentApproval, error) {
+	if months == 0 {
+		months = 1
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.agentApprovals[id]
-	if !ok || (decision != "approve" && decision != "block") || days < 1 || days > maxAgentApprovalOn {
+	if !ok || (decision != "approve" && decision != "block") || !ValidMonths(months) {
 		return a, ErrAgentApproval
 	}
 	if name != "" {
@@ -192,10 +234,29 @@ func (s *Store) DecideAgentApproval(id, decision string, days int, name string) 
 	}
 	a.Status, a.Until = "blocked", time.Time{}
 	if decision == "approve" {
-		if _, ok := s.agentRoles[a.Name]; !ok {
+		until := time.Now().UTC().AddDate(0, months, 0)
+		role, exists := s.agentRoles[a.Name]
+		if createRole && a.Name != "" && !time.Now().Before(role.Until) {
+			role.Name, role.Until = a.Name, until
+			next := maps.Clone(s.agentRoles)
+			if next == nil {
+				next = map[string]AgentRole{}
+			}
+			next[a.Name] = role
+			previous := s.agentRoles
+			s.agentRoles = next
+			a.Status, a.Until = "approved", until
+			// Saving the approval saves the role with it.
+			err := s.putAgentApprovalLocked(a)
+			if err != nil {
+				s.agentRoles = previous
+			}
+			return a, err
+		}
+		if !exists {
 			return a, ErrNoAgentRole
 		}
-		a.Status, a.Until = "approved", time.Now().UTC().AddDate(0, 0, days)
+		a.Status, a.Until = "approved", until
 	}
 	return a, s.putAgentApprovalLocked(a)
 }

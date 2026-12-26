@@ -116,11 +116,16 @@ type ShimOptions struct {
 	GatewaySocket string // optional BAP gateway (binds 127.0.0.1:0 and sets BAP_GATEWAY_URL)
 	// Forwards are host services the sandbox was given, each as "127.0.0.1:PORT=/path/to/socket".
 	Forwards []string
+	// NoChildren starts the command so that it can start no programs of its own (Windows only).
+	NoChildren bool
 }
 
-// ParseShimArgs reads `[--socket PATH] [--model-socket PATH] [--gateway-socket PATH] [--forward ADDR=PATH]... [--] cmd args...`.
+// ParseShimArgs reads `[--no-children] [--socket PATH] [--model-socket PATH] [--gateway-socket PATH] [--forward ADDR=PATH]... [--] cmd args...`.
 func ParseShimArgs(args []string) (ShimOptions, []string) {
 	var o ShimOptions
+	if len(args) > 0 && args[0] == "--no-children" {
+		o.NoChildren, args = true, args[1:]
+	}
 	for len(args) >= 2 && (args[0] == "--socket" || args[0] == "--model-socket" || args[0] == "--gateway-socket" || args[0] == "--forward") {
 		switch args[0] {
 		case "--socket":
@@ -208,6 +213,9 @@ func RunShim(o ShimOptions, argv []string) (int, error) {
 		}
 		defer reportFiles(os.Stderr, configDir)
 		env = append(env, modelEnv(model.Addr().String(), configDir)...)
+	}
+	if o.NoChildren {
+		return runWithoutChildren(argv, env)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env // for a repeated name the last value wins, so these override anything passed through

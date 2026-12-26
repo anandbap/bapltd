@@ -188,7 +188,7 @@ func Classify(r Row, opts Options) Entry {
 	switch dec {
 	case "deny", "denied", "block", "blocked":
 		e.Outcome, e.BAP = OutcomePrevented, BAPBlocked
-	case "pending_approval", "pending":
+	case "pending_approval", "pending", "handed_off":
 		e.Outcome, e.BAP = OutcomePending, BAPHeld
 	case "shadow_deny":
 		e.Outcome, e.BAP = OutcomeAuditOnly, BAPFlagged

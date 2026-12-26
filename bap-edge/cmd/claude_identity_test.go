@@ -23,6 +23,8 @@ func TestClaudeIdentityChild(t *testing.T) {
 	}
 }
 
+const spiffeInstance = "spiffe://bap.internal/role/claude/session/abc"
+
 func TestClaudeGetsAnInstanceOfItsOwn(t *testing.T) {
 	if !identityd.Supported {
 		t.Skip("no identity service on this platform")
@@ -30,23 +32,24 @@ func TestClaudeGetsAnInstanceOfItsOwn(t *testing.T) {
 	for name, c := range map[string]struct {
 		status  int    // what the identity service answers
 		refusal string // and why
-		down    bool   // the service cannot be started
+		id      string
+		down    bool // the service cannot be started
 		spire   bool
 		runs    bool
-		named   bool // the child is told where the service is
 	}{
-		"registered":                  {status: 200, runs: true, named: true},
-		"waiting for approval":        {status: 502, refusal: "agent approval required", runs: true},
-		"control plane unreachable":   {status: 502, refusal: "connection refused", runs: true},
-		"service cannot start":        {down: true, runs: true},
-		"SPIRE present but no answer": {status: 200, spire: true},
+		"registered":                  {status: 200, id: spiffeInstance, runs: true},
+		"waiting for approval":        {status: 502, refusal: "agent approval required"},
+		"control plane unreachable":   {status: 502, refusal: "connection refused"},
+		"service cannot start":        {down: true},
+		"not a SPIFFE ID":             {status: 200, id: "inst-1"},
+		"SPIRE present but no answer": {status: 200, id: spiffeInstance, spire: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked map[string]any
 			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewDecoder(r.Body).Decode(&asked)
 				w.WriteHeader(c.status)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": c.refusal, "instance_id": "inst-1", "assurance": "process"})
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": c.refusal, "instance_id": c.id, "assurance": "process"})
 			}))
 			defer fake.Close()
 			addr := strings.TrimPrefix(fake.URL, "http://")
@@ -81,35 +84,38 @@ func TestClaudeGetsAnInstanceOfItsOwn(t *testing.T) {
 			})
 			os.Stderr = stderr
 			line, _ := os.ReadFile(said.Name())
-			// Not a terminal here, so no colour codes.
-			switch want := "BAP Claude: identity inst-1 (assurance process)\n"; {
-			case c.named && string(line) != want:
-				t.Fatalf("said %q, want %q", line, want)
-			case !c.named && c.runs && !strings.HasPrefix(string(line), "BAP Claude: NO IDENTITY, running without one: "):
-				t.Fatalf("said %q", line)
-			}
-			if (err == nil) != c.runs {
-				t.Fatalf("start: %v", err)
-			}
 			if !c.runs {
+				if err == nil || !strings.HasPrefix(err.Error(), "Claude was not started: ") {
+					t.Fatalf("start: %v", err)
+				}
 				if _, err := os.Stat(out); err == nil {
-					t.Fatal("Claude ran although SPIRE gave no identity")
+					t.Fatal("Claude ran without an identity")
 				}
 				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Not a terminal here, so no colour codes.
+			if want := "BAP Claude: identity " + spiffeInstance + " (assurance process)\n"; string(line) != want {
+				t.Fatalf("said %q, want %q", line, want)
+			}
+			if asked["definition"] != "claude" || asked["pid"] != float64(child.Process.Pid) {
+				t.Fatalf("registered %v for pid %d", asked, child.Process.Pid)
 			}
 			if err := child.Wait(); err != nil {
 				t.Fatal(err)
 			}
-			want := "addr="
-			if c.named {
-				want += addr
-				if asked["definition"] != "claude" || asked["pid"] != float64(child.Process.Pid) {
-					t.Fatalf("registered %v for pid %d", asked, child.Process.Pid)
-				}
-			}
-			if got, err := os.ReadFile(out); err != nil || string(got) != want {
-				t.Fatalf("child saw %q, want %q (%v)", got, want, err)
+			if got, err := os.ReadFile(out); err != nil || string(got) != "addr="+addr {
+				t.Fatalf("child saw %q, want %q (%v)", got, "addr="+addr, err)
 			}
 		})
+	}
+}
+
+// bap run does not sandbox yet, so asking it to is refused rather than ignored.
+func TestSandboxedClaudeLaunchIsRefused(t *testing.T) {
+	if err := RunClaude([]string{"--sandbox"}); err == nil || !strings.Contains(err.Error(), "--sandbox is not supported by bap run") {
+		t.Fatalf("got %v", err)
 	}
 }

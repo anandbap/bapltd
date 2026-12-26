@@ -13,6 +13,7 @@ import (
 
 	"bap-controlplane/internal/authz"
 	"bap-controlplane/internal/instances"
+	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/svid"
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
@@ -65,6 +66,13 @@ func (s *Server) staticBundleFor(trustDomain string) (jose.JWKS, bool) {
 	b, ok = s.federatedBundles[trustDomain]
 	s.federatedMu.RUnlock()
 	return b, ok
+}
+
+// federatedFingerprint is what an approval of a federated workload names: its SPIFFE ID, since there
+// is no code here to hash.
+func federatedFingerprint(spiffeID string) string {
+	sum := sha256.Sum256([]byte("spiffe-id:" + spiffeID))
+	return hex.EncodeToString(sum[:])
 }
 
 // tryFederatedSVIDExchange checks whether subjectToken is a JWT-SVID from a configured federated
@@ -191,7 +199,8 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 			raw, _ := json.Marshal(dpopRes.JWK)
 			key = base64.StdEncoding.EncodeToString(raw)
 		}
-		inst, err = s.instances.Register(instances.Request{Host: agentID, Definition: "federated-" + td, JKT: dpopRes.JKT, PublicKey: key, Claim: instances.AssuranceProcess})
+		inst, err = s.instances.Register(instances.Request{Host: agentID, Definition: "federated-" + td, JKT: dpopRes.JKT, PublicKey: key, Claim: instances.AssuranceProcess,
+			Fingerprint: federatedFingerprint(svidClaims.Sub)})
 		if err != nil {
 			writeOAuthError(w, http.StatusForbidden, "access_denied", err.Error())
 			return true
@@ -201,6 +210,14 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		s.recordAgentCall(inst, action, d.Identifier, "Instance is revoked")
 		writeOAuthError(w, http.StatusForbidden, "access_denied", errInstanceRevoked.Error())
 		return true
+	}
+	// Being listed lets a workload ask. An admin still approves it, like any other agent.
+	caller := policy.RoleCaller{Name: inst.Definition, Fingerprint: inst.Fingerprint, Host: inst.Host}
+	if decision, _ := s.policyStore.AgentDecision(caller); decision == policy.DecisionUnknown && !s.stillTrusted(inst) {
+		if _, err := s.policyStore.RequestAgentApproval(caller, svidClaims.Sub); err != nil {
+			writeOAuthError(w, http.StatusForbidden, "access_denied", "agent approval required: the request could not be recorded: "+err.Error())
+			return true
+		}
 	}
 	if reason := s.grantRuleRefusal(inst, action, d.Identifier); reason != "" {
 		s.recordAgentCall(inst, action, d.Identifier, reason)

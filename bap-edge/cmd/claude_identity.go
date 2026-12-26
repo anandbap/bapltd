@@ -15,27 +15,78 @@ import (
 var claudeIdentityService = func() (string, error) { return ensureIdentityService(identityAddr("")) }
 
 // startClaude starts Claude with an agent instance of its own, so that it can be revoked. Claude's
-// tools do not share that identity. Without SPIRE, no identity failure stops Claude from starting.
+// tools do not share that identity. No identity, no start.
 func startClaude(build func() (*exec.Cmd, error)) (*exec.Cmd, error) {
 	child, err := build()
 	if err != nil {
 		return nil, err
 	}
-	err = startRegistered(child)
+	held, id, assurance, err := registerHeld(child, "claude", identityd.Ask{})
 	if err == nil {
-		return child, nil
+		// Said while Claude is still held, so that its screen does not draw over the line.
+		sayIdentity("32", fmt.Sprintf("identity %s (assurance %s)", id, assurance))
+		if err = held.Release(); err != nil {
+			held.Abort()
+		}
 	}
-	// SPIRE fails closed, except where an administrator has yet to approve the agent, as in identity run.
-	spire := os.Getenv("SPIFFE_ENDPOINT_SOCKET") != "" && os.Getenv("BAP_SPIRE") != "off"
-	if spire && !strings.Contains(err.Error(), "agent approval required") {
-		return nil, fmt.Errorf("Claude was not started: %w", err)
+	if err != nil {
+		return nil, fmt.Errorf("Claude was not started: %w", notApproved("claude", child.Path, err))
 	}
-	sayIdentity("31", fmt.Sprintf("NO IDENTITY, running without one: %v", err))
-	// A process's environment cannot be changed once it exists, so build it again.
-	if child, err = build(); err != nil {
-		return nil, err
+	return child, nil
+}
+
+// unapproved is a program the control plane would not give an identity, with its reason.
+type unapproved struct {
+	definition, program string // program is the file that was fingerprinted
+	refusal             *identityd.Refusal
+}
+
+func (u *unapproved) Error() string { return u.refusal.Error() }
+func (u *unapproved) Unwrap() error { return u.refusal }
+
+// notApproved keeps what was launched with a refusal that can be acted on.
+func notApproved(definition, program string, err error) error {
+	var ref *identityd.Refusal
+	if errors.As(err, &ref) {
+		return &unapproved{definition, program, ref}
 	}
-	return child, child.Start()
+	return err
+}
+
+// registerHeld starts child suspended and registers it, as `bapedge identity run` does. On success the
+// caller releases or aborts the held process; on failure it is already gone.
+func registerHeld(child *exec.Cmd, definition string, ask identityd.Ask) (*identityd.Held, string, string, error) {
+	if !identityd.Supported {
+		return nil, "", "", errors.New("agent instances are not implemented on this platform")
+	}
+	addr, err := claudeIdentityService()
+	if err != nil {
+		return nil, "", "", err
+	}
+	if child.Env == nil {
+		child.Env = os.Environ()
+	}
+	child.Env = append(child.Env, identityd.AddrEnv+"="+addr)
+	held, err := identityd.StartHeld(child)
+	if err != nil {
+		return nil, "", "", err
+	}
+	reply, err := startAgent(addr, definition, child.Process.Pid, ask)
+	var inst struct {
+		ID        string `json:"instance_id"`
+		Assurance string `json:"assurance"`
+	}
+	if err == nil {
+		_ = json.Unmarshal(reply, &inst)
+		if !strings.HasPrefix(inst.ID, "spiffe://") {
+			err = fmt.Errorf("the identity service returned no SPIFFE ID (%q)", inst.ID)
+		}
+	}
+	if err != nil {
+		held.Abort()
+		return nil, "", "", err
+	}
+	return held, inst.ID, inst.Assurance, nil
 }
 
 // sayIdentity prints a launch line, in the ANSI colour when stderr is a terminal and NO_COLOR is unset.
@@ -45,35 +96,4 @@ func sayIdentity(colour, message string) {
 		line = "\x1b[" + colour + "m" + line + "\x1b[0m"
 	}
 	fmt.Fprintln(os.Stderr, line)
-}
-
-// startRegistered holds child until it is registered, as `bapedge identity run` does.
-func startRegistered(child *exec.Cmd) error {
-	if !identityd.Supported {
-		return errors.New("agent instances are not implemented on this platform")
-	}
-	addr, err := claudeIdentityService()
-	if err != nil {
-		return err
-	}
-	child.Env = append(child.Env, identityd.AddrEnv+"="+addr)
-	held, err := identityd.StartHeld(child)
-	if err != nil {
-		return err
-	}
-	reply, err := startAgent(addr, "claude", child.Process.Pid)
-	if err == nil {
-		// Said while Claude is still held, so that its screen does not draw over the line.
-		var inst struct {
-			ID        string `json:"instance_id"`
-			Assurance string `json:"assurance"`
-		}
-		_ = json.Unmarshal(reply, &inst)
-		sayIdentity("32", fmt.Sprintf("identity %s (assurance %s)", inst.ID, inst.Assurance))
-		err = held.Release()
-	}
-	if err != nil {
-		held.Abort()
-	}
-	return err
 }

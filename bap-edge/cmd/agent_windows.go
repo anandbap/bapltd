@@ -21,28 +21,38 @@ import (
 )
 
 func runBoxedAgent(o agentOptions) error {
+	if o.onEnd == nil {
+		o.onEnd = func() {}
+	}
+	defer o.onEnd()
 	if o.confine || o.bapsh {
 		return errors.New("--bapsh and --confine require Linux Landlock/mount overlays and are not yet supported on Windows")
 	}
 	if pathContains(o.profile.Workspace, state.Dir()) {
 		return fmt.Errorf("the workspace %s contains BAP's own state folder (%s); use a project folder", o.profile.Workspace, state.Dir())
 	}
-	addr, err := ensureIdentityService(identityAddr(o.addr))
-	if err != nil {
-		return err
-	}
-	data, err := identityd.Do(addr, "/v1/socket", nil)
-	if err != nil {
-		return fmt.Errorf("%w\nIf the identity service was started by an older bapedge, restart it", err)
-	}
-	var svc struct {
-		Socket string `json:"socket"`
-	}
-	if json.Unmarshal(data, &svc) != nil || svc.Socket == "" {
-		return errors.New("the identity service did not say where its socket for boxed agents is")
+	// An unapproved program is not registered, so it gets no identity service and no socket to it.
+	var addr, socket string
+	if o.localID == "" {
+		var err error
+		if addr, err = ensureIdentityService(identityAddr(o.addr)); err != nil {
+			return err
+		}
+		data, err := identityd.Do(addr, "/v1/socket", nil)
+		if err != nil {
+			return fmt.Errorf("%w\nIf the identity service was started by an older bapedge, restart it", err)
+		}
+		var svc struct {
+			Socket string `json:"socket"`
+		}
+		if json.Unmarshal(data, &svc) != nil || svc.Socket == "" {
+			return errors.New("the identity service did not say where its socket for boxed agents is")
+		}
+		socket = svc.Socket
 	}
 
 	self, err := os.Executable()
+
 	if err != nil {
 		return err
 	}
@@ -73,7 +83,10 @@ func runBoxedAgent(o agentOptions) error {
 	}
 
 	resolvedCmd := append([]string(nil), o.command...)
-	readable := []string{self, filepath.Dir(svc.Socket)}
+	readable := []string{self}
+	if socket != "" {
+		readable = append(readable, filepath.Dir(socket))
+	}
 	if exe, lerr := exec.LookPath(resolvedCmd[0]); lerr == nil {
 		if abs, aerr := filepath.Abs(exe); aerr == nil {
 			exe = abs
@@ -95,6 +108,10 @@ func runBoxedAgent(o agentOptions) error {
 	}
 
 	argv := resolvedCmd
+	if o.noChildren {
+		// First, where ParseShimArgs looks for it. The shim sets this on the agent, not on itself.
+		shimArgs = append([]string{"--no-children"}, shimArgs...)
+	}
 	if len(shimArgs) > 0 {
 		argv = append(append([]string{self, "__shim"}, shimArgs...), "--")
 		argv = append(argv, resolvedCmd...)
@@ -120,7 +137,6 @@ func runBoxedAgent(o agentOptions) error {
 	}
 
 	env := []string{
-		identityd.AddrEnv + "=unix:" + svc.Socket,
 		"HOME=" + sandboxHome,
 		"USERPROFILE=" + sandboxHome,
 		"CODEX_HOME=" + sandboxCodexHome,
@@ -170,14 +186,20 @@ func runBoxedAgent(o agentOptions) error {
 		return err
 	}
 
+	pins, writable := protect.Pins, []string{o.profile.Workspace, runDir, sandboxHome}
+	if socket != "" {
+		pins, writable = append(pins, socket), append(writable, socket)
+		env = append(env, identityd.AddrEnv+"=unix:"+socket)
+	}
+
 	proc, err := appcontainer.Start(appcontainer.Options{
 		// The identity socket is shared by every agent: connecting is needed, deleting it is not.
-		Pin: append(protect.Pins, svc.Socket), DenyWrite: protect.ReadOnly, DenyRead: protect.Secrets,
+		Pin: pins, DenyWrite: protect.ReadOnly, DenyRead: protect.Secrets,
 		Name:     profileName,
 		Dir:      o.profile.Workspace,
 		Env:      env,
 		Argv:     argv,
-		Writable: []string{o.profile.Workspace, runDir, sandboxHome, svc.Socket},
+		Writable: writable,
 		Readable: readable,
 		Stdin:    os.Stdin,
 		Stdout:   os.Stdout,
@@ -188,31 +210,35 @@ func runBoxedAgent(o agentOptions) error {
 	}
 	defer proc.Close()
 
-	data, err = startAgent(addr, o.definition, proc.PID())
-	if err != nil {
-		proc.Kill()
-		return err
-	}
-	var started struct {
-		ID string `json:"instance_id"`
-	}
-	if json.Unmarshal(data, &started) != nil || started.ID == "" {
-		proc.Kill()
-		return errors.New("the identity service did not return the new agent's ID")
-	}
-	if usable, err := agentUsable(addr, started.ID); err != nil || !usable {
-		proc.Kill()
-		if err == nil {
-			err = errors.New("the agent was revoked before it started")
+	var stopWatch = func() {}
+	if o.localID == "" {
+		data, err := startAgent(addr, o.definition, proc.PID(), identityd.Ask{RequestApproval: true})
+		if err != nil {
+			proc.Kill()
+			return err
 		}
-		return fmt.Errorf("cannot watch for this agent being revoked: %w", err)
+		var started struct {
+			ID string `json:"instance_id"`
+		}
+		if json.Unmarshal(data, &started) != nil || started.ID == "" {
+			proc.Kill()
+			return errors.New("the identity service did not return the new agent's ID")
+		}
+		if usable, err := agentUsable(addr, started.ID); err != nil || !usable {
+			proc.Kill()
+			if err == nil {
+				err = errors.New("the agent was revoked before it started")
+			}
+			return fmt.Errorf("cannot watch for this agent being revoked: %w", err)
+		}
+		stopWatch = superviseAgent(addr, started.ID, proc.Kill)
 	}
 	if err := proc.Release(); err != nil {
+		stopWatch()
 		proc.Kill()
 		return err
 	}
 
-	stopWatch := superviseAgent(addr, started.ID, proc.Kill)
 	code, err := proc.Wait(0)
 	stopWatch()
 	if err != nil {
@@ -223,6 +249,7 @@ func runBoxedAgent(o agentOptions) error {
 		proc.Close()
 		cleanup()
 		os.RemoveAll(runDir)
+		o.onEnd()
 		os.Exit(code)
 	}
 	return nil

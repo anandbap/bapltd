@@ -4,6 +4,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"bap-edge/pkg/version"
@@ -200,6 +201,11 @@ func HumanOnlyBAPCommand(command string) (string, bool) {
 				case "add", "update", "scan", "unpin", "clear", "reset":
 					return "pin " + toks[i+2], true
 				}
+			}
+		case "config":
+			// Who runs approval-tier commands is a human decision; showing it is harmless.
+			if slices.Contains(toks[i+2:], "approval") || slices.Contains(toks[i+2:], "--approval") {
+				return "config set approval", true
 			}
 		case "zsp":
 			// An agent never writes its own permit: the broker issues one or raises a request.

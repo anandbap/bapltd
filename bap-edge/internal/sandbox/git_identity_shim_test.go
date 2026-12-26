@@ -12,6 +12,19 @@ import (
 	"time"
 )
 
+// removeWhenReleased deletes an executable a test has just run. Windows, or its antivirus, can hold it
+// for longer than t.TempDir's own cleanup waits, which failed tests that had passed.
+func removeWhenReleased(t *testing.T, path string) {
+	t.Cleanup(func() {
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+			err := os.Remove(path)
+			if err == nil || os.IsNotExist(err) || time.Now().After(deadline) {
+				return // TempDir reports a file that is still held
+			}
+		}
+	})
+}
+
 func TestMain(m *testing.M) {
 	// Run a real executable as a PATH shim on every platform, including Windows.
 	if os.Getenv("BAP_TEST_GIT_IDENTITY_SHIM") == "1" {
@@ -45,6 +58,7 @@ func TestGitIdentityLookupDoesNotReenterBrokerShim(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
+	removeWhenReleased(t, filepath.Join(dir, name))
 	if err := os.WriteFile(filepath.Join(dir, name), binary, 0700); err != nil {
 		t.Fatal(err)
 	}

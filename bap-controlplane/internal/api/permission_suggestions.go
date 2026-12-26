@@ -131,7 +131,7 @@ func buildPermissionSuggestions(events []audit.Event, tiers map[string]string, n
 			a.users[who] = true
 		}
 		switch d := strings.ToLower(e.Decision); {
-		case d == "pending_approval":
+		case d == "pending_approval" || d == "handed_off":
 			a.usage.Pending++
 			if e.SessionID != "" {
 				a.pendSessions[e.SessionID] = true

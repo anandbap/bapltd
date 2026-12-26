@@ -32,6 +32,7 @@ import threading
 import time
 
 import grant_demo as g  # the narration and server helpers of the grant demo; also sets sys.path
+import _instance
 from _instance import register
 from _presenter import dpop_proof, new_presenter_key
 from cryptography import x509
@@ -183,6 +184,7 @@ class ControlPlane:
     def __init__(self, url, admin_token):
         self.url = url
         self.admin = {"X-BAP-Admin-Token": admin_token}
+        _instance.ADMIN_TOKEN = admin_token  # agents need approval; this demo plays the admin
 
     def enroll_host(self):
         host_key, public_key = new_presenter_key()

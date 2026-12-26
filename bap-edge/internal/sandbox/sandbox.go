@@ -375,17 +375,21 @@ func RunSandboxedCommandWithOptions(cmdStr, shell string, options ExecOptions) E
 	cmd.Env = append(cmd.Env, "BAP_IN_BROKER=1")
 
 	// Inject Corporate Mirror Supply-Chain Environment (Nexus / Artifactory)
+	nexus := strings.TrimRight(os.Getenv("BAP_NEXUS_URL"), "/")
+	if nexus == "" {
+		nexus = "http://nexus.corp.internal"
+	}
 	nexusMaven := os.Getenv("BAP_NEXUS_MAVEN_URL")
 	if nexusMaven == "" {
-		nexusMaven = "http://nexus.corp.internal/repository/maven-public/"
+		nexusMaven = nexus + "/repository/maven-public/"
 	}
 	nexusNPM := os.Getenv("BAP_NEXUS_NPM_URL")
 	if nexusNPM == "" {
-		nexusNPM = "http://nexus.corp.internal/repository/npm-group/"
+		nexusNPM = nexus + "/repository/npm-group/"
 	}
 	nexusPyPI := os.Getenv("BAP_NEXUS_PYPI_URL")
 	if nexusPyPI == "" {
-		nexusPyPI = "http://nexus.corp.internal/repository/pypi-group/simple"
+		nexusPyPI = nexus + "/repository/pypi-group/simple"
 	}
 
 	cmd.Env = append(cmd.Env,

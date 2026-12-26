@@ -39,6 +39,7 @@ try:
     from grant_demo import (ADMIN_TOKEN, EXE, GATEWAY_TOKEN, RECORDS, ROOT, SECRET, TOKEN_EXCHANGE,  # noqa: E402
                             build_binaries, c, free_port, wait_healthy)
     from grant_demo import call as _send  # noqa: E402
+    from _approval import approve_first, approve_pending  # noqa: E402
     from _presenter import (b64u, dpop_proof, jwk_thumbprint, new_presenter_key, parse_jws,  # noqa: E402
                             presenter_headers, public_jwk, sign_jws, token_claims)
 except ImportError as exc:  # pragma: no cover
@@ -257,6 +258,7 @@ def main():
                     body["parent_proof"] = dpop_proof(parent_key, "POST", reg_url, credential)
             if claim:
                 body["assurance_claim"] = claim
+            body.update(fingerprint="demo-" + definition, program=definition, request_approval=True)
             return call(reg_url, "POST", body, host_hdr if headers is None else headers)
 
         def instance_grant(inst, ikey, session, proof_key=None, max_uses=3):
@@ -271,6 +273,11 @@ def main():
 
         def jtxt(v):
             return short(json.dumps(v) if not isinstance(v, str) else v, 200)
+
+        # Approval is required: each program is refused once, which files a request the admin approves.
+        for definition in ("claude-code", "opencode", "refactorer"):
+            register(definition, *new_presenter_key())
+        approve_pending(cp, ADMIN_TOKEN)
 
         inst_defs = [("claude-code", "isess-A"), ("claude-code", "isess-B"), ("opencode", "isess-C")]
         insts, ikeys, igrants, iraw = [], [], [], []
@@ -459,6 +466,7 @@ def main():
                     cmd = [edge_bin, "identity", "run", "--definition", definition, "--addr", addr, "--",
                            sys.executable, agent_py, "--edge", edge_bin, "--dir", adir, "--name", name,
                            "--other", other, "--gateway", gw, "--resource", RECORDS] + (["--spawn"] if spawn else [])
+                    approve_first(cmd, cp, ADMIN_TOKEN, edge_env, tmp)
                     running.append(subprocess.Popen(cmd, env=edge_env, cwd=tmp, stdout=subprocess.PIPE,
                                                     stderr=subprocess.STDOUT, text=True))
 
@@ -483,6 +491,10 @@ def main():
                 who = {n: parse(read_result(n + ".who")) for n in ("A", "B")}
                 cross = {n: parse(read_result(n + ".cross")) for n in ("A", "B")}
                 own = {n: parse(read_result(n + ".own")) for n in ("A", "B")}
+                until = time.time() + 60  # the subagent asks to be approved too
+                while not os.path.exists(os.path.join(adir, "A.sub")) and time.time() < until:
+                    approve_pending(cp, ADMIN_TOKEN)
+                    time.sleep(0.5)
                 sub = parse(read_result("A.sub"))
                 a_id, b_id = who["A"].get("instance_id"), who["B"].get("instance_id")
                 record("P1", "P1", "each terminal gets its own instance identity",
@@ -587,49 +599,14 @@ def print_matrix(keep):
 
 def manual_walkthrough(k):
     """Leave everything running and tell the person how to try it with their own hands."""
-    pre = f'$env:BAP_STATE_DIR = "{k["state"]}"; $bap = "{k["edge"]}"; $addr = "{k["addr"]}"'
-    gw_url = k["gw"] + RECORDS
     print("\n" + c("1", "TRY IT BY HAND") + "  (servers are running on 127.0.0.1 only; Ctrl+C here stops them)")
     print(f"""
    control plane  {k['cp']}
    gateway        {k['gw']}
    identity svc   {k['addr']}
 
-   Open TWO more PowerShell windows. In EACH one, start an agent instance (it is a shell whose whole
-   process tree is one agent identity). Use a different --definition in each:
-
-     {pre}
-     & $bap identity run --definition claude-code --addr $addr -- powershell -NoExit      # window 1
-     & $bap identity run --definition opencode    --addr $addr -- powershell -NoExit      # window 2
-
-   Then, inside each of those shells:
-
-     $bap = "{k['edge']}"
-     & $bap identity whoami                    # your own instance ID and key; different in each window
-     $t = (& $bap identity grant --action financial.records.read --resource {RECORDS} --max-uses 5 | ConvertFrom-Json).grant.token
-     $t                                        # your grant: copy it, you will need it in the other window
-
-   Use your own grant at the gateway (works, HTTP 200):
-
-     $h = ($t | & $bap grant present --method GET --url {gw_url}) | ConvertFrom-Json
-     $hd = @{{}}; $h.psobject.Properties | % {{ $hd[$_.Name] = $_.Value }}
-     Invoke-RestMethod -Uri {gw_url} -Headers $hd
-
-   Now the attack. In window 2, paste window 1's grant and try to use it:
-
-     $stolen = '<paste window 1 grant here>'
-     $stolen | & $bap grant present --method GET --url {gw_url}
-        -> refused: "that grant is bound to a different key: it belongs to another instance"
-
-   And from THIS window (or any shell that is not inside an instance):
-
-     {pre}
-     & $bap identity whoami                    # -> refused: the caller is not inside a registered agent instance
-
-   Subagent, from inside window 1:
-
-     & $bap identity spawn --definition refactorer -- powershell -NoExit
-     & $bap identity whoami                    # in the new shell: shows "parent": window 1's instance
+   To try an agent by hand, run  .\\scripts\\try_identity.ps1  . Approval is always required: an agent is
+   approved by its script, so an interactive shell cannot be given an identity.
 
    See and revoke (from here; the admin token is the demo's throwaway):
 

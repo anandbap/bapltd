@@ -34,6 +34,10 @@ type agentOptions struct {
 	addr       string
 	bapsh      bool
 	confine    bool
+	noChildren bool // the agent may start no programs (Windows)
+	// localID marks an unapproved program: it is not registered and gets no identity socket.
+	localID string
+	onEnd   func() // called however the run ends (Windows)
 	profile    capability.Profile
 	command    []string
 }
@@ -45,7 +49,27 @@ func RunAgent(args []string) error {
 	if err != nil {
 		return err
 	}
+	opts.command = fullPaths(opts.command)
 	return runBoxedAgent(opts)
+}
+
+// fullPaths names the program, and a script it is given, in full: an approval is for their contents, and
+// the identity service reads them from the process's own command line.
+func fullPaths(command []string) []string {
+	out := append([]string(nil), command...)
+	if found, err := exec.LookPath(out[0]); err == nil {
+		if abs, err := filepath.Abs(found); err == nil {
+			out[0] = abs
+		}
+	}
+	if len(out) > 1 {
+		if st, err := os.Stat(out[1]); err == nil && st.Mode().IsRegular() {
+			if abs, err := filepath.Abs(out[1]); err == nil {
+				out[1] = abs
+			}
+		}
+	}
+	return out
 }
 
 func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
@@ -58,6 +82,7 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 	ws := fs.String("workspace", workspace, "The one folder the agent can write")
 	useBapsh := fs.Bool("bapsh", false, "Run the agent's shell commands through bapsh: each command is checked against your policy, and asks for approval where the policy says so")
 	confine := fs.Bool("confine", false, "Experimental: installed programs the agent starts are checked against your policy, and ask for approval where the policy says so. Includes --bapsh (needs Landlock). Not a boundary: the dynamic loader can still start readable binaries")
+	noChildren := fs.Bool("no-children", false, "Windows, experimental: the agent can start no programs at all, so it has no shell")
 	var allow, read, env stringList
 	fs.Var(&allow, "allow", "Internet host the agent may reach, such as its model's API (repeatable; default: none)")
 	fs.Var(&read, "read", "Extra folder the agent can read, such as a toolchain (repeatable)")
@@ -69,6 +94,12 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 		return agentOptions{}, errors.New(usage)
 	}
 	o := agentOptions{definition: *name, addr: *addr, bapsh: *useBapsh || *confine, confine: *confine, command: command}
+	if *noChildren {
+		if runtime.GOOS != "windows" {
+			return agentOptions{}, errors.New("--no-children is only implemented on Windows")
+		}
+		o.noChildren = true
+	}
 	if o.definition == "" {
 		o.definition = strings.TrimSuffix(filepath.Base(command[0]), ".exe")
 	}

@@ -46,7 +46,7 @@ func policyDecisionFor(decision, reason, approvedBy string, shadowDenied bool, s
 		return "deny"
 	}
 	switch decision {
-	case "pending_approval", "stepup_allow":
+	case "pending_approval", "stepup_allow", "handed_off":
 		return "approval_required"
 	case "deny":
 		if onlyNeedsApproval(reason) {
@@ -83,6 +83,20 @@ func recordPluginShadow(sessionID, client, operation, reason string) {
 		Timestamp: time.Now().UTC(), Source: client, FullCommand: operation,
 		Decision: "shadow_deny", PolicyDecision: policyDecisionFor("shadow_deny", "", "", true, reason),
 		Reason: "[AUDIT MODE VIOLATION] " + reason,
+	}
+	if err := audit.Log(&entry, ""); err != nil {
+		fmt.Fprintf(os.Stderr, "[bapedge] The audit record could not be written: %v\n", err)
+	}
+	_, _, _ = audit.Transmit(entry, config.ResolveEndpoints().ControlPlaneURL, "")
+}
+
+// recordPluginHandoff records a command the hook handed to a person. It did not run.
+func recordPluginHandoff(sessionID, client, command, reason string) {
+	userID, email, spiffeID := resolveLocalIdentity()
+	entry := audit.AuditEntry{
+		ReportingLayer: "hook", SessionID: sessionID, UserID: userID, UserEmail: email, SPIFFEID: spiffeID,
+		Timestamp: time.Now().UTC(), Source: client, FullCommand: command,
+		Decision: "handed_off", PolicyDecision: "approval_required", Reason: reason,
 	}
 	if err := audit.Log(&entry, ""); err != nil {
 		fmt.Fprintf(os.Stderr, "[bapedge] The audit record could not be written: %v\n", err)

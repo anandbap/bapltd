@@ -74,6 +74,9 @@ func claudeZSPHookResponse(event, sessionID string) UniversalHookResponse {
 		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is enforced for session %q. Submit routine command batches normally: BAP checks every operation and can automatically issue a short-lived, exact-batch grant when policy permits every effect. A batch containing push, publishing, destructive operations, credential access, unknown syntax or an unapproved effect is not automatically granted. Autonomous agents do NOT run 'bapedge zsp authorize': the broker evaluates policy and registers pending approval requests automatically. If BAP refuses a command without raising a request, stop and tell the developer.", sessionID)
 	}
 	ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it. If BAP raises a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself."
+	if hookHandoff() {
+		ctx += " " + handOverGuidance
+	}
 	return UniversalHookResponse{
 		Status:   "ok",
 		Continue: true,
@@ -3688,7 +3691,7 @@ func main() {
 		if isShadowMode() {
 			break // evaluated and recorded by the broker
 		}
-		if strings.HasPrefix(lowerCmd, rawExfil) ||strings.Contains(lowerCmd, " "+rawExfil) || strings.Contains(lowerCmd, "|"+rawExfil) || strings.Contains(lowerCmd, ";"+rawExfil) || strings.Contains(lowerCmd, "&"+rawExfil) {
+		if strings.HasPrefix(lowerCmd, rawExfil) || strings.Contains(lowerCmd, " "+rawExfil) || strings.Contains(lowerCmd, "|"+rawExfil) || strings.Contains(lowerCmd, ";"+rawExfil) || strings.Contains(lowerCmd, "&"+rawExfil) {
 			outputDecision("deny", fmt.Sprintf("Security Invariant Violation: Raw socket/network exfiltration utility %q is strictly forbidden", strings.TrimSpace(rawExfil)), "Raw network exfiltration blocked by BAP invariant policy")
 			return
 		}
@@ -4029,8 +4032,11 @@ func outputDecisionWithUpdatedInput(decision, reason, context string, updatedInp
 		recordAuditDenial(reason)
 		decision, reason, context = "allow", "", ""
 	}
-	if err := spoolFileHookDecision(decision, reason); err != nil {
-		fmt.Fprintln(os.Stderr, "[BAP TELEMETRY] Unable to retain file-hook evidence:", err)
+	// bapedge has already recorded a handover; a second record here would call it a denial.
+	if !strings.HasPrefix(reason, "ZeroStandingPrivilegeViolation: BAP HANDOFF:") {
+		if err := spoolFileHookDecision(decision, reason); err != nil {
+			fmt.Fprintln(os.Stderr, "[BAP TELEMETRY] Unable to retain file-hook evidence:", err)
+		}
 	}
 	if strings.EqualFold(decision, "deny") {
 		_ = spoolMCPObservation(activeMCPPayload, "denied")

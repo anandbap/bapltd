@@ -42,12 +42,13 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 try:
     from _presenter import (dpop_proof, host_proof_headers, jwk_thumbprint, new_presenter_key, parse_jws,  # noqa: E402
                             presenter_headers, public_jwk, token_claims, verify_jws)
+    import _instance  # noqa: E402
     from _instance import register  # noqa: E402
 except ImportError as exc:  # pragma: no cover
     sys.exit(f"Missing dependency ({exc}). Install it with:  python -m pip install cryptography")
 
 EXE = ".exe" if os.name == "nt" else ""
-ADMIN_TOKEN = "demo-admin-token-0123456789abcdef"
+ADMIN_TOKEN = _instance.ADMIN_TOKEN = "demo-admin-token-0123456789abcdef"
 GATEWAY_TOKEN = "demo-gateway-token-0123456789abcdef"
 SECRET = "demo-signing-secret-0123456789abcdef"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"

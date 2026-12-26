@@ -188,6 +188,7 @@ def main():
 
     try:
         import grant_demo as g
+        from _approval import approve_first
         from identity_demo import build_edge, _raw_params
         from _presenter import b64u, new_presenter_key, public_jwk
     except ImportError as exc:
@@ -336,7 +337,9 @@ def main():
         done = threading.Event()
         watcher = threading.Thread(target=administrator, args=(done,), daemon=True)
         watcher.start()
-        agent = subprocess.Popen([edge, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + agent_cmd,
+        launch = [edge, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + agent_cmd
+        approve_first(launch, cp, g.ADMIN_TOKEN, edge_env, tmp)
+        agent = subprocess.Popen(launch,
                                  env=edge_env, cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT)
         procs.append(agent)

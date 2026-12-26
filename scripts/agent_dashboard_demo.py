@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import grant_demo as g
+from _approval import approve_first
 from _presenter import b64u, new_presenter_key, public_jwk
 from codex_api_demo import BACKEND_TOKEN, OrdersAPI
 from identity_demo import _raw_params, build_edge
@@ -161,9 +162,11 @@ def main():
             time.sleep(0.2)
 
         calls_log = os.path.join(tmp, "calls.jsonl")
-        proc, out_path = start("agent", [edge, "identity", "run", "--definition", "support-bot", "--addr", addr, "--",
-                               sys.executable, os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
-                               "--tmp", tmp, "--log", calls_log, "--scripted-model", "--chat"], edge_env, subprocess.PIPE)
+        launch = [edge, "identity", "run", "--definition", "support-bot", "--addr", addr, "--",
+                  sys.executable, os.path.join(HERE, "langchain_agent.py"), "--gateway", gw, "--bapedge", edge,
+                  "--tmp", tmp, "--log", calls_log, "--scripted-model", "--chat"]
+        approve_first(launch, cp, g.ADMIN_TOKEN, edge_env, tmp)
+        proc, out_path = start("agent", launch, edge_env, subprocess.PIPE)
         agent = Agent(proc, calls_log, out_path)
 
         def overview():

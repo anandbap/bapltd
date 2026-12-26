@@ -37,8 +37,9 @@ func TestOnlyTheAgentsOwnKeyEndsIt(t *testing.T) {
 
 	pub, key, _ := ed25519.GenerateKey(rand.Reader)
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	approveProgram(t, s, "codex", "fp-codex")
 	code, out := call("/api/v1/instances/register", key, map[string]any{
-		"definition": "codex", "public_key": base64.StdEncoding.EncodeToString(pub)})
+		"fingerprint": "fp-codex", "definition": "codex", "public_key": base64.StdEncoding.EncodeToString(pub)})
 	var in struct {
 		ID string `json:"instance_id"`
 	}

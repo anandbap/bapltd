@@ -67,7 +67,7 @@ audits single runs, which a shared workload ID cannot express.
    are revoked; a parent waits for a running subagent. No expiry was added: the key lives
    only in the service, and every control-plane route that acts for an instance requires a
    proof from that key, so a record it never ends cannot be used. Run on Windows only.
-3. **Server-assigned definitions (partly done).** With `approve_agents` on, an approval is a
+3. **Server-assigned definitions (partly done).** Approval is always required, and an approval is a
    registration entry: the admin sets or renames the definition when deciding (`name`),
    `identity run` may state no name and get that one, and a name it does state must be
    approved. **Not done, needs a decision:** requiring entries by default. It would refuse an

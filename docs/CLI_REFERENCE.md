@@ -32,7 +32,7 @@ BAP delivers enterprise-grade defense-in-depth across 7 dedicated binaries:
 ## 2. `bap` / `bapedge` CLI Reference
 
 `bap` and `bapedge` are the primary workstation CLI. The Python `bap` entry point
-proxies the edge binary, with older launcher fallbacks; use `bapedge` when diagnosing
+proxies the edge binary; use `bapedge` when diagnosing
 which native command implementation ran. Windows accepts `bapedge.exe`.
 
 Go flag parsers generally stop at the first positional argument. Put flags before
@@ -55,7 +55,7 @@ machine or over HTTPS with certificate checking, and no redirect is followed. Us
 for administration and CI, not on a developer's machine where an agent runs. A
 workstation whose enrollment is rejected does not re-enroll by itself: sign in again,
 or ask an administrator for a one-time code.
-| `bap setup` | `[--app claude-code\|antigravity\|codex\|copilot\|opencode\|all] [--dir <workspace>] [--server <url>] [--force]` | Persistent workstation configuration and plugin installation. Defaults to `claude-code`; writes configuration, unlike process-scoped `bap claude`. Successful setup output does not prove a native client accepted its callbacks. |
+| `bap setup` | `[--app claude-code\|antigravity\|codex\|copilot\|opencode\|all] [--dir <workspace>] [--server <url>] [--force]` | Persistent workstation configuration and plugin installation. Defaults to `claude-code`; writes configuration, unlike process-scoped `bap run claude`. Successful setup output does not prove a native client accepted its callbacks. |
 | `bap enable` | Same flags as `setup` | Alias dispatch to the setup implementation; does not itself start the daemon. |
 | `bap doctor` | `[--fix] [--repair-policy] [--hook-copies-json]` | Inspect environment and hook copies; repair flags can mutate state. Health/readiness does not prove five-layer participation. |
 | `bap onboarding begin` | *(none)* | Create a bounded reporting probe and print a prompt for the human to submit in a supported native Claude session. |
@@ -70,27 +70,24 @@ is contained by an OS boundary. Native-hook support depends on the host integrat
 received broker/MCP requests are evaluated independently when native hooks are absent.
 
 ```powershell
-bap agy [args...]             # Launch Google Antigravity CLI (agy) under active governance
-bap antigravity [args...]     # Alias for 'bap agy'
-bap claude [args...]          # Launch Claude Code CLI under active governance
-bap claude-code [args...]     # Alias for 'bap claude'
-bap codex [args...]           # Launch OpenAI Codex CLI under active governance
-bap copilot [args...]         # Launch GitHub Copilot CLI
-bap opencode [args...]        # Launch OpenCode CLI
+bap run claude [args...]      # Launch Claude Code CLI under active governance
+bap run claude-code [args...] # Alias
 ```
 
 **Common Launcher Flags:**
 * `--server=<url>`: Override control plane URL for this session (defaults to global setting in `bap-config.json`).
 * `--no-hooks`: Restricted development option in the shared parser; requires developer override. The deterministic Claude launcher rejects it even with override.
 
-Aliases: `openai-codex`, `github-copilot`, and `open-code` map to their respective
-launchers. Claude owns `--settings` and `--setting-sources`; downstream flags that
+Claude does not start without an identity. `bap run` does not support Codex, Copilot,
+OpenCode or Antigravity yet: their hooks are not verified.
+Claude owns `--settings` and `--setting-sources`; downstream flags that
 conflict with its registration ownership are rejected. It selects one effective BAP
 registration per lifecycle event, reuses managed registrations, preserves source
 files, and cleans owned temporary journals on exit or later stale-owner recovery.
 Ordinary user preferences such as `autoUpdatesChannel` survive duplicate-hook
 reconciliation. Mandatory managed conflicts remain explicit errors. Network/5xx
-outages retain local session enforcement and queued reporting; revocation, missing
+outages during a session retain local enforcement and queued reporting; a new launch needs
+the control plane, for the identity. Revocation, missing
 authority and enrollment failures are not converted into permission to run.
 
 #### `bap client`
@@ -100,7 +97,6 @@ authority and enrollment failures are not converted into permission to run.
 | `bap client login` / `logout` | Authenticate the workstation with the corporate IdP (OIDC device flow), or deregister it and purge credentials. |
 | `bap client status` | Inspect local client sessions and layer compliance. |
 | `bap client list` | List supported AI coding clients and integration status. |
-| `bap client claude\|agy\|codex\|copilot\|opencode` | Launch that CLI in the governed sandbox (same as the top-level launchers above). |
 
 ### 2.3 Daemon & Service Lifecycle
 
@@ -123,6 +119,7 @@ authority and enrollment failures are not converted into permission to run.
 | `bap sync` | `[--server <url>] [--policy-dir <path>] [--agent-id <id>]` | Synchronize the signed policy cache. |
 | `bap config` | `show` | Display resolved control plane, API gateway, trust domain, and enforcement mode. |
 | `bap config` | `set [--server <url>] [--gateway <url>] [--envoy <url>] [--mode enforce\|audit] [--global]` | Update endpoints and mode. Endpoints may be set in a local file. The **mode** is honoured only from workstation-level config (state config, `~/.bap`, `ProgramData`/`/etc/bap`, managed lock); a repository `bap-config.json` that asks for `audit` is ignored and shown under `ignored_sources` in `bap status`. |
+| `bap config` | `set [--global] approval handoff\|ask` | Who runs a command that needs approval. `handoff` (default): the agent does not run it; it lists the commands for a person. `ask`: a pending request is raised and the agent retries once approved. Under `handoff`, `git add`, `commit` and `stash` are handed over too. Only a person can change it; it is read from workstation-level config only. |
 | `bap policy` | `show` · `test "<command>"` | **Read only on a workstation, no administrator token.** `show` prints the signed permission toggles in force here (after a sync). `test` explains which rule decides each part of a command. `set`, `preset`, `reset` and `suggest` are refused here: they are control plane matters. |
 
 #### Policy administration (`bapcontrolplane policy`)
@@ -195,7 +192,7 @@ A quoted command with no unquoted operator runs directly with an exact argument 
 2. **Authority & Credential Shielding:** Arguments referencing `.bap`, `.bapstate`, cryptographic pins, `.env`, `.aws/credentials`, or private keys are denied fail-closed with zero policy evaluation.
 3. **Read-Only Exemption:** Workspace inspection (`git status`, `git log`, `git diff`, directory listing) executes without burning grants.
 4. **Broker-Mediated ZSP Evaluation:** For mutating or privileged actions, `bapsh` queries `authz.AuthorizeSessionCommandBatch`. If an active JIT grant exists or the batch qualifies for an automatic grant under Cedar policy, it consumes/executes without agent friction.
-5. **HITL Escalation:** If human approval is required, `bapsh` automatically registers a pending approval in the ZSP inbox (`req-xxxx`) and exits with instructions for the human operator (`bapedge zsp approve <id>`). Agents do not mint grants or approve requests directly.
+5. **HITL Escalation** (`approval ask`; under the default `handoff` the command is handed to a person and no request is raised)**:** If human approval is required, `bapsh` automatically registers a pending approval in the ZSP inbox (`req-xxxx`) and exits with instructions for the human operator (`bapedge zsp approve <id>`). Agents do not mint grants or approve requests directly.
 
 | Flag / Command | Usage | Description |
 |---|---|---|
@@ -422,7 +419,7 @@ and do not replace signed policy or corporate egress requirements.
 
 | Command | Flags / operands | Behavior |
 |---|---|---|
-| `bap run` | `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | Execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
+| `bap run` | `claude [args...]`, or `[--provider <provider>] [--print] [--image <image>] [--docker-network <name>] -- <command> [args...]` | An agent name launches it under governance; after `--`, execute with the selected boundary. `auto` selects AppContainer on Windows, bubblewrap on Linux, Seatbelt (native execution unverified) on macOS. Missing providers fail instead of running unsandboxed. `--print` renders a specification only. Docker defaults to network `none`; it is not the default provider. |
 | `bap egress list` | *(none)* | Show the current workspace profile and allowed destinations. |
 | `bap egress allow` | `<host[:port]>` or `<*.domain>` | Persist an operator-approved profile destination and approval event. A host without a port covers ports 80 and 443 only; name any other port (`db.example.com:5432`). Does not authorize bypassing a required enterprise gateway. |
 | `bap egress serve` | `[--addr <address>]` | Start the standalone profile proxy; default `127.0.0.1:3128`. A proxy alone does not close other network paths. |
@@ -505,7 +502,8 @@ operating system's connection table, not from anything the caller sends. Assuran
 |---|---|
 | `bapedge identity serve` | `[--listen 127.0.0.1:0] [--controlplane <url>] [--credentials <file>] [--binary-hash <sha256>] [--addr-file <file>]`; run the on-host identity service. `--listen` must be a loopback address. Prints its address. |
 | `bapedge identity run` | `--definition <name> [--addr <host:port>] -- <command...>`; register a new instance and run the command as its root process. Every descendant is that instance. Sets `BAP_IDENTITY_ADDR`. |
-| `bapedge agent` | Linux. `[--name <definition>] [--gateway http://127.0.0.1:<port>] [--allow <host>]... [--read <path>]... [--env <NAME>]... [--workspace <dir>] [--addr <host:port>] -- <command...>`; `identity run` inside a bubblewrap sandbox: workspace-only files, no network except the gateway and any `--allow` hosts. Revoking the instance stops its processes. Refuses to run without bubblewrap. |
+| `bapedge agent` | Linux. `[--name <definition>] [--gateway http://127.0.0.1:<port>] [--allow <host>]... [--read <path>]... [--env <NAME>]... [--workspace <dir>] [--addr <host:port>] -- <command...>`; `identity run` inside a bubblewrap sandbox: workspace-only files, no network except the gateway and any `--allow` hosts. Revoking the instance stops its processes. Refuses to run without bubblewrap. Windows only, experimental: `[--no-children]` starts the agent so that it can start no programs. |
+| `bapedge run` | `[--request-registration] <program> [args...]` runs a program under governance. An approved program gets a `spiffe://` identity. An unknown one asks to be registered and, until an admin approves it, runs restricted (Windows): a `local:` ID, no identity, no network but its model, the project folder only and no child programs. `-- <command>` is the plain sandbox. |
 | `bapedge identity spawn` | `--definition <name> -- <command...>`; from inside an instance, register a subagent whose parent is the caller's instance. A child is never above its parent's assurance. |
 | `bapedge identity whoami` | `[--wait <duration>]`; print the caller's instance ID, definition, key thumbprint and assurance. Refuses a caller that is not inside an instance. |
 | `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N] [--session <id>] [--audience <aud>] [--addr <host:port>]`; request a grant bound to the caller's own key. |

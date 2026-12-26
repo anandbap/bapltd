@@ -45,7 +45,7 @@ func TestASPIREIdentityAttestsAnInstanceOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body := map[string]any{"definition": definition, "public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "assurance_claim": "attested"}
+		body := map[string]any{"fingerprint": "fp-" + definition, "definition": definition, "public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "assurance_claim": "attested"}
 		if svidToken != "" {
 			body["spire_jwt_svid"] = svidToken
 		}
@@ -58,6 +58,10 @@ func TestASPIREIdentityAttestsAnInstanceOnce(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &in)
 		return w.Code, in
 	}
+
+	// Both are approved, so what is refused below is refused for the document.
+	approveProgram(t, s, "billing", "fp-billing")
+	approveProgram(t, s, "payroll", "fp-payroll")
 
 	// Claiming to be attested changes nothing without the document.
 	if code, in := register("billing", ""); code != http.StatusOK || in.Assurance == instances.AssuranceAttested {

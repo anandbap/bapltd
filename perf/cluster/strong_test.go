@@ -214,7 +214,7 @@ func (c cluster) spawn(t *testing.T, registerOn, delegateOn string, ws workstati
 	child := grant{key: newKey(t), session: unique("sess")}
 	registerURL := c.issuer.String() + "/api/v1/instances/register"
 	raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": child.key.std(), "assurance_claim": "process",
-		"proof": child.key.proof("POST", registerURL, ws.credential), "parent_instance": parent.instance,
+		"fingerprint": "perf-agent", "proof": child.key.proof("POST", registerURL, ws.credential), "parent_instance": parent.instance,
 		"parent_proof": parent.key.proof("POST", registerURL, ws.credential)})
 	r := c.call(t, registerOn, "POST", "/api/v1/instances/register", map[string]string{"Content-Type": "application/json",
 		"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", registerURL, ws.credential)}, string(raw))
@@ -328,7 +328,7 @@ func TestAnInstanceRevokedOnOneNodeIsRefusedByNodesThatKnewIt(t *testing.T) {
 		}
 		k := newKey(t)
 		raw, _ := json.Marshal(map[string]any{"definition": "perf-agent", "public_key": k.std(), "assurance_claim": "process",
-			"proof": k.proof("POST", registerURL, ws.credential), "parent_instance": parent.instance,
+			"fingerprint": "perf-agent", "proof": k.proof("POST", registerURL, ws.credential), "parent_instance": parent.instance,
 			"parent_proof": parent.key.proof("POST", registerURL, ws.credential)})
 		r := c.call(t, node, "POST", "/api/v1/instances/register", map[string]string{"Content-Type": "application/json",
 			"Authorization": "Bearer " + ws.credential, "X-BAP-Host-Proof": ws.key.proof("POST", registerURL, ws.credential)}, string(raw))

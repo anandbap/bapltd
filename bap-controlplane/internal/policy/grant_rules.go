@@ -24,16 +24,10 @@ type GrantRules struct {
 	// update, leaving it out keeps the current text, so a client that only edits Rules cannot remove
 	// a forbid. Send "" to clear it.
 	Cedar *string `json:"cedar,omitempty"`
-	// ApproveAgents refuses an identity to any program an admin has not approved. Like Cedar, leaving
-	// it out of an update keeps it, so editing rules cannot switch the gate off.
-	ApproveAgents *bool `json:"approve_agents,omitempty"`
 	// HostTrust limits enrolled workstations to the networks IT secures. Kept when left out of an
-	// update, like the two above. It is stored here so it shares their endpoint, audit and storage.
+	// update, like Cedar above. It is stored here so it shares their endpoint, audit and storage.
 	HostTrust *HostTrust `json:"host_trust,omitempty"`
 }
-
-// ApprovalRequired reports whether programs need an admin's approval to get an identity.
-func (g GrantRules) ApprovalRequired() bool { return g.ApproveAgents != nil && *g.ApproveAgents }
 
 // ErrGrantRule marks a rejected rule set.
 var ErrGrantRule = errors.New("invalid grant rule")
@@ -79,7 +73,7 @@ func (g GrantRules) Narrowed(next GrantRules) []string {
 }
 
 func normalizeGrantRules(in GrantRules) (GrantRules, error) {
-	out := GrantRules{Enforce: in.Enforce, Rules: []GrantRule{}, ApproveAgents: in.ApproveAgents}
+	out := GrantRules{Enforce: in.Enforce, Rules: []GrantRule{}}
 	var err error
 	if out.HostTrust, err = normalizeHostTrust(in.HostTrust); err != nil {
 		return out, err
@@ -117,7 +111,6 @@ func (s *Store) grantRulesLocked() GrantRules {
 	out := GrantRules{Rules: []GrantRule{}}
 	if s.grantRules != nil {
 		out.Enforce = s.grantRules.Enforce
-		out.ApproveAgents = s.grantRules.ApproveAgents
 		out.HostTrust = s.grantRules.HostTrust
 		out.Rules = append(out.Rules, s.grantRules.Rules...)
 		if s.grantRules.Cedar != nil {
@@ -169,9 +162,6 @@ func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
 	before = s.grantRulesLocked()
 	if keep {
 		next.Cedar = before.Cedar
-	}
-	if next.ApproveAgents == nil {
-		next.ApproveAgents = before.ApproveAgents
 	}
 	if next.HostTrust == nil {
 		next.HostTrust = before.HostTrust

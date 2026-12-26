@@ -597,7 +597,7 @@ if ($sessionsDict.Keys.Count -eq 0) {
     Write-Host "`n  Why? This occurs on a fresh or newly upgraded installation where the BAP ledger" -ForegroundColor White
     Write-Host "  has been initialized cleanly, but no governed agent actions have been run yet." -ForegroundColor White
     Write-Host "`n  Run any of the following to produce your first governed session:" -ForegroundColor Cyan
-    Write-Host "    1. bap claude (or bap codex)          - Launch an interactive governed agent session" -ForegroundColor Gray
+    Write-Host "    1. bap run claude                             - Launch a governed Claude session" -ForegroundColor Gray
     Write-Host "    2. bap exec `"git status`"               - Execute a command through the BAP Zero-Trust broker" -ForegroundColor Gray
     Write-Host "    3. powershell -File .\tests\test_claude_holistic.ps1  - Run the automated test suite" -ForegroundColor Gray
     Write-Host "`n  If you ran your agent in a specific workspace directory, specify it directly:" -ForegroundColor White

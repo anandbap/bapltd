@@ -27,7 +27,7 @@ bap install
 # Optional diagnostic helpers: bap install --debug
 bap login
 bap status
-bap claude
+bap run claude
 ~~~
 
 Use the organization's approved package mirror and configured pilot origin.
