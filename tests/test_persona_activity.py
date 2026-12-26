@@ -78,11 +78,12 @@ class TestPersonaAndActivityService(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp_dir = tempfile.mkdtemp(prefix="bap_persona_test_")
+        # Build, then run the binary: stopping `go run` on Windows leaves its server holding the port.
+        server = os.path.join(cls.tmp_dir, "server.exe" if os.name == "nt" else "server")
+        subprocess.run(["go", "build", "-o", server, "./cmd/server"], cwd=CONTROL_PLANE_DIR, check=True)
         cls.proc = subprocess.Popen(
             [
-                "go",
-                "run",
-                "./cmd/server",
+                server,
                 "-port",
                 str(CP_PORT),
                 "-admin-token",
@@ -118,6 +119,7 @@ class TestPersonaAndActivityService(unittest.TestCase):
                 cls.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 cls.proc.kill()
+                cls.proc.wait(timeout=3)
         if hasattr(cls, "tmp_dir") and os.path.exists(cls.tmp_dir):
             shutil.rmtree(cls.tmp_dir, ignore_errors=True)
 
