@@ -158,8 +158,8 @@ the PowerShell failure is not established.
 and runs no shell commands. This must be enforced and tested, not left to the failure above: a
 direct `git.exe` did run in the sandbox, so the sandbox alone does not stop programs being started.
 
-**Spike result, 2026-12-25 (Windows):** with `bapedge agent --no-children`, Claude reads, searches
-and edits, and its shell fails to start (`EUNKNOWN ... uv_spawn`). The unit test shows Windows
+**Spike result, 2026-12-25 (Windows):** with `bapedge agent --no-children`, Claude reads
+and edits, search fails (it needs a process of its own, seen in the first real restricted run), and its shell fails to start (`EUNKNOWN ... uv_spawn`). The unit test shows Windows
 refuses the child. Files-only restricted runs can be enforced this way. An npm-installed agent
 (`.cmd`) cannot run restricted.
 

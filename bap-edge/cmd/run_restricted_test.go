@@ -35,6 +35,9 @@ func TestRestrictedSandboxHoldsEveryLimit(t *testing.T) {
 	if n := len(o.command); n < 2 || o.command[n-2] != "--permission-mode" || o.command[n-1] != "default" || !slices.Contains(o.command, "evil.example") {
 		t.Errorf("command: %v", o.command)
 	}
+	if !slices.Contains(o.command, `{"disableAllHooks":true}`) || !slices.Contains(o.command, "Bash,PowerShell,Glob,Grep") {
+		t.Errorf("hooks or process tools left on: %v", o.command)
+	}
 	other, err := restrictedOptions("notepad", `C:\tools\notepad.exe`, nil, "local:h/notepad/1", ws)
 	if err != nil || len(other.profile.EgressAllow) != 0 {
 		t.Errorf("an unknown program reached the network: %v %v", other.profile.EgressAllow, err)
