@@ -245,7 +245,7 @@ func parseDirectBrokerExec(command string) (brokerCommand, error) {
 		}
 	}
 	if nestedBrokerExecution(parsed.Command) {
-		return none, brokerExecError("nested BAP execution is not permitted")
+		return none, brokerExecError("nested BAP execution is not permitted: do not nest bapedge inside bapedge exec; run the inner command directly")
 	}
 	return parsed, nil
 }

@@ -11,6 +11,7 @@ import (
 // not enough on its own: tests that clear it would fall through to the workstation's config files,
 // and `bap config set --mode audit` on a developer's machine would change their results.
 func TestMain(m *testing.M) {
+	actAsHookOrBapedge()
 	os.Setenv("BAP_ENFORCEMENT_MODE", "enforce")
 	os.Unsetenv("BAP_MODE")
 	cleanup := func() {}

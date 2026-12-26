@@ -71,9 +71,8 @@ func claudeZSPHookResponse(event, sessionID string) UniversalHookResponse {
 		sessionID, sessionID,
 	)
 	if os.Getenv("BAP_ZSP_AUTO_GRANTS") != "0" {
-		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is enforced for session %q. Submit routine command batches normally: BAP checks every operation and can automatically issue a short-lived, exact-batch grant when policy permits every effect. A batch containing push, publishing, destructive operations, credential access, unknown syntax or an unapproved effect is not automatically granted. Autonomous agents do NOT run 'bapedge zsp authorize': the broker evaluates policy and registers pending approval requests automatically. If BAP refuses a command without raising a request, stop and tell the developer.", sessionID)
+		ctx = fmt.Sprintf("BAP Zero Standing Privileges (ZSP) is enforced for session %q. Submit routine command batches normally. Do NOT run 'bapedge zsp authorize'. If BAP asks for approval, give the developer the command it shows and wait. Never approve anything yourself.", sessionID)
 	}
-	ctx += " Generic grants default to one use; ordinary workspace edits can use the separate fs:file:write workspace_edit class (at most 25 uses / 600 seconds under the default signed policy). Native Write/Edit callbacks for the same stable tool-use ID and complete input share one consumption; distinct calls spend separate edit uses. Do not mix interpreter execution into an edit grant. If a fresh grant is immediately reported burned, report the hook defect and stop the mint/retry loop; do not switch tools to bypass it. If BAP raises a pending approval, give the human its request ID and the exact bapedge zsp approve <request-id> command for their own terminal, then wait. Never approve it yourself."
 	if hookHandoff() {
 		ctx += " " + handOverGuidance
 	}
@@ -95,7 +94,11 @@ func claudeZSPHookResponse(event, sessionID string) UniversalHookResponse {
 }
 
 func emitClaudeZSPContext(event, sessionID string) {
-	data, _ := json.Marshal(claudeZSPHookResponse(event, sessionID))
+	resp := claudeZSPHookResponse(event, sessionID)
+	if !guidanceDue(event, sessionID, resp.HookSpecificOutput.AdditionalContext) {
+		resp = UniversalHookResponse{Status: "ok", Continue: true}
+	}
+	data, _ := json.Marshal(resp)
 	os.Stdout.Write(append(data, '\n'))
 	os.Exit(0)
 }
@@ -1784,6 +1787,13 @@ var subagentTools = map[string]bool{
 	"invoke_subagent": true, "run_subagent": true, "runsubagent": true,
 }
 
+// bapTools are BAP's own MCP tools under their bare names; its server checks each call itself.
+var bapTools = map[string]bool{
+	"bap_execute": true, "bap_explain_policy": true, "bap_status": true, "bap_write_file": true,
+	"bap_read_file": true, "bap_edit_file": true, "bap_list_dir": true, "bap_request_task_grant": true,
+	"bap_zsp_status": true,
+}
+
 func isSafeSubagentOrInspectionTool(toolLower string) bool {
 	if strings.Contains(toolLower, "search") || strings.Contains(toolLower, "subagent") ||
 		strings.Contains(toolLower, "agent") || strings.Contains(toolLower, "task") ||
@@ -3235,6 +3245,9 @@ func evaluateNativeToolWithBapedge(sessionID, callerSource, toolName, targetPath
 		callerSource = "claude-code"
 	}
 	args := []string{"check", "--source", callerSource, "--session-id", sessionID, "--json", "--tool", toolName, "--consume"}
+	if len(invocation) > 0 && isConnectorTool(toolName) && invocation[0].ToolInput.Command != "" {
+		args = append(args, "--argument-command", invocation[0].ToolInput.Command)
+	}
 	if len(invocation) > 0 && invocation[0].ToolUseID != "" {
 		args = append(args, "--tool-use-id", invocation[0].ToolUseID, "--tool-input-sha256", invocation[0].NativeInputDigest)
 	}
@@ -3268,7 +3281,7 @@ func evaluateNativeToolWithBapedge(sessionID, callerSource, toolName, targetPath
 	}
 	ctx := reason
 	if execResp.Suggestion != "" {
-		ctx = fmt.Sprintf("%s. SUGGESTION: %s", reason, execResp.Suggestion)
+		ctx = agentMessage(reason, execResp.Suggestion)
 	}
 	return false, reason, ctx
 }
@@ -3459,10 +3472,29 @@ func main() {
 
 	workspaceRoot := resolveWorkspaceRoot()
 
+	if isConnectorTool(payload.ToolName) {
+		if credential := credentialArgument(connectorArguments(payload.ToolInput)); credential != "" {
+			outputDecision("deny", fmt.Sprintf("Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
+			return
+		}
+		if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, "", payload); !ok {
+			outputDecision("deny", denyReason, ctxMsg)
+			return
+		}
+		outputDecision("allow", "", "Connector tool authorized by BAP policy")
+		return
+	}
+
 	// 4. Intercept direct file inspection/modification tools (Read, View, Edit, Write)
 	targetFile := payload.ToolInput.FilePath
 	if targetFile == "" {
 		targetFile = payload.ToolInput.Path
+	}
+	if targetFile == "" {
+		targetFile = payload.ToolInput.FilePathCamel
+	}
+	if targetFile == "" {
+		_ = json.Unmarshal(payload.ToolInput.Extra["notebook_path"], &targetFile)
 	}
 	if targetFile != "" {
 		normPath := strings.ToLower(filepath.ToSlash(targetFile))
@@ -3576,7 +3608,7 @@ func main() {
 
 		// Subagents & directory/search tools still require ZSP verification when targeting resources
 		if isSafeSubagentOrInspectionTool(toolLower) {
-			if !strings.HasPrefix(toolLower, "bap_") && !subagentTools[toolLower] {
+			if !bapTools[toolLower] && !subagentTools[toolLower] {
 				if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, targetFile, payload); !ok {
 					outputDecision("deny", denyReason, ctxMsg)
 					return
@@ -3586,9 +3618,17 @@ func main() {
 			return
 		}
 
-		// Allow any non-shell tool (e.g. MCP tools, model query tools)
+		// Any other non-shell tool is decided by bapedge under its own name.
 		if payload.ToolName != "" && !isShellTool(toolLower) {
-			outputDecision("allow", "", fmt.Sprintf("Non-shell tool %q not checked by this hook; another hook may still refuse it", payload.ToolName))
+			if credential := credentialArgument(connectorArguments(payload.ToolInput)); credential != "" {
+				outputDecision("deny", fmt.Sprintf("Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
+				return
+			}
+			if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, targetFile, payload); !ok {
+				outputDecision("deny", denyReason, ctxMsg)
+				return
+			}
+			outputDecision("allow", "", fmt.Sprintf("Tool %q authorized by BAP policy", payload.ToolName))
 			return
 		}
 
@@ -3953,7 +3993,7 @@ func main() {
 
 		contextMsg := reason
 		if execResp.Suggestion != "" {
-			contextMsg = fmt.Sprintf("%s. SUGGESTION: %s", reason, execResp.Suggestion)
+			contextMsg = agentMessage(reason, execResp.Suggestion)
 		}
 		outputDecision("deny", reason, contextMsg)
 	}
@@ -4122,6 +4162,11 @@ func outputDecisionWithUpdatedInput(decision, reason, context string, updatedInp
 		}
 	}
 
+	// The audit records above keep the full reason; the agent reads a self-contained notice once.
+	if decision == "deny" && isNotice(context) && !strings.Contains(reason, "Security Invariant Violation") && !strings.Contains(reason, "sensitive credential") && !strings.Contains(reason, "tampering") {
+		reason, context = context, ""
+	}
+
 	isAllowed := (decision == "allow")
 	resp.Allowed = &isAllowed
 	resp.PermissionDecision = decision
@@ -4139,9 +4184,15 @@ func outputDecisionWithUpdatedInput(decision, reason, context string, updatedInp
 			resp.Continue = &cont
 			resp.SystemMessage = fmt.Sprintf("[BAP ZERO-TRUST] Execution blocked: %s", reason)
 			if context != "" {
-				resp.HookSpecificOutput.AdditionalContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s. %s", reason, context)
+				if strings.HasPrefix(context, reason) {
+					resp.HookSpecificOutput.AdditionalContext = "BAP Zero-Trust Policy Decision: " + context
+				} else {
+					resp.HookSpecificOutput.AdditionalContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s. %s", reason, context)
+				}
 			} else {
-				resp.HookSpecificOutput.AdditionalContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s", reason)
+				if !isNotice(reason) {
+					resp.HookSpecificOutput.AdditionalContext = fmt.Sprintf("BAP Zero-Trust Policy Decision: %s", reason)
+				}
 			}
 		}
 		resp.Status = "blocked"

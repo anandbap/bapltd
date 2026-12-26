@@ -1,14 +1,14 @@
 package api
 
 import (
-	"sync/atomic"
-	"net/http/httptest"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 

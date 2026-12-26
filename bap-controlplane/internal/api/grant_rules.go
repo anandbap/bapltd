@@ -2,9 +2,8 @@ package api
 
 import (
 	"strings"
-	"time"
 
-	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/access"
 	"bap-controlplane/internal/instances"
 	"bap-controlplane/internal/policy"
 )
@@ -12,45 +11,65 @@ import (
 // grantRuleRefusal returns why the grant rules refuse this instance the operation, or "" when they
 // allow it. Every path that gives an agent instance authority must ask.
 func (s *Server) grantRuleRefusal(inst *instances.Instance, action, resource string) string {
-	reason := s.lineageRefusal(s.policyStore.GrantDecider(), inst, action, resource)
-	// A registration wide enough to ask for anything still gets one named operation at a time.
-	if strings.Trim(action, "*/ ") == "" || strings.Trim(resource, "*/ ") == "" {
-		reason = "a grant is for one action and resource: name both, and neither may be empty, * or /"
-	}
-	// Rechecked at every grant, so a block or an expiry also stops an agent already running.
-	if !s.stillTrusted(inst) {
-		reason = "agent approval required: " + inst.Definition + " is not approved"
-	}
-	if reason == "" {
-		return ""
-	}
-	if s.auditStore != nil {
-		_, _ = s.auditStore.Ingest([]audit.Event{{
-			Source: "controlplane-grants", Executable: "GRANT_RULES", FullCommand: "grant " + inst.ID,
-			Decision: "DENY", Reason: reason, Timestamp: time.Now().UTC().Format(time.RFC3339),
-		}})
+	// The kill switch and the host's scopes are checked where the grant is issued.
+	layer, reason := s.permissionRefusal(permissionQuery{inst: inst, action: action, resource: resource,
+		skipKillSwitch: true, skipScopes: true})
+	if layer != "" {
+		s.auditRefusal(layer, "GRANT_RULES", "grant "+inst.ID, reason)
 	}
 	return reason
 }
 
-// lineageRefusal asks the policies about the instance and about every instance above it. An agent
-// names the type of the subagents it starts, so a subagent's own type alone would let it pick up
-// whatever any other type is allowed.
-func (s *Server) lineageRefusal(d *policy.GrantDecider, inst *instances.Instance, action, resource string) string {
-	if reason := d.Refusal(grantSubject(inst), action, resource); reason != "" || !d.Enforced() {
-		return reason
-	}
-	for id, hops := inst.Parent, 0; id != ""; hops++ {
+// lineage returns the instance and every instance above it, or false if the chain cannot be resolved.
+func (s *Server) lineage(inst *instances.Instance) ([]*instances.Instance, bool) {
+	chain := []*instances.Instance{inst}
+	for id := inst.Parent; id != ""; {
 		ancestor, ok := s.instances.Get(id)
-		if !ok || hops >= 64 {
-			return "grant rules: the instance's parent chain cannot be resolved"
+		if !ok || len(chain) > 64 {
+			return nil, false
 		}
-		if reason := d.Refusal(grantSubject(ancestor), action, resource); reason != "" {
-			return reason + " (checked for " + ancestor.ID + ", which started this subagent)"
-		}
+		chain = append(chain, ancestor)
 		id = ancestor.Parent
 	}
-	return ""
+	return chain, true
+}
+
+// lineageRefusal asks the policies about the instance and about every instance above it. An agent
+// names the type of the subagents it starts, so a subagent's own type alone would let it pick up
+// whatever any other type is allowed. Where no rule permits a level, an approved access held at that
+// level or above may; used is the access relied on that ends first.
+func (s *Server) lineageRefusal(d *policy.GrantDecider, inst *instances.Instance, action, resource string) (refusal string, used *access.Request) {
+	if !d.Enforced() {
+		return "", nil
+	}
+	chain, ok := s.lineage(inst)
+	if !ok {
+		return "grant rules: the instance's parent chain cannot be resolved", nil
+	}
+	ids := make([]string, len(chain))
+	for i, level := range chain {
+		ids[i] = level.ID
+	}
+	for i, level := range chain {
+		subject := grantSubject(level)
+		reason := d.Refusal(subject, action, resource)
+		if reason == "" {
+			continue
+		}
+		if d.Unmatched(subject, action, resource) {
+			if held, ok := s.access.Held(ids[i:], action, resource); ok {
+				if used == nil || held.Until.Before(used.Until) {
+					used = &held
+				}
+				continue
+			}
+		}
+		if i > 0 {
+			reason += " (checked for " + level.ID + ", which started this subagent)"
+		}
+		return reason, nil
+	}
+	return "", used
 }
 
 // grantSubject is what the grant policies may know about an instance. All of it comes from the

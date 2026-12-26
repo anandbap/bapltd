@@ -38,21 +38,27 @@ func identityAddr(flagValue string) string {
 // RunIdentity implements `bapedge identity`: the on-host identity service and its clients.
 //
 //	bapedge identity serve                       run the service (holds instance keys in memory)
-//	bapedge identity run [--definition NAME] -- C  start C as an agent instance
+//	bapedge identity run [--definition NAME] [--env NAME] -- C  start C as an agent instance
 //	bapedge identity spawn [--definition NAME] -- C  start C as a subagent of the calling instance
+//	bapedge identity fingerprint PATH           what an admin adds so a native program may run as an agent
+//	bapedge identity scan DIR... > scan.json     list launch files there, to add in bulk on /agents
 //	bapedge identity whoami [--wait 5s]          which instance is this process in
 //	bapedge identity grant --action A --resource R   get a grant for this instance
 //	bapedge identity present --method M --url U < token   signed headers for a grant of this instance
 //	bapedge identity mcp --gateway URL           MCP server: lets the agent call APIs behind the gateway
 func RunIdentity(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: bapedge identity serve|run|spawn|whoami|grant|present")
+		return errors.New("usage: bapedge identity serve|run|spawn|fingerprint|scan|whoami|grant|present")
 	}
 	switch args[0] {
 	case "serve":
 		return identityServe(args[1:])
 	case "run":
 		return identityStart("/v1/start", args[1:])
+	case "scan":
+		return identityScan(args[1:])
+	case "fingerprint":
+		return identityFingerprint(args[1:])
 	case "spawn":
 		return identityStart("/v1/spawn", args[1:])
 	case "whoami":
@@ -69,7 +75,7 @@ func RunIdentity(args []string) error {
 		}
 		return runGrantPresent(args[1:], os.Stdin, os.Stdout)
 	default:
-		return fmt.Errorf("unknown identity command %q (want serve, run, spawn, whoami, grant or present)", args[0])
+		return fmt.Errorf("unknown identity command %q (want serve, run, spawn, fingerprint, whoami, grant or present)", args[0])
 	}
 }
 
@@ -166,27 +172,25 @@ func identityStart(path string, args []string) error {
 	fs := flag.NewFlagSet("identity run", flag.ContinueOnError)
 	definition := fs.String("definition", "", "What kind of agent this is; leave out where an admin's approval names it")
 	addrFlag := fs.String("addr", "", "Identity service address (default: $"+identityd.AddrEnv+" or the address file)")
+	var envNames stringList
+	fs.Var(&envNames, "env", "Also pass this environment variable to the agent (repeatable); its approval has to list it")
 	if err := fs.Parse(own); err != nil {
 		return err
 	}
 	if len(command) == 0 {
-		return errors.New("usage: bapedge identity run [--definition NAME] -- COMMAND [ARGS...]")
+		return errors.New("usage: bapedge identity run [--definition NAME] [--env NAME] -- COMMAND [ARGS...]")
 	}
 	addr, err := ensureIdentityService(identityAddr(*addrFlag))
 	if err != nil {
 		return err
 	}
-	// The service fingerprints a script from the process's own arguments, so it needs a full path.
-	if len(command) > 1 {
-		if st, err := os.Stat(command[1]); err == nil && st.Mode().IsRegular() {
-			if abs, err := filepath.Abs(command[1]); err == nil {
-				command[1] = abs
-			}
-		}
-	}
+	absoluteScript(command)
 	child := exec.Command(command[0], command[1:]...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
-	child.Env = append(os.Environ(), identityd.AddrEnv+"="+addr)
+	if child.Env, err = agentEnviron(envNames); err != nil {
+		return err
+	}
+	child.Env = append(child.Env, identityd.AddrEnv+"="+addr)
 	held, err := identityd.StartHeld(child)
 	if err != nil {
 		return err
@@ -287,6 +291,9 @@ func identityGrant(args []string) error {
 	data, err := identityd.Do(identityAddr(*addrFlag), "/v1/grant", map[string]any{
 		"action": *action, "resource": *resource, "session_id": *session, "audience": *audience, "max_uses": *maxUses})
 	if err != nil {
+		if strings.Contains(err.Error(), "is not allowed action") {
+			return fmt.Errorf("%w\nTo ask for it for a limited time: bapedge access request --action %q --resource %q --why \"...\"", err, *action, *resource)
+		}
 		return err
 	}
 	_, _ = os.Stdout.Write(data)
@@ -329,4 +336,55 @@ func presentViaIdentity(addr, method, uri, token string, body []byte, headers ma
 	}
 	_, err = out.Write(data)
 	return err
+}
+
+// absoluteScript gives the script in command its full path: the identity service fingerprints it from
+// the process's own arguments.
+func absoluteScript(command []string) {
+	at := identityd.ScriptIndex(command[0], command)
+	if at < 0 {
+		return
+	}
+	if st, err := os.Stat(command[at]); err == nil && st.Mode().IsRegular() {
+		if abs, err := filepath.Abs(command[at]); err == nil {
+			command[at] = abs
+		}
+	}
+}
+
+// identityFingerprint prints what an administrator adds so that a native program may have an identity.
+func identityFingerprint(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: bapedge identity fingerprint PATH")
+	}
+	path, err := filepath.Abs(args[0])
+	if err != nil {
+		return err
+	}
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	hash, err := identityd.ProgramFingerprint(path)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("program:     %s\nfingerprint: %s\n", path, hash)
+	return nil
+}
+
+// identityScan prints what an administrator can import on /agents. It approves nothing.
+func identityScan(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: bapedge identity scan DIR...")
+	}
+	found, truncated, err := identityd.Scan(args)
+	if err != nil {
+		return err
+	}
+	if truncated {
+		fmt.Fprintln(os.Stderr, "BAP: the list is cut short; scan smaller folders")
+	}
+	out := json.NewEncoder(os.Stdout)
+	out.SetIndent("", " ")
+	return out.Encode(found)
 }

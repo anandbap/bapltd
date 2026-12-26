@@ -7,6 +7,8 @@ const (
 	DecisionBlocked = "blocked"
 	DecisionPending = "pending"
 	DecisionUnknown = "unknown"
+	// A native program nobody added: it cannot ask, an administrator adds it first.
+	DecisionNotAdded = "not_added"
 )
 
 // Ask is what a launch wants beyond an identity.
@@ -32,7 +34,7 @@ func readRefusal(data []byte) *Refusal {
 		return nil
 	}
 	switch e.Decision {
-	case DecisionBlocked, DecisionPending, DecisionUnknown:
+	case DecisionBlocked, DecisionPending, DecisionUnknown, DecisionNotAdded:
 		return &Refusal{Decision: e.Decision, RequestID: e.RequestID}
 	}
 	return nil

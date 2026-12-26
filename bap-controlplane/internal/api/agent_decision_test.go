@@ -28,7 +28,7 @@ func TestRegistrationAnswersWithADecisionAndFilesOnlyWhenAsked(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw, _ := json.Marshal(map[string]any{"definition": name, "fingerprint": fingerprint, "program": name,
-			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "request_approval": ask,
+			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "request_approval": ask, "kind": "script",
 			"local_id": "local:wkstn-1/" + name + "/1234"})
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/instances/register", bytes.NewReader(raw))
 		r.Header.Set("Authorization", "Bearer "+host)
@@ -103,7 +103,7 @@ func TestALocalIDIsNeverAnIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		raw, _ := json.Marshal(map[string]any{"definition": "tool", "fingerprint": "v1", "program": "tool",
-			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "request_approval": true, "local_id": localID})
+			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "request_approval": true, "local_id": localID, "kind": "script"})
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/instances/register", bytes.NewReader(raw))
 		r.Header.Set("Authorization", "Bearer "+host)
 		w := httptest.NewRecorder()

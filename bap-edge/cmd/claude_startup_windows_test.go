@@ -110,6 +110,7 @@ func TestClaudeLaunchesChildWithDuplicateHooksAndUserPreferences(t *testing.T) {
 	output := filepath.Join(root, "child-started.json")
 	t.Setenv("BAP_CLAUDE_STARTUP_FIXTURE", "1")
 	t.Setenv("BAP_CLAUDE_STARTUP_OUTPUT", output)
+	t.Setenv("BAP_PASS_ENV", "BAP_CLAUDE_STARTUP_FIXTURE,BAP_CLAUDE_STARTUP_OUTPUT")
 	oldResolver := claudeExecutableResolver
 	claudeExecutableResolver = func() string { return os.Args[0] }
 	defer func() { claudeExecutableResolver = oldResolver }()

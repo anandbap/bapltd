@@ -5,26 +5,44 @@ import (
 	"testing"
 )
 
-func TestApprovalNoticeLeadsWithRequestIDAndCommand(t *testing.T) {
-	msg := ApprovalNotice("req-1a2b3c4d", "Action(s) cli:bash:exec require verified human approval.", "retry once approved.")
-	first := strings.SplitN(msg, "\n", 2)[0]
-	if !strings.Contains(first, "req-1a2b3c4d") || !strings.Contains(first, "bapedge zsp approve req-1a2b3c4d") {
-		t.Fatalf("first line must carry the request ID and the approve command, got %q", first)
+func TestApprovalNoticeIsThreeLinesWithOneRequestID(t *testing.T) {
+	msg := ApprovalNoticeFor(&PendingApproval{ID: "req-1a2b3c4d"}, "Action(s) cli:bash:exec require verified human approval.", "retry once approved.")
+	if !IsApprovalNotice(msg) {
+		t.Fatalf("not recognised as an approval notice: %q", msg)
 	}
-	if len(first) > 120 {
-		t.Fatalf("first line should stay short, got %d chars", len(first))
+	if n := strings.Count(msg, "\n"); n != 2 {
+		t.Fatalf("want three lines, got %d: %q", n+1, msg)
 	}
-	for _, want := range []string{"Pending Request ID: req-1a2b3c4d", "cli:bash:exec", "Do NOT run bapedge zsp authorize", "bapedge zsp approve req-1a2b3c4d --once"} {
+	if n := strings.Count(msg, "req-1a2b3c4d"); n != 1 {
+		t.Fatalf("want the request ID once, got %d: %q", n, msg)
+	}
+	for _, want := range []string{"cli:bash:exec", "Do NOT run bapedge zsp authorize", "Run: bapedge zsp approve req-1a2b3c4d"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("missing %q in %q", want, msg)
 		}
 	}
 }
 
+func TestAgentMessageSaysARefusalOnce(t *testing.T) {
+	reason := "ZeroStandingPrivilegeViolation: spiffe://bap.internal/role/claude/session/abc has no permit"
+	notice := "HUMAN APPROVAL REQUIRED: x\nRun: bapedge zsp approve req-1\nAGENT: ask."
+	if got := AgentMessage(reason, notice); got != notice {
+		t.Fatalf("a self-contained notice must stand alone, got %q", got)
+	}
+	got := AgentMessage(reason, "Try the trusted folder.")
+	if strings.Contains(got, "spiffe://") || !strings.Contains(got, "Try the trusted folder.") || !strings.Contains(got, "has no permit") {
+		t.Fatalf("got %q", got)
+	}
+	denied := []PairDecision{{Action: "fs:read", Resource: "r", RuleID: "one"}, {Action: "fs:read", Resource: "r", RuleID: "two"}}
+	if got := ActionList(denied); got != "fs:read on r" {
+		t.Fatalf("each action once without rules, got %q", got)
+	}
+}
+
 func TestApprovalNoticeForSessionHintOnlyWhenEligible(t *testing.T) {
 	eligible := &PendingApproval{ID: "req-sess1111", Command: "cd bap-edge; go test ./internal/authz"}
 	msg := ApprovalNoticeFor(eligible, "Action(s) cli:go:test require verified human approval.", "retry once approved.")
-	if !strings.Contains(msg, "bapedge zsp approve req-sess1111 --once") {
+	if !strings.Contains(msg, "add --once") {
 		t.Fatalf("expected the session tip for eligible command, got %q", msg)
 	}
 	if !strings.Contains(msg, "go test in bap-edge") {

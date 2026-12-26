@@ -102,7 +102,7 @@ func (s *Server) handleAdminSignIn(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to, http.StatusFound)
 }
 
-var adminChoicePage = template.Must(template.New("admin").Parse(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Administrator sign-in</title></head>
+var adminChoicePage = template.Must(template.New("admin").Parse(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Administrator sign-in</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>` + pageStyle + `</style></head>
 <body><h1>Administrator sign-in</h1><ul>{{range .}}<li><a href="/admin/signin?provider={{.}}">Sign in with {{.}}</a></li>{{end}}</ul></body></html>`))
 
 // adminSignInState reports whether a callback belongs to an administrator sign-in this browser started.

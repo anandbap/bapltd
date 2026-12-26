@@ -114,7 +114,7 @@ def serve(cp_url, creds, env, name):
 def agent(addr, env, mode, command=None):
     out = f"{tmp}/{mode}"
     os.makedirs(out)
-    command = command or [sys.executable, f"{tmp}/agent.py", EDGE, addr, out, mode]
+    command = command or [sys.executable, "-I", f"{tmp}/agent.py", EDGE, addr, out, mode]
     r = subprocess.run([EDGE, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + command,
                        env=env, cwd=tmp, capture_output=True, text=True, timeout=120)
     return out, r
@@ -164,9 +164,9 @@ try:
     addr = serve(cp, creds, edge_env, "identity")
 
     # Every program an agent is started as needs an admin's approval: each is refused once, then approved.
-    open(f"{tmp}/marker.sh", "w").write(f"echo ran > {tmp}/agent-ran\n")
-    open(f"{tmp}/exit.sh", "w").write("echo hello; exit 7\n")
-    for command in ([sys.executable, f"{tmp}/agent.py"], ["true"], ["sh", f"{tmp}/exit.sh"]):
+    open(f"{tmp}/marker.py", "w").write(f"open({tmp + '/agent-ran'!r}, 'w').write('ran')\n")
+    open(f"{tmp}/exit.py", "w").write("print('hello')\nraise SystemExit(7)\n")
+    for command in ([sys.executable, "-I", f"{tmp}/agent.py"], ["true"], [sys.executable, "-I", f"{tmp}/exit.py"]):
         approve_first([EDGE, "identity", "run", "--definition", "codex", "--addr", addr, "--"] + command,
                       cp, g.ADMIN_TOKEN, edge_env, tmp)
 
@@ -197,12 +197,12 @@ try:
     threading.Thread(target=slow.serve_forever, daemon=True).start()
     addr2 = serve(f"http://127.0.0.1:{slow.server_address[1]}", creds, edge_env, "identity2")
     marker = tmp + "/agent-ran"
-    out, r = agent(addr2, edge_env, "unregistered", ["sh", f"{tmp}/marker.sh"])
+    out, r = agent(addr2, edge_env, "unregistered", [sys.executable, "-I", f"{tmp}/marker.py"])
     check("the run is refused", r.returncode != 0, r.stderr.strip()[-300:])
     check("the agent never executed", not os.path.exists(marker), read(marker))
 
     print("5. ordinary things still work")
-    out, r = agent(addr, edge_env, "exitcode", ["sh", f"{tmp}/exit.sh"])
+    out, r = agent(addr, edge_env, "exitcode", [sys.executable, "-I", f"{tmp}/exit.py"])
     check("output and exit code come through", r.returncode == 7 and "hello" in r.stdout, f"exit={r.returncode} out={r.stdout!r} err={r.stderr[-300:]!r}")
 finally:
     for p in procs:

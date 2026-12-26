@@ -94,14 +94,14 @@ func TestPluginAllowsBrokerWrappedZSPAndCommandsButBlocksTampering(t *testing.T)
 	var parsed struct {
 		Continue           bool `json:"continue"`
 		HookSpecificOutput struct {
-			AdditionalContext string `json:"additionalContext"`
+			Reason string `json:"permissionDecisionReason"`
 		} `json:"hookSpecificOutput"`
 	}
 	if err := json.Unmarshal(outBytes, &parsed); err != nil {
 		t.Fatalf("invalid JSON emitted by plugin decision: %v (%s)", err, string(outBytes))
 	}
-	if !parsed.Continue || !strings.Contains(parsed.HookSpecificOutput.AdditionalContext, "git:status,git:log") {
-		t.Fatalf("expected continue=true and ZSP suggestion in additionalContext, got: %s", string(outBytes))
+	if !parsed.Continue || !strings.Contains(parsed.HookSpecificOutput.Reason, "git:status,git:log") {
+		t.Fatalf("expected continue=true and ZSP suggestion in permissionDecisionReason, got: %s", string(outBytes))
 	}
 
 	// 7. Leading PowerShell call operator `& "C:\Program Files\BAP\bapedge.exe"` must also unwrap cleanly.

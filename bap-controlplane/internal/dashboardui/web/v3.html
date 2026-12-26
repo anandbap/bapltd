@@ -397,6 +397,87 @@
     .stat .n { font-size: 40px; }
     .narrator { flex-direction: column; align-items: stretch; }
   }
+
+  /* Console skin: the same top bar, side menu, tables and controls as the /agents page. */
+  @media screen {
+    :root { --ink-3:#6b7382; --warn:#8f5608; --sel:#eaf0fd; --side:210px; --serif:var(--sans); }
+    body { font-size:14px; line-height:1.45; }
+    .wrap { max-width:none; padding:0 16px 0 calc(var(--side) + 16px); }
+    body:has(#ribbon:not([hidden])) { --rib:28px; }
+    .ribbon { position:sticky; top:0; z-index:19; height:28px; overflow:hidden; white-space:nowrap; }
+    header.top { position:sticky; top:var(--rib,0px); z-index:19; min-height:50px; margin:0 -16px 14px calc(-1 * var(--side) - 16px); padding:8px 16px; background:#14181f; color:#fff; }
+    .top .view-nav { position:fixed; left:0; top:calc(50px + var(--rib,0px)); bottom:0; width:var(--side); display:block; margin:0; padding:10px 8px; overflow:auto; background:var(--surface); border:0; border-right:1px solid var(--line); border-radius:0; box-shadow:none; }
+    .navgroup > span { display:block; padding:10px 10px 4px; font-size:11px; font-weight:700; letter-spacing:.09em; text-transform:uppercase; color:var(--ink-3); }
+    .navgroup:not(:has(> :is(button, a):not([hidden]))) { display:none; }
+    .wrap:not(:has(.navgroup:not([hidden]) > :is(button, a):not([hidden]))) { --side:0px; }
+    .view-nav .navgroup > :is(button, a) { display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; margin-bottom:2px; padding:7px 10px; border-radius:7px; box-shadow:none; color:var(--ink-2); font-size:13px; font-weight:600; text-align:left; }
+    .view-nav .navgroup > :is(button, a):hover { background:var(--bg); color:var(--ink); }
+    .view-nav .navgroup > button[aria-selected="true"] { background:var(--sel); color:var(--accent); box-shadow:none; }
+    .top .brand { color:#fff; }
+    .top .link { color:#cfd6e4; }
+    .top .menu-more { margin:0; padding:0; border:0; background:none; }
+    .view-nav:not(:has(.navgroup:not([hidden]) > :is(button, a):not([hidden]))) { display:none !important; }
+    .top .admin-toggle, .top .menu-more > summary, .top .seg button { border-radius:7px; }
+    .top .seg { border-radius:7px; }
+    .top .admin-popover, .top .menu-more-pop { color:var(--ink); }
+
+    h1 { font-size:19px; }
+    .panel, .stat, .verdict { border-radius:8px; }
+    .panel { padding:14px 16px; }
+    .verdict h1, .ws-hero h1 { font:600 20px/1.3 var(--sans) !important; letter-spacing:0 !important; }
+    button.btn, .btn { border-radius:7px; }
+    .btn { border:1px solid #c9c6bb; background:var(--surface); font-size:13px; padding:6px 14px; }
+    button.link { background:none; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:0; }
+    .drawer:not(.on) { box-shadow:none; }
+    input:not([type=checkbox]):not([type=radio]), select, textarea { font:inherit; font-size:13px; padding:6px 10px; border:1px solid #c9c6bb; border-radius:7px; background:var(--surface); }
+    main button:not([class]):not([role]):not([aria-pressed]) { font-size:13px; font-weight:600; padding:6px 14px; border:1px solid #c9c6bb; border-radius:7px; background:var(--surface); }
+    .scrollbox { background:var(--surface); }
+    .scrollbox table { width:100%; border-collapse:collapse; font-size:13.5px; }
+    .scrollbox th, .scrollbox td { padding:7px 10px; text-align:left; vertical-align:top; border-bottom:1px solid var(--line); }
+
+    table th, .cov th, .hist th { background:#eeece5; font-size:12px; letter-spacing:0; text-transform:none; color:var(--ink-2); white-space:nowrap; }
+    .cov th, .cov td, .hist th, .hist td { padding:7px 10px; }
+    .cov td { font-size:13.5px; }
+    tbody tr:hover { background:#faf9f6; }
+    /* Lists that grow scroll inside their box, with the headings kept in view. */
+    .scrollbox, .reg-table-wrap { max-height:65vh; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+    :is(.scrollbox, .reg-table-wrap) > table > thead th { position:sticky; top:0; z-index:1; }
+    .listsearch { display:block; min-width:260px; margin:8px 0; padding:6px 10px; font:inherit; font-size:13px; border:1px solid #c9c6bb; border-radius:7px; }
+    /* One page template on every screen: title and hint, compact numbers, tabs, table. */
+    .top { padding:9px 16px; }
+    .top .top-right { gap:10px; }
+    #who { font-size:13px; color:#cfd6e4; }
+    .top .admin-toggle, .top .menu-more > summary { border:1px solid #c9c6bb; background:var(--surface); color:var(--ink); font-size:13px; font-weight:600; padding:5px 12px; }
+    .menu-more-pop .seg { display:flex; margin-bottom:6px; }
+    .pagehead { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin-bottom:10px; }
+    .pagehead h1, #viewEvents h1, #viewAdmin > section > h1 { font-size:19px; margin:0; }
+    .pagehead .hint { color:var(--ink-3); font-size:12.5px; }
+    .pagehead .actions { margin-left:auto; display:flex; align-items:center; gap:8px; }
+    #viewEvents > .panel, #viewAdmin > .panel:first-child { background:none; border:0; border-radius:0; padding:0; box-shadow:none; }
+    .reg-table-wrap { background:var(--surface); }
+    body:has(#viewActivity[hidden]) #startDemo { display:none; }
+    .panel h2 { font:600 14px var(--sans); text-transform:none; letter-spacing:0; color:var(--ink); margin:0 0 10px; }
+    .panel, .stat, .verdict, .ws-kpi, .start-demo { box-shadow:none; }
+    .verdict { background:var(--surface); border:1px solid var(--line); padding:14px 16px; }
+    .verdict h1 { font-size:16px !important; margin:6px 0 !important; }
+    .stats, .ws-kpis { gap:12px; margin:0 0 12px; border:0; padding:0; }
+    .stat, .ws-kpi { border:1px solid var(--line); border-radius:8px; background:var(--surface); padding:10px 14px; }
+    .stats .stat .n, .ws-kpis .ws-kpi .n { font:600 22px/1.2 var(--sans) !important; letter-spacing:0; }
+    .stat .l, .ws-kpi .l { margin-top:2px; font-size:12.5px; }
+    .stat .h, .ws-kpi .h { font-size:12px; }
+    .seg.ws-filters { padding:0; border:1px solid #c9c6bb; border-radius:7px; overflow:hidden; background:var(--surface); box-shadow:none; }
+    .seg.ws-filters button { border:0; border-right:1px solid var(--line); border-radius:0; box-shadow:none; padding:5px 12px; }
+    .seg.ws-filters button[aria-pressed="true"] { background:var(--sel); color:var(--accent); box-shadow:none; }
+    #viewOBO .panel [style*="text-align:center"] { background:var(--bg) !important; border:1px solid var(--line) !important; border-radius:8px !important; }
+  }
+  @media screen and (max-width:900px) {
+    :root { --side:0px; }
+    header.top { position:static; }
+    .top .view-nav { position:static; order:3; flex:1 0 100%; width:auto; display:flex; gap:4px; overflow-x:auto; border:0; border-radius:8px; }
+    .navgroup { display:flex; gap:4px; flex:none; }
+    .navgroup > span { display:none; }
+    .view-nav .navgroup > :is(button, a) { width:auto; white-space:nowrap; }
+  }
 </style>
 <script src="/dashboard/defense-live.js"></script>
 </head>
@@ -408,16 +489,32 @@
   <header class="top" aria-label="Agent operations">
     <div class="brand"><i></i> Agent Watch <span class="badge" style="display:none">Agent operations</span></div>
     <div class="seg view-nav" role="tablist" aria-label="Dashboard Views">
-      <button id="navActivity" role="tab" aria-selected="true" type="button" title="AI Agent Sessions &middot; AI Agent Activity">🤖 Agent Activity</button>
-      <button id="navWorkstations" role="tab" aria-selected="false" type="button" title="Workstation Agents Registered &middot; Governed Workstations">💻 Registered Agents <span class="badge-count" id="navWsCount">0</span></button>
-      <button id="navDiscovery" role="tab" aria-selected="false" type="button" title="Agent Tool Discovery &amp; Capability Coverage">🔍 Discovery &amp; Coverage</button>
-      <button id="navOBO" role="tab" aria-selected="false" type="button" title="STS &amp; On-Behalf-Of Delegation Tokens">🔐 STS &amp; OBO Tokens <span class="badge-count" id="navOboCount">0</span></button>
-      <button id="navAdmin" role="tab" aria-selected="false" type="button">Admin &amp; approvals</button>
-      <button id="navEvents" role="tab" aria-selected="false" type="button" title="Registrations, heartbeats, syncs, refusals and admin changes">📡 Events</button>
-      <a id="agentsLink" href="/agents" title="Agent roles, program approvals and what each role may do">🪪 Roles &amp; approvals</a>
+      <div class="navgroup"><span>Monitor</span>
+        <button id="navActivity" role="tab" aria-selected="true" type="button" title="AI Agent Sessions &middot; AI Agent Activity">Agent activity</button>
+        <button id="navEvents" role="tab" aria-selected="false" type="button" title="Registrations, heartbeats, syncs, refusals and admin changes">Events</button>
+      </div>
+      <div class="navgroup"><span>Fleet</span>
+        <button id="navWorkstations" role="tab" aria-selected="false" type="button" title="Workstation Agents Registered &middot; Governed Workstations">Registered agents <span class="badge-count" id="navWsCount">0</span></button>
+        <button id="navDiscovery" role="tab" aria-selected="false" type="button" title="Agent Tool Discovery &amp; Capability Coverage">Discovery &amp; coverage</button>
+      </div>
+      <div class="navgroup" id="agentsLink"><span>Access</span>
+        <a href="/agents">Needs attention</a>
+        <a href="/agents#programs">Programs</a>
+        <a href="/agents#agents">Agents</a>
+        <a href="/agents#access">Access requests</a>
+        <a href="/agents#roles">Roles</a>
+        <a href="/agents#rules">Rules</a>
+        <a href="/agents#calls">Calls</a>
+        <a href="/agents#settings">Settings</a>
+      </div>
+      <div class="navgroup"><span>Administration</span>
+        <button id="navAdmin" role="tab" aria-selected="false" type="button">Policies &amp; approvals</button>
+        <button id="navOBO" role="tab" aria-selected="false" type="button" title="STS &amp; On-Behalf-Of Delegation Tokens">STS &amp; OBO tokens <span class="badge-count" id="navOboCount">0</span></button>
+      </div>
     </div>
     <div class="top-right">
       <span class="conn" id="conn" title="Connection to the central control plane">Control plane connected</span>
+      <span id="who"></span>
       <div class="admin-ctl" id="adminCtl">
         <button class="admin-toggle" id="adminToggle" type="button" aria-pressed="false" title="Toggle Admin Mode to view raw prompts and execute actions">
           <span class="admin-dot"></span>
@@ -441,15 +538,14 @@
           </form>
         </div>
       </div>
+      <details class="menu-more" id="menuMore">
+        <summary aria-label="More options">More &#9662;</summary>
+        <div class="menu-more-pop">
       <div class="seg" role="group" aria-label="Data source">
         <button id="modeLive" aria-pressed="true">Live</button>
         <button id="modeDemo" aria-pressed="false">Demo</button>
       </div>
-      <details class="menu-more" id="menuMore">
-        <summary aria-label="More options">More &#9662;</summary>
-        <div class="menu-more-pop">
           <a id="policiesLink" href="#admin" title="Open policy administration and approvals">Policies &amp; approvals</a>
-          <a href="/dashboard/v2/">Operator console</a>
           <button class="printbtn" id="printBtn" type="button">Print summary</button>
           <span class="menu-ver" id="buildVer" title="Build version and git commit" style="font-family:var(--mono);font-size:12px;color:var(--ink-3)"></span>
         </div>
@@ -471,7 +567,7 @@
   <main id="mainViews">
     <div id="viewAdmin" role="tabpanel" aria-labelledby="navAdmin" hidden>
       <section class="panel">
-        <h1>Policies &amp; human approvals</h1>
+        <h1>Policies &amp; approvals</h1>
         <p>Review changes, test their impact, and record decisions before agents continue.</p>
         <div id="adminLocked"><p>Verify your admin token to manage policies and review requests.</p><button class="btn" id="adminUnlock">Sign in as admin</button></div>
         <p id="adminModeNotice" role="status" hidden>Administration is available in Live mode. Switch to Live to continue.</p>
@@ -578,7 +674,7 @@
     </div>
     <div id="viewEvents" role="tabpanel" aria-labelledby="navEvents" hidden>
       <section class="panel">
-        <h1 style="margin:0 0 4px">Control plane events</h1>
+        <h1>Events</h1>
         <p class="cov-note">Registrations, heartbeats, syncs, refusals and admin changes. Identical events within 5 minutes share a row. Kept in memory: a control plane restart empties this list.</p>
         <div id="evLocked"><p>Verify your admin token and use Live mode to see events.</p><button class="btn" id="evUnlock" type="button">Sign in as admin</button></div>
         <div id="evWorkspace" hidden>
@@ -599,6 +695,7 @@
 
     <!-- View 1: AI Agent Activity & Invariants -->
     <div id="viewActivity" role="tabpanel" aria-labelledby="navActivity">
+      <div class="pagehead"><h1>Agent activity</h1><span class="hint">What agents are doing now, and what needs you.</span></div>
       <section class="verdict" id="verdict" aria-labelledby="vHead">
         <div>
           <div class="tag"><i></i><span id="vTag">In control</span></div>
@@ -684,7 +781,7 @@
 
     <!-- View 2: Governed Workstation Fleet -->
     <div id="viewDiscovery" role="tabpanel" aria-labelledby="navDiscovery" hidden>
-      <section class="verdict"><div><div class="tag">Discovery &amp; coverage</div><h1>See what is present. Verify what is protected.</h1><p>Configured MCP servers, running agents, and native MCP calls are separate observations. Generic Python/Node workloads and tools outside reported scopes remain unknown.</p><p id="discoveryStorage"></p></div></section>
+      <div class="pagehead"><h1>Discovery &amp; coverage</h1><span class="hint">Configured MCP servers, running agents and native MCP calls are separate observations. Tools outside reported scopes remain unknown.</span></div>
       <section class="stats" style="display:block;padding:20px">
         <label>Workstation ID <input id="discoveryFilter_instance_id" placeholder="All workstations"></label>
         <label>Evidence <select id="discoveryFilter_kind"><option value="">All</option><option value="mcp_config">Configured MCP</option><option value="agent_process">Running agent</option><option value="mcp_call">Native MCP invocation</option></select></label>
@@ -709,22 +806,12 @@
     </dialog>
     <dialog id="discoveryDrawer"style="max-width:750px;width:90%;border:1px solid #ddd;border-radius:12px;padding:24px"><h2 id="discoveryEvidenceTitle"></h2><pre id="discoveryEvidenceBody" style="white-space:pre-wrap"></pre><p>Acknowledgment or exception records a review decision; it does not enroll or protect a tool.</p><button id="discoveryAcknowledge" data-admin-control>Acknowledge</button><button id="discoveryException" data-admin-control>Time-limited exception</button><button id="discoveryReopen" data-admin-control>Reopen</button><button id="discoveryClose">Close</button></dialog>
     <div id="viewWorkstations" role="tabpanel" aria-labelledby="navWorkstations" hidden>
-      <section class="panel ws-hero">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:16px">
-          <div>
-            <div class="ws-hero-tag"><i></i><span>Zero-Trust Registered Workstations</span></div>
-            <h1 style="font:500 clamp(24px, 3.2vw, 36px)/1.15 var(--serif);margin:6px 0 8px;letter-spacing:-.02em">Workstation Agents Registered &amp; Hardware Anchors</h1>
-            <p class="cov-note" style="margin:0;max-width:74ch;font-size:14.5px;line-height:1.6">
-              Developer workstations with <b>bapedge</b> registered under Cedar Zero-Trust and bound to corporate SSO identities (Google, GitHub, Entra, Okta).
-              Each registered workstation agent acts as a persistent trusted hardware anchor running <b>bapedge</b>. Coding agents (Claude Code, Antigravity, Copilot, Python SDK) operate as monitored subagents on these machines.
-            </p>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <span class="pill g" id="wsSyncStatus">&#x2713; Central Fleet Synced</span>
-            <button class="btn ghost" id="wsRefreshBtn" type="button" style="padding:6px 12px;font-size:13px">&#x21bb; Refresh</button>
-          </div>
+      <section>
+        <div class="pagehead">
+          <h1>Registered agents</h1>
+          <span class="hint">Governed Workstations: machines enrolled with bapedge, and the agent sessions running on them.</span>
+          <span class="actions"><span class="pill g" id="wsSyncStatus">&#x2713; Central Fleet Synced</span><button class="btn ghost" id="wsRefreshBtn" type="button">Refresh</button></span>
         </div>
-
         <div class="ws-kpis">
           <div class="ws-kpi">
             <div class="n" id="wsKpiTotal">0</div>
@@ -752,7 +839,7 @@
       <section class="panel reg-agents" id="regPanel" aria-labelledby="regH">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:12px">
           <div>
-            <h2 id="regH" style="margin:0 0 4px">Workstation Agents Registered &middot; Registered Agent Fleet &amp; Identities</h2>
+            <h2 id="regH" style="margin:0 0 4px">Registered Agent Fleet &amp; Identities</h2>
             <p class="cov-note" style="margin:0" id="regNote">Every developer workstation registered with bapedge under Cedar Zero-Trust, bound to verified SSO identity (Google, GitHub, Entra, Okta) or local broker.</p>
           </div>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -790,15 +877,12 @@
 
     <!-- View 4: RFC 8693 STS & OBO Token Exchange View (BAP-811) -->
     <div id="viewOBO" role="tabpanel" aria-labelledby="navOBO" hidden>
-      <section class="panel" style="margin-bottom:20px">
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
-          <div>
-            <h1 style="font:600 24px/1.2 var(--sans);margin:0 0 4px">RFC 8693 Security Token Service (STS) &middot; On-Behalf-Of (OBO) Exchange</h1>
-            <p class="cov-note" style="margin:0">Zero Standing Privilege (ZSP) JIT credential translation. Developer SSO identities attenuate to short-lived (5-minute) ephemeral tokens strictly bound to attested AI sessions.</p>
-          </div>
-          <button class="btn ghost" id="oboRefreshBtn" type="button" style="font-size:12.5px;padding:6px 14px">&#x21bb; Refresh STS</button>
+      <section>
+        <div class="pagehead">
+          <h1>STS &amp; OBO tokens</h1>
+          <span class="hint">Short-lived (5-minute) tokens exchanged on behalf of signed-in developers, bound to one attested session (RFC 8693).</span>
+          <span class="actions"><button class="btn ghost" id="oboRefreshBtn" type="button">Refresh</button></span>
         </div>
-
         <div class="ws-kpis" style="margin-top:16px">
           <div class="ws-kpi">
             <div class="n" id="oboKpiTotal" style="color:var(--accent)">0</div>
@@ -828,27 +912,22 @@
         <h2 style="margin:0 0 8px">OBO Token Exchange Attestation Ladder</h2>
         <div style="display:grid;grid-template-columns:repeat(5, 1fr);gap:12px;margin-top:14px">
           <div style="background:#faf9f6;border:1.5px solid var(--line);border-radius:10px;padding:12px;text-align:center">
-            <div style="font-size:22px;margin-bottom:4px">👤</div>
             <div style="font-weight:700;font-size:13px">1. Verified SSO Identity</div>
             <div style="color:var(--ink-3);font-size:11.5px;margin-top:4px">GitHub OIDC / Google / Okta via bap login</div>
           </div>
           <div style="background:#faf9f6;border:1.5px solid var(--line);border-radius:10px;padding:12px;text-align:center">
-            <div style="font-size:22px;margin-bottom:4px">🆔</div>
             <div style="font-weight:700;font-size:13px">2. Session SVID Attestation</div>
             <div style="color:var(--ink-3);font-size:11.5px;margin-top:4px">SPIFFE ID bound to local AI Coding Agent</div>
           </div>
           <div style="background:#faf9f6;border:1.5px solid var(--line);border-radius:10px;padding:12px;text-align:center">
-            <div style="font-size:22px;margin-bottom:4px">🔄</div>
             <div style="font-weight:700;font-size:13px">3. RFC 8693 STS Exchange</div>
             <div style="color:var(--ink-3);font-size:11.5px;margin-top:4px">POST /oauth2/token: one operation per grant</div>
           </div>
           <div style="background:#faf9f6;border:1.5px solid var(--line);border-radius:10px;padding:12px;text-align:center">
-            <div style="font-size:22px;margin-bottom:4px">🛡️</div>
             <div style="font-weight:700;font-size:13px">4. Cedar Policy Attenuation</div>
             <div style="color:var(--ink-3);font-size:11.5px;margin-top:4px">Monotonic scope reduction &amp; anti-escalation</div>
           </div>
           <div style="background:#faf9f6;border:1.5px solid var(--line);border-radius:10px;padding:12px;text-align:center">
-            <div style="font-size:22px;margin-bottom:4px">🔒</div>
             <div style="font-weight:700;font-size:13px">5. Bound Ephemeral Credential</div>
             <div style="color:var(--ink-3);font-size:11.5px;margin-top:4px">5-min TTL, strictly bound to Session ID</div>
           </div>
@@ -941,7 +1020,6 @@
 
     <footer>
       <span><span id="foot">Every action is recorded in a sealed, tamper-proof log.</span> <span id="updated"></span></span>
-      <span><a href="/dashboard/v2/">Operator console (v2)</a> &middot; <a href="/dashboard/?v=legacy">Classic (v1)</a></span>
     </footer>
   </main>
 </div>
@@ -3200,6 +3278,7 @@
       if (!me) { updateAdminUI(false); return; }
       S.viewer = me.role !== 'admin';
       S.signedIn = !S.viewer;
+      $('who').textContent = me.email ? 'Signed in as ' + me.email : '';
       updateAdminUI(S.signedIn);
       if (S.mode === 'live') loadLive(true);
     }).catch(function () { updateAdminUI(false); });
@@ -3265,6 +3344,37 @@
   }
   var q = new URLSearchParams(location.search);
   if (q.get('demo') === '1') setModeTo('demo'); else startLive();
+})();
+</script>
+<script>
+// Gives each long list a scroll box and a search that survives its refreshes.
+(function () {
+  [['discoveryRows', 'Filter loaded rows'], ['oboTokensTable', 'Search token bindings'],
+   ['zspGrantsTable', 'Search grants'], ['oboHistoryTable', 'Search exchanges']].forEach(function (list) {
+    var at = document.getElementById(list[0]);
+    if (!at) return;
+    var table = at.closest('table'), box = table.parentElement, search = document.createElement('input');
+    if (box.children.length > 1) {
+      box = document.createElement('div');
+      table.replaceWith(box);
+      box.appendChild(table);
+    }
+    box.classList.add('scrollbox');
+    search.type = 'search';
+    search.className = 'listsearch';
+    search.placeholder = list[1];
+    search.setAttribute('aria-label', list[1]);
+    box.before(search);
+    function filter() {
+      var words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      table.querySelectorAll('tbody tr').forEach(function (row) {
+        var text = row.textContent.toLowerCase();
+        row.hidden = !words.every(function (w) { return text.indexOf(w) >= 0; });
+      });
+    }
+    search.addEventListener('input', filter);
+    new MutationObserver(filter).observe(table, { childList: true, subtree: true });
+  });
 })();
 </script>
 </body>

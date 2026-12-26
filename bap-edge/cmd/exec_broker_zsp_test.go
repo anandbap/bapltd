@@ -22,7 +22,7 @@ func TestBrokerMediatedZSP_RaisesHITLDirectlyWithoutAgentAuthorize(t *testing.T)
 	if !strings.Contains(resp.Suggestion, "HUMAN APPROVAL REQUIRED") {
 		t.Fatalf("expected suggestion to state HUMAN APPROVAL REQUIRED, got: %s", resp.Suggestion)
 	}
-	if !strings.Contains(resp.Suggestion, "Pending Request ID: req-") {
+	if !strings.Contains(resp.Suggestion, "\nRun: bapedge zsp approve req-") {
 		t.Fatalf("expected suggestion to include pending request ID, got: %s", resp.Suggestion)
 	}
 	if !strings.Contains(resp.Suggestion, "Do NOT run bapedge zsp authorize") {

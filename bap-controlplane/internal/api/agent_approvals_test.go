@@ -37,7 +37,7 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 		}
 		return call(http.MethodPost, "/api/v1/instances/register", hostToken, map[string]any{"definition": name,
 			"public_key": base64.StdEncoding.EncodeToString(pub), "proof": proof, "fingerprint": fingerprint, "program": "order.py",
-			"request_approval": true})
+			"request_approval": true, "kind": "script"})
 	}
 	for _, role := range []string{"order-demo", "report-tool"} {
 		if err := s.policyStore.PutAgentRole(policy.AgentRole{Name: role}); err != nil {
@@ -122,5 +122,12 @@ func TestAProgramGetsAnIdentityOnlyOnceAnAdminApprovesIt(t *testing.T) {
 		if code, body := register(fp); code != http.StatusForbidden {
 			t.Fatalf("approval was switched off for %q: %d %s", fp, code, body)
 		}
+	}
+}
+
+func TestRefusedShellIsToldTheOnlyAllowedForm(t *testing.T) {
+	_, refused := setupTestServer().approvalRefusal(policy.RoleCaller{Name: "tester"}, "", "script", false)
+	if refused == nil || refused.Decision != "" || !strings.Contains(refused.Error, "powershell -NoProfile -File") {
+		t.Fatalf("%+v", refused)
 	}
 }

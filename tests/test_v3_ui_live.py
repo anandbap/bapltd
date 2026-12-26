@@ -60,11 +60,15 @@ def http_req(url, method="GET", data=None, headers=None):
 class TestV3UILive(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # A file, not a pipe: nothing drains a pipe, and the server's words are needed if it fails.
+        cls.log = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         cls.proc = subprocess.Popen(
             [
                 "go",
                 "run",
                 "./cmd/server",
+                "-mode",
+                "dev",  # the default is prod, which refuses to start without a policy budget
                 "-port",
                 str(CP_PORT),
                 "-admin-token",
@@ -74,23 +78,29 @@ class TestV3UILive(unittest.TestCase):
                 "memory",
             ],
             cwd=CONTROL_PLANE_DIR,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            stdout=cls.log,
+            stderr=subprocess.STDOUT,
         )
 
-        started = False
-        for _ in range(30):
+        # `go run` builds first, so wait by the clock and stop early if the process has ended.
+        deadline = time.monotonic() + 120
+        last = "no answer"
+        while time.monotonic() < deadline and cls.proc.poll() is None:
             try:
-                code, _, _ = http_req(f"{CP_URL}/api/v1/health")
+                code, _, raw = http_req(f"{CP_URL}/api/v1/health")
                 if code == 200:
-                    started = True
-                    break
-            except Exception:
-                time.sleep(0.3)
-        if not started:
-            cls.tearDownClass()
-            raise RuntimeError("Failed to start control plane for V3 UI test")
+                    return
+                last = f"HTTP {code}: {raw[:300]!r}"
+            except Exception as e:
+                last = repr(e)
+            time.sleep(0.3)
+        exit_code = cls.proc.poll()
+        cls.log.seek(0)
+        output = cls.log.read()[-3000:]
+        cls.tearDownClass()
+        raise RuntimeError(
+            f"Failed to start control plane for V3 UI test (exit={exit_code}, last={last})\n{output}"
+        )
 
     @classmethod
     def tearDownClass(cls):
