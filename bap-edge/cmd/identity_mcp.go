@@ -64,9 +64,11 @@ func (b *bapRequester) serve(stdin io.Reader, stdout io.Writer) error {
 				ProtocolVersion string `json:"protocolVersion"`
 				Name            string `json:"name"`
 				Arguments       struct {
-					Method string `json:"method"`
-					Path   string `json:"path"`
-					Body   string `json:"body"`
+					Method  string `json:"method"`
+					Path    string `json:"path"`
+					Body    string `json:"body"`
+					Why     string `json:"why"`
+					Minutes int    `json:"minutes"`
 				} `json:"arguments"`
 			} `json:"params"`
 		}
@@ -95,6 +97,13 @@ func (b *bapRequester) serve(stdin io.Reader, stdout io.Writer) error {
 				text(b.request(msg.Params.Arguments.Method, msg.Params.Arguments.Path, msg.Params.Arguments.Body), false)
 			case "bap_list":
 				text(b.list(), false)
+			case "bap_request_access":
+				a := msg.Params.Arguments
+				answer, err := b.requestAccess(a.Method, a.Path, a.Why, a.Minutes)
+				if err != nil {
+					answer = err.Error()
+				}
+				text(answer, err != nil)
 			default:
 				text("unknown tool "+msg.Params.Name, true)
 			}
@@ -113,13 +122,61 @@ func bapTools() []map[string]any {
 	return []map[string]any{
 		{"name": "bap_list", "description": "List the company API operations available through BAP (method and path).",
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}},
-		{"name": "bap_request", "description": "Call a company API through BAP. Access is decided per call; a refusal is final.",
+		{"name": "bap_request", "description": "Call a company API through BAP. Access is decided per call. If a call is refused, do not work around it; bap_request_access can ask an administrator.",
 			"inputSchema": map[string]any{"type": "object", "required": []string{"method", "path"}, "properties": map[string]any{
 				"method": str("HTTP method, for example GET"),
 				"path":   str("Path on the API, for example /orders/1001"),
 				"body":   str("JSON request body, for methods that take one"),
 			}}},
+		{"name": "bap_request_access", "description": "Ask an administrator for time-limited access to one API call that no grant rule permits. It grants nothing by itself; retry bap_request once approved.",
+			"inputSchema": map[string]any{"type": "object", "required": []string{"method", "path", "why"}, "properties": map[string]any{
+				"method":  str("HTTP method, for example POST"),
+				"path":    str("Path on the API, for example /orders/1001/refund"),
+				"why":     str("Why you need it; the approver reads this"),
+				"minutes": map[string]string{"type": "integer", "description": "How long, up to 480 (default 60)"},
+			}}},
 	}
+}
+
+// operation asks the gateway which action and resource a call is. ok is false when the gateway does not
+// protect it.
+func (b *bapRequester) operation(method, path string) (action, resource string, ok bool, err error) {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
+		return "", "", false, errors.New("path must start with a single /")
+	}
+	resp, err := b.client.Get(b.gateway + "/.well-known/bap-operation?" + url.Values{"method": {method}, "path": {path}}.Encode())
+	if err != nil {
+		return "", "", false, fmt.Errorf("the gateway is not reachable: %w", err)
+	}
+	defer resp.Body.Close()
+	var op struct {
+		Action   string `json:"action"`
+		Resource string `json:"resource"`
+	}
+	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&op)
+	return op.Action, op.Resource, resp.StatusCode == http.StatusOK && decodeErr == nil && op.Action != "", nil
+}
+
+func (b *bapRequester) requestAccess(method, path, why string, minutes int) (string, error) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if strings.TrimSpace(why) == "" {
+		return "", errors.New("say why you need it: the approver reads this")
+	}
+	if minutes <= 0 {
+		minutes = 60
+	}
+	action, resource, ok, err := b.operation(method, path)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("%s %s is not an operation this gateway protects, so there is no access to ask for", method, path)
+	}
+	data, err := identityd.Do(b.addr, "/v1/access", map[string]any{"action": action, "resource": resource, "purpose": why, "minutes": minutes})
+	if err != nil {
+		return "", err
+	}
+	return accessAdvice(data), nil
 }
 
 func (b *bapRequester) list() string {
@@ -147,31 +204,21 @@ func (b *bapRequester) request(method, path, body string) string {
 }
 
 func (b *bapRequester) do(method, path, body string) (outcome, action, detail string) {
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		return "ERROR", "", "path must start with a single /"
-	}
 	target, err := url.Parse(b.gateway + path)
 	if err != nil || target.Fragment != "" {
 		return "ERROR", "", "path is not a valid URL path"
 	}
-
-	resp, err := b.client.Get(b.gateway + "/.well-known/bap-operation?" + url.Values{"method": {method}, "path": {path}}.Encode())
+	action, resource, ok, err := b.operation(method, path)
 	if err != nil {
-		return "ERROR", "", "the gateway is not reachable: " + err.Error()
+		return "ERROR", "", err.Error()
 	}
-	var op struct {
-		Action   string `json:"action"`
-		Resource string `json:"resource"`
-	}
-	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&op)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || decodeErr != nil || op.Action == "" {
+	if !ok {
 		return "REFUSED", "", fmt.Sprintf("%s %s is not an operation this gateway protects, so it is not allowed", method, path)
 	}
 
-	data, err := identityd.Do(b.addr, "/v1/grant", map[string]any{"action": op.Action, "resource": op.Resource, "max_uses": 1})
+	data, err := identityd.Do(b.addr, "/v1/grant", map[string]any{"action": action, "resource": resource, "max_uses": 1})
 	if err != nil {
-		return "REFUSED", op.Action, "no grant was issued: " + err.Error()
+		return "REFUSED", action, "no grant was issued: " + err.Error() + "\nIf no grant rule covers this, bap_request_access can ask an administrator."
 	}
 	var granted struct {
 		Grant struct {
@@ -179,7 +226,7 @@ func (b *bapRequester) do(method, path, body string) (outcome, action, detail st
 		} `json:"grant"`
 	}
 	if json.Unmarshal(data, &granted) != nil || granted.Grant.Token == "" {
-		return "ERROR", op.Action, "the identity service returned no grant token"
+		return "ERROR", action, "the identity service returned no grant token"
 	}
 
 	present := identityd.PresentRequest{Method: method, URL: target.String(), Token: granted.Grant.Token}
@@ -189,16 +236,16 @@ func (b *bapRequester) do(method, path, body string) (outcome, action, detail st
 	}
 	signed, err := identityd.Do(b.addr, "/v1/present", present)
 	if err != nil {
-		return "REFUSED", op.Action, "the request was not signed: " + err.Error()
+		return "REFUSED", action, "the request was not signed: " + err.Error()
 	}
 	var headers map[string]string
 	if err := json.Unmarshal(signed, &headers); err != nil {
-		return "ERROR", op.Action, "the identity service returned unreadable headers"
+		return "ERROR", action, "the identity service returned unreadable headers"
 	}
 
 	req, err := http.NewRequest(method, target.String(), strings.NewReader(body))
 	if err != nil {
-		return "ERROR", op.Action, err.Error()
+		return "ERROR", action, err.Error()
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -208,16 +255,16 @@ func (b *bapRequester) do(method, path, body string) (outcome, action, detail st
 	}
 	out, err := b.client.Do(req)
 	if err != nil {
-		return "ERROR", op.Action, "the gateway is not reachable: " + err.Error()
+		return "ERROR", action, "the gateway is not reachable: " + err.Error()
 	}
 	defer out.Body.Close()
 	reply, _ := io.ReadAll(io.LimitReader(out.Body, 256<<10))
 	detail = fmt.Sprintf("HTTP %d: %s", out.StatusCode, strings.TrimSpace(string(reply)))
 	switch {
 	case out.StatusCode == http.StatusUnauthorized || out.StatusCode == http.StatusForbidden:
-		return "REFUSED", op.Action, detail
+		return "REFUSED", action, detail
 	case out.StatusCode >= 400:
-		return "ERROR", op.Action, detail
+		return "ERROR", action, detail
 	}
-	return "ALLOWED", op.Action, detail
+	return "ALLOWED", action, detail
 }

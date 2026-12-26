@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +31,9 @@ func (s *Server) approvalRefusal(caller policy.RoleCaller, program, kind string,
 	caller.Name = instances.Definition(caller.Name)
 	// No decision: nothing can be requested for code that cannot be named.
 	if caller.Fingerprint == "" {
+		if kind == "script" && slices.Contains([]string{".ps1", ".py", ".js", ".mjs", ".cjs"}, strings.ToLower(path.Ext(program))) {
+			return "", &refusal{Error: fmt.Sprintf("agent approval required: the script %q was not found or could not be read. Check the path", program)}
+		}
 		return "", &refusal{Error: "agent approval required: this launch is not an accepted form. Accepted: powershell -NoProfile -File C:/full/path/agent.ps1 (or pwsh); python -I /full/path/agent.py; node /full/path/agent.js; or a native program an administrator added. The script must exist. Shells and other interpreters are never agents"}
 	}
 	if role, ok := s.policyStore.AssumableRole(caller); ok {

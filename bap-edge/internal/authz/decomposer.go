@@ -958,6 +958,49 @@ func decomposePipelineDepth(fullCommand, workspaceRoot string, depth int) ([]Dec
 	return actions, nil
 }
 
+// RecordedAction is the one action the audit names a command by. A single command is itself. Of a
+// compound one it is the most consequential part, so `cd x; go test` is not recorded as cd.
+// shortcut: one action per record, because reports and suggestions read one; store the list when one needs it.
+func RecordedAction(executable, fullCommand, args, workspaceRoot string) DecomposedAction {
+	whole := Decompose(executable, fullCommand, args)
+	pipeline, err := ParseAST(fullCommand)
+	if err != nil || len(pipeline.Nodes) < 2 {
+		return whole
+	}
+	parts, err := DecomposePipeline(fullCommand, workspaceRoot)
+	if err != nil || len(parts) == 0 {
+		return whole
+	}
+	rank := func(a DecomposedAction) int {
+		switch {
+		case a.CanonicalAction == "shell:cd:read" || a.CanonicalAction == "cli:cd:exec" || a.CanonicalAction == "cli:pushd:exec" || a.CanonicalAction == "cli:popd:exec":
+			return 0
+		case discarded(a.CanonicalResource): // throwing output away changes nothing
+			return 0
+		case a.ActionType == "read":
+			return 1
+		case a.ActionType == "write":
+			return 3
+		case a.ActionType == "delete":
+			return 4
+		}
+		return 2
+	}
+	best := parts[0]
+	for _, p := range parts[1:] {
+		if rank(p) > rank(best) {
+			best = p
+		}
+	}
+	return best
+}
+
+// discarded reports a redirect target that keeps nothing: /dev/null, $null or NUL.
+func discarded(resource string) bool {
+	r := strings.ToLower(resource)
+	return strings.HasSuffix(r, "/dev/null") || strings.HasSuffix(r, "/$null") || strings.HasSuffix(r, "/nul")
+}
+
 func tokenize(cmd string) []string {
 	parts := strings.Fields(cmd)
 	clean := []string{}

@@ -27,7 +27,7 @@ func (s *Server) hostFromBearer(r *http.Request) (*types.RegisteredAgent, string
 	}
 	agent, err := s.registry.Get(claims.AgentID)
 	if err != nil {
-		return nil, "", http.StatusNotFound, "Host is not enrolled"
+		return nil, "", http.StatusNotFound, "Host is not enrolled: enroll it again with `bapedge register`. A control plane without durable storage forgets hosts when it restarts"
 	}
 	subject := agent.AgentID
 	if agent.SPIFFEID != "" {

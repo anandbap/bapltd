@@ -258,6 +258,7 @@ would prevent agents from requesting legitimate grants.
 |---|---|---|
 | `bap zsp inbox` | `[--watch]` | Human interactive review; no IDs required. Bare `bap zsp` watches when launched in an interactive terminal. |
 | `bap zsp help` | Aliases: `--help`, `-h` | Print usage without opening the inbox or approving a request. |
+| `bap zsp stats` | `[--json]` | Count approval requests per session: asked, approved, denied, unanswered. A request cannot be edited, so approved means accepted unchanged. |
 | `bap zsp init` | `[--session-id <id>] [--client <client>] [--json]` | Initialize the session principal with zero standing privileges. |
 | `bap zsp status` | `[--session-id <id>] [--client <client>] [--all] [--all-sessions] [--json]` | Inspect grants; `--all` includes burned/expired grants and `--all-sessions` spans sessions. |
 | `bap zsp grants` | Same as `status` | Alias; `zsp list` is another alias. |

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -117,14 +119,38 @@ func (s *Server) handleAccessRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	filed, err := s.access.Open(access.Request{InstanceID: inst.ID, Requester: firstNonEmpty(agent.UserEmail, agent.OwnerEmail),
-		Action: req.Action, Resource: req.Resource, Purpose: req.Purpose, Minutes: req.Minutes})
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	requester := firstNonEmpty(agent.UserEmail, agent.OwnerEmail)
+	program := programKey(inst, requester)
+	filed, adopted := s.access.Adopt(program, inst.ID, req.Action, req.Resource, s.agentExited)
+	if !adopted {
+		var err error
+		filed, err = s.access.Open(access.Request{InstanceID: inst.ID, Requester: requester,
+			Action: req.Action, Resource: req.Resource, Purpose: req.Purpose, Minutes: req.Minutes, Program: program})
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	s.auditAccess("REQUESTED", inst.ID, filed.Requester, "access "+filed.ID+" "+filed.Action+" "+filed.Resource)
 	writeJSON(w, http.StatusOK, filed)
+}
+
+// programKey is the same for two runs of one program, on one host, for one person. Empty when the code
+// could not be named.
+func programKey(inst *instances.Instance, requester string) string {
+	if inst.Fingerprint == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{inst.Host, inst.Definition, inst.Fingerprint, inst.Runtime,
+		strings.Join(inst.Env, ","), strings.ToLower(requester)}, "\x00")))
+	return hex.EncodeToString(sum[:16])
+}
+
+// agentExited is true only for an agent that ended by itself. One an administrator revoked leaves
+// nothing behind.
+func (s *Server) agentExited(id string) bool {
+	inst, ok := s.instances.Get(id)
+	return ok && inst.Status == "ended"
 }
 
 func (s *Server) handleListAccess(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +160,8 @@ func (s *Server) handleListAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	list := s.access.List()
 	for i := range list {
-		if (list[i].Status == access.Active || list[i].Status == access.Pending) && !s.instances.Usable(list[i].InstanceID) {
+		kept := list[i].Program != "" && (list[i].Status == access.Pending || list[i].Carry) && s.agentExited(list[i].InstanceID)
+		if (list[i].Status == access.Active || list[i].Status == access.Pending) && !kept && !s.instances.Usable(list[i].InstanceID) {
 			list[i].Status = access.Expired // it ended with its instance
 		}
 	}
@@ -186,8 +213,8 @@ func (s *Server) handleAccessDecision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if body.Approve {
-			if !s.instances.Usable(target.InstanceID) {
-				writeError(w, http.StatusConflict, "The agent that asked has ended")
+			if !s.instances.Usable(target.InstanceID) && (target.Program == "" || !s.agentExited(target.InstanceID)) {
+				writeError(w, http.StatusConflict, "The agent that asked was revoked or cannot be identified again")
 				return
 			}
 			setting := s.policyStore.WriteApproval()
@@ -212,6 +239,10 @@ func (s *Server) handleAccessDecision(w http.ResponseWriter, r *http.Request) {
 		decision := "DENY"
 		if body.Approve {
 			decision = "APPROVED"
+			if s.agentExited(decided.InstanceID) {
+				s.access.Carry(decided.ID)
+				decided.Carry = true
+			}
 		}
 		s.auditAccess(decision, decided.InstanceID, who.Email, "access "+decided.ID+" "+decided.Action+" "+decided.Resource)
 		writeJSON(w, http.StatusOK, decided)

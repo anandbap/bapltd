@@ -48,5 +48,5 @@ func accessAdvice(data []byte) string {
 	if json.Unmarshal(data, &got) == nil && got.Status == "active" {
 		return "Access is approved until " + got.Until.Local().Format("15:04") + ". Retry the grant."
 	}
-	return "Waiting for an administrator to decide on the dashboard. Retry the grant once it is approved. The request ends if this agent exits."
+	return "Waiting for an administrator to decide on the dashboard. Retry the grant once it is approved. If this agent exits first, the next run of the same program picks the request up by asking again."
 }

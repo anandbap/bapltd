@@ -902,7 +902,7 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	if uPrompt == "" {
 		uPrompt = os.Getenv("BAP_USER_PROMPT")
 	}
-	decomp := authz.Decompose(ec.executable, ec.fullCommand, ec.cmdArguments)
+	decomp := authz.RecordedAction(ec.executable, ec.fullCommand, ec.cmdArguments, authz.GetWorkspaceRoot())
 	if resp.CanonicalAction == "" {
 		resp.CanonicalAction = decomp.CanonicalAction
 	}

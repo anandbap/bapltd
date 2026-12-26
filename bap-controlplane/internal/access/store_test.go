@@ -5,6 +5,32 @@ import (
 	"time"
 )
 
+func TestARequestOutlivesItsAgentOnlyForTheSameProgram(t *testing.T) {
+	s := NewStore()
+	r, err := s.Open(Request{InstanceID: "first", Action: "HTTP:GET", Resource: "/a", Purpose: "p", Program: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exited := func(id string) bool { return id == "first" }
+	if _, err := s.Decide(r.ID, true, "boss@example.test", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Adopt("report", "second", "HTTP:GET", "/a", exited); ok {
+		t.Fatal("an access approved while its agent ran moved")
+	}
+	s.Carry(r.ID)
+	if _, ok := s.Adopt("other", "second", "HTTP:GET", "/a", exited); ok {
+		t.Fatal("another program took the access")
+	}
+	got, ok := s.Adopt("report", "second", "HTTP:GET", "/a", exited)
+	if !ok || got.InstanceID != "second" || got.Status != Active {
+		t.Fatalf("not picked up: %v %+v", ok, got)
+	}
+	if _, ok := s.Adopt("report", "third", "HTTP:GET", "/a", func(string) bool { return true }); ok {
+		t.Fatal("one approval served two runs")
+	}
+}
+
 func TestAccessLifecycle(t *testing.T) {
 	s := NewStore()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

@@ -162,6 +162,8 @@ func RunZSP(args []string) error {
 		return nil
 	case "inbox":
 		return runZSPInbox(rest)
+	case "stats":
+		return runZSPStats(rest, os.Stdout)
 	case "init":
 		fs := flag.NewFlagSet("zsp init", flag.ContinueOnError)
 		sessFlag := fs.String("session-id", "", "Session ID")
@@ -806,6 +808,7 @@ func printZSPUsage() {
 
 Subcommands:
   inbox      Review pending requests interactively without copying IDs (--watch waits for new requests)
+  stats      Count approval requests per session: asked, approved, denied, unanswered [--json]
   init       Initialize cryptographic Agent Principal SVID with 0 standing privileges
   status     Inspect cryptographic principal, standing privilege posture, and JIT permits (alias: permits)
   playback   Replay full chronological permit lifecycle, modes (auto vs HITL) and policy recommendations
