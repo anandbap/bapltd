@@ -496,7 +496,6 @@ A transactional wrapper around an agent: back up developer files next to themsel
 - `bap_sdk/client.py`: `BAPSession` (`start`, `end`, `heartbeat`, `set_prompt`, `exec`, `tool` decorator), `acquire_grant`, `present_grant`, `BAPHttpClient` with `get/post/put/patch/delete` that derives action and resource from method and URL and attaches a grant. `BAPPolicyViolation` is raised on refusal.
 - `acquire_grant` works only inside an agent instance (`BAP_IDENTITY_ADDR` set, program started by `bapedge identity run`); it shells out to `bapedge identity grant`.
 - `present_grant` calls `bapedge grant present`, which returns `Authorization: DPoP`, the DPoP proof and, for bodies or signed headers, `Content-Digest` and an RFC 9421 signature. The SDK never holds the key.
-- `python-agent/bap_sdk.py` is an older single-file SDK whose `acquire_grant` calls `/api/v1/grants/acquire`, which always refuses (appendix A). A module and a package share the name `bap_sdk`.
 - `agent.py`, `governed_agent.py`, `rogue_agent.py` are demo agents calling `/api/v1/financial-records` through the gateway.
 
 ## 9. Agent runtime integration configs and plugins
@@ -533,10 +532,10 @@ The OpenCode plugin fails open: if the adapter cannot start or prints nothing pa
 |---|---|
 | Build and release | `build_binaries.ps1`, `build_wheel.py`, `bump_version.{py,ps1}`, `clean_binaries.py`, `patch_build.py`, `sync_bat.py`, `prune_repo.ps1` |
 | Install and setup | `install_bap_global.ps1`, `install_client.ps1`, `setup_user_profile.ps1`, `deploy_bap_shims.ps1`, `ensure_certs.ps1`, `Test-BapFreshInstall.ps1` |
-| Checks | `check_capability_claims.py`, `check_cli_reference.py`, `check_launchers*.sh`, `check_stale_copies.*`, `agent_box_check.py`, `identity_linux_check.py`, `probe_production_readiness.py`, `pilot_qualification.py`, `manual_acceptance.py`, `verify_sts*`, `validate_local_orders.py` |
+| Checks | `check_capability_claims.py`, `check_cli_reference.py`, `check_launchers*.sh`, `check_stale_copies.*`, `agent_box_check.py`, `identity_linux_check.py`, `probe_production_readiness.py`, `pilot_qualification.py`, `verify_sts*`, `validate_local_orders.py` |
 | Operations | `review_session.*`, `watch_session.*`, `supervise_controlplane.*`, `close_sessions.py`, `bap_doctor.*`, `bap_harness.*` |
 | Benchmarks | `benchmark_broker.py`, `benchmark_25k_scaling.py`, `benchmark_concurrency_render.py`, `benchmark_ollama.py` |
-| Demos | `identity_demo*.py`, `grant_demo.py`, `db_demo.py`, `codex_demo.py`, `codex_api_demo.py`, `langchain_agent.py`, `mcp_demo.py`, `spiffe_*demo*.py`, `envoy_standard_demo.py`, `quickstart_vision_demo.py`, `demo_actions.py`, `agent_dashboard_demo.py`, `launch_fleet.py`, `Show-BapStory.ps1`; root `demo_*.py`, `a11.py`; `envoy/demo_envoy*` |
+| Demos | `identity_demo*.py`, `grant_demo.py`, `db_demo.py`, `codex_demo.py`, `codex_api_demo.py`, `langchain_agent.py`, `mcp_demo.py`, `spiffe_*demo*.py`, `envoy_standard_demo.py`, `demo_actions.py`, `agent_dashboard_demo.py`, `launch_fleet.py`, `Show-BapStory.ps1`; root `demo_*.py`, `a11.py`; `envoy/demo_envoy*` |
 | Spikes | `scripts/spikes/*.ps1` (AppContainer experiments) |
 | Manual trial | `try_identity.ps1`: builds into the repo, copies to `%USERPROFILE%\bap-try` and runs a private control plane, test enrollment and identity service there (`agent`, `stop`); see `docs/TRY_IDENTITY_AND_ROLES.md` |
 
@@ -560,7 +559,7 @@ Method: names appearing once in non-test, non-comment Go code, then checked by s
 
 | Item | Detail |
 |---|---|
-| `POST /api/v1/grants/acquire` | Always 403: `handleAcquireGrant` calls `issueGrant` with no claim modifier and `issueGrant` refuses when there is none. Still called by `python-agent/bap_sdk.py`, `demo_activity.py`, `scripts/{identity_demo,manual_acceptance,quickstart_vision_demo,validate_local_orders}.py`, several tests, and special-cased in `bap-edge/internal/httptransport/host_proof.go` |
+| `POST /api/v1/grants/acquire` | Always 403: `handleAcquireGrant` calls `issueGrant` with no claim modifier and `issueGrant` refuses when there is none. Called to show the refusal by `scripts/identity_demo.py`; still called for a grant by `scripts/validate_local_orders.py`, which therefore fails; also called by several tests, and special-cased in `bap-edge/internal/httptransport/host_proof.go` |
 | `authz.DecisionPlaneBoundary.CheckTargetActionExecution`, `CheckSecretRetrieval` (control plane) | These trust-boundary check functions have no caller |
 | `ShieldVault.VirtualizeCredentials`, `ErrCanaryTripped` | Redaction is used only by tests; the error is never returned |
 
@@ -598,7 +597,6 @@ The Go copies are there because the modules are separate; a shared module would 
 
 ### A.5 Excess: parallel implementations and surfaces
 
-- Two Python SDKs (`bap_sdk.py` and `bap_sdk/`).
 - Credential-reference and identity-environment logic written twice (`cchook/` and `bap-edge/internal/authz/`), and the broker grammar written twice.
 - Control plane `sessionhistory` is a copy of edge `history`.
 - Dashboard variants v1, v2, v3 and legacy; `bap-controlplane/inspector*.html` stubs.
@@ -621,7 +619,6 @@ Compared with code: the defence-layer claims in `CLAUDE.md`, `docs/capability-ma
 | `CLAUDE.md` layer 3: any unverified drift from `.bap/pins.json` halts fail-closed | A drifted pinned file does raise `HashMismatchError`. But `checkContentPinning` passes silently when there is no manifest, and also when the manifest cannot be loaded or lists nothing |
 | `CLAUDE.md` layer 5: control plane validates cryptographic attestation | TPM quotes are simulated and `GenerateTPMQuote`/`VerifyTPMQuote` have only test callers. Other attestation paths were not checked |
 | `capability-matrix.json` | Agrees: Landlock not implemented, eBPF simulation only, and the effect-level `capability.Set` is not the active grant-to-runner path (`FromTaskGrant` has no production caller) |
-| Script comments in `scripts/manual_acceptance.py` and `quickstart_vision_demo.py` | They describe the legacy host-key grant flow as refused by a production-mode control plane. `issueGrant` refuses it in every mode |
 
 **Comments and text that do not match**
 
