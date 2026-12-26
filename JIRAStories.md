@@ -22,13 +22,15 @@ Done 2026-12-25: Go tests and a live `bapedge run claude` check passed. Develope
 and Antigravity.
 
 ### 1. Quieter approval prompts
-Was to ship with handoff; handoff is done and this was not part of its plan.
-- One copy of the permit guidance per session; command output before a short receipt.
+Done 2026-12-25 ([say less](docs/superpowers/specs/2026-12-25-quieter-prompts-design.md)): one copy of the
+permit guidance per session, short refusals said once, each action once (NEW-12), and "do not nest". Go tests
+and the HITL and ZSP Python tests passed. Left:
+- Command output before a short receipt.
 - Count approvals per session and how many are accepted unchanged.
-- Each action listed once in a refusal (NEW-12); compound commands recorded by their real actions (NEW-13).
+- Compound commands recorded by their real actions (NEW-13).
 - Decide which other checks can be approved for a session (NEW-22).
 - Read the session's own tool results; do not word a quoting refusal as permanent; `bapedge version` and
-  `status` are read-only; say "do not nest" for `bapedge` inside `bapedge exec` (NEW-41 items 1 to 4).
+  `status` are read-only (NEW-41).
 
 ### 2. Permission layers checked in one place (NEW-59)
 - One function evaluates the five layers for every caller (token exchange, delegation, SVID, database

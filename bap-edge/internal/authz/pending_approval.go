@@ -245,20 +245,14 @@ func decidePendingApproval(zspDir, id string, approve bool, reviewed *PendingApp
 	return req, grant, err
 }
 
-// ApprovalNotice is the refusal text for a request that now waits for a human. The request ID and the
-// command that approves it come first, on one short line, so they survive truncated output; the detail
-// of what was refused follows.
-func ApprovalNotice(id, detail, agentTail string) string {
-	return fmt.Sprintf("HUMAN APPROVAL REQUIRED [%s]: run 'bapedge zsp approve %s' in your terminal.\n"+
-		"Pending Request ID: %s\n%s\n"+
-		"DEVELOPER TIP: approving go test or go vet allows that command in that folder for the rest of this session (4h); 'bapedge zsp approve %s --once' covers only this request. Anything else is approved one at a time.\n"+
-		"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; %s",
-		id, id, id, detail, id, id, agentTail)
+// IsApprovalNotice says whether text is ApprovalNoticeFor's: a request was raised and awaits a person.
+func IsApprovalNotice(text string) bool {
+	return strings.HasPrefix(text, "HUMAN APPROVAL REQUIRED") && strings.Contains(text, "\nRun: bapedge zsp approve req-")
 }
 
-// ApprovalNoticeFor builds the refusal text for a pending request. It only includes the
-// session tip when the request's command actually qualifies for a session scope, so developers
-// know that approving it covers more than the one request.
+// ApprovalNoticeFor builds the three-line refusal for a pending request: what needs approval, the command
+// that approves it, and what the agent does. It says what a session approval covers only when the request
+// qualifies for one, so developers know that approving it covers more than the one request.
 func ApprovalNoticeFor(p *PendingApproval, detail, agentTail string) string {
 	id, cmd := "", ""
 	if p != nil {
@@ -267,17 +261,15 @@ func ApprovalNoticeFor(p *PendingApproval, detail, agentTail string) string {
 	tip := ""
 	if p != nil {
 		if tool, ok := SessionApprovableTool(*p); ok {
-			tip = fmt.Sprintf("DEVELOPER TIP: approving allows %s with any arguments for the rest of this session (4h at most). BAP checks this tool's name, not what it does; 'bapedge zsp approve %s --once' covers only this request.\n", tool, id)
+			tip = fmt.Sprintf(" (allows %s with any arguments for the rest of this session; BAP checks the name, not what it does; add --once for this call only)", tool)
 		}
 	}
 	if cmd != "" {
 		if scope, err := SessionScope(cmd); err == nil {
-			tip = fmt.Sprintf("DEVELOPER TIP: approving allows %s for the rest of this session (4h); 'bapedge zsp approve %s --once' covers only this request.\n", scope, id)
+			tip = fmt.Sprintf(" (allows %s for the rest of this session; add --once for this request only)", scope)
 		}
 	}
-	return fmt.Sprintf("HUMAN APPROVAL REQUIRED [%s]: run 'bapedge zsp approve %s' in your terminal.\n"+
-		"Pending Request ID: %s\n%s\n"+
-		"%s"+
-		"AGENT: Stop and ask the developer to approve request %s. Do NOT run bapedge zsp authorize; %s",
-		id, id, id, detail, tip, id, agentTail)
+	return fmt.Sprintf("HUMAN APPROVAL REQUIRED: %s\nRun: bapedge zsp approve %s%s\n"+
+		"AGENT: ask the developer to run it. Do NOT run bapedge zsp authorize; %s",
+		detail, id, tip, agentTail)
 }

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"strings"
 )
 
 // BrokerMediated reports whether BAP, not the agent, obtains authority: grants are issued
@@ -50,13 +52,45 @@ func ApprovalRefusalReason(decision PolicyEvaluation, actions string, err error)
 
 // UngrantableNativeSuggestion is the guidance for ErrNativeUngrantable, in either grant mode.
 func UngrantableNativeSuggestion(err error, actions string) string {
-	return fmt.Sprintf("BAP BOUNDARY: %s refused: %v. No approval request was raised, because approving could not change this; there is no command to run. "+
-		"AGENT: stop and tell the developer; do not retry or work around it.", actions, err)
+	return fmt.Sprintf("BAP BOUNDARY: %s refused: %s. No approval request was raised, because approving could not change this.\n"+
+		"AGENT: stop and tell the developer; do not retry or work around it.", actions, withoutAgentIDs(fmt.Sprint(err)))
+}
+
+var agentIDRe = regexp.MustCompile(`spiffe://[^\s"',;)\]]+`)
+
+// withoutAgentIDs drops long agent IDs from agent-facing text; the audit record keeps them.
+func withoutAgentIDs(text string) string { return agentIDRe.ReplaceAllString(text, "this agent") }
+
+// AgentMessage is the whole refusal an agent reads, said once. A notice that names what was refused
+// stands alone; any other suggestion follows the reason. The full reason stays in the audit record.
+func AgentMessage(reason, suggestion string) string {
+	for _, prefix := range []string{"HUMAN APPROVAL REQUIRED", "BAP POLICY DENIAL", "BAP BOUNDARY", "BAP HANDOFF", "BAP did not authorize", "STOP: "} {
+		if strings.HasPrefix(suggestion, prefix) {
+			return withoutAgentIDs(suggestion)
+		}
+	}
+	if suggestion == "" {
+		return withoutAgentIDs(reason)
+	}
+	return withoutAgentIDs(reason + "\n" + suggestion)
+}
+
+// ActionList names each refused action once, without the rule that refused it.
+func ActionList(ds []PairDecision) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, d := range ds {
+		if part := fmt.Sprintf("%s on %s", d.Action, d.Resource); !seen[part] {
+			seen[part] = true
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // PolicyDenialSuggestion is the guidance for a deny rule. subject names what was refused.
 func PolicyDenialSuggestion(denied, subject string) string {
-	return fmt.Sprintf("BAP POLICY DENIAL: %s. %s permanently denied by policy. No person can approve this and there is no command to run; only a change to the signed policy would allow it. "+
+	return fmt.Sprintf("BAP POLICY DENIAL: %s. %s permanently denied by policy; no person can approve this.\n"+
 		"AGENT: stop and tell the developer; do not retry, request authorization or use another tool.", denied, subject)
 }
 
@@ -65,7 +99,6 @@ func AgentRefusalSuggestion(err error, principal, sessionID, goal, actions strin
 	if !BrokerMediated() {
 		return FormatZSPAgentSuggestion(principal, sessionID, goal, actions, checkCount)
 	}
-	return fmt.Sprintf("BAP did not authorize %s and raised no approval request: %v. There is nothing to approve and no command to run. "+
-		"AGENT: stop and tell the developer which command was refused and why. "+
-		"Do NOT run bapedge zsp authorize, and do not retry the command another way.", actions, err)
+	return fmt.Sprintf("BAP did not authorize %s and raised no approval request: %s. There is nothing to approve.\n"+
+		"AGENT: stop and tell the developer. Do NOT run bapedge zsp authorize, and do not retry another way.", actions, withoutAgentIDs(fmt.Sprint(err)))
 }

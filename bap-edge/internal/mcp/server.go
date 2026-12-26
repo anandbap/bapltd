@@ -584,7 +584,7 @@ func explainPolicy(fullCommand string, authorizer *authz.Authorizer) CallToolRes
 	}
 
 	suggestion := GenerateSuggestion(cleaned, executable, reason)
-	explanation := fmt.Sprintf("DENIED: %s\nSUGGESTION: %s", reason, suggestion)
+	explanation := "DENIED: " + authz.AgentMessage(reason, suggestion)
 	return CallToolResult{
 		Content: []ContentBlock{{
 			Type: "text",

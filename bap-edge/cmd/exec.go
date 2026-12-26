@@ -90,8 +90,7 @@ type sessionRiskState struct {
 // awaitingHumanApproval reports a refusal that only registered a pending approval request for a
 // human. Such a response carries the request ID; it is not a policy denial and is not counted as one.
 func awaitingHumanApproval(resp types.ExecResponse) bool {
-	return !resp.Allowed && strings.HasPrefix(resp.Suggestion, "HUMAN APPROVAL REQUIRED") &&
-		strings.Contains(resp.Suggestion, "Pending Request ID: req-")
+	return !resp.Allowed && authz.IsApprovalNotice(resp.Suggestion)
 }
 
 // handedOff reports a refusal that only asks a person to run the command.
@@ -1436,7 +1435,7 @@ func RunExec(args []string) {
 								reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy,
 									[]authz.ZSPActionCheck{{Action: action, CanonicalResource: res, EscapesWorkspace: escapes}}, wsRoot, ec.sessionID)
 								if len(decision.Denied) > 0 {
-									suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), fmt.Sprintf("Native tool action %s on %s is", action, *targetFlag))
+									suggestion = authz.PolicyDenialSuggestion(authz.ActionList(decision.Denied), fmt.Sprintf("Native tool action %s on %s is", action, *targetFlag))
 								} else if errors.Is(zspErr, authz.ErrMintCapExceeded) {
 									suggestion = permitCapSuggestion
 								} else if errors.Is(zspErr, authz.ErrNativeUngrantable) {
@@ -1776,7 +1775,7 @@ func RunExec(args []string) {
 							reqActions, reqResources, decision := authz.EvaluateApprovalScope(policy, zspChecks, workspaceRoot, ec.sessionID)
 							if len(decision.Denied) > 0 {
 								reason = fmt.Sprintf("ZeroStandingPrivilegeViolation: BAP Policy Denied: %s", authz.FormatPairs(decision.Denied))
-								suggestion = authz.PolicyDenialSuggestion(authz.FormatPairs(decision.Denied), "Action(s) "+suggestedActions+" are")
+								suggestion = authz.PolicyDenialSuggestion(authz.ActionList(decision.Denied), "Action(s) "+suggestedActions+" are")
 							} else if authz.RaisesApprovalRequest(policy, zspChecks, reqResources, decision, zspErr) {
 								if pending := raiseShellHITLRequest(fullCommand, workspaceRoot, ec.shell, ec.sessionID, ec.source, reqActions, reqResources, zspErr); pending != nil {
 									reason = authz.ApprovalRefusalReason(decision, suggestedActions, zspErr)

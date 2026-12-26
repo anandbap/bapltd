@@ -47,7 +47,7 @@ func TestPreToolUseWebFetchNeedsApproval(t *testing.T) {
 			if response.HookSpecificOutput.PermissionDecision != "deny" {
 				t.Fatalf("web fetch was not refused: %s", out)
 			}
-			asksForApproval := strings.Contains(string(out), "Pending Request ID")
+			asksForApproval := strings.Contains(string(out), "bapedge zsp approve req-")
 			if want := input["url"] != nil; asksForApproval != want {
 				t.Fatalf("approval request = %v, want %v: %s", asksForApproval, want, out)
 			}
