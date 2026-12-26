@@ -2605,8 +2605,8 @@ def main():
     parser = argparse.ArgumentParser(
         description="BAP Universal User-Mode Installer — Single-click Zero-Trust onboarding for AI developer agents"
     )
-    parser.add_argument("--dir", default=None, help="Target installation directory (default: ~/bin or %USERPROFILE%\\bin)")
-    parser.add_argument("--roaming", action="store_true", help="Install to Windows Roaming AppData (%APPDATA%\\BAP\\bin) instead of user bin (%USERPROFILE%\\bin)")
+    parser.add_argument("--dir", default=None, help="Target installation directory (default: ~/bin or %%USERPROFILE%%\\bin)")
+    parser.add_argument("--roaming", action="store_true", help="Install to Windows Roaming AppData (%%APPDATA%%\\BAP\\bin) instead of user bin (%%USERPROFILE%%\\bin)")
     parser.add_argument("--portable", "--isolated", dest="portable", action="store_true", help="Self-contained install inside --dir: stores state in <dir>/.bapstate and skips modifying ~/bin, ~/.bap, global agent hooks, User PATH, or logon startup")
     parser.add_argument("--workspace", default=os.getcwd(), help="Target workspace root")
     parser.add_argument("--workspace-hooks", action="store_true", help="Opt-in: write project-local .claude/.codex/.cursor/.vscode/GEMINI.md/plugins into --workspace (disabled by default to keep repos clean)")

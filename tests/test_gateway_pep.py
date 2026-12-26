@@ -23,10 +23,15 @@ sys.path.insert(0, os.path.join(root_dir, "python-agent"))
 
 from bap_sdk import BAPSession, resolve_endpoints
 from bap_sdk.client import _urlopen
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # also imported outside pytest
+from conftest import listening
 
 _ep = resolve_endpoints()
 GATEWAY_URL = f"{_ep['gateway_url']}/api/v1/financial-records"
 CONTROL_PLANE_URL = _ep["controlplane_url"]
+
+pytestmark = pytest.mark.skipif(not (listening(CONTROL_PLANE_URL) and listening(GATEWAY_URL)),
+                                reason="needs a running control plane and gateway")
 
 
 def _find_bapedge():
