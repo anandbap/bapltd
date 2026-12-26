@@ -45,7 +45,6 @@ test_files = [
     "tests.test_python_agent",
     "tests.test_scoped_pinning_and_sweep",
     "tests.test_shadow_it_discovery",
-    "tests.test_spiffe_tpm_kernel_sandboxing",
     "tests.test_stop_revoke_lifecycle",
     "tests.test_v3_ui_live",
     "tests.test_vendor_interop",

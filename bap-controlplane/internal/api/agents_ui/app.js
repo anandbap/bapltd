@@ -148,7 +148,6 @@ function button(text, cls, fn) {
 }
 
 function renderRoles() {
-  $("require").checked = state.approval_required;
   // Not while the admin is typing: a refresh would throw away what they have not saved.
   if (!document.activeElement || !["nets", "proxies"].includes(document.activeElement.id)) {
     $("neton").checked = trust().enforce;
@@ -207,8 +206,6 @@ const saveTrust = enforce => act(() => api("/api/v1/admin/policy/settings",
 $("neton").onchange = () => saveTrust($("neton").checked);
 $("netform").onsubmit = e => { e.preventDefault(); saveTrust($("neton").checked); };
 
-$("require").onchange = () => act(() =>
-  api("/api/v1/admin/policy/settings", {grant_rules: {enforce: state.enforce, rules: state.rules.map(plain), approve_agents: $("require").checked}}));
 
 $("addrole").onsubmit = e => {
   e.preventDefault();

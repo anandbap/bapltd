@@ -18,7 +18,7 @@ func (s *Server) grantRuleRefusal(inst *instances.Instance, action, resource str
 		reason = "a grant is for one action and resource: name both, and neither may be empty, * or /"
 	}
 	// Rechecked at every grant, so a block or an expiry also stops an agent already running.
-	if s.policyStore.GrantRules().ApprovalRequired() && !s.stillTrusted(inst) {
+	if !s.stillTrusted(inst) {
 		reason = "agent approval required: " + inst.Definition + " is not approved"
 	}
 	if reason == "" {

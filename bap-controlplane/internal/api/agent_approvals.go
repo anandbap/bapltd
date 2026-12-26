@@ -20,15 +20,9 @@ type refusal struct {
 }
 
 // approvalRefusal returns the role to register this program under, or why it may not have an identity.
-// With approval on, the role is one an admin's entry trusts this caller with. A request is recorded for
+// The role is one an admin's entry trusts this caller with. A request is recorded for
 // an admin only when file is set, so that a user who says no leaves none behind.
 func (s *Server) approvalRefusal(caller policy.RoleCaller, program string, file bool) (string, *refusal) {
-	if !s.policyStore.GrantRules().ApprovalRequired() {
-		if instances.Definition(caller.Name) == "" {
-			return "", &refusal{Error: "name this agent with --definition: only an admin's approval can name it, and approval is off"}
-		}
-		return caller.Name, nil
-	}
 	caller.Name = instances.Definition(caller.Name)
 	// No decision: nothing can be requested for code that cannot be named.
 	if caller.Fingerprint == "" {

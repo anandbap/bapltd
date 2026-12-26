@@ -18,6 +18,7 @@ import unittest
 import urllib.error
 import urllib.request
 
+import _instance
 from _instance import acquire, delegate
 from _presenter import host_proof_headers, jwk_thumbprint, presenter_headers, public_jwk, remember_proof_key, token_claims
 
@@ -79,6 +80,7 @@ def http_req(url, method="GET", data=None, headers=None, retries=3):
 class TestBAPEpic32AgentAuth(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        _instance.ADMIN_TOKEN = TEST_ADMIN_TOKEN  # this server's admin approves the agents
         # 1. Setup isolated state directory
         cls.test_dir = tempfile.mkdtemp(prefix="bap_epic32_test_")
         cls.cp_state = os.path.join(cls.test_dir, ".bapstate_cp")

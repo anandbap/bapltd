@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"bap-controlplane/internal/policy"
 	"bap-controlplane/pkg/jose"
 )
 
@@ -20,10 +19,6 @@ func TestARoleExistsBeforeItCanBeAskedForAndSaysWhoMayAssumeIt(t *testing.T) {
 	s := setupTestServer()
 	s.SetAdminSecurity("admin-secret-test", true)
 	host, _ := enroll(t, s, "workstation", "wkstn-1", "asset")
-	on := true
-	if w := setGrantRules(t, s, "admin-secret-test", policy.GrantRules{ApproveAgents: &on}); w.Code != http.StatusOK {
-		t.Fatalf("settings: %d %s", w.Code, w.Body.String())
-	}
 	call := func(path, bearer string, body any) (int, string) {
 		raw, _ := json.Marshal(body)
 		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))

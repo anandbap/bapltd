@@ -118,7 +118,7 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 			writeError(w, http.StatusUnauthorized, "The parent does not prove possession of its key: "+err.Error())
 			return
 		}
-		if s.policyStore.GrantRules().ApprovalRequired() && !s.stillTrusted(parent) {
+		if !s.stillTrusted(parent) {
 			writeError(w, http.StatusForbidden, "agent approval required: the parent's role no longer trusts it, so it can start no subagents")
 			return
 		}

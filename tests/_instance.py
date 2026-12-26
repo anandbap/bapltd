@@ -2,9 +2,13 @@
 
     st, body, key = acquire(CP_URL, session_token, binary_hash=h, action="HTTP:GET", resource="/x", session_id="s1")
 
+Only an approved program gets an identity, so a test or demo that registers one plays the admin: it sets
+ADMIN_TOKEN, and the first registration of each name is approved with it.
+
 `body` is the grant (token, grant_id, ...) on 200 or the error body otherwise. `key` is the instance's
 private key: present the grant at the gateway with it (scripts/_presenter.presenter_headers).
 """
+import hashlib
 import json
 import os
 import sys
@@ -29,14 +33,39 @@ def _post(url, body, headers):
             return e.code, {"raw": raw}
 
 
-def register(cp, session_token, definition="test-agent", claim="process"):
-    """Registers one running agent instance. Returns (status, instance or error body, private key)."""
+ADMIN_TOKEN = ""  # set by the test or demo that plays the admin
+
+
+def _register(cp, session_token, definition, claim, more):
+    """Registers one instance, approving its request first when an admin still has to.
+
+    more(url) returns the extra fields, with fresh proofs each time.
+    """
     key, pub = new_presenter_key()
     url = cp.rstrip("/") + "/api/v1/instances/register"
-    st, inst = _post(url, {"definition": definition, "public_key": pub, "assurance_claim": claim,
-                           "proof": dpop_proof(key, "POST", url, session_token)},
+
+    def attempt():
+        return _post(url, {"definition": definition, "public_key": pub, "assurance_claim": claim,
+                           "fingerprint": hashlib.sha256(definition.encode()).hexdigest(), "program": definition,
+                           "request_approval": True, "proof": dpop_proof(key, "POST", url, session_token),
+                           **more(url)},
                      {"Authorization": "Bearer " + session_token})
-    return st, inst, key
+
+    st, inst = attempt()
+    if st == 403 and inst.get("decision") == "pending" and ADMIN_TOKEN:
+        print(f"  approval is required: the admin approves {definition}", flush=True)
+        approved, out = _post(cp.rstrip("/") + "/api/v1/admin/agent-approvals",
+                              {"id": inst["request_id"], "decision": "approve", "months": 1, "create_role": True},
+                              {"X-BAP-Admin-Token": ADMIN_TOKEN})
+        if approved != 200:
+            return approved, out, key, pub
+        st, inst = attempt()
+    return st, inst, key, pub
+
+
+def register(cp, session_token, definition="test-agent", claim="process"):
+    """Registers one running agent instance. Returns (status, instance or error body, private key)."""
+    return _register(cp, session_token, definition, claim, lambda url: {})[:3]
 
 def acquire(cp, session_token, binary_hash="0" * 64, action="HTTP:GET", resource="/x", session_id="test-session",
             constraints=None, definition="test-agent", claim="process", extra=None):
@@ -61,14 +90,9 @@ def register_child(cp, session_token, parent_instance, parent_key, definition="t
 
     Returns (status, instance body or error body, child private key, child public key).
     """
-    key, pub = new_presenter_key()
-    url = cp.rstrip("/") + "/api/v1/instances/register"
-    st, inst = _post(url, {"definition": definition, "public_key": pub, "assurance_claim": claim,
-                           "parent_instance": parent_instance,
-                           "proof": dpop_proof(key, "POST", url, session_token),
-                           "parent_proof": dpop_proof(parent_key, "POST", url, session_token)},
-                     {"Authorization": "Bearer " + session_token})
-    return st, inst, key, pub
+    return _register(cp, session_token, definition, claim, lambda url: {
+        "parent_instance": parent_instance,
+        "parent_proof": dpop_proof(parent_key, "POST", url, session_token)})
 
 
 def delegate(cp, session_token, parent_instance, parent_key, parent_token, request):

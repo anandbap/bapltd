@@ -148,7 +148,7 @@ def scripted_agent(cfg_path):
 
 
 def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, revoke_agent, procs,
-               name='Codex', definition='codex', agent_cmd=None):
+               name='Codex', definition='codex', agent_cmd=None, *, approve):
     """--ui: real Codex in its own window, and this terminal becomes the administrator's console."""
     work = os.path.join(tmp, "workspace")
     os.makedirs(work, exist_ok=True)
@@ -171,11 +171,15 @@ def watch_live(codex, edge, addr, edge_env, tmp, servers, calls_log, set_rules, 
         # No model: one read through the real tool, so the live feed can be checked, then idle.
         msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                           "params": {"name": "bap_request", "arguments": {"method": READ[0], "path": READ[1]}}})
-        agent_cmd = [sys.executable, "-c",
-                     "import json,subprocess,sys,time; time.sleep(1); "
+        # A file, not -c: an agent is approved by its script.
+        stand_in_py = os.path.join(tmp, "stand_in.py")
+        with open(stand_in_py, "w", encoding="utf-8") as fh:
+            fh.write("import json,subprocess,sys,time; time.sleep(1); "
                      "subprocess.run(json.loads(sys.argv[1]), input=sys.argv[2]+chr(10), text=True, capture_output=True); "
-                     "time.sleep(600)", json.dumps(servers["bap"]), msg]
+                     "time.sleep(600)\n")
+        agent_cmd = [sys.executable, stand_in_py, json.dumps(servers["bap"]), msg]
     launch = [edge, "identity", "run", "--definition", definition, "--addr", addr, "--"] + agent_cmd
+    approve(launch)
     agent = None
     if os.name == "nt":
         agent = subprocess.Popen(launch, env=edge_env, cwd=tmp, creationflags=subprocess.CREATE_NEW_CONSOLE)
@@ -415,6 +419,7 @@ def main():
     try:
         import grant_demo as g
         from identity_demo import build_edge, _raw_params
+        from _approval import approve_first
         from _presenter import b64u, new_presenter_key, public_jwk
     except ImportError as exc:
         sys.exit(f"Missing dependency ({exc}). Run start_codex_api_demo.bat, or: python -m pip install cryptography")
@@ -621,13 +626,16 @@ def main():
                          "--tmp", agent_work, "--log", calls_log, "--model", args.model]
         if args.scripted_model:
             langchain_cmd.append("--scripted-model")
+        def approve(command, cwd=tmp):
+            approve_first(command, cp, g.ADMIN_TOKEN, edge_env, cwd)
+
         if args.ui:
             if args.langchain:
                 watch_live(None, edge, addr, edge_env, tmp, servers, calls_log, set_rules, revoke_agent, procs,
-                           "the LangChain agent", agent_type, langchain_cmd + ["--chat"])
+                           "the LangChain agent", agent_type, langchain_cmd + ["--chat"], approve=approve)
             else:
                 watch_live(None if args.no_codex else codex, edge, addr, edge_env, tmp, servers, calls_log,
-                           set_rules, revoke_agent, procs)
+                           set_rules, revoke_agent, procs, approve=approve)
             raise StopIteration
         if args.langchain:
             agent_cmd = langchain_cmd
@@ -683,6 +691,7 @@ def main():
         else:
             launch_cmd = [edge, "identity", "run", "--definition", agent_type, "--addr", addr, "--"] + agent_cmd
             launch_cwd = tmp
+        approve(launch_cmd, launch_cwd)
         agent = subprocess.Popen(launch_cmd, env=edge_env, cwd=launch_cwd,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         procs.append(agent)
@@ -813,7 +822,10 @@ def main():
             "except urllib.error.HTTPError as e:\n"
             " print(json.dumps({'status':e.code,'body':e.read().decode('utf-8','replace'),'spiffe_id':svid.get('spiffe_id')}))\n"
         )
-        probe_cmd = [sys.executable, "-c", probe_code, edge, gw, llm_url]
+        probe_py = os.path.join(agent_work if args.sandbox else tmp, "probe_svid.py")
+        with open(probe_py, "w", encoding="utf-8") as fh:
+            fh.write(probe_code)
+        probe_cmd = [sys.executable, probe_py, edge, gw, llm_url]
         if args.sandbox:
             probe_launch = [edge, "agent", "--name", agent_type, "--gateway", gw, "--workspace", agent_work, "--addr", addr]
             for d in read_dirs:
@@ -823,6 +835,7 @@ def main():
         else:
             probe_launch = [edge, "identity", "run", "--definition", agent_type, "--addr", addr, "--"] + probe_cmd
             probe_cwd = tmp
+        approve(probe_launch, probe_cwd)
         pr = subprocess.run(probe_launch, env=edge_env, cwd=probe_cwd, capture_output=True, text=True, timeout=60)
         probe_ok, probe_detail = False, (pr.stderr or pr.stdout).strip()
         if pr.returncode == 0 and pr.stdout.strip():

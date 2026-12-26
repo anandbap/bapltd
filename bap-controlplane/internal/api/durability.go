@@ -217,11 +217,10 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	s.auditStore.TrimCommitted(d.auditCount)
 	// Before the first checkpoint, which is what a restart restores.
 	if fresh && s.startStrict {
-		approve := true
-		if _, err := s.policyStore.SetGrantRules(policy.GrantRules{Enforce: true, ApproveAgents: &approve}); err != nil {
+		if _, err := s.policyStore.SetGrantRules(policy.GrantRules{Enforce: true}); err != nil {
 			return err
 		}
-		log.Print("New installation: grant rules are enforced and agents need approval. Add rules and approve agents on the /agents page")
+		log.Print("New installation: grant rules are enforced. Add rules and approve agents on the /agents page")
 	}
 	s.durable = d
 	s.policyStore.UseCheckpointPersistence()
@@ -349,8 +348,9 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// MCP sign-in records used codes and audits tool calls there, and /my audits each session read, so
-	// those must be committed too.
-	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect")
+	// those must be committed too. A federated workload's exchange files its approval request there.
+	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect") ||
+		r.URL.Path == "/oauth2/token" && len(envList("BAP_SPIFFE_GRANT_IDS")) > 0
 	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !writes {
 		s.mux.ServeHTTP(w, r)
 		return

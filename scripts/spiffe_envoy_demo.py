@@ -179,7 +179,7 @@ def main():
             "hostname": "spiffe-demo", "binary_hash": "0" * 64, "public_key": public_key})
         assert status == 200, f"register-edge: {status} {reg}"
         # The payroll rule is deliberate: the workstation itself has no right to payroll.
-        status, out = g.call(cp + "/api/v1/admin/policy/settings", "POST", {"grant_rules": {"enforce": True, "approve_agents": True, "rules": [
+        status, out = g.call(cp + "/api/v1/admin/policy/settings", "POST", {"grant_rules": {"enforce": True, "rules": [
             {"agent_type": AGENT, "action": "GET", "resource": "/orders/*"},
             {"agent_type": AGENT, "action": "GET", "resource": "/payroll/*"}]}}, admin)
         assert status == 200, f"grant rules: {status} {out}"

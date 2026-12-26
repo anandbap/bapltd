@@ -13,7 +13,6 @@ import (
 // setting fails here until it is added to both.
 func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 	cedar := "permit(principal, action, resource);"
-	approve := true
 	want := persistedSettings{
 		Version: 7, FleetReadExempt: true, PromptCapture: "full",
 		PermissionTiers: map[string]string{"read": "low"},
@@ -22,7 +21,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 		ApprovedEffects: map[string][]string{"asset": {"read"}},
 		Recommendations: []Recommendation{{}},
 		WriteApproval:   &WriteApprovalSettings{Approver: "self", Enforce: true},
-		GrantRules: &GrantRules{Enforce: true, Cedar: &cedar, ApproveAgents: &approve,
+		GrantRules: &GrantRules{Enforce: true, Cedar: &cedar,
 			Rules: []GrantRule{{AgentType: "a", Action: "b", Resource: "c"}}},
 		Danger:         map[string]map[string]DangerEntry{"asset": {"option": {Until: time.Now().Add(time.Hour).Format(time.RFC3339), By: "admin"}}},
 		AgentApprovals: map[string]AgentApproval{"id": {ID: "id", Name: "role", Status: "approved"}},
