@@ -1395,7 +1395,7 @@ func RunStatus(args []string) error {
 		fmt.Println("    • Auto-Approve:   OFF (approve-tier requests wait for a human)")
 	}
 	if len(auth.PendingApprovals) > 0 {
-		fmt.Printf("    • Pending Human Approvals: %d - run `bapedge zsp approve <id>` in your own terminal:\n", len(auth.PendingApprovals))
+		fmt.Printf("    • Pending Human Approvals: %d - run `%s zsp approve <id>` in your own terminal:\n", len(auth.PendingApprovals), state.EdgeCommand())
 		for _, id := range auth.PendingApprovals {
 			fmt.Printf("        - %s\n", id)
 		}

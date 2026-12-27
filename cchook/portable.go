@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -81,6 +82,35 @@ func portableEdgeOnly(root, word string) error {
 		return nil
 	}
 	return brokerExecError("this is a portable install; run it as \"%s\"", filepath.ToSlash(filepath.Join(root, "bapedge")))
+}
+
+// brokerExecWord is how a rewritten shell command names bapedge. A regular install may use the bare
+// name when it is on PATH; a portable one never may, because that name belongs to the regular install.
+func brokerExecWord(root, ltdBin, tool string) string {
+	if root == "" {
+		base := filepath.Base(ltdBin)
+		if found, err := exec.LookPath(base); err == nil && found != "" {
+			return base
+		}
+	}
+	word := ltdBin
+	if abs, err := filepath.Abs(ltdBin); err == nil {
+		word = abs
+	}
+	switch strings.ToLower(tool) {
+	case "bash", "sh", "zsh":
+		word = filepath.ToSlash(word)
+	}
+	if root != "" {
+		word = filepath.ToSlash(word) // every shell takes it, and no backslash is read as an escape
+	}
+	if strings.Contains(word, " ") {
+		if strings.EqualFold(tool, "powershell") || strings.EqualFold(tool, "pwsh") {
+			return `& "` + word + `"`
+		}
+		return `"` + word + `"`
+	}
+	return word
 }
 
 // userSettingsHome is the profile folder whose BAP settings apply: none in a portable install.

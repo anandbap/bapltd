@@ -101,6 +101,12 @@ func changesUserProfile(command string, args []string) bool {
 
 func main() {
 	state.ApplyPortable()
+	// Say which install a person is talking to. Only on a terminal: hooks and agents read this output.
+	if root := state.PortableRoot(); root != "" {
+		if fi, err := os.Stderr.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+			fmt.Fprintf(os.Stderr, "[BAP portable sandbox: %s]\n", root)
+		}
+	}
 
 	// Inside `bapedge agent --bapsh`, bapedge is mounted as sh and bash.
 	if cmd.IsBoxShellName(os.Args[0]) {

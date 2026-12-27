@@ -3,6 +3,7 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,15 @@ func TestPortableFolderReplacesInheritedLocations(t *testing.T) {
 	}
 	if rootFor(filepath.Join(root, "nested", "bin")) != "" {
 		t.Fatal("a marker higher up must not apply to other programs")
+	}
+	if edgeCommand("") != "bapedge" {
+		t.Fatal("a regular install is named bapedge")
+	}
+	if got := edgeCommand(root); !strings.Contains(got, filepath.ToSlash(filepath.Join(root, "bapedge"))) {
+		t.Fatalf("a portable install is named by its path, got %q", got)
+	}
+	if got := edgeCommand(filepath.Join(root, "my box")); !strings.Contains(got, "'") {
+		t.Fatalf("a path with a space must be quoted, got %q", got)
 	}
 	for _, name := range portableVars {
 		t.Setenv(name, "regular-install")

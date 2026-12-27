@@ -53,6 +53,28 @@ func markedDir(dir string) string {
 	return dir
 }
 
+// EdgeCommand is how a message tells a person to run this program. A portable one gives its full path,
+// because a bare "bapedge" would be missing or be the regular install.
+func EdgeCommand() string { return edgeCommand(PortableRoot()) }
+
+func edgeCommand(root string) string {
+	if root == "" {
+		return "bapedge"
+	}
+	name := "bapedge"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.ToSlash(filepath.Join(root, name))
+	if !strings.ContainsAny(path, " '&();$`") {
+		return path
+	}
+	if runtime.GOOS == "windows" { // PowerShell
+		return "& '" + strings.ReplaceAll(path, "'", "''") + "'"
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
 // ProfileHome is the profile folder whose BAP settings apply: none in a portable install.
 // Do not use it to find files that need protecting; those stay under the real profile.
 func ProfileHome() (string, error) {

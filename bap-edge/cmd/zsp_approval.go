@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 )
 
@@ -91,7 +92,7 @@ func printHITLNextStep(p *authz.PendingApproval, sessionID, actions, resources s
 	fmt.Fprintf(os.Stderr, "  HITL REQUEST RAISED: %s (valid until %s)\n", p.ID, p.ExpiresAt.Local().Format("15:04:05"))
 	fmt.Fprintf(os.Stderr, "  DEVELOPER, in your own terminal:\n")
 	fmt.Fprintf(os.Stderr, "      bapedge zsp approvals            # review pending requests\n")
-	fmt.Fprintf(os.Stderr, "      bapedge zsp approve %s   # approve (you will type a one-time code)\n", p.ID)
+	fmt.Fprintf(os.Stderr, "      %s zsp approve %s   # approve (you will type a one-time code)\n", state.EdgeCommand(), p.ID)
 	fmt.Fprintf(os.Stderr, "      bapedge zsp deny %s      # or deny\n", p.ID)
 	fmt.Fprintf(os.Stderr, "  AGENT: stop and tell the developer the request id above, then retry your command once they approve. Do not run these commands yourself (they are blocked for agents).\n")
 }

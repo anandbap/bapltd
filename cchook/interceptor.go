@@ -3907,26 +3907,7 @@ func main() {
 			callerSource = "claude-code"
 		}
 		shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
-		execBin := ltdBin
-		baseName := filepath.Base(ltdBin)
-		if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
-			execBin = baseName
-		} else {
-			if abs, err := filepath.Abs(ltdBin); err == nil {
-				execBin = abs
-			}
-			isBash := strings.EqualFold(payload.ToolName, "bash") || strings.EqualFold(payload.ToolName, "sh") || strings.EqualFold(payload.ToolName, "zsh")
-			if isBash {
-				execBin = filepath.ToSlash(execBin)
-			}
-			if strings.Contains(execBin, " ") {
-				if strings.EqualFold(payload.ToolName, "powershell") || strings.EqualFold(payload.ToolName, "pwsh") {
-					execBin = `& "` + execBin + `"`
-				} else {
-					execBin = `"` + execBin + `"`
-				}
-			}
-		}
+		execBin := brokerExecWord(portableRoot(), ltdBin, payload.ToolName)
 		rewritten := fmt.Sprintf(`%s exec%s --source %s --session-id %s --cmd-b64 %s`, execBin, shellArg, callerSource, sessionID, cmdB64)
 		if caller.BinaryPath != "" {
 			rewritten = fmt.Sprintf(`%s --caller-binary "%s"`, rewritten, caller.BinaryPath)
@@ -3947,13 +3928,7 @@ func main() {
 					callerSource = "claude-code"
 				}
 				shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
-				execBin := ltdBin
-				baseName := filepath.Base(ltdBin)
-				if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
-					execBin = baseName
-				} else if abs, err := filepath.Abs(ltdBin); err == nil {
-					execBin = abs
-				}
+				execBin := brokerExecWord(portableRoot(), ltdBin, payload.ToolName)
 				rewritten := fmt.Sprintf(`%s exec%s --source %s --session-id %s --cmd-b64 %s`, execBin, shellArg, callerSource, sessionID, cmdB64)
 				outputDecisionWithUpdatedInput("allow", "", "Command authorized by BAP Cedar policy (Tier 1 Standard broker execution)", &ToolInput{Command: rewritten})
 				return
@@ -3985,11 +3960,7 @@ func main() {
 						callerSource = "claude-code"
 					}
 					shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
-					execBin := ltdBin
-					baseName := filepath.Base(ltdBin)
-					if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
-						execBin = baseName
-					}
+					execBin := brokerExecWord(portableRoot(), ltdBin, payload.ToolName)
 					rewritten := fmt.Sprintf(`%s exec%s --session-id "%s" --source "%s" --cmd-b64 "%s"`, execBin, shellArg, sessionID, callerSource, cmdB64)
 					outputDecisionWithUpdatedInput("allow", "", fmt.Sprintf("[STEP-UP AUTHORIZED] Human operator authorized execution: %s", command), &ToolInput{Command: rewritten})
 					return

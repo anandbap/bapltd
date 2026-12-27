@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 )
 
@@ -112,7 +113,7 @@ func coachNote(zspDir string, p authz.PendingApproval, remember bool, ttl time.D
 			fmt.Fprintf(&b, "  Pinned: %s (if it changes, you are asked again; files it imports are not pinned).\n", strings.Join(names, ", "))
 		}
 	case denied == 0 && approved+1 >= authz.CoachSuggestAfter:
-		fmt.Fprintf(&b, "  Tip: add --remember to stop being asked: bapedge zsp approve %s --remember\n", p.ID)
+		fmt.Fprintf(&b, "  Tip: add --remember to stop being asked: %s zsp approve %s --remember\n", state.EdgeCommand(), p.ID)
 	}
 	return b.String(), nil
 }
