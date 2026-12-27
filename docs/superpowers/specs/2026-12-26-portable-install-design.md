@@ -141,8 +141,9 @@ folder. Envoy listens on 127.0.0.1:19000 and asks the sandbox server about each 
 token (401), one grant (200) and the same grant again (403). The scripts run from the source checkout that
 installed them. Stop Envoy before uninstalling.
 
-`envoy/demo_envoy.py` (the older demo) sends no gateway token to the records route, so from the code its
-allowed scene would be refused. It is unchanged.
+The older demo (`envoy/demo_envoy.py`) now sends the gateway token to the records route and gets its grant
+the same way; it needs `BAP_ADMIN_TOKEN`. Changed 2026-12-26; developer reports it worked on Windows with
+Docker. The SPIFFE Envoy demo shares `envoy/envoy.yaml` and has not been run since.
 
 ## Done when
 

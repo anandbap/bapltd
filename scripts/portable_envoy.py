@@ -77,37 +77,37 @@ def stop(root):
 
 
 def demo(root):
-    three_calls(root, ENVOY, "GET")
+    three_calls(SERVER, read_token(root, ".bap-admin-token"), ENVOY, "GET")
 
 
 def gateway_demo(root):
     if not answers(GATEWAY + "/health"):
         sys.exit("The sandbox gateway is not running. Run start-gateway first.")
-    three_calls(root, GATEWAY, "financial.records.read")  # the gateway names the operation itself
+    # The gateway names the operation itself.
+    three_calls(SERVER, read_token(root, ".bap-admin-token"), GATEWAY, "financial.records.read")
 
 
-def three_calls(root, front, action):
+def three_calls(server, admin_token, front, action):
     """No grant, one grant, the same grant again, against Envoy or the gateway."""
     sys.path.insert(0, os.path.join(REPO, "scripts"))
     import grant_demo as g  # also puts tests/ on the path, and needs `cryptography`
     import _instance
     from _presenter import dpop_proof, new_presenter_key, presenter_headers
 
-    admin_token = read_token(root, ".bap-admin-token")
     _instance.ADMIN_TOKEN = admin_token
     admin = {"X-BAP-Admin-Token": admin_token}
-    status, pre = g.call(SERVER + "/api/v1/agents/pre-register", "POST", {
+    status, pre = g.call(server +"/api/v1/agents/pre-register", "POST", {
         "app_id": "portable-envoy", "owner_email": "me@example.test", "agent_name": "EnvoyDemo",
         "env_profile": "test", "permitted_scopes": [action, RECORDS]}, admin)
     assert status == 201, pre
     _, public_key = new_presenter_key()
-    status, reg = g.call(SERVER + "/api/v1/agents/register-edge", "POST", {
+    status, reg = g.call(server + "/api/v1/agents/register-edge", "POST", {
         "one_time_code": pre.get("one_time_code") or pre.get("code"), "hostname": "envoy-demo",
         "instance_id": f"portable-envoy-{int(time.time())}", "binary_hash": "0" * 64, "public_key": public_key})
     assert status == 200, reg
-    status, instance, key = _instance.register(SERVER, reg["session_token"], definition="envoy-demo-agent")
+    status, instance, key = _instance.register(server,reg["session_token"], definition="envoy-demo-agent")
     assert status == 200, instance
-    _, meta = g.call(SERVER + "/.well-known/oauth-authorization-server")
+    _, meta = g.call(server + "/.well-known/oauth-authorization-server")
     token_url = meta["token_endpoint"]
     status, out = g.call(token_url, "POST", headers={"DPoP": dpop_proof(key, "POST", token_url)}, form={
         "grant_type": g.TOKEN_EXCHANGE, "subject_token": reg["session_token"],

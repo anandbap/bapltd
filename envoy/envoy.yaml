@@ -32,6 +32,12 @@ static_resources:
                 route:
                   cluster: backend_service_cluster
                   timeout: 5s
+                # BEGIN records-token: this backend is the control plane, whose records endpoint only
+                # answers the gateway. Remove it for any other backend, which must not see the token.
+                request_headers_to_add:
+                - header: { key: "x-bap-gateway-token", value: "__BAP_GATEWAY_TOKEN__" }
+                  append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                # END records-token
               - match:
                   prefix: "/api/v1/health"
                 route:

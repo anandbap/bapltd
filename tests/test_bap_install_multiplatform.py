@@ -527,6 +527,11 @@ class TestBAPInstallMultiPlatform(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(folder, "README.md")))
         for script in ("start-envoy", "demo-envoy", "stop-envoy", "demo-gateway"):
             self.assertTrue(os.path.isfile(os.path.join(folder, script + (".cmd" if sys.platform == "win32" else ".sh"))))
+        with open(os.path.join(bap_install.REPO_ROOT, "envoy", "envoy.yaml"), encoding="utf-8") as stream:
+            old = stream.read()
+        start, end = old.index("# BEGIN records-token"), old.index("# END records-token")
+        self.assertEqual((old[:start] + old[end:]).count("__BAP_GATEWAY_TOKEN__"), 1,
+                         "without the block, only the authorization check carries the token")
         adapter = os.path.join(folder, "plugins", "claude", "scripts")
         self.assertEqual(bap_install.portable_root_of(adapter), folder)
         self.assertEqual(bap_install.portable_root_of(self.temp_dir), "")
