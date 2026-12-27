@@ -42,6 +42,18 @@ on:
         description: 'Control plane commits to disk before it answers (as in production)'
         type: boolean
         default: true
+  # perf-envoy.yml runs this same test with Envoy in place of bapgateway.
+  workflow_call:
+    inputs:
+      version: { type: string, default: '' }
+      agents: { type: number, default: 1000 }
+      real_agents: { type: number, default: 25 }
+      seconds: { type: number, default: 60 }
+      new_endpoints: { type: boolean, default: true }
+      svid_workers: { type: number, default: 50 }
+      endpoint_seconds: { type: number, default: 20 }
+      durable: { type: boolean, default: true }
+      envoy: { type: boolean, default: false }
 
 permissions: {}
 
@@ -55,6 +67,8 @@ env:
   PERF_IMAGE_BASE: ${{ vars.BAP_PERF_IMAGE_BASE || 'python:3.12-slim' }}
   PERF_IMAGE_POSTGRES: ${{ vars.BAP_PERF_IMAGE_POSTGRES || 'postgres:16-alpine' }}
   PERF_IMAGE_POSTGREST: ${{ vars.BAP_PERF_IMAGE_POSTGREST || 'postgrest/postgrest:v12.2.3' }}
+  PERF_IMAGE_ENVOY: ${{ vars.BAP_PERF_IMAGE_ENVOY || 'envoyproxy/envoy:v1.31-latest' }}
+  ENVOY: ${{ inputs.envoy && 'true' || 'false' }}
 
 jobs:
   published:
@@ -98,6 +112,10 @@ jobs:
           mkdir perf
           cp "$kit"/Dockerfile "$kit"/docker-compose.yml "$kit"/init.sql "$kit"/apis.json perf/
           mkdir perf/results
+          if [ "$ENVOY" = "true" ]; then
+            [ -f "$kit/envoy.yaml" ] || { echo "::error::bap-ltd-server $PERF_VERSION has no Envoy test files"; exit 1; }
+            cp "$kit"/envoy.yaml "$kit"/docker-compose.envoy.yml perf/
+          fi
 
       - name: Create throwaway secrets
         working-directory: perf
@@ -121,12 +139,19 @@ jobs:
             echo "PERF_BACKEND_TOKEN=$head.$body.$sig"
             echo "PERF_DURABLE_FLAGS=$flags"
           } > .env
+          if [ "$ENVOY" = "true" ]; then
+            value() { grep "^$1=" .env | cut -d= -f2; }
+            sed -i -e "s|__GATEWAY_TOKEN__|$(value PERF_GATEWAY_TOKEN)|" \
+                   -e "s|__BACKEND_TOKEN__|$(value PERF_BACKEND_TOKEN)|" envoy.yaml
+            echo "COMPOSE_FILE=docker-compose.yml:docker-compose.envoy.yml" >> .env
+          fi
 
       - name: Deploy
         working-directory: perf
         run: |
           docker compose build controlplane
           docker compose up -d db dbapi controlplane gateway
+          if [ "$ENVOY" = "true" ]; then docker compose up -d envoy; fi
 
       - name: Run the test
         working-directory: perf
@@ -159,14 +184,20 @@ jobs:
           else
             echo "This version predates the SVID, check-in and key endpoints; they are not tested."
           fi
+          target="-gateway http://gateway:8081"
+          via="gateway"
+          if [ "$ENVOY" = "true" ]; then
+            target="-gateway http://envoy:10000 -action GET"
+            via="Envoy"
+          fi
           code=0
           docker compose --profile run run --rm agents bap-loadtest \
-            -cp http://controlplane:8080 -gateway http://gateway:8081 \
+            -cp http://controlplane:8080 $target \
             -agents "$AGENTS" -duration "${SECONDS_PER_STAGE}s" -out /results \
             $new_flags \
             -bapedge bapedge-bin -real-agents "$REAL_AGENTS" \
             -version "$PERF_VERSION" \
-            -setup "GitHub-hosted runner; agents, control plane, gateway and Postgres each in their own container; durable=$DURABLE" \
+            -setup "GitHub-hosted runner; agents, control plane, $via and Postgres each in their own container; durable=$DURABLE" \
             || code=$?
           kill "$sampler" || true
           exit "$code"
@@ -179,13 +210,14 @@ jobs:
           for s in controlplane gateway dbapi db; do
             docker compose logs --no-color --tail 500 "$s" > "results/$s.log" 2>&1 || true
           done
+          if [ "$ENVOY" = "true" ]; then docker compose logs --no-color --tail 500 envoy > results/envoy.log 2>&1 || true; fi
           if [ -f results/report.md ]; then cat results/report.md >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Publish the report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bap-performance-report-${{ needs.published.outputs.version }}
+          name: bap-performance-report-${{ needs.published.outputs.version }}${{ inputs.envoy && '-envoy' || '' }}
           path: perf/results/
           if-no-files-found: warn
           retention-days: 30
