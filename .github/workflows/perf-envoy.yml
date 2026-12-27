@@ -1,0 +1,33 @@
+name: Performance test (Envoy)
+
+# Run by hand: Actions tab -> Performance test (Envoy) -> Run workflow. It is the performance test with
+# Envoy in place of bapgateway: Envoy asks the control plane about each call and reads from the backend.
+# The real-agent and identity endpoint checks do not go through Envoy, so they are left to the main test.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Published version to test (empty = latest)'
+        type: string
+        default: ''
+      agents:
+        description: 'Number of agents under load'
+        type: number
+        default: 1000
+      seconds:
+        description: 'Seconds per load stage'
+        type: number
+        default: 60
+
+permissions: {}
+
+jobs:
+  envoy:
+    uses: ./.github/workflows/perf.yml
+    with:
+      envoy: true
+      version: ${{ inputs.version }}
+      agents: ${{ fromJSON(inputs.agents) }}
+      seconds: ${{ fromJSON(inputs.seconds) }}
+      real_agents: 0
+      new_endpoints: false
