@@ -4025,7 +4025,8 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	sessions := s.sessionStore.List(100)
+	// shortcut: newest 500 only; page this when a fleet outgrows it.
+	sessions := s.sessionStore.List(500)
 	s.writeTelemetry(w, r, map[string]any{
 		"sessions":    sessions,
 		"total":       len(sessions),
