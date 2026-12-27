@@ -41,8 +41,7 @@ remote control plane.
 Decision: two named axes. Layers L1-L5 = where an action can be intercepted. Controls C1-C5 = which check ran
 (the wire `defense_observations[].layer` value, unchanged). Status shows both with event counts and last-seen times;
 a layer or control with no evidence says NOT_OBSERVED.
-Open: `bap-controlplane/internal/endpoint/layers.go` hardcodes every layer `Active: true, Enforcing: true`
-(see NEW-9). Receipts say `layer-3` for content pinning and `layer-2` for the broker, which collides with status
+Open: the dashboards' layer attribution (see NEW-9). Receipts say `layer-3` for content pinning and `layer-2` for the broker, which collides with status
 numbering; docs now label them C3 and C2.
 
 ### NEW-7 (Feature, High) No way to review what flowed through BAP - FIXED
@@ -62,10 +61,11 @@ Fix: audit events for auto-approve on/off (who, duration, until); approver ident
 review reports an approval-source table (human / auto_approve / policy / remembered_rule / session) and lists each
 window and manual approval with time and actor. Status shows an open auto-approve window.
 
-### NEW-9 (Bug, Medium) Control plane layers reference reports constants as active and enforcing - OPEN
-`layers.go` `GetLayersReference` sets `Active: true, Enforcing: true` for all five layers regardless of evidence.
-Either derive from reported evidence or rename it a capability reference and stop surfacing it as posture.
-Check `layers_test.go` and any dashboard consumer first.
+### NEW-9 (Bug, Medium) Control plane layers reference reports constants as active and enforcing - FIXED 2026-12-27
+The layer reference has no `active`/`enforcing` fields now. The v1 dashboard says "not checked" and UNCHECKED
+instead of all layers on and COMPLIANT. The activity, call and transcript APIs no longer pick a layer from the
+command text or add layers, and v3 names only what was reported ("Layer not reported" otherwise). Still open:
+v1 "Enroll Agent" adds a made-up row.
 
 ### NEW-10 (Bug, Medium) Wrong remediation on expired-policy denial - FIXED 2026-12-27
 An expired policy now says to run `bapedge login`, then `bapedge sync`. Installed `bapedge` needs a rebuild.

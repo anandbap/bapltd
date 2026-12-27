@@ -4,6 +4,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -11,6 +13,11 @@ func TestLayersReferenceMapping(t *testing.T) {
 	mgr := NewManager("test-key")
 
 	winLayers := mgr.GetLayersReference("windows")
+	// A reference must not claim anything about a machine nobody checked.
+	raw, err := json.Marshal(winLayers)
+	if err != nil || strings.Contains(string(raw), `"active"`) || strings.Contains(string(raw), `"enforcing"`) {
+		t.Fatalf("layer reference reports posture (err=%v): %s", err, raw)
+	}
 	if len(winLayers) != 5 {
 		t.Fatalf("expected 5 layers for Windows, got %d", len(winLayers))
 	}
