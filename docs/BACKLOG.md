@@ -85,15 +85,16 @@ Status: proposed, not approved (2026-12-25). Each company picks which kinds of c
 
 ## Ready now
 
-No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and the ticket files; not
-re-checked against the code unless it says so.
+No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and the ticket files.
+Checked against the code on 2026-12-27 and still open: NEW-9, NEW-15, NEW-43 (events are kept in memory),
+NEW-61. Not re-checked: NEW-14, NEW-17, NEW-25, NEW-41 item 6, NEW-64, identity and grants, sandbox, the audit
+and hookless items.
 
 **Approvals and refusals**
-- Tighten: unrecognised non-shell tools are allowed unchecked, and agents can edit BAP's own policy code and
-  CI workflows with no approval (NEW-41 items 5 and 6).
-- Test and build approval for other languages; list every action of a command in its receipt (NEW-64).
-- Expired-policy denial suggests the wrong fix (NEW-10).
-- Show how each approval was granted (NEW-8; check what already exists).
+- Tighten: agents can edit BAP's own policy code and CI workflows with no approval (NEW-41 item 6). A non-`mcp__` tool with a `command`
+  argument is judged as a command (left from item 5).
+- Test and build approval for other languages; list every action of a command in its receipt (NEW-64; approvals
+  per session are already counted by `bapedge zsp stats`).
 
 **Identity and grants**
 - Subagent delegation through token exchange; CAEP push; status lists that outlive a restart (ADR-012).
@@ -102,7 +103,7 @@ re-checked against the code unless it says so.
 - Strict SPIFFE characters for the remaining ID kinds; signed bundle sequence and `ETag`.
 
 **Dashboard and records**
-- Enrollment codes from the web page (NEW-60); one place to edit grant rules (NEW-61).
+- One place to edit grant rules (NEW-61).
 - Layers reference reports constants as active (NEW-9, also the rest of NEW-6).
 - Events tab, check-in state and sync gaps (NEW-25, NEW-43).
 
@@ -112,8 +113,8 @@ re-checked against the code unless it says so.
 
 **Housekeeping**
 - One state directory per machine and separate test state (NEW-14); retire the old session reviewer
-  (NEW-15); Ctrl+C traceback in `bap` (NEW-16); slow first command (NEW-17).
-- `docs/TRY_IT.md` still says several replicas need a shared store; that exists now.
+  (NEW-15); slow first command (NEW-17); `bapcontrolplane stop` kills without letting
+  requests finish (at once on Windows, after 200 ms elsewhere).
 - Finish the whole-repository audit: gateway, broker and hooks.
 - Hookless agent protection ([design](DESIGN_HOOKLESS_AGENT_PROTECTION.md); check what is built).
 
