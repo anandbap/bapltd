@@ -67,8 +67,8 @@ Common Flags for 'start' / 'serve':
   --pilot-roster <path>      Operator-assigned roster/windows JSON (or $BAP_PILOT_ROSTER)
 
 Examples:
-  bapcontrolplane start --port 8080
-  bapcontrolplane start --detach --port 8080
+  bapcontrolplane start --mode dev --port 8080            # local trial
+  bapcontrolplane start --detach --mode dev --port 8080
   bapcontrolplane status
   bapcontrolplane stop
   bapcontrolplane restart
@@ -345,7 +345,7 @@ func runStart(args []string) {
 	if production {
 		*durable = true
 		if *policyMaxAge == 0 {
-			log.Fatal("Production requires an explicit --policy-max-age/BAP_POLICY_MAX_AGE offline budget")
+			log.Fatal("Production requires an explicit --policy-max-age/BAP_POLICY_MAX_AGE offline budget. For a local trial, start with --mode dev")
 		}
 		if err := validateProductionSigning(*secretKey, os.Getenv("BAP_POLICY_SIGNING_SEED"), os.Getenv("BAP_WORKLOAD_ISSUER_KEY")); err != nil {
 			log.Fatal(err)
@@ -435,6 +435,7 @@ func runStart(args []string) {
 	cedarContent, _ := os.ReadFile(resolvedPolicy)
 	if len(cedarContent) == 0 {
 		cedarContent = []byte("permit(principal, action, resource);")
+		log.Print("[bapcontrolplane] WARNING: no policy file found, serving a policy that ALLOWS EVERYTHING. Pass --policy <path>.")
 	}
 	schemaContent, _ := os.ReadFile(resolvedSchema)
 	policyStore := policy.NewStore(string(cedarContent), string(schemaContent))
@@ -795,7 +796,7 @@ func runStatus(args []string) {
 		}
 		fmt.Println("⚠️  BAP Control Plane is not currently running.")
 		fmt.Printf("   No responsive server found on %s\n", url)
-		fmt.Println("   Run 'bapcontrolplane start' to launch the central authority.")
+		fmt.Println("   For a local trial, run 'bapcontrolplane start --mode dev'.")
 		return
 	}
 	defer resp.Body.Close()
@@ -902,7 +903,7 @@ func runEnable(args []string) {
 
 	fmt.Println("================================================================================")
 	fmt.Println("✅ BAP Control Plane is enabled and ready to start.")
-	fmt.Println("   Run 'bapcontrolplane start' to launch the server.")
+	fmt.Println("   For a local trial, run 'bapcontrolplane start --mode dev'.")
 }
 
 func runVersion(args []string) {
