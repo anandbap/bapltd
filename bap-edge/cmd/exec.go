@@ -29,6 +29,7 @@ import (
 	"bap-edge/internal/bapsh"
 	"bap-edge/internal/config"
 	"bap-edge/internal/fim"
+	"bap-edge/internal/history"
 	"bap-edge/internal/learn"
 	"bap-edge/internal/pinning"
 	"bap-edge/internal/sandbox"
@@ -2093,6 +2094,11 @@ func exitWithResponse(resp types.ExecResponse, code int, forceJSON, forceRaw boo
 // GenerateSuggestion produces intelligent, actionable advice when a command is denied.
 func GenerateSuggestion(fullCmd, execName, reason string) string {
 	lower := strings.ToLower(fullCmd)
+
+	// First: with an expired policy every command is refused, whatever its text says.
+	if history.ClassifyReason(reason) == history.ClassPolicyExpired {
+		return "The signed policy on this machine has expired; nothing is wrong with the command. AGENT: stop and ask the developer to run `bapedge login`, then `bapedge sync`."
+	}
 
 	if strings.Contains(lower, "invoke-restmethod") || strings.Contains(lower, "invoke-webrequest") ||
 		strings.Contains(lower, "curl") || strings.Contains(lower, "wget") ||

@@ -44,7 +44,7 @@ days (ADR-015 phase 3, ADR-016 step 6).
 ADR-016 step 2: one function for the five layers, logging which layer refused.
 
 ### NEW-60 (Improvement, Medium) Issue enrollment codes from the web page
-Today a code comes from the API or the trial script.
+Done 2026-12-27: **Enroll a laptop** on `/agents`. Go tests pass; not yet tried in a browser.
 
 ### NEW-61 (Improvement, Low) One place to edit grant rules
 Both the dashboard's admin tab and `/agents` edit the same list. The two pages also keep separate copies of the

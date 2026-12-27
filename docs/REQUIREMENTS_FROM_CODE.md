@@ -402,7 +402,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - Endpoint posture (`/api/v1/endpoint/*`): 5-layer definition per OS, compliance evaluation, Intune/Jamf MDM profile generation, step-up challenge verified by Ed25519 signature, offline capability classification.
 - PEP views (`/api/v1/pep/{status,simulate}`), pilot coverage against an operator roster (`/api/v1/pilot/coverage`), onboarding probe (`/api/v1/onboarding/probe`).
 - UI: `/dashboard`, `/dashboard/v1|v2|v3|legacy`, `/agents`; `/inspector*` redirect to the cockpit. Static files embedded from `internal/dashboardui/web` and `internal/api/{web,agents_ui}`.
-- **Roles page (`/agents`):** roles, approval requests, grant rules, rule suggestions, running agents (with kill) and recent calls; data from `/api/v1/admin/agents/overview` with the admin token. The v3 dashboard links to it as **Roles & approvals**; both share the look and the signed-in token. The standalone dashboard forwards `/agents` on its own port. Grant rules can also be edited in the dashboard's admin tab. The page cannot issue enrollment codes.
+- **Roles page (`/agents`):** roles, approval requests, grant rules, rule suggestions, running agents (with kill) and recent calls; data from `/api/v1/admin/agents/overview` with the admin token. The v3 dashboard links to it as **Roles & approvals**; both share the look and the signed-in token. The standalone dashboard forwards `/agents` on its own port. Grant rules can also be edited in the dashboard's admin tab. **Enroll a laptop** issues a one-time code for a person's email, valid 15 minutes, 1 hour or 24 hours, with the `bapedge register` command to send them.
 
 ### 5.8 Managed workload path (`/api/v1/managed/*`)
 

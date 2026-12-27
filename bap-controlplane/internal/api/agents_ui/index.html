@@ -195,6 +195,21 @@
         </div>
       </div>
 
+      <div data-for="enroll" class="panels" hidden>
+        <div class="card">
+          <strong>Issue an enrollment code</strong>
+          <p class="sub">The code enrolls one laptop under this person's email, once. It is shown only here.</p>
+          <form id="enrollform" class="add">
+            <input id="enrollemail" type="email" placeholder="Person's email" aria-label="Person's email" size="34" required>
+            <select id="enrollminutes" aria-label="Code is valid for">
+              <option value="15">valid 15 minutes</option><option value="60" selected>valid 1 hour</option><option value="1440">valid 24 hours</option>
+            </select>
+            <button class="primary">Issue code</button>
+          </form>
+          <div id="enrollresult" role="status"></div>
+        </div>
+      </div>
+
       <div data-for="settings" class="panels" hidden>
         <div class="card">
           <strong>Trusted network</strong>

@@ -116,6 +116,5 @@ The second needs Docker or Podman and writes `demo-report.html`.
 
 ## Not built yet
 
-- The admin page cannot issue enrollment codes; the script does that step.
 - A role limits which workstations may ask, but the workstation itself has no role yet (ADR-016 step 4).
 - Approvals last at most 30 days.

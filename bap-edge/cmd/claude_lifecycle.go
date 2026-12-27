@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"bap-edge/internal/config"
@@ -435,7 +436,7 @@ func RunClaude(args []string) (result error) {
 	if server == "" {
 		server = config.DefaultControlPlaneURL
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// Settings travel directly to this process. The optional workspace journal
 	// is never a dependency of enforcement or startup.
