@@ -1,0 +1,8 @@
+# Added to docker-compose.yml by the Envoy performance test.
+services:
+  envoy:
+    image: ${PERF_IMAGE_ENVOY:-envoyproxy/envoy:v1.31-latest}
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on: [controlplane]
+    networks: [front, back]

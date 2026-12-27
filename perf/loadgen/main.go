@@ -27,12 +27,12 @@ import (
 	"time"
 )
 
-const (
-	action = "orders.read"
-	path   = "/rpc/get_order"
-)
+const path = "/rpc/get_order"
 
 var (
+	// action is what the grants name. bapgateway maps the call to it (apis.json); Envoy's check
+	// knows only the HTTP method, so that test passes -action GET.
+	action             = "orders.read"
 	cp, gw, adminToken string
 	client             *http.Client
 	b64                = base64.RawURLEncoding
@@ -113,7 +113,7 @@ func enroll() (workstation, error) {
 	var pre map[string]any
 	if err := admin(cp+"/api/v1/agents/pre-register", map[string]any{
 		"app_id": "perf", "owner_email": "perf@example.test", "agent_name": "PerfAgent", "env_profile": "test",
-		"permitted_scopes": []string{"orders.*", "/rpc*"}}, &pre, 201); err != nil {
+		"permitted_scopes": []string{action, "/rpc*"}}, &pre, 201); err != nil {
 		return ws, err
 	}
 	code, _ := pre["one_time_code"].(string)
@@ -438,7 +438,11 @@ func realAgents(ws workstation, bin string, n int) check {
 		return out
 	}
 	defer os.RemoveAll(dir)
-	write := func(name string, v any) string {
+	// The workflow names a command on PATH; copying it below needs the file.
+	if found, err := exec.LookPath(bin); err == nil {
+		bin = found
+	}
+	write :=func(name string, v any) string {
 		p := filepath.Join(dir, name)
 		raw, _ := json.Marshal(v)
 		if werr := os.WriteFile(p, raw, 0o600); werr != nil && err == nil {
@@ -501,10 +505,19 @@ func realAgents(ws workstation, bin string, n int) check {
 		return out
 	}
 	launch := []string{"identity", "run", "--addr", addr, "--definition", "perf-agent", "--", agentBin, "identity", "mcp", "--gateway", gw}
-	probe := exec.Command(bin, launch...) // refused until approved: this files the request
-	probe.Env, probe.WaitDelay = env, 5*time.Second
-	_ = probe.Run()
-	if err := approvePerfAgents(); err != nil {
+	// A native program cannot ask for itself: an administrator adds it by its fingerprint.
+	fingerprint := exec.Command(bin, "identity", "fingerprint", agentBin)
+	fingerprint.Env = env
+	printed, err := fingerprint.Output()
+	_, hash, found := strings.Cut(string(printed), "fingerprint: ")
+	if err == nil && !found {
+		err = fmt.Errorf("no fingerprint in %q", trim(printed))
+	}
+	if err == nil {
+		err = admin(cp+"/api/v1/admin/agent-approvals", map[string]any{"decision": "add", "name": "perf-agent",
+			"program": agentBin, "fingerprint": strings.TrimSpace(hash), "months": 1, "create_role": true}, nil, 200)
+	}
+	if err != nil {
 		out.Detail = "could not approve the agent: " + err.Error()
 		return out
 	}
@@ -627,6 +640,7 @@ func main() {
 	paces := flag.String("paces", "10s,1s", "paced stages to run with all agents: one workflow per agent per interval")
 	flag.StringVar(&cp, "cp", "http://127.0.0.1:8080", "control plane URL")
 	flag.StringVar(&gw, "gateway", "http://127.0.0.1:8081", "gateway URL")
+	flag.StringVar(&action, "action", action, "action the grants name")
 	nodeList := flag.String("nodes", "", "control-plane nodes to read lock figures from, comma separated (default: -cp)")
 	skipNew := flag.Bool("skip-new-endpoints", false, "do not test the SVID, check-in and public key endpoints (for a version that predates them)")
 	svidCap := flag.Int("svid-workers", 50, "most workers per algorithm or endpoint in the identity and check-in load")

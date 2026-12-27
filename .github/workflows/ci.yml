@@ -493,7 +493,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/check"
           "$RUNNER_TEMP/check/bin/pip" install server-dist/*.whl
           pkg=$("$RUNNER_TEMP/check/bin/python" -c 'import bap_ltd_server, os; print(os.path.dirname(bap_ltd_server.__file__))')
-          for f in bin/bapcontrolplane bin/bapgateway bin/bap-loadtest perf/Dockerfile perf/docker-compose.yml perf/init.sql perf/apis.json; do
+          for f in bin/bapcontrolplane bin/bapgateway bin/bap-loadtest perf/Dockerfile perf/docker-compose.yml perf/init.sql perf/apis.json perf/envoy.yaml perf/docker-compose.envoy.yml; do
             test -f "$pkg/$f" || { echo "missing from the wheel: $f"; exit 1; }
           done
           "$RUNNER_TEMP/check/bin/bap-loadtest" -h 2>&1 | grep -q -- '-real-agents'

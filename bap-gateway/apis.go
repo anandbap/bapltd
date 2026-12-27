@@ -26,8 +26,6 @@ import (
 	"path"
 	"sort"
 	"strings"
-
-	"bap-gateway/internal/httptransport"
 )
 
 type apiConfig struct {
@@ -188,7 +186,7 @@ next:
 
 func apiProxy(target *url.URL, header, value string) http.Handler {
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = httptransport.Hybrid(nil)
+	proxy.Transport = backendTransport()
 	director := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		director(r)
@@ -200,9 +198,7 @@ func apiProxy(target *url.URL, header, value string) http.Handler {
 		r.Header.Set(header, value)
 		r.Host = target.Host
 	}
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "protected backend unavailable"})
-	}
+	proxy.ErrorHandler = backendUnavailable
 	return proxy
 }
 
