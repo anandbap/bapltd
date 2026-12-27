@@ -70,4 +70,4 @@ For GitHub, use a fine-grained token limited to one throwaway repository. An age
 - **Editing Cedar policies revokes all live agent grants**, and a policy that errors at runtime (say, a typo in `context.resorce`) refuses every grant until it is fixed.
 - **Orphan protection is Windows only** for now.
 - **GitHub egress** carries REST calls. `git push` does not go through it, and forking, transferring or generating repositories is refused.
-- **Scaling** work was on a single node, and on the gateway and revocation list. Grants and revocations still live in one control plane's memory, so running several replicas needs a shared store first.
+- **Scaling:** several control planes can share one PostgreSQL database (`BAP_DB_URL` with `-durable`, `BAP_STATE_DIR`, and the same `BAP_POLICY_SIGNING_SEED` on every node), but writes share one lock, so adding nodes adds little grant throughput.

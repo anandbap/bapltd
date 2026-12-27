@@ -50,7 +50,9 @@ numbering; docs now label them C3 and C2.
 excludes test fixtures, groups refusals by cause, and lists suspected misses (hook silent, refusal loop, expired
 policy, fixtures in ledger, fragmented ledger) with a "what this review cannot see" section.
 
-### NEW-8 (Feature, High) Approval provenance: who approved, when, and by what path
+### NEW-8 (Feature, High) Approval provenance: who approved, when, and by what path - BUILT
+Read in the code on 2026-12-27, not tried live: approver on approve/deny events, auto-approve on/off events, and
+the approval-source table in `history --review`.
 Requirement (from the user): every approval must show how it was granted - manual human, auto-approve window, policy
 (no approval needed), remembered rule, or session - with who and when.
 Found: executed rows carry `approval` (human | auto_approve | remembered_rule | session) but `""` conflated "policy
@@ -107,11 +109,15 @@ now finishes requests in flight before exiting. Still open: `bapcontrolplane sto
 ### NEW-17 (Performance, Medium) First command in a session took ~9 s to reach execution - OPEN
 `pre_execution` 8.97 s with the control plane cold (`sessions/start` deadline exceeded). Session start should not
 block the first command, or should degrade quickly to local governance.
+From the code on 2026-12-27, not timed: with a fresh signed policy the only wait found is session start, capped at
+800 ms; with an older usable policy a sync adds up to 5 s; with no usable policy and a remote control plane the
+probes can wait about 42 s.
 
 ### NEW-18 (Bug, Low) "Logged Events" implied lifetime total - FIXED
 Relabelled "Local Ledger ... retained on this machine".
 
-### NEW-20 (Bug, Medium) `go -C <dir> test` is classified as action `dev:go:-C` - OPEN
+### NEW-20 (Bug, Medium) `go -C <dir> test` is classified as action `dev:go:-C` - FIXED
+Seen 2026-12-27: `decomposer.go` skips `-C <dir>` inside the workspace, and receipts show `dev:go:test`.
 `decomposer.go` takes `tokens[1]` as the go subcommand, so `go -C bap-edge test ./cmd` becomes `dev:go:-C` and never
 meets the `dev:go:test` tier, although `approval_session.go` (`SessionScope`) already understands `-C`. Fix: skip
 `-C <dir>` only when `<dir>` stays inside the workspace (`insideDir`); an outside directory must keep asking a human.
