@@ -1,0 +1,84 @@
+# Envoy in front of the backend for the performance test (.github/workflows/perf-envoy.yml). Envoy asks
+# the control plane about every call, which also spends the grant. The workflow fills in the two tokens.
+static_resources:
+  listeners:
+  - name: ingress
+    address:
+      socket_address: { address: 0.0.0.0, port_value: 10000 }
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.http_connection_manager
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+          stat_prefix: ingress
+          # The path that is authorized must be the path that is routed.
+          normalize_path: true
+          merge_slashes: true
+          path_with_escaped_slashes_action: REJECT_REQUEST
+          route_config:
+            virtual_hosts:
+            - name: backend
+              domains: ["*"]
+              routes:
+              # The load test waits for this before it starts.
+              - match: { path: "/health" }
+                direct_response: { status: 200 }
+                typed_per_filter_config:
+                  envoy.filters.http.ext_authz:
+                    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                    disabled: true
+              - match: { prefix: "/rpc/" }
+                route: { cluster: backend, timeout: 10s }
+                # The backend gets its own credential, never the agent's grant or proof.
+                request_headers_to_add:
+                - header: { key: "authorization", value: "Bearer __BACKEND_TOKEN__" }
+                  append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                request_headers_to_remove: ["dpop", "x-bap-session-id"]
+          http_filters:
+          - name: envoy.filters.http.ext_authz
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+              http_service:
+                path_prefix: "/api/v1/auth/envoy"
+                # As long as bapgateway waits for the control plane, so both measure the same thing.
+                server_uri: { uri: "http://controlplane:8080", cluster: controlplane, timeout: 8s }
+                authorization_request:
+                  allowed_headers:
+                    patterns:
+                    - exact: "authorization"
+                    - exact: "dpop"
+                    - exact: "x-bap-session-id"
+                  headers_to_add:
+                  - { key: "x-bap-gateway-token", value: "__GATEWAY_TOKEN__" }
+              failure_mode_allow: false
+          - name: envoy.filters.http.router
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+  # The default limit of 1024 requests in flight would refuse calls before BAP is under load.
+  - name: controlplane
+    type: STRICT_DNS
+    dns_lookup_family: V4_ONLY
+    connect_timeout: 2s
+    circuit_breakers:
+      thresholds: [{ max_connections: 8192, max_pending_requests: 8192, max_requests: 8192 }]
+    load_assignment:
+      cluster_name: controlplane
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address: { address: controlplane, port_value: 8080 }
+  - name: backend
+    type: STRICT_DNS
+    dns_lookup_family: V4_ONLY
+    connect_timeout: 2s
+    circuit_breakers:
+      thresholds: [{ max_connections: 8192, max_pending_requests: 8192, max_requests: 8192 }]
+    load_assignment:
+      cluster_name: backend
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address: { address: dbapi, port_value: 3000 }

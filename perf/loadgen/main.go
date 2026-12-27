@@ -27,12 +27,12 @@ import (
 	"time"
 )
 
-const (
-	action = "orders.read"
-	path   = "/rpc/get_order"
-)
+const path = "/rpc/get_order"
 
 var (
+	// action is what the grants name. bapgateway maps the call to it (apis.json); Envoy's check
+	// knows only the HTTP method, so that test passes -action GET.
+	action             = "orders.read"
 	cp, gw, adminToken string
 	client             *http.Client
 	b64                = base64.RawURLEncoding
@@ -113,7 +113,7 @@ func enroll() (workstation, error) {
 	var pre map[string]any
 	if err := admin(cp+"/api/v1/agents/pre-register", map[string]any{
 		"app_id": "perf", "owner_email": "perf@example.test", "agent_name": "PerfAgent", "env_profile": "test",
-		"permitted_scopes": []string{"orders.*", "/rpc*"}}, &pre, 201); err != nil {
+		"permitted_scopes": []string{action, "/rpc*"}}, &pre, 201); err != nil {
 		return ws, err
 	}
 	code, _ := pre["one_time_code"].(string)
@@ -640,6 +640,7 @@ func main() {
 	paces := flag.String("paces", "10s,1s", "paced stages to run with all agents: one workflow per agent per interval")
 	flag.StringVar(&cp, "cp", "http://127.0.0.1:8080", "control plane URL")
 	flag.StringVar(&gw, "gateway", "http://127.0.0.1:8081", "gateway URL")
+	flag.StringVar(&action, "action", action, "action the grants name")
 	nodeList := flag.String("nodes", "", "control-plane nodes to read lock figures from, comma separated (default: -cp)")
 	skipNew := flag.Bool("skip-new-endpoints", false, "do not test the SVID, check-in and public key endpoints (for a version that predates them)")
 	svidCap := flag.Int("svid-workers", 50, "most workers per algorithm or endpoint in the identity and check-in load")
