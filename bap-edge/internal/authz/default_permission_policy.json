@@ -78,8 +78,9 @@
       "id": "approve-git-rewrite",
       "tier": "approve",
       "scope": "any",
-      "match": ["git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete"],
-      "reason": "discarding local work (reset --hard, clean, rm, branch -D) requires human approval"
+      "match": ["git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete", "git:changes:discard"],
+      "no_auto_approve": true,
+      "reason": "discarding local work (reset --hard, clean, rm, branch -D, restore, checkout of files, forced checkout or switch) requires human approval"
     },
     {
       "id": "approve-interpreters-and-unknown-exec",

@@ -598,7 +598,7 @@ func FindFile(customPath, defaultName string) (string, error) {
 	}
 
 	// 3. User standard bin and state directories
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := state.ProfileHome(); err == nil {
 		userBinFile := filepath.Join(home, "bin", defaultName)
 		if _, err := os.Stat(userBinFile); err == nil {
 			return userBinFile, nil

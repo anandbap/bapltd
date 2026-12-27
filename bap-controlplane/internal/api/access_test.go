@@ -16,6 +16,72 @@ import (
 	"bap-controlplane/pkg/types"
 )
 
+func TestAnExitedAgentCanBeDecidedForAndARevokedOneCannot(t *testing.T) {
+	t.Setenv("BAP_ADMIN_EMAILS", "boss@example.test")
+	s, a, b := readinessSessionFixture(t)
+	if _, err := s.policyStore.SetGrantRules(policy.GrantRules{Enforce: true}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(path string, body any, set func(*http.Request)) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+		r.RemoteAddr = "127.0.0.1:50000"
+		set(r)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		return w
+	}
+	const resource = "/orders/101/shipment-status"
+	ask := func(host readinessAgent, instanceID string, key ed25519.PrivateKey) access.Request {
+		t.Helper()
+		const path = "/api/v1/instances/access-requests"
+		w := send(path, map[string]any{"instance_id": instanceID, "action": "HTTP:GET", "resource": resource, "purpose": "month end"}, func(r *http.Request) {
+			r.Header.Set("Authorization", "Bearer "+host.credential)
+			proof, _ := jose.NewDPoP(key, http.MethodPost, s.minter.Issuer()+path, host.credential, time.Now())
+			r.Header.Set("DPoP", proof)
+			proveHost(t, r, host.key, host.credential)
+		})
+		var filed access.Request
+		if err := json.Unmarshal(w.Body.Bytes(), &filed); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("request: %d %s", w.Code, w.Body.String())
+		}
+		return filed
+	}
+	approve := func(id string) int {
+		return send("/api/v1/access-requests/"+id+"/decide", map[string]any{"approve": true, "minutes": 1}, func(r *http.Request) {
+			r.AddCookie(&http.Cookie{Name: adminSessionCookie,
+				Value: s.seal("admin-session", adminSession{Email: "boss@example.test", Role: roleAdmin, Exp: time.Now().Add(adminSessionTime).Unix()})})
+		}).Code
+	}
+
+	first := testInstance(t, s, a.agent, a.agent.PublicKey, "")
+	filed := ask(a, first.ID, a.key)
+	if _, _, err := s.instances.EndSubtree(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := approve(filed.ID); code != http.StatusOK {
+		t.Fatalf("approve after exit: %d", code)
+	}
+	pub, key := testPresenterKey(t)
+	second := testInstance(t, s, a.agent, pub, "")
+	if got := ask(a, second.ID, key); got.ID != filed.ID || got.Status != access.Active || got.InstanceID != second.ID {
+		t.Fatalf("the next run did not take it: %+v", got)
+	}
+	if reason := s.grantRuleRefusal(second, "HTTP:GET", resource); reason != "" {
+		t.Fatalf("the next run is refused: %s", reason)
+	}
+
+	// Another host's request, so the access approved above does not already cover it.
+	stopped := testInstance(t, s, b.agent, b.agent.PublicKey, "")
+	left := ask(b, stopped.ID, b.key)
+	if _, _, err := s.instances.RevokeSubtree(stopped.ID, "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	if code := approve(left.ID); code != http.StatusConflict {
+		t.Fatalf("approve for a revoked agent: %d", code)
+	}
+}
+
 func TestApprovedAccessFillsOnlyAMissingPermit(t *testing.T) {
 	t.Setenv("BAP_ADMIN_EMAILS", "boss@example.test")
 	s, a, _ := readinessSessionFixture(t)

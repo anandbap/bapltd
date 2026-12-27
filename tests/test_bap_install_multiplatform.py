@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import zipfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -503,6 +503,54 @@ class TestBAPInstallMultiPlatform(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(ws, "bap-gateway.pid")))
         self.assertFalse(os.path.exists(os.path.join(ws, "bap-config.json")))
         self.assertTrue(os.path.isfile(os.path.join(ws, ".env")))
+
+    def test_portable_folder_is_marked_and_refused_in_risky_places(self):
+        folder = os.path.join(self.temp_dir, "bundle")
+        workspace = os.path.join(self.temp_dir, "ws")
+        self.assertEqual(bap_install.portable_refusal(folder, workspace), "")
+        self.assertIn("workspace", bap_install.portable_refusal(os.path.join(workspace, "bap"), workspace))
+        self.assertIn("regular install", bap_install.portable_refusal(os.path.expanduser("~/bin"), workspace))
+
+        bap_install.write_portable_files(folder)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "bap-portable")))
+        token_path = os.path.join(folder, "server", ".bap-gateway-token")
+        with open(token_path, encoding="utf-8") as stream:
+            token = stream.read()
+        bap_install.write_portable_files(folder)
+        with open(token_path, encoding="utf-8") as stream:
+            self.assertEqual(stream.read(), token, "a reinstall must keep the gateway token")
+        from scripts import portable_envoy
+        with open(portable_envoy.render(folder), encoding="utf-8") as stream:
+            config = stream.read()
+        self.assertNotIn("__BAP_GATEWAY_TOKEN__", config)
+        self.assertEqual(config.count(token.strip()), 2, "the check and the records route both need the token")
+        self.assertTrue(os.path.isfile(os.path.join(folder, "README.md")))
+        for script in ("start-envoy", "demo-envoy", "stop-envoy", "demo-gateway"):
+            self.assertTrue(os.path.isfile(os.path.join(folder, script + (".cmd" if sys.platform == "win32" else ".sh"))))
+        with open(os.path.join(bap_install.REPO_ROOT, "envoy", "envoy.yaml"), encoding="utf-8") as stream:
+            old = stream.read()
+        start, end = old.index("# BEGIN records-token"), old.index("# END records-token")
+        self.assertEqual((old[:start] + old[end:]).count("__BAP_GATEWAY_TOKEN__"), 1,
+                         "without the block, only the authorization check carries the token")
+        adapter = os.path.join(folder, "plugins", "claude", "scripts")
+        self.assertEqual(bap_install.portable_root_of(adapter), folder)
+        self.assertEqual(bap_install.portable_root_of(self.temp_dir), "")
+        suffix = ".cmd" if sys.platform == "win32" else ".sh"
+        self.assertTrue(os.path.isfile(os.path.join(folder, "start-gateway" + suffix)))
+
+        listing = '"bapgateway.exe","111"\n"bapgateway.exe","222"\n' if sys.platform == "win32" \
+            else "PID COMMAND\n111 bapgateway\n222 bapgateway\n"
+        images = {111: os.path.join(folder, "bapgateway"), 222: os.path.join(self.temp_dir, "bin", "bapgateway")}
+        with patch.object(bap_install.subprocess, "run", return_value=MagicMock(returncode=0, stdout=listing)), \
+                patch.object(bap_install, "get_ancestor_pids", return_value=set()), \
+                patch.object(bap_install, "process_image_path", side_effect=images.get):
+            self.assertEqual([pid for pid, _ in bap_install.get_running_bap_pids(folder)], [111])
+        hook = os.path.join(folder, "interceptor")
+        claude_dir = os.path.join(workspace, ".claude")
+        bap_install.configure_claude_code(claude_dir, hook, hook, hook)
+        with open(os.path.join(claude_dir, "settings.json"), encoding="utf-8") as stream:
+            command = json.load(stream)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertEqual(command, '"' + hook.replace("\\", "/") + '"')
 
     def test_portable_requires_dir(self):
         """Verify --portable/--isolated refuses to run without an explicit --dir target."""

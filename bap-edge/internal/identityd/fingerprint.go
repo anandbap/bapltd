@@ -23,6 +23,11 @@ var shells = map[string]bool{"powershell": true, "pwsh": true, "pwsh-preview": t
 	"bash": true, "rbash": true, "sh": true, "zsh": true, "dash": true, "ash": true, "ksh": true, "csh": true,
 	"tcsh": true, "fish": true, "busybox": true, "wsl": true}
 
+// A launcher starts whatever program its arguments name, so approving one approves them all.
+// shortcut: a fixed list; a launcher not named here can still be added by an administrator.
+var launchers = map[string]bool{"env": true, "conhost": true, "sudo": true, "doas": true, "su": true, "runas": true,
+	"nohup": true, "nice": true, "timeout": true, "setsid": true, "stdbuf": true, "xargs": true, "winpty": true}
+
 // What the control plane is told was fingerprinted. It files a request on its own only for a script;
 // a native program has to be added by an administrator first.
 const (
@@ -46,7 +51,7 @@ func isPowerShell(path string) bool {
 // IsInterpreter reports whether the program at path runs whatever it is given: a script or commands.
 func IsInterpreter(path string) bool {
 	name := programName(path)
-	return interpreters[name] || shells[name]
+	return interpreters[name] || shells[name] || launchers[name]
 }
 
 // ScriptIndex says where in args the script is, for the accepted forms of running the interpreter exe:
@@ -123,7 +128,7 @@ func isCopyOfKnown(path, hash string) bool {
 	if err != nil {
 		return false
 	}
-	for _, names := range []map[string]bool{shells, interpreters} {
+	for _, names := range []map[string]bool{shells, interpreters, launchers} {
 		for name := range names {
 			known, err := exec.LookPath(name)
 			if err != nil {
@@ -143,7 +148,7 @@ func isCopyOfKnown(path, hash string) bool {
 // ProgramFingerprint is what an administrator adds so that a native program may have an identity.
 func ProgramFingerprint(path string) (string, error) {
 	if IsInterpreter(path) {
-		return "", errors.New("shells and interpreters are not added as programs: start one with its script in an accepted form")
+		return "", errors.New("shells, interpreters and launchers such as env are not added as programs: start a script in an accepted form, or add the program itself")
 	}
 	hash, err := hashBinaryFile(path)
 	if err != nil {
@@ -153,7 +158,7 @@ func ProgramFingerprint(path string) (string, error) {
 		return "", errors.New("not a native program: batch files and scripts are not added as programs")
 	}
 	if isCopyOfKnown(path, hash) {
-		return "", errors.New("this is a copy of a shell or interpreter under another name")
+		return "", errors.New("this is a copy of a shell, interpreter or launcher under another name")
 	}
 	return hash, nil
 }
@@ -214,8 +219,12 @@ func fingerprintOf(exe string, args []string) (string, string) {
 		return hash, exe
 	}
 	at := ScriptIndex(exe, args)
-	if at < 0 || !filepath.IsAbs(args[at]) {
+	if at < 0 {
 		return "", exe
+	}
+	// The script's name with no fingerprint tells the control plane it was named but not found.
+	if !filepath.IsAbs(args[at]) {
+		return "", args[at]
 	}
 	scriptHash, err := hashBinaryFile(args[at])
 	if err != nil {

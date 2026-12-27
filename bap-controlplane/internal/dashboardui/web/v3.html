@@ -584,6 +584,23 @@
             <p id="permSuggestStatus" role="status" aria-live="polite">Not loaded.</p>
             <div id="permSuggestions"></div>
           </section>
+          <section class="panel" aria-labelledby="peHeading">
+            <h2 id="peHeading">Program exceptions</h2>
+            <p>Let one of your own programs run without a person approving it. It matches one exact file by its SHA-256, only when the file is outside the project folder and the agent names it by full path in a plain command. Interpreters and shells cannot be excepted. BAP checks the command line, not what the program does once it runs, so except only programs you trust with everything the user can reach.</p>
+            <p><b>Before adding the first one, update BAP on every machine:</b> an older version rejects the signed policy and blocks all commands.</p>
+            <div id="peList"></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+              <label>Name for this exception <input id="peId" placeholder="acme-release"></label>
+              <label>Program file name <input id="peProgram" placeholder="acme-tool.exe"></label>
+              <label>SHA-256 of the file <input id="peSha" size="64" placeholder="Get-FileHash .\acme-tool.exe"></label>
+              <label>Required first arguments (optional) <input id="peArgs" placeholder="report"></label>
+              <label>Owner <input id="peOwner" placeholder="ops@example.com"></label>
+              <label>Reason <input id="peReason" placeholder="Release reporting"></label>
+              <label>Days until it ends <input id="peDays" type="number" min="1" max="365" value="90" style="width:80px"></label>
+              <button class="btn" id="peAdd">Add exception</button>
+            </div>
+            <p id="peStatus" role="status" aria-live="polite">Not loaded.</p>
+          </section>
           <section class="panel" aria-labelledby="promptHeading">
             <h2 id="promptHeading">Prompt reporting</h2>
             <p>Controls whether the text of user prompts is reported to this control plane. It applies to the whole fleet, is signed with the policy bundle, and reaches machines on their next policy sync. It cannot be changed from a workstation.</p>
@@ -1564,7 +1581,7 @@
     });
   }
   /* ---------- fleet review: everything that flowed through BAP, who authorised it, what may be missed ---------- */
-  var REV_SOURCES = [['policy', 'Policy allowed it, no one needed'], ['manual_human', 'A person approved that request'], ['session_pattern', 'Session pattern (a person approved a pattern for the session)'], ['remembered_rule', 'Remembered rule'], ['auto_approve_window', 'Auto-approve window']];
+  var REV_SOURCES = [['policy', 'Policy allowed it, no one needed'], ['manual_human', 'A person approved that request'], ['session_pattern', 'Session pattern (a person approved a pattern for the session)'], ['remembered_rule', 'Remembered rule'], ['program_exception', 'Program exception set by an administrator'], ['auto_approve_window', 'Auto-approve window']];
   function revTable(head, rows) {
     return '<table class="hist"><thead><tr>' + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table>';
   }

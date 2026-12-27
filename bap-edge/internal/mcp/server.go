@@ -17,6 +17,7 @@ import (
 	"bap-edge/internal/audit"
 	"bap-edge/internal/authz"
 	"bap-edge/internal/bapsh"
+	"bap-edge/internal/config"
 	"bap-edge/internal/pinning"
 	"bap-edge/internal/sandbox"
 )
@@ -631,7 +632,7 @@ func getStatus(cfg ServerConfig) CallToolResult {
 		},
 		"endpoints": map[string]string{
 			"control_plane": cfg.ServerURL,
-			"gateway_pep":   "http://localhost:9090",
+			"gateway_pep":   config.ResolveEndpoints().GatewayURL,
 			"local_ollama":  "http://localhost:11434",
 		},
 	}
@@ -738,7 +739,7 @@ func GenerateSuggestion(fullCmd, execName, reason string) string {
 		strings.Contains(lower, "curl") || strings.Contains(lower, "wget") ||
 		strings.Contains(lower, "iwr ") || strings.Contains(lower, "irm ") ||
 		strings.Contains(lower, "downloadstring") || strings.Contains(lower, "downloadfile") {
-		return "External network egress is restricted by Zero-Trust policy. For local LLM inference, use 'http://localhost:11434' or 'http://127.0.0.1:11434'. For external banking APIs or web services, route through the BAP Gateway PEP (http://localhost:9090) with an authorized BAP Grant."
+		return "External network egress is restricted by Zero-Trust policy. For local LLM inference, use 'http://localhost:11434' or 'http://127.0.0.1:11434'. For external banking APIs or web services, route through the BAP Gateway PEP (" + config.ResolveEndpoints().GatewayURL + ") with an authorized BAP Grant."
 	}
 
 	if strings.Contains(lower, ".env") {

@@ -785,6 +785,25 @@ class BAPSession:
         except (ValueError, KeyError, TypeError) as error:
             raise BAPPolicyViolation("acquire_grant", f"unexpected reply from bapedge identity grant: {error}") from error
 
+    def request_access(self, action: str, resource: str, why: str, minutes: int = 60) -> Dict[str, Any]:
+        """
+        Asks an administrator for time-limited access to one operation no grant rule permits, for
+        example after acquire_grant is refused. It grants nothing: once the returned status is
+        "active", call acquire_grant again. Asking again returns the request already there.
+        """
+        if not os.environ.get("BAP_IDENTITY_ADDR"):
+            raise BAPPolicyViolation("request_access", "This process is not an agent instance, so it has no access to ask for.")
+        args = [self.bapedge_path, "access", "request", "--action", action, "--resource", resource,
+                "--why", why, "--for", f"{int(minutes)}m"]
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=15)
+        if proc.returncode != 0:
+            raise BAPPolicyViolation("request_access", f"the request was refused: {proc.stderr.strip()}",
+                                     exit_code=proc.returncode)
+        try:
+            return json.loads(proc.stdout)
+        except ValueError as error:
+            raise BAPPolicyViolation("request_access", f"unexpected reply from bapedge access request: {error}") from error
+
     def present_grant(
         self,
         token: str,

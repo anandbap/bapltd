@@ -26,11 +26,26 @@ Done 2026-12-25 ([say less](docs/superpowers/specs/2026-12-25-quieter-prompts-de
 permit guidance per session, short refusals said once, each action once (NEW-12), and "do not nest". Go tests
 and the HITL and ZSP Python tests passed. Left:
 - Command output before a short receipt.
-- Count approvals per session and how many are accepted unchanged.
-- Compound commands recorded by their real actions (NEW-13).
+- Compound commands recorded by their real actions (NEW-13): done 2026-12-26, Go tests pass. The audit
+  records the most consequential part (one action per record).
+- Approval counts: done 2026-12-26 as `bapedge zsp stats`, Go tests pass.
 - Decide which other checks can be approved for a session (NEW-22).
-- Read the session's own tool results; do not word a quoting refusal as permanent; `bapedge version` and
-  `status` are read-only (NEW-41).
+- `git reset --hard`, `clean`, `rm` and `branch -D` always need a person: no remembered rule or auto-approve
+  window: done 2026-12-26, Go tests pass. The same for `restore`, `checkout` of files and forced
+  checkout or switch: done 2026-12-26, Go tests pass.
+- Portable install (server and client in one folder): done 2026-12-26, install, enrollment and an approved
+  agent command work. Approval messages now write
+  the folder's path, and a terminal header names the sandbox (developer reports working). Gateway isolation written (developer reports it
+  works). A real grant is spent through it (developer reports).
+  Envoy demo and sandbox README added (developer reports they work).
+  See `docs/superpowers/specs/2026-12-26-portable-install-design.md`.
+- Program exceptions (signed, by file hash, with owner and expiry; control plane screen): done
+  2026-12-26, Go tests pass and checked live in the sandbox. Not done: publisher signatures, programs
+  found through `PATH`.
+  [Design](docs/superpowers/specs/2026-12-26-program-exceptions-design.md).
+- Read the session's own tool results (NEW-41 item 1). Items 2 (a quoting refusal no longer reads as
+  permanent) and 4 (`bapedge version` and `status` run without approval) were found already fixed on
+  2026-12-26.
 
 ### 2. Permission layers checked in one place (NEW-59)
 - One function evaluates the five layers for every caller (token exchange, delegation, SVID, database
@@ -55,19 +70,24 @@ Found while checking both live on 2026-12-26.
 Limits:
 - Approval names a file, not everything that runs: PowerShell profiles (unless `-NoProfile`), variables such as `NODE_OPTIONS`, and a script's imports are not covered. Profiles and variables not yet tested.
 - A script is hashed once, at registration, and read by the interpreter just after.
-- A launcher that starts other programs (`env`, `conhost`) should not be approved; nothing refuses it.
+- Launchers (`env`, `conhost`, `sudo` and others on a fixed list) are refused: done 2026-12-26, Go tests pass.
 - A shell that is not on `PATH` and has another name is not recognised.
 - `scripts/identity_linux_check.py` was changed and has not been run on Linux.
 - `identity_demo.py --strict` reports one gap (S2): `bap-edge/internal/identity/cryptographic_agent.go`
-  signs with a shared secret. Not yet checked whether that code is still used.
+  signs with a shared secret. Checked 2026-12-26: the code is in use (`EnsureSessionPrincipal`). Changing
+  the algorithm alone would gain little, because the secret and the agent's private key are both files the
+  same user can read (gap S3). It needs the identity service with its own account (backlog).
 
 Usability:
-- An access request is lost if its agent exits before an administrator decides.
-- A missing script file and no script at all give the same refusal.
-- Without sign-in set up, the `/agents` page cannot revoke or clear a pending access request.
-- The MCP tool and Python SDK do not say how to ask for access.
-- `scripts/check_cli_reference.py` fails on the hidden `__confine` and `__helper` commands.
-- A control plane without durable mode forgets enrolled hosts on restart and only says "Host is not enrolled".
+- `status` and `heal` report a plugin hook program that differs from the installed `bapedge` (HEAL-006):
+  done 2026-12-26, Go tests pass. Found when an outdated copy refused a connector tool with no approval
+  possible.
+- Done 2026-12-26, Go tests pass (the `/agents` page and Python SDK not yet tried): a request survives its agent exiting and the next run of the same
+  program picks it up; a missing script has its own refusal; `/agents` can clear a pending request without
+  sign-in; the MCP server has `bap_request_access` and the Python SDK `request_access`.
+- `scripts/check_cli_reference.py` skips hidden `__` commands (changed 2026-12-26, not yet run).
+- A control plane without durable mode forgets enrolled hosts on restart. The refusal now says so and how to
+  enroll again (2026-12-26, Go tests pass).
 
 ### 5. Agent launch rules: accept only listed forms
 

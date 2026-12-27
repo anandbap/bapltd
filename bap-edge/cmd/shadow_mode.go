@@ -67,7 +67,7 @@ func approvalSourceFor(grant *types.TaskGrant) string {
 	switch d := grant.DelegationType; {
 	case d == authz.DelegationRememberedRule && authz.IsSessionRuleID(grant.RuleID):
 		return "session"
-	case d == authz.DelegationRememberedRule, d == authz.DelegationAutoApprove:
+	case d == authz.DelegationRememberedRule, d == authz.DelegationAutoApprove, d == authz.DelegationProgramException:
 		return d
 	case strings.HasPrefix(d, "human_interactive"):
 		return "human"

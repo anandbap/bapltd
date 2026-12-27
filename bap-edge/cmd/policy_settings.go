@@ -76,10 +76,20 @@ func RunPolicySetting(args []string) error {
 }
 
 var (
-	permTiersMu   sync.Mutex
-	permTiersAt   time.Time
-	permTiersLast map[string]string
+	permTiersMu    sync.Mutex
+	permTiersAt    time.Time
+	permTiersLast  map[string]string
+	exceptionsLast []authz.ProgramException
 )
+
+// managedProgramExceptions returns the administrator's program exceptions from the same verified,
+// signed state as the toggles. Anything unverifiable yields none.
+func managedProgramExceptions() []authz.ProgramException {
+	managedPermissionTiers()
+	permTiersMu.Lock()
+	defer permTiersMu.Unlock()
+	return exceptionsLast
+}
 
 // managedPermissionTiers returns the permission toggles an administrator set from the control plane,
 // only from the verified, signed state of an enrolled machine. Unenrolled, unsigned, tampered or
@@ -89,12 +99,15 @@ func managedPermissionTiers() map[string]string {
 	permTiersMu.Lock()
 	defer permTiersMu.Unlock()
 	if permTiersAt.IsZero() || time.Since(permTiersAt) > 5*time.Second {
-		permTiersLast = nil
+		permTiersLast, exceptionsLast = nil, nil
 		store := policystore.New(policystore.DefaultPolicyDir())
 		if store.Managed() {
 			store.RefreshIfStale(config.ResolveEndpoints().ControlPlaneURL, policystore.DefaultMaxStaleness, 800*time.Millisecond)
 			if _, _, st, err := store.Current(); err == nil && st.SigAlg != "" {
 				permTiersLast = st.PermissionTiers
+				for _, e := range st.ProgramExceptions {
+					exceptionsLast = append(exceptionsLast, authz.ProgramException(e))
+				}
 			}
 		}
 		permTiersAt = time.Now()
@@ -104,6 +117,7 @@ func managedPermissionTiers() map[string]string {
 
 func init() {
 	authz.PermissionTierOverrides = managedPermissionTiers
+	authz.ProgramExceptionProvider = managedProgramExceptions
 	authz.HandoffEnabled = func() bool { return config.ResolveEndpoints().Handoff() }
 	authz.ReadExemptProvider = managedReadExempt
 	authz.ApprovedEffectsProvider = managedApprovedEffects

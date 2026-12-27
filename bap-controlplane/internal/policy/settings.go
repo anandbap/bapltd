@@ -37,6 +37,7 @@ type SettingsSnapshot struct {
 	WriteApproval     WriteApprovalSettings    `json:"write_approval"` // who may approve a degraded write
 	GrantRules        GrantRules               `json:"grant_rules"`    // which agents may be given which grants
 	Danger            DangerSnapshot           `json:"danger"`         // loosening options switched on per machine
+	ProgramExceptions []ProgramException       `json:"program_exceptions"`
 }
 
 type persistedSettings struct {
@@ -53,6 +54,8 @@ type persistedSettings struct {
 	Danger          map[string]map[string]DangerEntry `json:"danger,omitempty"`
 	AgentApprovals  map[string]AgentApproval          `json:"agent_approvals,omitempty"`
 	AgentRoles      map[string]AgentRole              `json:"agent_roles,omitempty"`
+
+	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
 }
 
 // EnrolledAssetFor derives the asset id for an enrolled workstation: the hardware id it
@@ -154,6 +157,7 @@ func (s *Store) EnablePersistence(path string) error {
 	s.bundle.ZSPReadExempt = ps.FleetReadExempt
 	s.bundle.PromptCapture = NormalizePromptCapture(ps.PromptCapture)
 	s.bundle.PermissionTiers = normalizePermissionTiers(ps.PermissionTiers)
+	s.bundle.ProgramExceptions = ps.ProgramExceptions
 	if ps.AssetOverrides != nil {
 		s.assetOverrides = ps.AssetOverrides
 	}
@@ -213,7 +217,7 @@ func (s *Store) saveSettingsLocked() error {
 		return nil
 	}
 	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, PermissionTiers: s.bundle.PermissionTiers, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
-		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles}
+		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles, ProgramExceptions: s.bundle.ProgramExceptions}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return err
@@ -358,6 +362,7 @@ func (s *Store) Settings() SettingsSnapshot {
 		out.PermissionTiers[id] = tier
 	}
 	out.PermissionSet = copyTiers(s.bundle.PermissionTiers)
+	out.ProgramExceptions = append([]ProgramException{}, s.bundle.ProgramExceptions...)
 	for inst, a := range s.enrolledAssets {
 		out.EnrolledAssets[inst] = a
 	}

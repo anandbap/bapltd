@@ -297,7 +297,7 @@ func trustedConfigFilePaths() []string {
 	}
 
 	// User home directory: ~/bin/bap-config.json, ~/.bap/config.json, ~/.bap/bap-config.json, and ~/.ltd/config.json
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := os.UserHomeDir(); err == nil && state.PortableRoot() == "" {
 		candidates = append(candidates, filepath.Join(home, "bin", "bap-config.json"))
 		candidates = append(candidates, filepath.Join(home, ".bap", "config.json"))
 		candidates = append(candidates, filepath.Join(home, ".bap", "bap-config.json"))

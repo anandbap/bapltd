@@ -25,7 +25,7 @@ powershell -NoProfile -Command "try { $r = Invoke-WebRequest -Uri 'http://localh
 if %ERRORLEVEL% neq 0 (
     echo [*] Envoy is not running on port 10000. Launching via Podman/Docker...
     call run_envoy_podman.bat
-    if %ERRORLEVEL% neq 0 (
+    if errorlevel 1 (
         echo [!] Failed to start Envoy container. Aborting demo.
         pause
         exit /b 1
