@@ -344,6 +344,9 @@ func decomposeGit(tokens []string) DecomposedAction {
 			TargetEntity:      remote + "/" + branch,
 		}
 	case "checkout", "switch", "merge", "rebase":
+		if gitDiscardsChanges(sub, tokens[2:]) {
+			return DecomposedAction{CanonicalAction: gitDiscardAction, CanonicalResource: "repo:local", ActionType: "write", TargetEntity: sub}
+		}
 		target := "HEAD"
 		if len(tokens) > 2 && !strings.HasPrefix(tokens[2], "-") {
 			target = tokens[2]
@@ -372,6 +375,9 @@ func decomposeGit(tokens []string) DecomposedAction {
 	case "rm":
 		return DecomposedAction{CanonicalAction: "git:rm:write", CanonicalResource: "repo:local", ActionType: "delete", TargetEntity: sub}
 	case "cherry-pick", "revert", "restore", "mv", "apply", "am", "bisect", "notes":
+		if sub == "restore" && gitDiscardsChanges(sub, tokens[2:]) {
+			return DecomposedAction{CanonicalAction: gitDiscardAction, CanonicalResource: "repo:local", ActionType: "write", TargetEntity: sub}
+		}
 		return DecomposedAction{CanonicalAction: "git:" + sub + ":write", CanonicalResource: "repo:local", ActionType: "write", TargetEntity: sub}
 	case "worktree":
 		if len(tokens) > 2 && strings.ToLower(tokens[2]) == "list" {

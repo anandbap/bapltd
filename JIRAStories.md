@@ -31,7 +31,8 @@ and the HITL and ZSP Python tests passed. Left:
 - Approval counts: done 2026-12-26 as `bapedge zsp stats`, Go tests pass.
 - Decide which other checks can be approved for a session (NEW-22).
 - `git reset --hard`, `clean`, `rm` and `branch -D` always need a person: no remembered rule or auto-approve
-  window: done 2026-12-26, Go tests pass.
+  window: done 2026-12-26, Go tests pass. The same for `restore`, `checkout` of files and forced
+  checkout or switch: written 2026-12-26, not yet tested.
 - Program exceptions (signed, by file hash, with owner and expiry; control plane screen): done
   2026-12-26, Go tests pass and checked live in the sandbox. Not done: publisher signatures, programs
   found through `PATH`.
