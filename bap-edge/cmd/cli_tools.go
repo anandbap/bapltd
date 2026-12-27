@@ -333,7 +333,7 @@ func RunStatus(args []string) error {
 		DefaultCredentialsPath(),
 		state.CredentialsPath(),
 	}
-	if home, hErr := os.UserHomeDir(); hErr == nil && home != "" {
+	if home, hErr := state.ProfileHome(); hErr == nil && home != "" {
 		candidateCredPaths = append(candidateCredPaths,
 			filepath.Join(home, ".bapstate", "credentials.json"),
 			filepath.Join(home, ".ltd", "credentials.json"),
@@ -2057,7 +2057,7 @@ func loadFirstValidCredentials() (StoredCredentials, bool) {
 		state.CredentialsPath(),
 	}
 	includeLegacy := state.UseLegacyCredentialLocations("")
-	if home, err := os.UserHomeDir(); includeLegacy && err == nil && home != "" {
+	if home, err := state.ProfileHome(); includeLegacy && err == nil && home != "" {
 		paths = append(paths,
 			filepath.Join(home, ".bapstate", "credentials.json"),
 			filepath.Join(home, ".ltd", "credentials.json"),
@@ -2158,7 +2158,7 @@ func resolveAdminToken() string {
 			}
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		for _, p := range []string{filepath.Join(home, ".bap-admin-token"), filepath.Join(home, ".ltd", ".bap-admin-token")} {
 			if data, err := os.ReadFile(p); err == nil {
 				t := strings.TrimSpace(string(data))

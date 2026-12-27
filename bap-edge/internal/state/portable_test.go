@@ -1,0 +1,43 @@
+package state
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPortableFolderReplacesInheritedLocations(t *testing.T) {
+	root := t.TempDir()
+	if markedDir(root) != "" {
+		t.Fatal("a folder without the marker is a regular install")
+	}
+	if err := os.Mkdir(filepath.Join(root, ".bapstate"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if markedDir(root) != "" {
+		t.Fatal(".bapstate alone must not mean portable: ~/bin has one")
+	}
+	if err := os.WriteFile(filepath.Join(root, portableMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	adapter := filepath.Join(root, "plugins", "claude", "scripts")
+	if rootFor(adapter) != root {
+		t.Fatal("the folder's plugin adapter belongs to the folder")
+	}
+	if rootFor(filepath.Join(root, "nested", "bin")) != "" {
+		t.Fatal("a marker higher up must not apply to other programs")
+	}
+	for _, name := range portableVars {
+		t.Setenv(name, "regular-install")
+	}
+	applyPortable(markedDir(root))
+	if got := os.Getenv("BAP_CREDENTIALS"); got != filepath.Join(root, ".bapstate", "credentials.json") {
+		t.Fatalf("credentials = %q", got)
+	}
+	if got := os.Getenv("BAP_STATE_DIR"); got != filepath.Join(root, ".bapstate") {
+		t.Fatalf("state = %q", got)
+	}
+	if _, ok := os.LookupEnv("BAP_SERVER_URL"); ok {
+		t.Fatal("an inherited server address must be dropped")
+	}
+}

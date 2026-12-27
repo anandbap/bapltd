@@ -37,7 +37,7 @@ func resolveStoredSessionToken() string {
 		DefaultCredentialsPath(),
 		state.CredentialsPath(),
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		paths = append(paths,
 			filepath.Join(home, ".bapstate", "credentials.json"),
 			filepath.Join(home, ".ltd", "credentials.json"),
@@ -96,7 +96,7 @@ func IsSessionActive(sessionID string) bool {
 func findActiveNativeSession(appID string, ppid int) string {
 	normApp := normalizeClientAppID(appID)
 	sessionDirs := []string{state.SessionsDir()}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		sessionDirs = append(sessionDirs,
 			filepath.Join(home, "bin", ".bapstate", "sessions"),
 			filepath.Join(home, ".bapstate", "sessions"),

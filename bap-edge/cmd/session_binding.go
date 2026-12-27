@@ -30,7 +30,7 @@ import (
 // sessionMarkerDirs are the places session markers are written.
 func sessionMarkerDirs() []string {
 	dirs := []string{state.SessionsDir()}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		dirs = append(dirs,
 			filepath.Join(home, "bin", ".bapstate", "sessions"),
 			filepath.Join(home, ".bapstate", "sessions"),

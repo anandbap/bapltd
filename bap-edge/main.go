@@ -8,6 +8,7 @@ import (
 
 	"bap-edge/cmd"
 	"bap-edge/internal/egress"
+	"bap-edge/internal/state"
 )
 
 const usage = `bapedge - BAP Local Trusted Daemon (LTD) & Zero-Trust Execution Broker
@@ -87,7 +88,20 @@ Examples:
   bapedge setup --app claude-code
 `
 
+// changesUserProfile names the commands that install or repair agent settings outside BAP's folder.
+func changesUserProfile(command string, args []string) bool {
+	switch command {
+	case "enable", "setup", "onboarding", "heal", "doctor":
+		return true
+	case "plugin":
+		return len(args) == 0 || args[0] != "adapter"
+	}
+	return false
+}
+
 func main() {
+	state.ApplyPortable()
+
 	// Inside `bapedge agent --bapsh`, bapedge is mounted as sh and bash.
 	if cmd.IsBoxShellName(os.Args[0]) {
 		os.Exit(cmd.RunBoxShell(os.Args[1:]))
@@ -129,6 +143,11 @@ func main() {
 
 	command := os.Args[1]
 	args := os.Args[2:]
+
+	if state.PortableRoot() != "" && changesUserProfile(command, args) {
+		fmt.Fprintf(os.Stderr, "'%s' changes agent settings in your user profile, so a portable install does not run it. Use the installer's --workspace-hooks for a project.\n", command)
+		os.Exit(1)
+	}
 
 	if requiresEnrolledWorkstation(command, args) {
 		if err := cmd.EnsureEnrolledOrAutoFix(); err != nil {

@@ -152,15 +152,19 @@ func RunConfig(args []string) error {
 			}
 		}
 
-		home, _ := os.UserHomeDir()
+		home, _ := state.ProfileHome()
 		var syncedLocations []string
 
 		targetFile := "bap-config.json"
 		if *global {
-			if home == "" {
+			switch {
+			case state.PortableRoot() != "":
+				targetFile = state.ConfigPath() // a portable install's machine-wide file is its own
+			case home == "":
 				return fmt.Errorf("could not determine user home directory")
+			default:
+				targetFile = filepath.Join(home, ".bap", "config.json")
 			}
-			targetFile = filepath.Join(home, ".bap", "config.json")
 		}
 
 		// A repository file never carries the enforcement mode: it is read from workstation-level

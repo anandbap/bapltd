@@ -66,7 +66,7 @@ func policyCLI(args []string, out io.Writer) error {
 		return err
 	}
 	if c.server == "" {
-		c.server = "http://127.0.0.1:8080"
+		c.server = fmt.Sprintf("http://127.0.0.1:%d", defaultPort)
 		for _, env := range []string{"PORT", "BAP_PORT"} {
 			if p, err := strconv.Atoi(os.Getenv(env)); err == nil && p > 0 {
 				c.server = fmt.Sprintf("http://127.0.0.1:%d", p)

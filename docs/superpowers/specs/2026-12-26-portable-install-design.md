@@ -1,6 +1,27 @@
 # Portable install: server and client in one folder
 
-Status: proposed, not approved. No code yet.
+Status: approved and written 2026-12-26. The developer reports that the tests and the sandbox install, server
+start and enrollment worked. An agent command from a project with the sandbox hooks is not yet checked.
+
+## Use
+
+    python scripts/bap_install.py --portable --dir <folder>
+    <folder>\start-server.cmd          (start-server.sh elsewhere; leave it running)
+    python <folder>\enroll.py          (second terminal)
+
+## As built, and known limits
+
+* The server keeps its files in `<folder>/server` and listens on 127.0.0.1:18080 only.
+* `enable`, `setup`, `onboarding`, `heal`, `doctor` and `plugin` (other than `adapter`) are refused in a
+  portable folder, because they change agent settings in the user profile.
+* Project hooks call the folder's `interceptor` by full path, and refuse an agent command that runs any
+  other `bapedge`, naming the right path. A person typing a bare `bapedge` still gets the regular install.
+* `BAP_ADMIN_TOKEN` is cleared; the sandbox server's token is in `<folder>\server\.bap-admin-token`.
+* `bapgateway` does not read the marker, and the sandbox config points at the usual port 9090.
+* The folder is protected from agents only by being outside the workspace, as `~/bin` is. A project opened
+  on a parent of the folder, or `bap trust` on it, removes that protection.
+* Not checked: the identity service and daemon next to a running regular install, and agent plugins other
+  than the Claude Code and Codex project hooks.
 
 ## Intent
 
