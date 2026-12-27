@@ -64,8 +64,8 @@ window and manual approval with time and actor. Status shows an open auto-approv
 ### NEW-9 (Bug, Medium) Control plane layers reference reports constants as active and enforcing - FIXED 2026-12-27
 The layer reference has no `active`/`enforcing` fields now. The v1 dashboard says "not checked" and UNCHECKED
 instead of all layers on and COMPLIANT. The activity, call and transcript APIs no longer pick a layer from the
-command text or add layers, and v3 names only what was reported ("Layer not reported" otherwise). Still open:
-v1 "Enroll Agent" adds a made-up row.
+command text or add layers, and v3 names only what was reported ("Layer not reported" otherwise). The v1
+dashboard, including its made-up "Enroll Agent" row, was retired the same day.
 
 ### NEW-10 (Bug, Medium) Wrong remediation on expired-policy denial - FIXED 2026-12-27
 An expired policy now says to run `bapedge login`, then `bapedge sync`. Installed `bapedge` needs a rebuild.

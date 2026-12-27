@@ -104,7 +104,6 @@ and hookless items.
 
 **Dashboard and records**
 - One place to edit grant rules (NEW-61).
-- v1 "Enroll Agent" adds a made-up row (rest of NEW-9).
 - Events tab, check-in state and sync gaps (NEW-25, NEW-43).
 
 **Sandbox**
