@@ -1,6 +1,7 @@
-"""Envoy in front of a portable install: portable_envoy.py start|demo|stop <portable folder>.
+"""Demos in front of a portable install: portable_envoy.py start|demo|stop|gateway <portable folder>.
 
-Needs Docker or Podman, and the Python package `cryptography` for the demo.
+start, demo and stop are Envoy and need Docker or Podman. gateway uses the sandbox's own gateway.
+Both demos need the Python package `cryptography`.
 """
 import json
 import os
@@ -16,6 +17,7 @@ NAME = "bap-portable-envoy"
 IMAGE = "docker.io/envoyproxy/envoy:v1.31-latest"
 SERVER = "http://127.0.0.1:18080"
 ENVOY = "http://127.0.0.1:19000"
+GATEWAY = "http://127.0.0.1:19090"
 RECORDS = "/api/v1/financial-records"
 
 
@@ -75,6 +77,17 @@ def stop(root):
 
 
 def demo(root):
+    three_calls(root, ENVOY, "GET")
+
+
+def gateway_demo(root):
+    if not answers(GATEWAY + "/health"):
+        sys.exit("The sandbox gateway is not running. Run start-gateway first.")
+    three_calls(root, GATEWAY, "financial.records.read")  # the gateway names the operation itself
+
+
+def three_calls(root, front, action):
+    """No grant, one grant, the same grant again, against Envoy or the gateway."""
     sys.path.insert(0, os.path.join(REPO, "scripts"))
     import grant_demo as g  # also puts tests/ on the path, and needs `cryptography`
     import _instance
@@ -85,7 +98,7 @@ def demo(root):
     admin = {"X-BAP-Admin-Token": admin_token}
     status, pre = g.call(SERVER + "/api/v1/agents/pre-register", "POST", {
         "app_id": "portable-envoy", "owner_email": "me@example.test", "agent_name": "EnvoyDemo",
-        "env_profile": "test", "permitted_scopes": ["GET", RECORDS]}, admin)
+        "env_profile": "test", "permitted_scopes": [action, RECORDS]}, admin)
     assert status == 201, pre
     _, public_key = new_presenter_key()
     status, reg = g.call(SERVER + "/api/v1/agents/register-edge", "POST", {
@@ -100,10 +113,10 @@ def demo(root):
         "grant_type": g.TOKEN_EXCHANGE, "subject_token": reg["session_token"],
         "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "resource": "urn:bap:gateway",
         "session_id": "sess-portable-envoy",
-        "authorization_details": json.dumps([{"type": "urn:bap:operation:v1", "actions": ["GET"],
+        "authorization_details": json.dumps([{"type": "urn:bap:operation:v1", "actions": [action],
                                               "identifier": RECORDS, "limits": {"max_uses": 1}}])})
     assert status == 200, out
-    grant, url = out["access_token"], ENVOY + RECORDS
+    grant, url = out["access_token"], front + RECORDS
 
     failed = False
     for title, headers, expected in (
@@ -119,7 +132,7 @@ def demo(root):
 
 
 if __name__ == "__main__":
-    commands = {"start": start, "demo": demo, "stop": stop}
+    commands = {"start": start, "demo": demo, "stop": stop, "gateway": gateway_demo}
     if len(sys.argv) != 3 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](os.path.abspath(sys.argv[2]))

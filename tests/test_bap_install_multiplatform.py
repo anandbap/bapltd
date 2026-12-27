@@ -525,8 +525,8 @@ class TestBAPInstallMultiPlatform(unittest.TestCase):
         self.assertNotIn("__BAP_GATEWAY_TOKEN__", config)
         self.assertEqual(config.count(token.strip()), 2, "the check and the records route both need the token")
         self.assertTrue(os.path.isfile(os.path.join(folder, "README.md")))
-        for command in ("start", "demo", "stop"):
-            self.assertTrue(os.path.isfile(os.path.join(folder, f"{command}-envoy" + (".cmd" if sys.platform == "win32" else ".sh"))))
+        for script in ("start-envoy", "demo-envoy", "stop-envoy", "demo-gateway"):
+            self.assertTrue(os.path.isfile(os.path.join(folder, script + (".cmd" if sys.platform == "win32" else ".sh"))))
         adapter = os.path.join(folder, "plugins", "claude", "scripts")
         self.assertEqual(bap_install.portable_root_of(adapter), folder)
         self.assertEqual(bap_install.portable_root_of(self.temp_dir), "")
