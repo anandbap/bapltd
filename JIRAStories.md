@@ -33,8 +33,9 @@ and the HITL and ZSP Python tests passed. Left:
 - `git reset --hard`, `clean`, `rm` and `branch -D` always need a person: no remembered rule or auto-approve
   window: done 2026-12-26, Go tests pass. The same for `restore`, `checkout` of files and forced
   checkout or switch: done 2026-12-26, Go tests pass.
-- Portable install (server and client in one folder): done 2026-12-26, install and enrollment work. An agent
-  command through the sandbox hooks is not yet checked.
+- Portable install (server and client in one folder): done 2026-12-26, install, enrollment and an approved
+  agent command work. Approval messages now write
+  the folder's path, and a terminal header names the sandbox (developer reports working). Open: `bapgateway` is not isolated.
   See `docs/superpowers/specs/2026-12-26-portable-install-design.md`.
 - Program exceptions (signed, by file hash, with owner and expiry; control plane screen): done
   2026-12-26, Go tests pass and checked live in the sandbox. Not done: publisher signatures, programs

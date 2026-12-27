@@ -1,7 +1,9 @@
 # Portable install: server and client in one folder
 
 Status: approved and written 2026-12-26. The developer reports that the tests and the sandbox install, server
-start and enrollment worked. An agent command from a project with the sandbox hooks is not yet checked.
+start and enrollment worked, and so did an approved command from a project with the sandbox hooks, run by an
+agent with its own settings folder (`CLAUDE_CONFIG_DIR`). Approval messages now write the folder's full path, and `bapedge` run in a
+terminal prints a sandbox header (developer reports working).
 
 ## Use
 

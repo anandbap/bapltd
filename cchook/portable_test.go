@@ -26,6 +26,11 @@ func TestHookPortableFolderReplacesInheritedLocations(t *testing.T) {
 	if portableEdgeOnly(root, "bapedge") == nil || portableEdgeOnly(root, `"`+filepath.ToSlash(filepath.Join(root, "bapedge.exe"))+`"`) != nil {
 		t.Fatal("only the folder's own bapedge may run")
 	}
+	// What the hook writes must be the folder's program, and must pass its own check.
+	written := brokerExecWord(root, filepath.Join(root, "bapedge.exe"), "Bash")
+	if written != filepath.ToSlash(filepath.Join(root, "bapedge.exe")) || portableEdgeOnly(root, written) != nil {
+		t.Fatalf("rewritten command names %q", written)
+	}
 	for _, name := range portableVars {
 		t.Setenv(name, "regular-install")
 	}
