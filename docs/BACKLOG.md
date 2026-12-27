@@ -102,7 +102,7 @@ re-checked against the code unless it says so.
 - Strict SPIFFE characters for the remaining ID kinds; signed bundle sequence and `ETag`.
 
 **Dashboard and records**
-- Enrollment codes from the web page (NEW-60); one place to edit grant rules (NEW-61).
+- One place to edit grant rules (NEW-61).
 - Layers reference reports constants as active (NEW-9, also the rest of NEW-6).
 - Events tab, check-in state and sync gaps (NEW-25, NEW-43).
 

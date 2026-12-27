@@ -41,6 +41,7 @@ function signedOut(message) {
   clearInterval(timer);
   token = "";
   sessionStorage.removeItem("bap_admin_token");
+  $("enrollresult").replaceChildren(); // the next person to sign in here must not see a code
   $("app").hidden = true;
   $("login").hidden = false;
   $("loginerror").textContent = message || "";
@@ -379,6 +380,7 @@ const VIEWS = {
     tabs: [{id: "all", label: "All", rows: calls}, {id: "refused", label: "Refused", rows: only(c => !c.allowed)(calls)},
       {id: "allowed", label: "Allowed", rows: only(c => c.allowed)(calls)}],
   },
+  enroll: {title: "Enroll a laptop", hint: "A one-time code for someone who cannot use company sign-in."},
   settings: {title: "Settings", hint: "Who may enroll and ask."},
 };
 
@@ -614,6 +616,22 @@ $("addprogram").onsubmit = e => {
     if (create && !confirm("There is no current role " + name + ". Create it for " + months() + " month(s), open to any workstation?")) return;
     await api("/api/v1/admin/agent-approvals", {decision: "add", name, months: months(), create_role: create,
       program: $("programpath").value.trim(), fingerprint: $("programhash").value.trim(), env: ranges($("programenv").value)});
+    e.target.reset();
+  });
+};
+
+// The same scopes company sign-in gives a laptop when the identity provider names none.
+$("enrollform").onsubmit = e => {
+  e.preventDefault();
+  act(async () => {
+    const email = $("enrollemail").value.trim();
+    $("enrollresult").replaceChildren(); // an earlier person's code must not pass for this one
+    const out = await api("/api/v1/agents/pre-register", {app_id: "workstation-desktop", agent_name: "Workstation", owner_email: email,
+      permitted_scopes: ["cli:exec", "mcp:access"], ttl_minutes: Number($("enrollminutes").value)});
+    $("enrollresult").replaceChildren(
+      el("p", "", "Ask " + email + " to run this on their laptop before " + time(out.expires_at) + ":"),
+      el("code", "", "bapedge register --server " + location.origin + " --code " + out.one_time_code),
+      el("p", "sub", "Change the server address if their laptop reaches the control plane another way."));
     e.target.reset();
   });
 };
