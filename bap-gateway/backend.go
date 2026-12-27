@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -35,6 +36,20 @@ func (w *backendResponse) Write(body []byte) (int, error) {
 
 func (w *backendResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// backendTransport keeps idle connections for a busy backend. Go keeps 2 per host, so under load
+// nearly every call opened a new one, and calls failed under load.
+func backendTransport() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns, t.MaxIdleConnsPerHost = 0, 512 // 0: only the per-host limit applies
+	return httptransport.Hybrid(t)
+}
+
+// backendUnavailable logs why the call failed; the caller is told only that it did.
+func backendUnavailable(w http.ResponseWriter, r *http.Request, err error) {
+	log.Printf("[BAP-GATEWAY-PEP] backend call failed: %s %s: %v", r.Method, r.URL.Host, err)
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "protected backend unavailable"})
+}
+
 // protectedBackend is an explicitly configured resource route. The backend
 // must reject direct calls lacking the independent gateway service credential.
 // Loopback binding alone does not isolate it from sibling local processes.
@@ -51,7 +66,7 @@ func protectedBackend(cfg GatewayConfig) (http.HandlerFunc, error) {
 		return nil, fmt.Errorf("protected backend requires BAP_BACKEND_TOKEN of at least 32 characters")
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.Transport = httptransport.Hybrid(nil)
+	proxy.Transport = backendTransport()
 	director := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		director(r)
@@ -67,8 +82,6 @@ func protectedBackend(cfg GatewayConfig) (http.HandlerFunc, error) {
 		r.Header.Set("X-BAP-Backend-Token", cfg.BackendToken)
 		r.Host = target.Host
 	}
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "protected backend unavailable"})
-	}
+	proxy.ErrorHandler = backendUnavailable
 	return pepGuard(cfg, proxy.ServeHTTP), nil
 }

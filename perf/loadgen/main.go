@@ -438,7 +438,11 @@ func realAgents(ws workstation, bin string, n int) check {
 		return out
 	}
 	defer os.RemoveAll(dir)
-	write := func(name string, v any) string {
+	// The workflow names a command on PATH; copying it below needs the file.
+	if found, err := exec.LookPath(bin); err == nil {
+		bin = found
+	}
+	write :=func(name string, v any) string {
 		p := filepath.Join(dir, name)
 		raw, _ := json.Marshal(v)
 		if werr := os.WriteFile(p, raw, 0o600); werr != nil && err == nil {
@@ -501,10 +505,19 @@ func realAgents(ws workstation, bin string, n int) check {
 		return out
 	}
 	launch := []string{"identity", "run", "--addr", addr, "--definition", "perf-agent", "--", agentBin, "identity", "mcp", "--gateway", gw}
-	probe := exec.Command(bin, launch...) // refused until approved: this files the request
-	probe.Env, probe.WaitDelay = env, 5*time.Second
-	_ = probe.Run()
-	if err := approvePerfAgents(); err != nil {
+	// A native program cannot ask for itself: an administrator adds it by its fingerprint.
+	fingerprint := exec.Command(bin, "identity", "fingerprint", agentBin)
+	fingerprint.Env = env
+	printed, err := fingerprint.Output()
+	_, hash, found := strings.Cut(string(printed), "fingerprint: ")
+	if err == nil && !found {
+		err = fmt.Errorf("no fingerprint in %q", trim(printed))
+	}
+	if err == nil {
+		err = admin(cp+"/api/v1/admin/agent-approvals", map[string]any{"decision": "add", "name": "perf-agent",
+			"program": agentBin, "fingerprint": strings.TrimSpace(hash), "months": 1, "create_role": true}, nil, 200)
+	}
+	if err != nil {
 		out.Detail = "could not approve the agent: " + err.Error()
 		return out
 	}
