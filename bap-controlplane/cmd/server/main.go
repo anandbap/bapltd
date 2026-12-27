@@ -664,16 +664,8 @@ func runStart(args []string) {
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-sigCh
-		log.Println("[bapcontrolplane] Received shutdown signal. Gracefully stopping...")
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
-		_ = os.Remove(pPath)
-		_ = os.Remove("bap-controlplane.pid")
-		os.Exit(0)
-	}()
+	// Runs before the PID files are removed, so they stay while requests are still finishing.
+	defer drainOnSignal(srv, sigCh)()
 
 	if *useTLS || *autoTLS || *httpsFlag {
 		// 1. Auto-discover provisioned controlplane-cert.pem if flags omitted
@@ -725,6 +717,23 @@ func runStart(args []string) {
 		time.Sleep(1 * time.Second)
 		os.Exit(1)
 	}
+}
+
+// drainOnSignal stops srv when a signal arrives. ListenAndServe returns as soon as the stop begins,
+// so the caller must then call wait, or the process exits with requests still being saved.
+func drainOnSignal(srv *http.Server, signals <-chan os.Signal) (wait func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-signals
+		log.Println("[bapcontrolplane] Received shutdown signal. Gracefully stopping...")
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("[bapcontrolplane] Stopped before every request finished: %v", err)
+		}
+	}()
+	return func() { <-done }
 }
 
 func runStop(args []string) {

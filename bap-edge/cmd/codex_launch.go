@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 
 	"bap-edge/internal/config"
 	"bap-edge/internal/coverage"
@@ -176,7 +177,7 @@ func RunCodex(args []string) error {
 	if server == "" {
 		server = config.DefaultControlPlaneURL
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	repairClaudeLaunchEnvironment()
 	fmt.Fprintln(os.Stderr, coverage.Guidance)

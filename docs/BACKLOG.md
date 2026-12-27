@@ -89,10 +89,9 @@ No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and t
 re-checked against the code unless it says so.
 
 **Approvals and refusals**
-- Tighten: unrecognised non-shell tools are allowed unchecked, and agents can edit BAP's own policy code and
-  CI workflows with no approval (NEW-41 items 5 and 6).
+- Tighten: agents can edit BAP's own policy code and CI workflows with no approval (NEW-41 item 6). A non-`mcp__` tool with a `command`
+  argument is judged as a command (left from item 5).
 - Test and build approval for other languages; list every action of a command in its receipt (NEW-64).
-- Expired-policy denial suggests the wrong fix (NEW-10).
 - Show how each approval was granted (NEW-8; check what already exists).
 
 **Identity and grants**
@@ -112,7 +111,8 @@ re-checked against the code unless it says so.
 
 **Housekeeping**
 - One state directory per machine and separate test state (NEW-14); retire the old session reviewer
-  (NEW-15); Ctrl+C traceback in `bap` (NEW-16); slow first command (NEW-17).
+  (NEW-15); slow first command (NEW-17); `bapcontrolplane stop` kills without letting
+  requests finish (at once on Windows, after 200 ms elsewhere).
 - `docs/TRY_IT.md` still says several replicas need a shared store; that exists now.
 - Finish the whole-repository audit: gateway, broker and hooks.
 - Hookless agent protection ([design](DESIGN_HOOKLESS_AGENT_PROTECTION.md); check what is built).

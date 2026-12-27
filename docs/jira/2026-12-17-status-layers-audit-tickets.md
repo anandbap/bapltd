@@ -65,7 +65,10 @@ window and manual approval with time and actor. Status shows an open auto-approv
 Either derive from reported evidence or rename it a capability reference and stop surfacing it as posture.
 Check `layers_test.go` and any dashboard consumer first.
 
-### NEW-10 (Bug, Medium) Wrong remediation on expired-policy denial - OPEN
+### NEW-10 (Bug, Medium) Wrong remediation on expired-policy denial - FIXED 2026-12-27
+An expired policy now says to run `bapedge login`, then `bapedge sync`. Installed `bapedge` needs a rebuild.
+Other causes with no advice of their own still get the whitelist text.
+
 The denial "signed policy offline budget expired" carried the suggestion "command executable is not in the approved
 developer whitelist". The review now classifies by cause, but the broker's suggestion text still needs to be chosen by
 reason class.
@@ -97,8 +100,9 @@ per machine, separate test state) is open.
 `review_session.sh` / `review_session_impl.ps1` ("Session Reviewer") shadow the Go `history` command and require a
 terminal. Retire them in favour of `bapedge history` / `--review`.
 
-### NEW-16 (Bug, Low) Python `bap` wrapper prints a traceback on Ctrl+C - OPEN
-`bap/cli.py` `subprocess.call` is not guarded for KeyboardInterrupt.
+### NEW-16 (Bug, Low) Python `bap` wrapper prints a traceback on Ctrl+C - FIXED 2026-12-27 (developer reports the tests and Ctrl+C checks pass)
+`bap` asks its child to stop and waits 10 s (on Windows the console's Ctrl+C is the request). The control plane
+now finishes requests in flight before exiting. Still open: `bapcontrolplane stop` kills outright on Windows, and after 200 ms elsewhere.
 
 ### NEW-17 (Performance, Medium) First command in a session took ~9 s to reach execution - OPEN
 `pre_execution` 8.97 s with the control plane cold (`sessions/start` deadline exceeded). Session start should not
@@ -342,7 +346,8 @@ inside a skill file reach BAP's hooks, else remove `skill` from the exempt list.
 2. A quoting rule refusal says "CEASE attempts to access this resource", which reads like a permanent denial.
 3. `bapedge` nested inside `bapedge exec` asks for approval of the whole batch; say "do not nest" instead.
 4. `bapedge version` and `status` should be read-only.
-5. `cchook` allows unrecognised non-shell tools, including connector tools that send or delete.
+5. `cchook` allows unrecognised non-shell tools, including connector tools that send or delete. Fixed by
+   a2284c9b (2026-12-25). Left: a tool that is not `mcp__` and has a `command` argument is judged as a command.
 6. Agents can edit BAP's own policy code and CI workflows with no approval.
 7. Developer report 2026-12-19: auto-approve needs the danger zone, and the machine id it asks for is not the one
    shown at registration (that is the instance id). Code written: the dropdown shows both, and `bapedge register`

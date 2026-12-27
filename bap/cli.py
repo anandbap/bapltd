@@ -5,6 +5,7 @@ BAP Unified CLI Entrypoint (bap command)
 Main developer interface for BAP Zero-Trust AI Agent Governance.
 """
 
+import functools
 import sys
 import os
 import shutil
@@ -183,6 +184,40 @@ def find_bapedge() -> str:
 
     return candidates[0]
 
+STOP_WAIT_SECONDS = 10
+
+
+def _call(cmd):
+    """subprocess.call that, on Ctrl+C, asks the child to stop and gives it time to save and exit."""
+    proc = subprocess.Popen(cmd)
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        # On Windows the console already sent Ctrl+C to the child, and terminate() there kills it outright.
+        if sys.platform != "win32":
+            proc.terminate()
+        try:
+            code = proc.wait(timeout=STOP_WAIT_SECONDS)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):  # stuck, or Ctrl+C again
+            proc.kill()
+            proc.wait()
+            code = 130
+        # Exit, never return: the caller's next step (logout deletes credentials) was interrupted too.
+        sys.exit(128 - code if code < 0 else code)
+
+
+def _quiet_ctrl_c(entry):
+    """Ctrl+C outside a child process (a prompt, the installer) exits without a traceback."""
+    @functools.wraps(entry)
+    def run():
+        try:
+            return entry()
+        except KeyboardInterrupt:
+            sys.exit(130)
+    return run
+
+
+@_quiet_ctrl_c
 def bapedge_proxy():
     """Direct proxy console_script entry point for 'bapedge'.
     Enables 'bapedge' to be immediately available on PATH right after 'pip install bap-ltd'
@@ -196,7 +231,7 @@ def bapedge_proxy():
                     os.chmod(bapedge, 0o755)
             except Exception:
                 pass
-        sys.exit(subprocess.call([bapedge] + sys.argv[1:]))
+        sys.exit(_call([bapedge] + sys.argv[1:]))
     else:
         print("[!] bapedge binary not found in standard user paths (~/bin, %LOCALAPPDATA%\\BAP\\bin).")
         print("    Please run 'bap install' to download and set up the local BAP Edge engine.")
@@ -222,14 +257,15 @@ def run_review_fallback(args):
     if sys.platform == "win32":
         for c in candidates:
             if os.path.isfile(c) and c.endswith(".ps1"):
-                sys.exit(subprocess.call(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", c] + args))
+                sys.exit(_call(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", c] + args))
     else:
         for c in candidates:
             if os.path.isfile(c) and c.endswith(".sh"):
-                sys.exit(subprocess.call(["bash", c] + args))
+                sys.exit(_call(["bash", c] + args))
     print("[!] review_session script not found.\n    To install session review and debugging scripts, run: bap install --debug")
     sys.exit(1)
 
+@_quiet_ctrl_c
 def main():
     if len(sys.argv) < 2:
         print(USAGE)
@@ -253,18 +289,18 @@ def main():
             print(f"[!] bapedge binary not found. Please run 'bap install' first.")
             sys.exit(1)
         sub_cmd = [bapedge, "setup"] + rest
-        sys.exit(subprocess.call(sub_cmd))
+        sys.exit(_call(sub_cmd))
     elif cmd in ["history", "mysessions"]:
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, cmd] + rest))
+            sys.exit(_call([bapedge, cmd] + rest))
         else:
             print(f"[!] bapedge binary not found. Please run 'bap install' first.")
             sys.exit(1)
     elif cmd in ["review", "sessions"]:
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, "review"] + rest))
+            sys.exit(_call([bapedge, "review"] + rest))
         else:
             run_review_fallback(rest)
     elif cmd in ["uninstall", "remove"]:
@@ -276,13 +312,13 @@ def main():
             print(f"[!] bapedge binary not found. Please run 'bap install' first.")
             sys.exit(1)
         sub_cmd = [bapedge, "login"] + rest
-        sys.exit(subprocess.call(sub_cmd))
+        sys.exit(_call(sub_cmd))
     elif cmd == "logout":
         bapedge = find_bapedge()
         rc = 0
         if os.path.isfile(bapedge):
             sub_cmd = [bapedge, "logout"] + rest
-            rc = subprocess.call(sub_cmd)
+            rc = _call(sub_cmd)
 
         # Comprehensive credential cleanup across all candidate locations
         home = os.path.expanduser("~")
@@ -322,7 +358,7 @@ def main():
     elif cmd == "launch":
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
-            rc = subprocess.call([bapedge, "ensure-enrolled"])
+            rc = _call([bapedge, "ensure-enrolled"])
             if rc != 0:
                 sys.exit(rc)
         sys.argv = [sys.argv[0]] + rest
@@ -336,11 +372,11 @@ def main():
             print(f"[!] bapedge binary not found. Please run 'bap install' first.")
             sys.exit(1)
         sub_cmd = [bapedge, cmd] + rest
-        sys.exit(subprocess.call(sub_cmd))
+        sys.exit(_call(sub_cmd))
     elif cmd == "daemon":
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, "daemon"] + rest))
+            sys.exit(_call([bapedge, "daemon"] + rest))
         else:
             print(f"[!] bapedge binary not found. Please run 'bap install' first.")
             sys.exit(1)
@@ -348,15 +384,15 @@ def main():
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
             if rest and rest[0] == "daemon":
-                sys.exit(subprocess.call([bapedge, "daemon", "status"] + rest[1:]))
-            sys.exit(subprocess.call([bapedge, "status"] + rest))
+                sys.exit(_call([bapedge, "daemon", "status"] + rest[1:]))
+            sys.exit(_call([bapedge, "status"] + rest))
         else:
             print(f"[!] bapedge binary not found. Please run 'bap install' first.")
             sys.exit(1)
     elif cmd == "pin":
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, "pin"] + rest))
+            sys.exit(_call([bapedge, "pin"] + rest))
         else:
             print(f"[!] bapedge binary not found. Please run 'bap install' first.")
             sys.exit(1)
@@ -364,7 +400,7 @@ def main():
         # Default fallback to bapedge
         bapedge = find_bapedge()
         if os.path.isfile(bapedge):
-            sys.exit(subprocess.call([bapedge, cmd] + rest))
+            sys.exit(_call([bapedge, cmd] + rest))
         else:
             print(f"Unknown command: {cmd}\n")
             print(USAGE)

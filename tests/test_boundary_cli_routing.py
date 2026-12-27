@@ -12,7 +12,7 @@ class TestBoundaryCliRouting(unittest.TestCase):
             with self.subTest(command=command), patch("sys.argv", ["bap", command] + args), \
                  patch.object(cli, "find_bapedge", return_value="test-edge"), \
                  patch.object(cli.os.path, "isfile", return_value=True), \
-                 patch.object(cli.subprocess, "call", return_value=7) as run:
+                 patch.object(cli, "_call", return_value=7) as run:
                 with self.assertRaises(SystemExit) as done:
                     cli.main()
                 self.assertEqual(done.exception.code, 7)
