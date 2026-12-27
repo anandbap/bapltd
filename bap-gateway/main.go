@@ -206,6 +206,7 @@ func readPID(p string) (int, error) {
 }
 
 func main() {
+	applyPortable(portableRoot())
 	if len(os.Args) < 2 {
 		fmt.Print(usage)
 		os.Exit(0)
@@ -397,7 +398,7 @@ func runStart(args []string) {
 	exchangeGw := tokenexchange.NewTokenExchangeGateway(cfg.SecretKey)
 	mux.HandleFunc("/api/v1/egress/exchange", handleTokenExchange(cfg, exchangeGw))
 
-	addr := fmt.Sprintf(":%d", cfg.Port)
+	addr := fmt.Sprintf("%s:%d", listenHost, cfg.Port)
 	log.Printf("===============================================================================")
 	log.Printf("   BAP ZERO-TRUST GATEWAY POLICY ENFORCEMENT POINT (PEP)")
 	log.Printf("   Emulating Envoy Proxy / Istio Ingress with ext_authz Semantics")
@@ -406,7 +407,7 @@ func runStart(args []string) {
 	if *tlsCert != "" {
 		scheme = "https"
 	}
-	log.Printf("[bap-gateway] Listening on %s://localhost%s (transport: %s)", scheme, addr, transport)
+	log.Printf("[bap-gateway] Listening on %s://localhost:%d (transport: %s)", scheme, cfg.Port, transport)
 	log.Printf("[bap-gateway] Control Plane PEP Target : %s", cfg.ControlPlane)
 	log.Printf("[bap-gateway] Atomic Grant Burning    : %v", cfg.UseConsume)
 	log.Printf("[bap-gateway] Protected Endpoints      : /api/v1/financial-records, /api/v1/core-banking/*, /api/v1/egress/*")
@@ -428,7 +429,7 @@ func runStart(args []string) {
 		defer cancel()
 		_ = server.Shutdown(ctx)
 		_ = os.Remove(pPath)
-		_ = os.Remove("bap-gateway.pid")
+		_ = os.Remove(legacyPIDFile)
 		os.Exit(0)
 	}()
 
@@ -447,12 +448,12 @@ func runStart(args []string) {
 func runStop(args []string) {
 	pid, err := readPID(pidPath())
 	if err != nil || pid <= 0 || !isProcessAlive(pid) {
-		pid, err = readPID("bap-gateway.pid")
+		pid, err = readPID(legacyPIDFile)
 	}
 	if err != nil || pid <= 0 || !isProcessAlive(pid) {
 		fmt.Println("⚠️  BAP Gateway PEP is not currently running.")
 		_ = os.Remove(pidPath())
-		_ = os.Remove("bap-gateway.pid")
+		_ = os.Remove(legacyPIDFile)
 		return
 	}
 
@@ -461,7 +462,7 @@ func runStop(args []string) {
 		return
 	}
 	_ = os.Remove(pidPath())
-	_ = os.Remove("bap-gateway.pid")
+	_ = os.Remove(legacyPIDFile)
 	fmt.Printf("✅ BAP Gateway PEP (PID %d) stopped successfully.\n", pid)
 }
 
@@ -474,7 +475,7 @@ func runStatus(args []string) {
 
 	pid, _ := readPID(pidPath())
 	if pid <= 0 {
-		pid, _ = readPID("bap-gateway.pid")
+		pid, _ = readPID(legacyPIDFile)
 	}
 
 	url := fmt.Sprintf("http://localhost:%d", *port)
@@ -903,7 +904,7 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 
 	// The local file first: it keeps the event whatever happens to the delivery.
 	data, _ := json.Marshal(ev)
-	for _, auditFile := range []string{filepath.Join(gatewayStateDir(), "audit.jsonl"), "ltd-audit.jsonl"} {
+	for _, auditFile := range []string{filepath.Join(gatewayStateDir(), "audit.jsonl"), legacyAudit} {
 		// Never create ./.bapstate in the workspace directory.
 		if f, err := os.OpenFile(auditFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
 			_, _ = f.Write(append(data[:len(data):len(data)], '\n'))
@@ -1232,6 +1233,11 @@ func resolveConfig() (string, int) {
 		if p, err := strconv.Atoi(v); err == nil && p > 0 {
 			defaultPort = p
 		}
+	}
+
+	// A portable gateway has both settled already (portable.go); no config file has a say.
+	if listenHost != "" {
+		return defaultCP, defaultPort
 	}
 
 	// 2. Candidate paths for bap-config.json

@@ -101,6 +101,8 @@ const (
 	SourcePolicy         = "policy"
 	SourceRememberedRule = "remembered_rule"
 	SourceSession        = "session_pattern" // a human approved a pattern (`approve --session`) for this session
+
+	SourceProgramException = "program_exception" // an administrator excepted the program in the signed policy
 )
 
 // ApprovalSource says how an executed action was authorised, or "" when it was not allowed to run.
@@ -117,6 +119,8 @@ func ApprovalSource(r Row) string {
 		return SourceRememberedRule
 	case "session":
 		return SourceSession
+	case "program_exception":
+		return SourceProgramException
 	}
 	return SourcePolicy
 }

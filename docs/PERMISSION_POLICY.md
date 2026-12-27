@@ -61,7 +61,8 @@ is a candidate, so local git work (commit, checkout, switch, merge, rebase, rest
 cherry-pick, revert, pull from a named remote) and build or test commands (`go test`, `cargo test`,
 `mvn test`, ...) get a permit by themselves when the `git-local`, `git-sync` and `build-test`
 toggles allow them, and ask again the moment an administrator sets a toggle to `approve`.
-Never automatic, whatever the policy: push, `reset --hard`, `clean`, `rm`, `branch -D`, `tag`,
+Never automatic, whatever the policy: push, `reset --hard`, `clean`, `rm`, `branch -D`, discarding
+`restore` or `checkout`, `tag`,
 `git config`, remote changes, URL remotes, clones. `bapedge policy test "<command>"` shows the
 verdict (`AUTO-PERMIT`, `NEEDS-APPROVAL`, `DENIED`) and the reason without running anything.
 Implementation: `automaticBatchChecks`, `autoGrantCeiling` and `ExplainCommand` in
@@ -118,10 +119,18 @@ continue to apply; automation does not convert `approve` or `deny` into `allow`.
   Auto-approve (BAP-1100) never raises a ceiling.
 
 * `no_auto_approve` on an approve-tier rule (BAP-1104) means step-up auto-approve can never satisfy it.
-  The default policy sets it on `approve-destructive-and-admin` (push, delete, drop, admin) and
-  `approve-network-egress`, so those always need a real human even while auto-approve is on. A mixed
-  ask is refused as a whole.
+  The default policy sets it on `approve-destructive-and-admin` (delete, drop, admin),
+  `approve-git-push`, `approve-git-rewrite` (`reset --hard`, `clean`, `rm`, `branch -D`, `restore` except
+  `--staged` alone, checkout of files, and forced checkout or switch; `checkout <name>` with no file
+  extension or trailing slash counts as a branch) and
+  `approve-network-egress`, so those always need a real human even while auto-approve is on, and none
+  of them can be remembered. A mixed ask is refused as a whole.
 * `..` anywhere in a resource is never considered in-boundary.
+* **Program exceptions** (control plane, "Program exceptions") let one exact program file, matched by
+  SHA-256 and kept outside the workspace, run without the approval that unknown programs need. They lift
+  nothing else, and BAP does not check what the program then does. Update BAP on
+  every machine before adding the first one, or older versions reject the signed policy and fail closed.
+  See [the design](superpowers/specs/2026-12-26-program-exceptions-design.md).
 
 ### Variables in front of a command
 
@@ -191,7 +200,7 @@ workstation follows what it receives. The shipped rules are grouped into switche
 |---|---|---|
 | `git-local` | allow | checkout, switch, merge, rebase, commit, stash, cherry-pick, revert, restore, worktree |
 | `git-sync` | allow | fetch / pull from a configured remote (a URL or path is always approved) |
-| `git-rewrite` | approve | `reset --hard`, `clean`, `rm`, `branch -D` |
+| `git-rewrite` | approve | `reset --hard`, `clean`, `rm`, `branch -D`, discarding `restore` and `checkout`, forced `switch` |
 | `git-push` | approve | `git push`, changing remotes, writing git config (aliases, hooks) |
 | `workspace-edit` | allow | create and edit files in the workspace |
 | `build-test` | allow | build and test commands |

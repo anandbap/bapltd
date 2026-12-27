@@ -258,6 +258,7 @@ would prevent agents from requesting legitimate grants.
 |---|---|---|
 | `bap zsp inbox` | `[--watch]` | Human interactive review; no IDs required. Bare `bap zsp` watches when launched in an interactive terminal. |
 | `bap zsp help` | Aliases: `--help`, `-h` | Print usage without opening the inbox or approving a request. |
+| `bap zsp stats` | `[--json]` | Count approval requests per session: asked, approved, denied, unanswered. A request cannot be edited, so approved means accepted unchanged. |
 | `bap zsp init` | `[--session-id <id>] [--client <client>] [--json]` | Initialize the session principal with zero standing privileges. |
 | `bap zsp status` | `[--session-id <id>] [--client <client>] [--all] [--all-sessions] [--json]` | Inspect grants; `--all` includes burned/expired grants and `--all-sessions` spans sessions. |
 | `bap zsp grants` | Same as `status` | Alias; `zsp list` is another alias. |
@@ -572,6 +573,7 @@ Repairs what BAP itself left broken. Other components print `HEAL-nnn: <problem>
 | `HEAL-003` | debris | A replay `*.cursor` file whose archive is gone | Quarantine |
 | `HEAL-004` | debris | An approval request that expired undecided and is still on disk | Quarantine |
 | `HEAL-005` | debris | `identity.addr` names an identity service that is no longer listening | Quarantine (`bapedge identity serve` writes a fresh one) |
+| `HEAL-006` | config | A plugin's `bap-hook-adapter.exe` under the user `bin` folder differs from the installed `bapedge.exe`, so its hooks may run older rules (Windows) | Copy the installed program over it; the old copy is kept in quarantine |
 
 `bapedge status` prints a `HOOK COMMANDS` section (does every registered hook point at a file that exists) and a `SELF-HEAL` section; `bapedge doctor` and `history --review` report the same IDs.
 

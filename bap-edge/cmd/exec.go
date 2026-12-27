@@ -902,7 +902,7 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	if uPrompt == "" {
 		uPrompt = os.Getenv("BAP_USER_PROMPT")
 	}
-	decomp := authz.Decompose(ec.executable, ec.fullCommand, ec.cmdArguments)
+	decomp := authz.RecordedAction(ec.executable, ec.fullCommand, ec.cmdArguments, authz.GetWorkspaceRoot())
 	if resp.CanonicalAction == "" {
 		resp.CanonicalAction = decomp.CanonicalAction
 	}
@@ -2098,7 +2098,7 @@ func GenerateSuggestion(fullCmd, execName, reason string) string {
 		strings.Contains(lower, "curl") || strings.Contains(lower, "wget") ||
 		strings.Contains(lower, "iwr ") || strings.Contains(lower, "irm ") ||
 		strings.Contains(lower, "downloadstring") || strings.Contains(lower, "downloadfile") {
-		return "External network egress is restricted by Zero-Trust policy. For local LLM inference, use 'http://localhost:11434' or 'http://127.0.0.1:11434'. For external banking APIs or web services, route through the BAP Gateway PEP (http://localhost:9090) with an authorized BAP Grant."
+		return "External network egress is restricted by Zero-Trust policy. For local LLM inference, use 'http://localhost:11434' or 'http://127.0.0.1:11434'. For external banking APIs or web services, route through the BAP Gateway PEP (" + config.ResolveEndpoints().GatewayURL + ") with an authorized BAP Grant."
 	}
 
 	if strings.Contains(lower, ".env") {

@@ -365,7 +365,7 @@ func resolveWorkstationOwner() (workstationID, ownerEmail, oidcSub string) {
 			filepath.Join(ws, ".bap", "credentials.json"),
 		)
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		candidates = append(candidates,
 			filepath.Join(home, ".bapstate", "credentials.json"),
 			filepath.Join(home, ".bap", "credentials.json"),
@@ -617,6 +617,10 @@ func submitTaskEnvelopeBound(
 		if engine.rememberedRule == nil && len(actions) == 1 && strings.HasPrefix(promptText, "tool:") {
 			engine.rememberedRule = matchToolRule(zspDir, sessionID, actions[0], binding.WorkspaceRoot)
 		}
+	}
+	if delegationType == DelegationProgramException && binding != nil &&
+		matchProgramException(promptText, binding.WorkspaceRoot, binding.Shell) != nil && exceptionLifts(pol, actions, resources, pol.Evaluate(actions, resources)) {
+		engine.rememberedRule = &RememberedRule{Actions: actions, Resources: resources}
 	}
 	grant, err := engine.AuthorizeTaskEnvelope(env, maxUses, ttl)
 	if err != nil {

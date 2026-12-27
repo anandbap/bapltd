@@ -26,6 +26,8 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 		Danger:         map[string]map[string]DangerEntry{"asset": {"option": {Until: time.Now().Add(time.Hour).Format(time.RFC3339), By: "admin"}}},
 		AgentApprovals: map[string]AgentApproval{"id": {ID: "id", Name: "role", Status: "approved"}},
 		AgentRoles:     map[string]AgentRole{"role": {Name: "role"}},
+
+		ProgramExceptions: []ProgramException{{ID: "a"}},
 	}
 	for i, v := 0, reflect.ValueOf(want); i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
@@ -34,6 +36,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 	}
 	from := NewStore("", "")
 	from.bundle.Version, from.bundle.ZSPReadExempt, from.bundle.PromptCapture, from.bundle.PermissionTiers = want.Version, want.FleetReadExempt, want.PromptCapture, want.PermissionTiers
+	from.bundle.ProgramExceptions = want.ProgramExceptions
 	from.assetOverrides, from.enrolledAssets, from.approvedEffects, from.recommendations = want.AssetOverrides, want.EnrolledAssets, want.ApprovedEffects, want.Recommendations
 	from.writeApproval, from.grantRules, from.dangerOn, from.agentApprovals, from.agentRoles = want.WriteApproval, want.GrantRules, want.Danger, want.AgentApprovals, want.AgentRoles
 

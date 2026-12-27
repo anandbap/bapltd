@@ -1096,6 +1096,9 @@ func parseBrokerCommand(command, expectedSessionID string) (brokerCommand, error
 	default:
 		return brokerCommand{Command: command}, nil
 	}
+	if err := portableEdgeOnly(portableRoot(), fields[0]); err != nil {
+		return brokerCommand{Wrapped: true}, err
+	}
 	// Direct agent invocation via bapedge exec "<command>" as instructed by AGENTS.md / GEMINI.md
 	if len(fields) >= 2 && fields[1] == "exec" && !strings.Contains(command, "--cmd-b64") {
 		parsed, err := parseDirectBrokerExec(command)
@@ -1200,7 +1203,7 @@ func resolveServerURL() string {
 		cfgCandidates = append(cfgCandidates, filepath.Join(exeDir, "bap-config.json"))
 		cfgCandidates = append(cfgCandidates, filepath.Join(exeDir, "..", "bap-config.json"))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := userSettingsHome(); err == nil {
 		cfgCandidates = append(cfgCandidates, filepath.Join(home, "bin", ".bapstate", "credentials.json"))
 		cfgCandidates = append(cfgCandidates, filepath.Join(home, "bin", ".bapstate", "config.json"))
 		cfgCandidates = append(cfgCandidates, filepath.Join(home, "bin", "bap-config.json"))
@@ -1271,8 +1274,8 @@ func requestedEnforcementMode() string {
 		dir := filepath.Dir(exe)
 		candidates = append(candidates, filepath.Join(dir, "bap-config.json"), filepath.Join(dir, "..", "bap-config.json"))
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		candidates = append(candidates, filepath.Join(home, "bin", "bap-config.json"), filepath.Join(home, ".bap", "config.json"),
+	if home, err := userSettingsHome(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, "bin", "bap-config.json"),filepath.Join(home, ".bap", "config.json"),
 			filepath.Join(home, ".bap", "bap-config.json"), filepath.Join(home, ".ltd", "config.json"))
 	}
 	if dir := hookManagedDir(); dir != "" {
@@ -1439,8 +1442,7 @@ func isTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 	}
 
 	// 3. Global scope
-	if home, err := os.UserHomeDir(); err == nil {
-		globPath := filepath.Join(home, ".bap", "global_permissions.json")
+	if globPath, err := globalPermissionsPath(); err == nil {
 		if checkFile(globPath, "global") {
 			return true, "global"
 		}
@@ -1485,11 +1487,11 @@ func grantTargetPermission(workspaceRoot, sessionID, targetPath, scope string, a
 	case "project":
 		filePath = filepath.Join(workspaceRoot, ".bap", "project_permissions.json")
 	case "global":
-		home, err := os.UserHomeDir()
+		path, err := globalPermissionsPath()
 		if err != nil {
 			return err
 		}
-		filePath = filepath.Join(home, ".bap", "global_permissions.json")
+		filePath = path
 	default:
 		return fmt.Errorf("invalid scope: %s", scope)
 	}
@@ -1853,7 +1855,7 @@ func resolveConfiguredAdminToken() string {
 		filepath.Join(".bap", "config.json"),
 		"bap-config.json",
 	}
-	if home, _ := os.UserHomeDir(); home != "" {
+	if home, _ := userSettingsHome(); home != "" {
 		cfgCandidates = append(cfgCandidates,
 			filepath.Join(home, "bin", ".bapstate", "config.json"),
 			filepath.Join(home, "bin", "bap-config.json"),
@@ -1974,7 +1976,7 @@ func requestedDevOverride() (bool, string) {
 	if dir := strings.TrimSpace(os.Getenv("BAP_STATE_DIR")); dir != "" {
 		markerCandidates = append(markerCandidates, filepath.Join(dir, "dev-override.json"))
 	}
-	if home, _ := os.UserHomeDir(); home != "" {
+	if home, _ := userSettingsHome(); home != "" {
 		markerCandidates = append(markerCandidates,
 			filepath.Join(home, "bin", ".bapstate", "dev-override.json"),
 			filepath.Join(home, ".bapstate", "dev-override.json"),
@@ -2324,9 +2326,9 @@ func resolveSessionID(payload HookPayload) string {
 				}
 			}
 		}
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if home, err := userSettingsHome(); err == nil && home != "" {
 			for _, cand := range []string{
-				filepath.Join(home, "bin", ".bapstate", "sessions", fmt.Sprintf("pid-%d.json", p)),
+				filepath.Join(home, "bin", ".bapstate", "sessions",fmt.Sprintf("pid-%d.json", p)),
 				filepath.Join(home, ".bapstate", "sessions", fmt.Sprintf("pid-%d.json", p)),
 				filepath.Join(home, ".bap", "sessions", fmt.Sprintf("pid-%d.json", p)),
 			} {
@@ -2674,7 +2676,7 @@ func cleanupSessionMarkers(sessionID string, pid int) {
 		_ = os.Remove(filepath.Join(".bap", "prompts", fmt.Sprintf("%x.txt", sum[:])))
 		_ = os.Remove(filepath.Join(ws, ".bap", "prompts", fmt.Sprintf("%x.txt", sum[:])))
 		_ = os.Remove(promptPathForSession(sessionID))
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if home, err := userSettingsHome(); err == nil && home != "" {
 			_ = os.Remove(filepath.Join(home, "bin", ".bapstate", "sessions", hashName))
 			_ = os.Remove(filepath.Join(home, ".bapstate", "sessions", hashName))
 			_ = os.Remove(filepath.Join(home, ".bap", "watchers", sanitizeSessionFileID(sessionID)+".watcher"))
@@ -2690,7 +2692,7 @@ func cleanupSessionMarkers(sessionID string, pid int) {
 		removeOwnedMarker(filepath.Join(ws, ".bap", "sessions", pidName), sessionID)
 		removeOwnedMarker(filepath.Join(".bapstate", "sessions", pidName), sessionID)
 		removeOwnedMarker(filepath.Join(ws, ".bapstate", "sessions", pidName), sessionID)
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if home, err := userSettingsHome(); err == nil && home != "" {
 			removeOwnedMarker(filepath.Join(home, "bin", ".bapstate", "sessions", pidName), sessionID)
 			removeOwnedMarker(filepath.Join(home, ".bapstate", "sessions", pidName), sessionID)
 		}
@@ -2824,6 +2826,9 @@ func outputPromptBlocked(sessionID, reason string) {
 // bapUserDir returns the per-user BAP state directory shared by hooks and watchers
 // (independent of the workspace cwd).
 func bapUserDir() string {
+	if portableRoot() != "" {
+		return hookStateDir()
+	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".bap")
 	}
@@ -3184,7 +3189,7 @@ func isStrictToolEnforcementMandated() bool {
 		"../policy-state.json",
 		filepath.Join("bap-edge", "policy-state.json"),
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := userSettingsHome(); err == nil && home != "" {
 		candidates = append(candidates, filepath.Join(home, "bin", ".bapstate", "policy", "policy-state.json"))
 		candidates = append(candidates, filepath.Join(home, ".bapstate", "policy", "policy-state.json"))
 		candidates = append(candidates, filepath.Join(home, ".bap", "policy-state.json"))
@@ -3296,6 +3301,7 @@ func main() {
 		runManagedExecMain(os.Args[2:])
 		return
 	}
+	applyPortable(portableRoot())
 
 	// 1. Read event payload from stdin
 	inputBytes, err := io.ReadAll(os.Stdin)
@@ -3669,7 +3675,7 @@ func main() {
 		if exePath, err := os.Executable(); err == nil {
 			cfgCandidates = append(cfgCandidates, filepath.Join(filepath.Dir(exePath), "bap-config.json"))
 		}
-		if home, err := os.UserHomeDir(); err == nil {
+		if home, err := userSettingsHome(); err == nil {
 			cfgCandidates = append(cfgCandidates, filepath.Join(home, ".bap", "bap-config.json"))
 		}
 		for _, cfgPath := range cfgCandidates {
@@ -3901,26 +3907,7 @@ func main() {
 			callerSource = "claude-code"
 		}
 		shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
-		execBin := ltdBin
-		baseName := filepath.Base(ltdBin)
-		if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
-			execBin = baseName
-		} else {
-			if abs, err := filepath.Abs(ltdBin); err == nil {
-				execBin = abs
-			}
-			isBash := strings.EqualFold(payload.ToolName, "bash") || strings.EqualFold(payload.ToolName, "sh") || strings.EqualFold(payload.ToolName, "zsh")
-			if isBash {
-				execBin = filepath.ToSlash(execBin)
-			}
-			if strings.Contains(execBin, " ") {
-				if strings.EqualFold(payload.ToolName, "powershell") || strings.EqualFold(payload.ToolName, "pwsh") {
-					execBin = `& "` + execBin + `"`
-				} else {
-					execBin = `"` + execBin + `"`
-				}
-			}
-		}
+		execBin := brokerExecWord(portableRoot(), ltdBin, payload.ToolName)
 		rewritten := fmt.Sprintf(`%s exec%s --source %s --session-id %s --cmd-b64 %s`, execBin, shellArg, callerSource, sessionID, cmdB64)
 		if caller.BinaryPath != "" {
 			rewritten = fmt.Sprintf(`%s --caller-binary "%s"`, rewritten, caller.BinaryPath)
@@ -3941,13 +3928,7 @@ func main() {
 					callerSource = "claude-code"
 				}
 				shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
-				execBin := ltdBin
-				baseName := filepath.Base(ltdBin)
-				if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
-					execBin = baseName
-				} else if abs, err := filepath.Abs(ltdBin); err == nil {
-					execBin = abs
-				}
+				execBin := brokerExecWord(portableRoot(), ltdBin, payload.ToolName)
 				rewritten := fmt.Sprintf(`%s exec%s --source %s --session-id %s --cmd-b64 %s`, execBin, shellArg, callerSource, sessionID, cmdB64)
 				outputDecisionWithUpdatedInput("allow", "", "Command authorized by BAP Cedar policy (Tier 1 Standard broker execution)", &ToolInput{Command: rewritten})
 				return
@@ -3979,11 +3960,7 @@ func main() {
 						callerSource = "claude-code"
 					}
 					shellArg := brokerRewriteShellFlag(payload.ToolName, broker)
-					execBin := ltdBin
-					baseName := filepath.Base(ltdBin)
-					if lookPath, err := exec.LookPath(baseName); err == nil && lookPath != "" {
-						execBin = baseName
-					}
+					execBin := brokerExecWord(portableRoot(), ltdBin, payload.ToolName)
 					rewritten := fmt.Sprintf(`%s exec%s --session-id "%s" --source "%s" --cmd-b64 "%s"`, execBin, shellArg, sessionID, callerSource, cmdB64)
 					outputDecisionWithUpdatedInput("allow", "", fmt.Sprintf("[STEP-UP AUTHORIZED] Human operator authorized execution: %s", command), &ToolInput{Command: rewritten})
 					return

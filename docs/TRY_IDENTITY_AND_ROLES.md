@@ -66,6 +66,7 @@ This runs a tiny test program that asks for the role `planner`. At its `planner>
 |---|---|---|
 | `whoami` | "who am I?" | prints its own ID, `…/role/planner/session/…` |
 | `grant` | "may I GET /orders/1001?" | prints a short-lived token, or why not |
+| `ask` | "may an admin give me GET /orders-archive?" | files an access request, shown on the admin page |
 | `child` | starts a `builder` subagent | the prompt becomes `builder>`; `quit` goes back |
 | `quit` | | ends the agent, and its ID with it |
 

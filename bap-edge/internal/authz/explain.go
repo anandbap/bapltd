@@ -82,6 +82,17 @@ func ExplainCommand(policy *PermissionPolicy, command, workspace string, shell .
 		return v
 	}
 	if len(approve) > 0 {
+		if e := matchProgramException(command, workspace, batchShell(shell)); e != nil {
+			acts, res := []string{}, []string{}
+			for _, a := range actions {
+				acts, res = append(acts, a.CanonicalAction), append(res, a.CanonicalResource)
+			}
+			if exceptionLifts(policy, acts, res, policy.Evaluate(acts, res)) {
+				v.AutoPermit, v.Outcome = true, "auto-permit"
+				v.Reason = fmt.Sprintf("program exception %s (owner %s, until %s): the broker issues a single-use permit", e.ID, e.Owner, e.ExpiresAt)
+				return v
+			}
+		}
 		v.Reason = "policy requires a human to approve " + strings.Join(approve, ", ") + " (a control plane toggle, or `bapedge zsp autoapprove` for a bounded window)"
 		return v
 	}

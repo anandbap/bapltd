@@ -38,6 +38,7 @@ import urllib.request
 import urllib.error
 import ssl
 import platform
+import secrets
 
 try:
     from .agent_guidance import AGENT_TASK_GUIDANCE, update_agent_guidance
@@ -334,10 +335,48 @@ def get_ancestor_pids():
     return ancestors
 
 
-def get_running_bap_pids():
+def process_image_path(pid: int) -> str:
+    """The program file a process runs from, or "" when it cannot be told."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return ""
+            try:
+                size = wintypes.DWORD(32768)
+                buffer = ctypes.create_unicode_buffer(size.value)
+                ok = kernel32.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, buffer, ctypes.byref(size))
+                return buffer.value if ok else ""
+            finally:
+                kernel32.CloseHandle(wintypes.HANDLE(handle))
+        if os.path.exists(f"/proc/{pid}/exe"):
+            return os.readlink(f"/proc/{pid}/exe")
+        res = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+        return res.stdout.strip()
+    except Exception:
+        return ""
+
+
+def portable_root_of(folder: str) -> str:
+    """The portable folder that folder belongs to (itself, or above its plugins/<agent>/scripts), or ""."""
+    if not folder:
+        return ""
+    candidates = [folder]
+    plugins = os.path.dirname(os.path.dirname(folder))
+    if os.path.basename(folder) == "scripts" and os.path.basename(plugins) == "plugins":
+        candidates.append(os.path.dirname(plugins))
+    return next((c for c in candidates if os.path.isfile(os.path.join(c, PORTABLE_MARKER))), "")
+
+
+def get_running_bap_pids(only_under: str = None):
     """
     Finds running PIDs of BAP background daemons and interceptors.
     Excludes the current running installer process PID and all of its ancestor PIDs.
+    With only_under, returns only programs running from that folder: one whose path is unknown is left alone.
     """
     excluded_pids = get_ancestor_pids()
     running_pids = set()
@@ -387,6 +426,12 @@ def get_running_bap_pids():
                                 pass
         except Exception:
             pass
+    if only_under:
+        folder = os.path.normcase(os.path.realpath(only_under)).rstrip(os.sep) + os.sep
+        running_pids = {
+            (pid, name) for pid, name in running_pids
+            if os.path.normcase(os.path.realpath(process_image_path(pid) or os.sep)).startswith(folder)
+        }
     return list(running_pids)
 
 
@@ -399,7 +444,15 @@ def stop_running_bap_processes(target_dir: str = None, portable: bool = False, p
     if "unittest" in sys.modules or os.environ.get("BAP_TEST_ENV") == "1":
         return
 
-    running = get_running_bap_pids()
+    # A portable folder stops its own programs only, never a regular install's.
+    root = portable_root_of(target_dir)
+    portable = portable or bool(root)
+    if portable:
+        target_dir = root or target_dir
+    only_under = target_dir if portable else None
+    # A program from before this folder kept to itself still follows BAP_STATE_DIR.
+    stop_env = dict(os.environ, BAP_STATE_DIR=os.path.join(target_dir, ".bapstate")) if only_under else None
+    running = get_running_bap_pids(only_under)
     if running:
         names_str = ", ".join(f"{name} (PID {pid})" for pid, name in sorted(running, key=lambda x: x[0]))
         print(f"\n{TermColor.YELLOW}[!] Detected {len(running)} running BAP process(es): {names_str}{TermColor.RESET}")
@@ -433,22 +486,22 @@ def stop_running_bap_processes(target_dir: str = None, portable: bool = False, p
             bapedge_bin = resolve_tool(["bapedge.exe", "bapedge"] if sys.platform == "win32" else ["bapedge"])
             if bapedge_bin:
                 try:
-                    subprocess.run([bapedge_bin, "daemon", "supervise", "--stop"], capture_output=True, timeout=6)
-                    subprocess.run([bapedge_bin, "daemon", "stop"], capture_output=True, timeout=3)
+                    subprocess.run([bapedge_bin, "daemon", "supervise", "--stop"], capture_output=True, timeout=6, env=stop_env)
+                    subprocess.run([bapedge_bin, "daemon", "stop"], capture_output=True, timeout=3, env=stop_env)
                 except Exception:
                     pass
 
             gateway_bin = resolve_tool(["bapgateway.exe", "bapgateway"] if sys.platform == "win32" else ["bapgateway"])
             if gateway_bin:
                 try:
-                    subprocess.run([gateway_bin, "stop"], capture_output=True, timeout=3)
+                    subprocess.run([gateway_bin, "stop"], capture_output=True, timeout=3, env=stop_env)
                 except Exception:
                     pass
 
             time.sleep(0.5)
 
             # Check if any processes are still lingering and terminate them forcefully
-            remaining = get_running_bap_pids()
+            remaining = get_running_bap_pids(only_under)
             for pid, name in remaining:
                 try:
                     if sys.platform == "win32":
@@ -459,7 +512,7 @@ def stop_running_bap_processes(target_dir: str = None, portable: bool = False, p
                     pass
             if remaining:
                 time.sleep(0.3)
-                final_check = get_running_bap_pids()
+                final_check = get_running_bap_pids(only_under)
                 if not final_check:
                     print(f"  {TermColor.GREEN}[+] All stale BAP processes terminated successfully.{TermColor.RESET}")
                 else:
@@ -1134,7 +1187,9 @@ def configure_claude_code(claude_dir: str, cchook_bin: str, mcp_bin: str, bapedg
     os.makedirs(claude_hooks_dir, exist_ok=True)
     
     hook_dest = os.path.join(claude_hooks_dir, "interceptor.exe" if sys.platform == "win32" else "interceptor")
-    if os.path.isfile(cchook_bin):
+    # A portable hook is run where it is: a copy has no marker beside it and would use the regular install.
+    portable = os.path.isfile(os.path.join(os.path.dirname(cchook_bin), PORTABLE_MARKER))
+    if not portable and os.path.isfile(cchook_bin):
         try:
             shutil.copy2(cchook_bin, hook_dest)
             if sys.platform != "win32":
@@ -1157,6 +1212,8 @@ def configure_claude_code(claude_dir: str, cchook_bin: str, mcp_bin: str, bapedg
         claude_settings["hooks"] = {}
 
     hook_cmd = "interceptor.exe" if sys.platform == "win32" else "interceptor"
+    if portable:
+        hook_cmd = '"' + cchook_bin.replace("\\", "/") + '"'  # a bare name would find the regular install
     interceptor_hook = {
         "type": "command",
         "command": hook_cmd
@@ -1444,7 +1501,7 @@ All terminal and tool commands must be routed through the BAP broker:
         detected_agents.append("Python Agent SDK (Available)")
 
     # 7. Native Agent Plugins (BAP-806 Layer 1A)
-    plugin_agents = install_native_agent_plugins(workspace_root, target_dir, include_workspace=workspace_hooks, portable=portable)
+    plugin_agents = install_native_agent_plugins(workspace_root, target_dir, include_workspace=workspace_hooks and not portable, portable=portable)
     detected_agents.extend(plugin_agents)
 
     # 8. PowerShell Profile Auto-Binding (Codex, Claude Code, Antigravity, Copilot)
@@ -2098,7 +2155,22 @@ def uninstall(target_dir: str, workspace_root: str = None, portable: bool = Fals
                 except Exception as e:
                     print(f"  {TermColor.YELLOW}[!] Could not remove {fp}: {e}{TermColor.RESET}")
         if portable:
-            for sub_dir_name in (".bapstate", "plugins"):
+            sub_dirs = [".bapstate", "plugins"]
+            # "server" and the scripts are ours only in a folder we marked.
+            if os.path.isfile(os.path.join(d, PORTABLE_MARKER)):
+                sub_dirs.append("server")
+                names = ["start-server.cmd", "start-server.sh", "start-gateway.cmd", "start-gateway.sh", "enroll.py", "README.md"]
+                names += [f"{s}.{e}" for s in ("start-envoy", "demo-envoy", "stop-envoy", "demo-gateway") for e in ("cmd", "sh")]
+                # A program that could not be removed must keep the marker, or it would use the regular install.
+                programs = ("bapedge", "interceptor", "bapcontrolplane", "bapmcp", "bapgateway")
+                if not any(os.path.isfile(os.path.join(d, p + ext)) for p in programs for ext in ("", ".exe")):
+                    names.append(PORTABLE_MARKER)
+                for name in names:
+                    path = os.path.join(d, name)
+                    if os.path.isfile(path):
+                        os.remove(path)
+                        removed_count += 1
+            for sub_dir_name in sub_dirs:
                 sub_path = os.path.join(d, sub_dir_name)
                 if os.path.isdir(sub_path):
                     shutil.rmtree(sub_path, ignore_errors=True)
@@ -2498,15 +2570,98 @@ def rebuild_stale_repo_binaries_if_needed():
     return rebuilt
 
 
+# A portable install: the programs read this marker beside them and keep to their own folder.
+# docs/superpowers/specs/2026-12-26-portable-install-design.md
+PORTABLE_MARKER = "bap-portable"
+PORTABLE_SERVER = "http://127.0.0.1:18080"
+PORTABLE_GATEWAY = "http://127.0.0.1:19090"
+
+_PORTABLE_ENROLL = '''"""Enroll this portable install with its own server. Start the server first."""
+import json
+import os
+import subprocess
+import urllib.request
+
+root = os.path.dirname(os.path.abspath(__file__))
+server = "{url}"
+with open(os.path.join(root, "server", ".bap-admin-token"), encoding="utf-8") as stream:
+    token = stream.read().strip()
+body = {{"app_id": "portable", "owner_email": "me@example.test", "agent_name": "Portable",
+        "env_profile": "test", "permitted_scopes": ["GET"]}}
+request = urllib.request.Request(server + "/api/v1/agents/pre-register", data=json.dumps(body).encode(),
+                                 headers={{"X-BAP-Admin-Token": token, "Content-Type": "application/json"}})
+with urllib.request.urlopen(request, timeout=10) as response:
+    code = json.load(response)["one_time_code"]
+edge = os.path.join(root, "bapedge.exe" if os.name == "nt" else "bapedge")
+raise SystemExit(subprocess.call([edge, "register", "--server", server, "--code", code]))
+'''
+
+
+def portable_refusal(target_dir: str, workspace_root: str) -> str:
+    """Why target_dir must not become a portable folder, or "" when it may."""
+    def real(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    target, home, work = real(target_dir), real(os.path.expanduser("~")), real(workspace_root)
+    regular = (os.path.expanduser("~/bin"), resolve_default_install_dir(), resolve_default_install_dir(roaming=True))
+    if target == home or target in [real(path) for path in regular]:
+        return "it is a regular install location, and the marker would turn that install into a sandbox"
+    if work != home and (target == work or target.startswith(work.rstrip(os.sep) + os.sep)):
+        return "it is inside the workspace, where an agent could rewrite the programs"
+    return ""
+
+
+def write_portable_files(target_dir: str):
+    """Writes the marker, the scripts that start the folder's server and gateway, and the enrollment script."""
+    os.makedirs(os.path.join(target_dir, "server"), mode=0o700, exist_ok=True)
+
+    def start_script(script, program, arguments):
+        if sys.platform == "win32":
+            return f"{script}.cmd", f'@"%~dp0{program}.exe" {arguments}\n'
+        return f"{script}.sh", f'#!/bin/sh\nexec "$(dirname "$0")/{program}" {arguments}\n'
+
+    kept = [
+        # A reinstall keeps the secrets, or what has already been signed stops verifying.
+        start_script("start-server", "bapcontrolplane", f"start --mode dev --secret {secrets.token_hex(32)}"),
+        start_script("start-gateway", "bapgateway", f"start --secret {secrets.token_hex(32)}"),
+        # Read by the server and the gateway; a script would be skipped on reinstall and never get it.
+        (os.path.join("server", ".bap-gateway-token"), secrets.token_hex(32) + "\n"),
+    ]
+    envoy = []
+    demo_script = os.path.join(REPO_ROOT, "scripts", "portable_envoy.py")
+    if os.path.isfile(demo_script):  # the Envoy demo runs from a source checkout
+        for script, command in (("start-envoy", "start"), ("demo-envoy", "demo"), ("stop-envoy", "stop"),
+                                ("demo-gateway", "gateway")):
+            if sys.platform == "win32":
+                envoy.append((f"{script}.cmd", f'@"{sys.executable}" "{demo_script}" {command} "%~dp0."\n'))
+            else:
+                envoy.append((f"{script}.sh",
+                              f'#!/bin/sh\nexec "{sys.executable}" "{demo_script}" {command} "$(dirname "$0")"\n'))
+    guide = os.path.join(REPO_ROOT, "docs", "portable-sandbox.md")
+    if os.path.isfile(guide):
+        shutil.copyfile(guide, os.path.join(target_dir, "README.md"))
+    for name, text in envoy + [
+        (PORTABLE_MARKER, "BAP portable install: programs beside this file keep their state in this folder.\n"),
+        ("enroll.py", _PORTABLE_ENROLL.format(url=PORTABLE_SERVER)),
+    ] + kept:
+        path = os.path.join(target_dir, name)
+        if (name, text) in kept and os.path.isfile(path):
+            continue
+        with open(path, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.chmod(path, 0o700)
+
+
 def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, is_offline: bool = False, write_workspace: bool = False, portable: bool = False, mode: str = "enforce"):
     """Writes the active bap-config.json with the chosen server URL to installation target and user state dirs."""
-    effective_url = "http://localhost:8080" if is_offline else server_url.strip().rstrip("/")
+    offline_url = PORTABLE_SERVER if portable else "http://localhost:8080"
+    effective_url = offline_url if is_offline else server_url.strip().rstrip("/")
     is_render = "onrender.com" in effective_url
     is_local = "localhost" in effective_url or "127.0.0.1" in effective_url
 
     cfg_data = {
         "controlplane_url": effective_url,
-        "gateway_url": "http://localhost:9090",
+        "gateway_url": PORTABLE_GATEWAY if portable else "http://localhost:9090",
         "envoy_url": "http://localhost:10000",
         "trust_domain": "bap.internal",
         "environment": "development" if (is_offline or is_local) else "production",
@@ -2519,6 +2674,8 @@ def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, 
             "provider": "google" if is_render else ("entra" if not is_offline else "")
         }
     }
+    if portable and effective_url == PORTABLE_SERVER:
+        cfg_data["oidc"] = {"enabled": False, "provider": ""}  # the folder's own server has no identity provider
     
     cfg_json = json.dumps(cfg_data, indent=2) + "\n"
     state_dir = get_bapstate_dir(target_dir=target_dir, portable=portable)
@@ -2636,6 +2793,10 @@ def main():
     if args.portable:
         args.no_path = True
         args.no_startup = True
+        refusal = "" if args.uninstall else portable_refusal(target_dir, args.workspace)
+        if refusal:
+            print(f"{TermColor.RED}[!] --portable cannot use {target_dir}: {refusal}.{TermColor.RESET}")
+            sys.exit(1)
 
     explicit_workspace = any(arg == "--workspace" or arg.startswith("--workspace=") for arg in sys.argv)
     if args.uninstall:
@@ -2653,7 +2814,9 @@ def main():
     
     # Interactive Server Selection (Default: Remote Server)
     explicit_server = any(arg.startswith("--server") for arg in sys.argv)
-    if not explicit_server and not args.offline and not args.non_interactive and sys.stdin.isatty():
+    if args.portable and not explicit_server:
+        selected_server = PORTABLE_SERVER  # the folder has its own server
+    elif not explicit_server and not args.offline and not args.non_interactive and sys.stdin.isatty():
         print("\n" + "=" * 80)
         print("  SELECT CENTRAL BAP CONTROL PLANE FLEET:")
         print(f"  [1] Remote BAP Cloud Fleet ({DEFAULT_REMOTE_SERVER})  [Default]")
@@ -2717,6 +2880,8 @@ def main():
     # Validate before stopping or replacing the existing installation.
     release_manifest, release_report = inspect_release_after_rebuild(rebuilt, args.require_release_manifest)
     print(f"[*] Release provenance: {release_report['status']} (publisher signature not checked)")
+    if args.portable:
+        write_portable_files(target_dir)  # before any installed program runs
     deployed_count = install_core_binaries(target_dir, portable=args.portable)
     binary_lock_failed = len(_LAST_LOCKED_BINARIES) > 0
 
@@ -2742,7 +2907,7 @@ def main():
         json.dump(release_report, stream, indent=2)
 
     # 2.5 Configure Central Control Plane Endpoints & write bap-config.json
-    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks, portable=args.portable, mode=args.mode)
+    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks and not args.portable, portable=args.portable, mode=args.mode)
 
     # 3. Update User PATH
     if not args.no_path:
@@ -2751,8 +2916,8 @@ def main():
     # 4. Configure Agent Hooks (global by default; workspace files opt-in via --workspace-hooks)
     agents = configure_agent_hooks(args.workspace, target_dir, workspace_hooks=args.workspace_hooks, portable=args.portable)
 
-    # 5. Handshake with Control Plane
-    if not is_offline:
+    # 5. Handshake with Control Plane (a portable server is not started yet)
+    if not is_offline and not (args.portable and selected_server == PORTABLE_SERVER):
         verify_controlplane_handshake(selected_server)
 
     # 6. Cryptographic Pinning Scan
@@ -2809,6 +2974,8 @@ def main():
         print(f"  {TermColor.GREEN}{TermColor.BOLD}BAP FILE INSTALLATION COMPLETE. Validate enrollment, reporting and native callbacks before pilot acceptance.{TermColor.RESET}")
     print("=" * 80)
     print(f"[+] Total Core Binaries Deployed : {deployed_count}")
+    if args.portable:
+        print(f"[+] Portable next steps, in {target_dir}: run start-server, then 'python enroll.py' in a second terminal. For the gateway, run start-gateway in a third.")
     if args.debug:
         print(f"[+] Debug Scripts Deployed       : {debug_deployed} (review_session, watch_session, verify_sts, check_stale_copies)")
     else:

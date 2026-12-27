@@ -15,6 +15,7 @@ import html
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -53,6 +54,9 @@ def envoy_config(cp_port, backend_port, host):
     """envoy/envoy.yaml with this run's ports; authorization goes to CP, traffic to the API."""
     with open(os.path.join(g.ROOT, "envoy", "envoy.yaml"), encoding="utf-8") as fh:
         text = fh.read()
+    # The API here is not the control plane, so it must not be sent the gateway's token.
+    text, removed = re.subn(r"(?s)# BEGIN records-token.*?# END records-token", "", text)
+    assert removed == 1, "envoy/envoy.yaml changed: records-token block not found"
     head, mark, tail = text.partition("# Protected Backend")
     assert mark, "envoy/envoy.yaml changed: backend marker not found"
     head = head.replace("8080", str(cp_port)).replace("timeout: 0.5s", "timeout: 5s")

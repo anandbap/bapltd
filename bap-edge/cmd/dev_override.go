@@ -13,6 +13,7 @@ import (
 	"bap-edge/internal/authz"
 	"bap-edge/internal/config"
 	"bap-edge/internal/policystore"
+	"bap-edge/internal/state"
 	"bap-edge/pkg/version"
 )
 
@@ -61,7 +62,10 @@ func resolveEnvironment() string {
 		"bap-config.json",
 		"../bap-config.json",
 	}
-	if home, _ := os.UserHomeDir(); home != "" {
+	if state.PortableRoot() != "" {
+		cfgCandidates = []string{state.ConfigPath()} // a project file must not set the sandbox's environment
+	}
+	if home, _ := state.ProfileHome(); home != "" {
 		cfgCandidates = append(cfgCandidates,
 			filepath.Join(home, "bin", ".bapstate", "config.json"),
 			filepath.Join(home, "bin", "bap-config.json"),
@@ -203,7 +207,7 @@ func configuredDevOverride() (bool, string) {
 	if dir := strings.TrimSpace(os.Getenv("BAP_STATE_DIR")); dir != "" {
 		markerCandidates = append(markerCandidates, filepath.Join(dir, "dev-override.json"))
 	}
-	if home, _ := os.UserHomeDir(); home != "" {
+	if home, _ := state.ProfileHome(); home != "" {
 		markerCandidates = append(markerCandidates,
 			filepath.Join(home, "bin", ".bapstate", "dev-override.json"),
 			filepath.Join(home, ".bapstate", "dev-override.json"))
@@ -315,7 +319,7 @@ func RunDevOverride(args []string) error {
 	case "off", "disable":
 		p := filepath.Join(".bap", "dev-override.json")
 		_ = os.Remove(p)
-		if home, _ := os.UserHomeDir(); home != "" {
+		if home, _ := state.ProfileHome(); home != "" {
 			_ = os.Remove(filepath.Join(home, ".bapstate", "dev-override.json"))
 		}
 		fmt.Println("🔒 BAP Developer Override disabled. Full anti-tampering enforcement restored.")

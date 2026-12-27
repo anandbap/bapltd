@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 )
 
@@ -247,7 +248,7 @@ func decidePendingApproval(zspDir, id string, approve bool, reviewed *PendingApp
 
 // IsApprovalNotice says whether text is ApprovalNoticeFor's: a request was raised and awaits a person.
 func IsApprovalNotice(text string) bool {
-	return strings.HasPrefix(text, "HUMAN APPROVAL REQUIRED") && strings.Contains(text, "\nRun: bapedge zsp approve req-")
+	return strings.HasPrefix(text, "HUMAN APPROVAL REQUIRED") && strings.Contains(text, "\nRun: "+state.EdgeCommand()+" zsp approve req-")
 }
 
 // ApprovalNoticeFor builds the three-line refusal for a pending request: what needs approval, the command
@@ -269,7 +270,7 @@ func ApprovalNoticeFor(p *PendingApproval, detail, agentTail string) string {
 			tip = fmt.Sprintf(" (allows %s for the rest of this session; add --once for this request only)", scope)
 		}
 	}
-	return fmt.Sprintf("HUMAN APPROVAL REQUIRED: %s\nRun: bapedge zsp approve %s%s\n"+
+	return fmt.Sprintf("HUMAN APPROVAL REQUIRED: %s\nRun: %s zsp approve %s%s\n"+
 		"AGENT: ask the developer to run it. Do NOT run bapedge zsp authorize; %s",
-		detail, id, tip, agentTail)
+		detail, state.EdgeCommand(), id, tip, agentTail)
 }

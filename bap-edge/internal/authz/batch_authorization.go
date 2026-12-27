@@ -360,7 +360,7 @@ func autoGrantCeiling(action string) bool {
 		return false
 	}
 	if strings.HasPrefix(a, "git:") {
-		for _, never := range []string{":delete", ":push", ":hard", ":force", ":url", ":exec", ":clone", "git:config", "git:remote", "git:symbolic-ref", "git:external", "git:rm"} {
+		for _, never := range []string{":delete", ":push", ":hard", ":force", ":discard", ":url", ":exec", ":clone", "git:config", "git:remote", "git:symbolic-ref", "git:external", "git:rm"} {
 			if strings.Contains(a, never) {
 				return false
 			}

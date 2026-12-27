@@ -27,12 +27,12 @@ if %ERRORLEVEL% equ 0 (
     set "ENGINE=podman"
 ) else (
     where docker >nul 2>&1
-    if %ERRORLEVEL% equ 0 (
+    if !ERRORLEVEL! equ 0 (
         set "ENGINE=docker"
     ) else (
         echo [ERROR] Neither 'podman' nor 'docker' was found in your PATH.
         echo         To use Option 1, install Podman Desktop or Docker Desktop.
-        echo         NOTE: Option 3 (bapgateway.exe) does NOT require any container engine!
+        echo         NOTE: Option 3 ^(bapgateway.exe^) does NOT require any container engine!
         exit /b 1
     )
 )

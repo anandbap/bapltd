@@ -38,7 +38,7 @@ func hookHandoff() bool {
 		dir := filepath.Dir(exe)
 		paths = append(paths, filepath.Join(dir, "bap-config.json"), filepath.Join(dir, "..", "bap-config.json"))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := userSettingsHome(); err == nil {
 		paths = append(paths, filepath.Join(home, "bin", "bap-config.json"),
 			filepath.Join(home, ".bap", "config.json"), filepath.Join(home, ".bap", "bap-config.json"),
 			filepath.Join(home, ".ltd", "config.json"))

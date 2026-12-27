@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bap-edge/internal/audit"
+	"bap-edge/internal/state"
 )
 
 // Fallback request reporting (Layer 2).
@@ -70,7 +71,7 @@ func hookStateDirForMCP() string {
 	if dir := strings.TrimSpace(os.Getenv("BAP_STATE_DIR")); dir != "" {
 		return dir
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		return filepath.Join(home, "bin", ".bapstate")
 	}
 	return filepath.Join(os.TempDir(), "bapstate")

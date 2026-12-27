@@ -42,7 +42,7 @@ func VerifyIntegrity(workspaceRoot string) (*IntegrityReport, error) {
 		filepath.Join(workspaceRoot, ".bapstate", "quarantined"),
 		filepath.Join(state.Dir(), "quarantined"),
 	}
-	home, _ := os.UserHomeDir()
+	home, _ := state.ProfileHome()
 	if home != "" {
 		quarantinePaths = append(quarantinePaths, filepath.Join(home, ".bapstate", "quarantined"))
 	}

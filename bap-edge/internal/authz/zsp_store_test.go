@@ -114,6 +114,9 @@ func TestAuthorizerBlocksFilesystemRootListing(t *testing.T) {
 
 func TestIsZSPControlCommandQuotedOperatorsAndChaining(t *testing.T) {
 	allowed := []string{
+		`bapedge version`,
+		`bapedge status`,
+		`bapedge status --json`,
 		`bapedge zsp status`,
 		`bapedge zsp authorize --session-id s1 --mission CODE_INSPECTION --goal "Inspect git branch & recent commits" --actions "git:inspect:read" --resources workspace://current`,
 		`bapedge zsp authorize --session-id s1 --mission CODE_INSPECTION --goal 'Branch; log & diff' --actions git:inspect:read --resources workspace://current`,

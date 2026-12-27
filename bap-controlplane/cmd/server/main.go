@@ -76,6 +76,9 @@ Examples:
 `
 
 func pidPath() string {
+	if portable {
+		return "bap-controlplane.pid" // the working directory is the portable server folder
+	}
 	if fi, err := os.Stat(".bapstate"); err == nil && fi.IsDir() {
 		return filepath.Join(".bapstate", "bap-controlplane.pid")
 	}
@@ -105,6 +108,7 @@ func main() {
 
 	command := os.Args[1]
 	args := os.Args[2:]
+	mustApplyPortable()
 
 	switch command {
 	case "help", "-h", "--help":
@@ -139,7 +143,7 @@ func main() {
 
 func runStart(args []string) {
 	fs := flag.NewFlagSet("bapcontrolplane start", flag.ExitOnError)
-	port := fs.Int("port", 8080, "Port for bapcontrolplane HTTP server")
+	port := fs.Int("port", defaultPort, "Port for bapcontrolplane HTTP server")
 	detach := fs.Bool("detach", false, "Run as detached background daemon")
 	fs.BoolVar(detach, "d", false, "Run as detached background daemon (shorthand)")
 	fg := fs.Bool("foreground", false, "Run in foreground")
@@ -621,7 +625,7 @@ func runStart(args []string) {
 		log.Fatal(err)
 	}
 
-	addr := fmt.Sprintf(":%d", *port)
+	addr := fmt.Sprintf("%s:%d", listenHost, *port)
 	proto := "http"
 	if *useTLS || *autoTLS || *httpsFlag {
 		proto = "https"
@@ -746,7 +750,7 @@ func runStop(args []string) {
 
 func runStatus(args []string) {
 	fs := flag.NewFlagSet("bapcontrolplane status", flag.ContinueOnError)
-	port := fs.Int("port", 8080, "Port for bapcontrolplane HTTP server")
+	port := fs.Int("port", defaultPort, "Port for bapcontrolplane HTTP server")
 	jsonFlag := fs.Bool("json", false, "Output status as JSON")
 	_ = fs.Parse(args)
 
