@@ -50,4 +50,11 @@ func TestPortableFolderReplacesInheritedLocations(t *testing.T) {
 	if _, ok := os.LookupEnv("BAP_SERVER_URL"); ok {
 		t.Fatal("an inherited server address must be dropped")
 	}
+	if err := os.WriteFile(filepath.Join(root, ".bapstate", "config.json"), []byte(`{"gateway_url":"http://127.0.0.1:19090"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	applyPortable(root)
+	if got := os.Getenv("BAP_GATEWAY_URL"); got != "http://127.0.0.1:19090" {
+		t.Fatalf("gateway = %q", got)
+	}
 }
