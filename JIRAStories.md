@@ -36,7 +36,7 @@ and the HITL and ZSP Python tests passed. Left:
 - Portable install (server and client in one folder): done 2026-12-26, install, enrollment and an approved
   agent command work. Approval messages now write
   the folder's path, and a terminal header names the sandbox (developer reports working). Gateway isolation written (developer reports it
-  works). Open: spend a real grant through the sandbox gateway.
+  works). A real grant is spent through it (developer reports).
   Envoy demo and sandbox README added (developer reports they work).
   See `docs/superpowers/specs/2026-12-26-portable-install-design.md`.
 - Program exceptions (signed, by file hash, with owner and expiry; control plane screen): done

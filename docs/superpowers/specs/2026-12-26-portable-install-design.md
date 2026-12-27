@@ -87,7 +87,7 @@ Proposed: document that as an option, not the default.
 * `MigrateLegacy` and the hook's credential fallbacks must be skipped in portable mode.
 * The identity service's socket and the daemon's port do not collide with a running regular install.
 
-## Gateway (approved and written 2026-12-26; developer reports it worked; no real grant consumed yet)
+## Gateway (approved and written 2026-12-26; developer reports it worked, including a real grant spent by `demo-gateway`)
 
 Use: `<folder>\start-gateway.cmd` (`start-gateway.sh` elsewhere) after the server is running. The headings
 below describe the state before this change.

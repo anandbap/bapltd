@@ -2160,7 +2160,7 @@ def uninstall(target_dir: str, workspace_root: str = None, portable: bool = Fals
             if os.path.isfile(os.path.join(d, PORTABLE_MARKER)):
                 sub_dirs.append("server")
                 names = ["start-server.cmd", "start-server.sh", "start-gateway.cmd", "start-gateway.sh", "enroll.py", "README.md"]
-                names += [f"{c}-envoy.{e}" for c in ("start", "demo", "stop") for e in ("cmd", "sh")]
+                names += [f"{s}.{e}" for s in ("start-envoy", "demo-envoy", "stop-envoy", "demo-gateway") for e in ("cmd", "sh")]
                 # A program that could not be removed must keep the marker, or it would use the regular install.
                 programs = ("bapedge", "interceptor", "bapcontrolplane", "bapmcp", "bapgateway")
                 if not any(os.path.isfile(os.path.join(d, p + ext)) for p in programs for ext in ("", ".exe")):
@@ -2630,11 +2630,12 @@ def write_portable_files(target_dir: str):
     envoy = []
     demo_script = os.path.join(REPO_ROOT, "scripts", "portable_envoy.py")
     if os.path.isfile(demo_script):  # the Envoy demo runs from a source checkout
-        for command in ("start", "demo", "stop"):
+        for script, command in (("start-envoy", "start"), ("demo-envoy", "demo"), ("stop-envoy", "stop"),
+                                ("demo-gateway", "gateway")):
             if sys.platform == "win32":
-                envoy.append((f"{command}-envoy.cmd", f'@"{sys.executable}" "{demo_script}" {command} "%~dp0."\n'))
+                envoy.append((f"{script}.cmd", f'@"{sys.executable}" "{demo_script}" {command} "%~dp0."\n'))
             else:
-                envoy.append((f"{command}-envoy.sh",
+                envoy.append((f"{script}.sh",
                               f'#!/bin/sh\nexec "{sys.executable}" "{demo_script}" {command} "$(dirname "$0")"\n'))
     guide = os.path.join(REPO_ROOT, "docs", "portable-sandbox.md")
     if os.path.isfile(guide):

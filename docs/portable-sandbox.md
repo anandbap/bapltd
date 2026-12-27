@@ -13,6 +13,7 @@ Commands below are for PowerShell, run from the sandbox folder. On Linux and mac
 | Check what is connected | `.\bapedge.exe status` |
 | Watch an agent being governed | see [Governed agent](#governed-agent) |
 | Run the gateway | `.\start-gateway.cmd` (server running) |
+| Spend a grant at the gateway | `.\demo-gateway.cmd` (gateway running): refused without one (401), allowed once (200), refused again (403) |
 | Show Envoy in front of the server | see [Envoy demo](#envoy-demo) |
 
 ## First run
