@@ -143,7 +143,7 @@ installed them. Stop Envoy before uninstalling.
 
 The older demo (`envoy/demo_envoy.py`) now sends the gateway token to the records route and gets its grant
 the same way; it needs `BAP_ADMIN_TOKEN`. Changed 2026-12-26; developer reports it worked on Windows with
-Docker. The SPIFFE Envoy demo shares `envoy/envoy.yaml` and has not been run since.
+Docker, and that the SPIFFE Envoy demo, which shares `envoy/envoy.yaml`, still works.
 
 ## Done when
 
