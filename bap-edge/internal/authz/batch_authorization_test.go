@@ -177,7 +177,7 @@ func TestAutomaticBatchQuotedParentheses(t *testing.T) {
 func TestAutomaticBatchLocalGitFollowsPolicy(t *testing.T) {
 	_, ws := batchFixture(t)
 	for _, command := range []string{
-		"git checkout main", "git switch -c topic", "git merge topic", "git rebase main", "git restore src.go",
+		"git checkout main", "git switch -c topic", "git merge topic", "git rebase main", "git restore --staged src.go",
 		"git cherry-pick abc123", "git revert abc123", "git stash", "git pull origin", "git fetch origin", "git reset HEAD~1",
 	} {
 		if _, ok := automaticBatchChecks(command, ws, "bash"); !ok {
@@ -187,7 +187,7 @@ func TestAutomaticBatchLocalGitFollowsPolicy(t *testing.T) {
 	for _, command := range []string{
 		"git push origin main", "git reset --hard HEAD~1", "git clean -fd", "git rm file.go", "git tag v1", "git branch -D x",
 		"git config user.name x", "git remote add o http://x", "git pull https://example.com/r.git", "git clone http://x",
-		"git rebase -i HEAD~3", "git rebase --exec make main", "git diff --output=out.txt", "git log --ext-diff",
+		"git rebase -i HEAD~3", "git rebase --exec make main", "git restore src.go", "git checkout .", "git diff --output=out.txt", "git log --ext-diff",
 		"git -c core.pager=x log", "git --git-dir=/tmp/x log", "git frobnicate",
 	} {
 		if _, ok := automaticBatchChecks(command, ws, "bash"); ok {

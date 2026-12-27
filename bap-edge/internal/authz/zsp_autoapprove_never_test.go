@@ -8,7 +8,7 @@ import (
 // A remembered rule would rerun a command that throws work away, so none may be made for these.
 func TestDiscardingGitWorkCannotBeRemembered(t *testing.T) {
 	p := defaultPolicyForTest(t)
-	for _, act := range []string{"git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete"} {
+	for _, act := range []string{"git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete", "git:changes:discard"} {
 		if err := effectsRememberable(p, []string{act}, []string{"workspace://current"}); !errors.Is(err, ErrNotRememberable) {
 			t.Errorf("%s must not be rememberable, got %v", act, err)
 		}
@@ -30,7 +30,7 @@ func TestAutoApproveNeverCoversPublishDeleteAdminOrEgress(t *testing.T) {
 	}
 
 	for _, act := range []string{"git:push", "git:push:write", "fs:file:delete", "db:table:drop", "svc:admin",
-		"git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete"} {
+		"git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete", "git:changes:discard"} {
 		if err := ask("sess-never-"+act, "workspace://current", act); !errors.Is(err, ErrHighRiskApprovalRequired) {
 			t.Errorf("auto-approve must not cover %s, got %v", act, err)
 		}
