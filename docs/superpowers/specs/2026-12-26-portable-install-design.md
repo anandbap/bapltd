@@ -19,7 +19,7 @@ terminal prints a sandbox header (developer reports working).
 * Project hooks call the folder's `interceptor` by full path, and refuse an agent command that runs any
   other `bapedge`, naming the right path. A person typing a bare `bapedge` still gets the regular install.
 * `BAP_ADMIN_TOKEN` is cleared; the sandbox server's token is in `<folder>\server\.bap-admin-token`.
-* `bapgateway` does not read the marker, and the sandbox config points at the usual port 9090.
+* `bapgateway` reads the marker too and listens on 127.0.0.1:19090 (see Gateway below).
 * The folder is protected from agents only by being outside the workspace, as `~/bin` is. A project opened
   on a parent of the folder, or `bap trust` on it, removes that protection.
 * Not checked: the identity service and daemon next to a running regular install, and agent plugins other
@@ -86,6 +86,63 @@ Proposed: document that as an option, not the default.
 
 * `MigrateLegacy` and the hook's credential fallbacks must be skipped in portable mode.
 * The identity service's socket and the daemon's port do not collide with a running regular install.
+
+## Gateway (approved and written 2026-12-26; developer reports it worked; no real grant consumed yet)
+
+Use: `<folder>\start-gateway.cmd` (`start-gateway.sh` elsewhere) after the server is running. The headings
+below describe the state before this change.
+
+### Today, from reading the code
+
+* A gateway run from the folder shares the regular one's process file (`~/bin/.bapstate`), so its `stop` can
+  stop the regular gateway, and a failed start on a busy port overwrites that file.
+* It takes its config from the current folder upward before its own folder, so a project can redirect it.
+* It listens on all interfaces, on 9090, and inherits tokens such as `BAP_GITHUB_TOKEN`.
+* The control plane refuses grant consumption without a gateway token, and the sandbox sets none.
+* Blocked-egress messages hard-code `http://localhost:9090`, which is the regular gateway.
+* A portable reinstall or uninstall offers to stop every BAP-named process on the machine, the regular
+  install's included (`stop_running_bap_processes`).
+
+### Approaches
+
+| Approach | Trade-off |
+|---|---|
+| **The gateway reads the marker (recommended)** | Holds however it is started; one more copy of the marker check. |
+| A start script passes flags and variables | No Go change, but `bapgateway stop` run directly still reaches the regular one. |
+| Leave the gateway out of portable installs | Smallest, but nothing to test the gateway with. |
+
+### Design
+
+* **Marker:** `bap-gateway/portable.go`, applied first in `main`. State goes to `<folder>/.bapstate`, config is
+  read only from there, and the current-folder fallbacks for the process file and audit log are skipped. It
+  does not change directory, so relative `--apis` and certificate paths keep working.
+* **Address:** 127.0.0.1:19090.
+* **Inherited settings:** the regular install's gateway variables are removed, including its server address,
+  tokens, secret, issuer, APIs, MCP and TLS settings, and the GitHub and backend tokens. It gets its own
+  signing secret, which only covers credentials it brokers.
+* **Gateway token:** the installer writes `<folder>/server/.bap-gateway-token` if absent; the control plane and
+  gateway both read it. Not the admin token, and not inside `start-server`, which a reinstall keeps.
+* **Clients:** `bapedge` and the hook take the gateway address from the folder's config, as they do the server
+  address, and the egress messages use it.
+* **Installer:** portable `gateway_url`, a `start-gateway` script, uninstall removes it and the token, and a
+  portable reinstall or uninstall stops only programs running from the folder.
+
+### Done when
+
+Both gateways run at once; the sandbox `stop` leaves the regular one running; and a real grant is consumed
+through the sandbox gateway (a health check does not prove the token works).
+
+Not covered: Envoy (port 10000), and `--apis` or GitHub forwarding in the sandbox unless you supply them.
+
+## Envoy demo (written 2026-12-26; developer reports it worked)
+
+With Docker or Podman running and the sandbox server started: `start-envoy`, `demo-envoy`, `stop-envoy` in the
+folder. Envoy listens on 127.0.0.1:19000 and asks the sandbox server about each request. The demo shows no
+token (401), one grant (200) and the same grant again (403). The scripts run from the source checkout that
+installed them. Stop Envoy before uninstalling.
+
+`envoy/demo_envoy.py` (the older demo) sends no gateway token to the records route, so from the code its
+allowed scene would be refused. It is unchanged.
 
 ## Done when
 

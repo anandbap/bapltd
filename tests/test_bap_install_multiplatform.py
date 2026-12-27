@@ -15,7 +15,7 @@ import shutil
 import tempfile
 import zipfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -513,6 +513,33 @@ class TestBAPInstallMultiPlatform(unittest.TestCase):
 
         bap_install.write_portable_files(folder)
         self.assertTrue(os.path.isfile(os.path.join(folder, "bap-portable")))
+        token_path = os.path.join(folder, "server", ".bap-gateway-token")
+        with open(token_path, encoding="utf-8") as stream:
+            token = stream.read()
+        bap_install.write_portable_files(folder)
+        with open(token_path, encoding="utf-8") as stream:
+            self.assertEqual(stream.read(), token, "a reinstall must keep the gateway token")
+        from scripts import portable_envoy
+        with open(portable_envoy.render(folder), encoding="utf-8") as stream:
+            config = stream.read()
+        self.assertNotIn("__BAP_GATEWAY_TOKEN__", config)
+        self.assertEqual(config.count(token.strip()), 2, "the check and the records route both need the token")
+        self.assertTrue(os.path.isfile(os.path.join(folder, "README.md")))
+        for command in ("start", "demo", "stop"):
+            self.assertTrue(os.path.isfile(os.path.join(folder, f"{command}-envoy" + (".cmd" if sys.platform == "win32" else ".sh"))))
+        adapter = os.path.join(folder, "plugins", "claude", "scripts")
+        self.assertEqual(bap_install.portable_root_of(adapter), folder)
+        self.assertEqual(bap_install.portable_root_of(self.temp_dir), "")
+        suffix = ".cmd" if sys.platform == "win32" else ".sh"
+        self.assertTrue(os.path.isfile(os.path.join(folder, "start-gateway" + suffix)))
+
+        listing = '"bapgateway.exe","111"\n"bapgateway.exe","222"\n' if sys.platform == "win32" \
+            else "PID COMMAND\n111 bapgateway\n222 bapgateway\n"
+        images = {111: os.path.join(folder, "bapgateway"), 222: os.path.join(self.temp_dir, "bin", "bapgateway")}
+        with patch.object(bap_install.subprocess, "run", return_value=MagicMock(returncode=0, stdout=listing)), \
+                patch.object(bap_install, "get_ancestor_pids", return_value=set()), \
+                patch.object(bap_install, "process_image_path", side_effect=images.get):
+            self.assertEqual([pid for pid, _ in bap_install.get_running_bap_pids(folder)], [111])
         hook = os.path.join(folder, "interceptor")
         claude_dir = os.path.join(workspace, ".claude")
         bap_install.configure_claude_code(claude_dir, hook, hook, hook)

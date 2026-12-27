@@ -114,9 +114,15 @@ func applyPortable(root string) {
 	// The folder's server beats one named by a file in whatever project this runs from.
 	// A locked managed config still wins over this.
 	var cfg struct {
-		URL string `json:"controlplane_url"`
+		URL     string `json:"controlplane_url"`
+		Gateway string `json:"gateway_url"`
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil && json.Unmarshal(data, &cfg) == nil && strings.TrimSpace(cfg.URL) != "" {
-		_ = os.Setenv("BAP_SERVER_URL", strings.TrimSpace(cfg.URL))
+	if data, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil && json.Unmarshal(data, &cfg) == nil {
+		if url := strings.TrimSpace(cfg.URL); url != "" {
+			_ = os.Setenv("BAP_SERVER_URL", url)
+		}
+		if url := strings.TrimSpace(cfg.Gateway); url != "" {
+			_ = os.Setenv("BAP_GATEWAY_URL", url)
+		}
 	}
 }
