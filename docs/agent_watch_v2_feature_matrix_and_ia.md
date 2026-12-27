@@ -9,7 +9,7 @@
 
 ### Preservation Policy (Non-Negotiable)
 - **Zero Functionality Lost**: Every screen, button, action handler, modal, and API call from V1 is mapped and preserved.
-- **Side-by-Side Coexistence**: V1 Classic remains accessible at `/dashboard/?v=legacy` or via the top-bar workspace switcher toggle (`[ Switch to V1 Classic ]`).
+- **V1 retired (2026-12-27)**: V1 Classic was removed; its old addresses redirect to the current dashboard. Its grant revoke, policy publish, audit chain and queues were browser-only samples.
 - **Default V2 Experience**: Served at `/dashboard/v2/` and seamlessly selectable at `/dashboard/`.
 - **Backend Parity**: All emergency controls (kill-switch, per-agent kill, revocation, quarantine) require scoped confirmation, RBAC verification, and audit receipt notarization.
 - **Zero Mock Rule**: Production environments strictly show real telemetry; unavailable or uninstrumented metrics are displayed as "Pending Telemetry" or "Estimated", never filled with fabricated metrics.
@@ -21,7 +21,6 @@
 ```mermaid
 flowchart TD
     Root["Agent Watch V2 Gateway (/dashboard/ or /dashboard/v2/)"] --> Nav["Workspace Navigation Bar & Persona Selector"]
-    Nav --> V1["Legacy V1 Classic (/dashboard/?v=legacy)"]
     Nav --> WS1["Workspace 1: Mission Control (CIO)"]
     Nav --> WS2["Workspace 2: Trust Command (CISO / SecOps)"]
     Nav --> WS3["Workspace 3: Capability Atlas (Enterprise Arch / Vendor Gov)"]
