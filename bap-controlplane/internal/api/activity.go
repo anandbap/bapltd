@@ -1560,7 +1560,7 @@ func (s *Server) handleActivityIngest(w http.ResponseWriter, r *http.Request) {
 			Timestamp:      event.Timestamp,
 			Source:         event.Application,
 			Decision:       strings.ToLower(event.PolicyDecision),
-			ReportingLayer: "hook",
+			ReportingLayer: event.ReportingLayer,
 			FullCommand:    event.Action,
 			Executable:     event.Tool,
 			Reason:         event.DeviationReason,
