@@ -38,6 +38,7 @@ import urllib.request
 import urllib.error
 import ssl
 import platform
+import secrets
 
 try:
     from .agent_guidance import AGENT_TASK_GUIDANCE, update_agent_guidance
@@ -1134,7 +1135,9 @@ def configure_claude_code(claude_dir: str, cchook_bin: str, mcp_bin: str, bapedg
     os.makedirs(claude_hooks_dir, exist_ok=True)
     
     hook_dest = os.path.join(claude_hooks_dir, "interceptor.exe" if sys.platform == "win32" else "interceptor")
-    if os.path.isfile(cchook_bin):
+    # A portable hook is run where it is: a copy has no marker beside it and would use the regular install.
+    portable = os.path.isfile(os.path.join(os.path.dirname(cchook_bin), PORTABLE_MARKER))
+    if not portable and os.path.isfile(cchook_bin):
         try:
             shutil.copy2(cchook_bin, hook_dest)
             if sys.platform != "win32":
@@ -1157,6 +1160,8 @@ def configure_claude_code(claude_dir: str, cchook_bin: str, mcp_bin: str, bapedg
         claude_settings["hooks"] = {}
 
     hook_cmd = "interceptor.exe" if sys.platform == "win32" else "interceptor"
+    if portable:
+        hook_cmd = '"' + cchook_bin.replace("\\", "/") + '"'  # a bare name would find the regular install
     interceptor_hook = {
         "type": "command",
         "command": hook_cmd
@@ -1444,7 +1449,7 @@ All terminal and tool commands must be routed through the BAP broker:
         detected_agents.append("Python Agent SDK (Available)")
 
     # 7. Native Agent Plugins (BAP-806 Layer 1A)
-    plugin_agents = install_native_agent_plugins(workspace_root, target_dir, include_workspace=workspace_hooks, portable=portable)
+    plugin_agents = install_native_agent_plugins(workspace_root, target_dir, include_workspace=workspace_hooks and not portable, portable=portable)
     detected_agents.extend(plugin_agents)
 
     # 8. PowerShell Profile Auto-Binding (Codex, Claude Code, Antigravity, Copilot)
@@ -2098,7 +2103,21 @@ def uninstall(target_dir: str, workspace_root: str = None, portable: bool = Fals
                 except Exception as e:
                     print(f"  {TermColor.YELLOW}[!] Could not remove {fp}: {e}{TermColor.RESET}")
         if portable:
-            for sub_dir_name in (".bapstate", "plugins"):
+            sub_dirs = [".bapstate", "plugins"]
+            # "server" and the scripts are ours only in a folder we marked.
+            if os.path.isfile(os.path.join(d, PORTABLE_MARKER)):
+                sub_dirs.append("server")
+                names = ["start-server.cmd", "start-server.sh", "enroll.py"]
+                # A program that could not be removed must keep the marker, or it would use the regular install.
+                programs = ("bapedge", "interceptor", "bapcontrolplane", "bapmcp", "bapgateway")
+                if not any(os.path.isfile(os.path.join(d, p + ext)) for p in programs for ext in ("", ".exe")):
+                    names.append(PORTABLE_MARKER)
+                for name in names:
+                    path = os.path.join(d, name)
+                    if os.path.isfile(path):
+                        os.remove(path)
+                        removed_count += 1
+            for sub_dir_name in sub_dirs:
                 sub_path = os.path.join(d, sub_dir_name)
                 if os.path.isdir(sub_path):
                     shutil.rmtree(sub_path, ignore_errors=True)
@@ -2498,9 +2517,72 @@ def rebuild_stale_repo_binaries_if_needed():
     return rebuilt
 
 
+# A portable install: the programs read this marker beside them and keep to their own folder.
+# docs/superpowers/specs/2026-12-26-portable-install-design.md
+PORTABLE_MARKER = "bap-portable"
+PORTABLE_SERVER = "http://127.0.0.1:18080"
+
+_PORTABLE_ENROLL = '''"""Enroll this portable install with its own server. Start the server first."""
+import json
+import os
+import subprocess
+import urllib.request
+
+root = os.path.dirname(os.path.abspath(__file__))
+server = "{url}"
+with open(os.path.join(root, "server", ".bap-admin-token"), encoding="utf-8") as stream:
+    token = stream.read().strip()
+body = {{"app_id": "portable", "owner_email": "me@example.test", "agent_name": "Portable",
+        "env_profile": "test", "permitted_scopes": ["GET"]}}
+request = urllib.request.Request(server + "/api/v1/agents/pre-register", data=json.dumps(body).encode(),
+                                 headers={{"X-BAP-Admin-Token": token, "Content-Type": "application/json"}})
+with urllib.request.urlopen(request, timeout=10) as response:
+    code = json.load(response)["one_time_code"]
+edge = os.path.join(root, "bapedge.exe" if os.name == "nt" else "bapedge")
+raise SystemExit(subprocess.call([edge, "register", "--server", server, "--code", code]))
+'''
+
+
+def portable_refusal(target_dir: str, workspace_root: str) -> str:
+    """Why target_dir must not become a portable folder, or "" when it may."""
+    def real(path):
+        return os.path.normcase(os.path.realpath(path))
+
+    target, home, work = real(target_dir), real(os.path.expanduser("~")), real(workspace_root)
+    regular = (os.path.expanduser("~/bin"), resolve_default_install_dir(), resolve_default_install_dir(roaming=True))
+    if target == home or target in [real(path) for path in regular]:
+        return "it is a regular install location, and the marker would turn that install into a sandbox"
+    if work != home and (target == work or target.startswith(work.rstrip(os.sep) + os.sep)):
+        return "it is inside the workspace, where an agent could rewrite the programs"
+    return ""
+
+
+def write_portable_files(target_dir: str):
+    """Writes the marker and the scripts that start the folder's server and enroll with it."""
+    os.makedirs(target_dir, exist_ok=True)
+    start = f"start --mode dev --secret {secrets.token_hex(32)}"
+    if sys.platform == "win32":
+        start_name, start_text = "start-server.cmd", f'@"%~dp0bapcontrolplane.exe" {start}\n'
+    else:
+        start_name, start_text = "start-server.sh", f'#!/bin/sh\nexec "$(dirname "$0")/bapcontrolplane" {start}\n'
+    for name, text in (
+        (PORTABLE_MARKER, "BAP portable install: programs beside this file keep their state in this folder.\n"),
+        (start_name, start_text),
+        ("enroll.py", _PORTABLE_ENROLL.format(url=PORTABLE_SERVER)),
+    ):
+        path = os.path.join(target_dir, name)
+        # A reinstall keeps the server's secret, or what it has already signed stops verifying.
+        if name == start_name and os.path.isfile(path):
+            continue
+        with open(path, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.chmod(path, 0o700)
+
+
 def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, is_offline: bool = False, write_workspace: bool = False, portable: bool = False, mode: str = "enforce"):
     """Writes the active bap-config.json with the chosen server URL to installation target and user state dirs."""
-    effective_url = "http://localhost:8080" if is_offline else server_url.strip().rstrip("/")
+    offline_url = PORTABLE_SERVER if portable else "http://localhost:8080"
+    effective_url = offline_url if is_offline else server_url.strip().rstrip("/")
     is_render = "onrender.com" in effective_url
     is_local = "localhost" in effective_url or "127.0.0.1" in effective_url
 
@@ -2519,6 +2601,8 @@ def configure_bap_config(target_dir: str, workspace_root: str, server_url: str, 
             "provider": "google" if is_render else ("entra" if not is_offline else "")
         }
     }
+    if portable and effective_url == PORTABLE_SERVER:
+        cfg_data["oidc"] = {"enabled": False, "provider": ""}  # the folder's own server has no identity provider
     
     cfg_json = json.dumps(cfg_data, indent=2) + "\n"
     state_dir = get_bapstate_dir(target_dir=target_dir, portable=portable)
@@ -2636,6 +2720,10 @@ def main():
     if args.portable:
         args.no_path = True
         args.no_startup = True
+        refusal = "" if args.uninstall else portable_refusal(target_dir, args.workspace)
+        if refusal:
+            print(f"{TermColor.RED}[!] --portable cannot use {target_dir}: {refusal}.{TermColor.RESET}")
+            sys.exit(1)
 
     explicit_workspace = any(arg == "--workspace" or arg.startswith("--workspace=") for arg in sys.argv)
     if args.uninstall:
@@ -2653,7 +2741,9 @@ def main():
     
     # Interactive Server Selection (Default: Remote Server)
     explicit_server = any(arg.startswith("--server") for arg in sys.argv)
-    if not explicit_server and not args.offline and not args.non_interactive and sys.stdin.isatty():
+    if args.portable and not explicit_server:
+        selected_server = PORTABLE_SERVER  # the folder has its own server
+    elif not explicit_server and not args.offline and not args.non_interactive and sys.stdin.isatty():
         print("\n" + "=" * 80)
         print("  SELECT CENTRAL BAP CONTROL PLANE FLEET:")
         print(f"  [1] Remote BAP Cloud Fleet ({DEFAULT_REMOTE_SERVER})  [Default]")
@@ -2717,6 +2807,8 @@ def main():
     # Validate before stopping or replacing the existing installation.
     release_manifest, release_report = inspect_release_after_rebuild(rebuilt, args.require_release_manifest)
     print(f"[*] Release provenance: {release_report['status']} (publisher signature not checked)")
+    if args.portable:
+        write_portable_files(target_dir)  # before any installed program runs
     deployed_count = install_core_binaries(target_dir, portable=args.portable)
     binary_lock_failed = len(_LAST_LOCKED_BINARIES) > 0
 
@@ -2742,7 +2834,7 @@ def main():
         json.dump(release_report, stream, indent=2)
 
     # 2.5 Configure Central Control Plane Endpoints & write bap-config.json
-    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks, portable=args.portable, mode=args.mode)
+    configure_bap_config(target_dir, args.workspace, selected_server, is_offline, write_workspace=args.workspace_hooks and not args.portable, portable=args.portable, mode=args.mode)
 
     # 3. Update User PATH
     if not args.no_path:
@@ -2751,8 +2843,8 @@ def main():
     # 4. Configure Agent Hooks (global by default; workspace files opt-in via --workspace-hooks)
     agents = configure_agent_hooks(args.workspace, target_dir, workspace_hooks=args.workspace_hooks, portable=args.portable)
 
-    # 5. Handshake with Control Plane
-    if not is_offline:
+    # 5. Handshake with Control Plane (a portable server is not started yet)
+    if not is_offline and not (args.portable and selected_server == PORTABLE_SERVER):
         verify_controlplane_handshake(selected_server)
 
     # 6. Cryptographic Pinning Scan
@@ -2809,6 +2901,8 @@ def main():
         print(f"  {TermColor.GREEN}{TermColor.BOLD}BAP FILE INSTALLATION COMPLETE. Validate enrollment, reporting and native callbacks before pilot acceptance.{TermColor.RESET}")
     print("=" * 80)
     print(f"[+] Total Core Binaries Deployed : {deployed_count}")
+    if args.portable:
+        print(f"[+] Portable next steps, in {target_dir}: run start-server, then 'python enroll.py' in a second terminal.")
     if args.debug:
         print(f"[+] Debug Scripts Deployed       : {debug_deployed} (review_session, watch_session, verify_sts, check_stale_copies)")
     else:

@@ -413,6 +413,9 @@ func RunWatch(args []string) error {
 // bapUserDir is the per-user state directory shared with the Claude hook (cchook), so
 // hook and watcher agree on paths regardless of the workspace cwd.
 func bapUserDir() string {
+	if state.PortableRoot() != "" {
+		return state.Dir()
+	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".bap")
 	}

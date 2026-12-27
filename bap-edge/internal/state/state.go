@@ -180,7 +180,7 @@ func ConfigPath() string {
 	target := filepath.Join(Dir(), "config.json")
 	if _, err := os.Stat(target); os.IsNotExist(err) {
 		// Fallback check legacy ~/.bap/config.json or ~/.ltd/config.json
-		if home, err := os.UserHomeDir(); err == nil {
+		if home, err := ProfileHome(); err == nil {
 			for _, legacy := range []string{
 				filepath.Join(home, ".bap", "config.json"),
 				filepath.Join(home, ".ltd", "config.json"),

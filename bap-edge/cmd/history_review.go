@@ -52,7 +52,7 @@ func discoverLedgers(explicit string) []string {
 		return files
 	}
 	dirs := []string{filepath.Dir(audit.DefaultLogPath()), state.Dir(), filepath.Join(authz.GetWorkspaceRoot(), ".bapstate"), authz.GetWorkspaceRoot()}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := state.ProfileHome(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".bapstate"))
 	}
 	seen := map[string]bool{}

@@ -504,6 +504,22 @@ class TestBAPInstallMultiPlatform(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(ws, "bap-config.json")))
         self.assertTrue(os.path.isfile(os.path.join(ws, ".env")))
 
+    def test_portable_folder_is_marked_and_refused_in_risky_places(self):
+        folder = os.path.join(self.temp_dir, "bundle")
+        workspace = os.path.join(self.temp_dir, "ws")
+        self.assertEqual(bap_install.portable_refusal(folder, workspace), "")
+        self.assertIn("workspace", bap_install.portable_refusal(os.path.join(workspace, "bap"), workspace))
+        self.assertIn("regular install", bap_install.portable_refusal(os.path.expanduser("~/bin"), workspace))
+
+        bap_install.write_portable_files(folder)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "bap-portable")))
+        hook = os.path.join(folder, "interceptor")
+        claude_dir = os.path.join(workspace, ".claude")
+        bap_install.configure_claude_code(claude_dir, hook, hook, hook)
+        with open(os.path.join(claude_dir, "settings.json"), encoding="utf-8") as stream:
+            command = json.load(stream)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertEqual(command, '"' + hook.replace("\\", "/") + '"')
+
     def test_portable_requires_dir(self):
         """Verify --portable/--isolated refuses to run without an explicit --dir target."""
         with patch("sys.argv", ["bap_install", "--portable", "--offline", "--non-interactive"]):

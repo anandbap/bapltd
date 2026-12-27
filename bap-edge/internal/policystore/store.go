@@ -24,6 +24,9 @@ import (
 	"time"
 )
 
+// profileHome is state.ProfileHome, for functions whose local "state" hides the package.
+var profileHome = state.ProfileHome
+
 var (
 	ErrKillSwitchActive = errors.New("emergency kill-switch is active; all executions are blocked")
 	ErrRollbackRejected = errors.New("policy rollback rejected: incoming version is older than cached version")
@@ -418,7 +421,7 @@ func (s *Store) UnverifiedPolicyPath() string {
 	if exe, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "policy.cedar"))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := state.ProfileHome(); err == nil {
 		candidates = append(candidates, filepath.Join(home, "bin", "policy.cedar"), filepath.Join(home, ".local", "bin", "policy.cedar"))
 	}
 	candidates = append(candidates, "policy.cedar", filepath.Join("bap-edge", "policy.cedar"), filepath.Join("..", "policy.cedar"))
@@ -497,7 +500,7 @@ func (s *Store) Current() (string, string, PolicyState, error) {
 	if exe, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "policy.cedar"))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := profileHome(); err == nil {
 		candidates = append(candidates,
 			filepath.Join(home, "bin", "policy.cedar"),
 			filepath.Join(home, ".local", "bin", "policy.cedar"),

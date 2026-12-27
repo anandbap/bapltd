@@ -365,7 +365,7 @@ func resolveWorkstationOwner() (workstationID, ownerEmail, oidcSub string) {
 			filepath.Join(ws, ".bap", "credentials.json"),
 		)
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		candidates = append(candidates,
 			filepath.Join(home, ".bapstate", "credentials.json"),
 			filepath.Join(home, ".bap", "credentials.json"),

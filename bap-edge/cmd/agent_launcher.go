@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/state"
 	"bap-edge/pkg/version"
 )
 
@@ -82,6 +83,10 @@ func resolveLauncherScript(scriptNames []string) string {
 			candidateDirs = append(candidateDirs, dir, filepath.Join(dir, "scripts"), filepath.Join(dir, "bap"))
 			break
 		}
+	}
+
+	if state.PortableRoot() != "" {
+		candidateDirs = candidateDirs[:2] // only the folder's own launchers
 	}
 
 	for _, dir := range candidateDirs {

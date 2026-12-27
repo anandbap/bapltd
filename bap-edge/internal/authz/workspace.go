@@ -273,7 +273,7 @@ func IsStrictTierMandated() bool {
 		filepath.Join("bap-edge", "policy-state.json"),
 		filepath.Join(state.PolicyDir(), "policy-state.json"),
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := state.ProfileHome(); err == nil && home != "" {
 		candidates = append(candidates, filepath.Join(home, ".bapstate", "policy", "policy-state.json"))
 		candidates = append(candidates, filepath.Join(home, ".bap", "policy-state.json"))
 	}
