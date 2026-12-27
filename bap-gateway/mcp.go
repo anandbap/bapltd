@@ -151,7 +151,7 @@ func mcpRoutes(mux *http.ServeMux, cfg GatewayConfig, resource, backend string) 
 	})
 
 	proxy := &httputil.ReverseProxy{
-		Transport:     httptransport.Hybrid(nil),
+		Transport:     backendTransport(),
 		FlushInterval: -1, // server-sent events
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.URL.Path, p.Out.URL.RawPath = target.Scheme, target.Host, target.Path, ""
