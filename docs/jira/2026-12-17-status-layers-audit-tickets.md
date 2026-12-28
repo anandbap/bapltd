@@ -112,6 +112,12 @@ block the first command, or should degrade quickly to local governance.
 From the code on 2026-12-27, not timed: with a fresh signed policy the only wait found is session start, capped at
 800 ms; with an older usable policy a sync adds up to 5 s; with no usable policy and a remote control plane the
 probes can wait about 42 s.
+Changed on 2026-12-27: with usable rules on disk the sync wait is 2 s, not 5 s. The 9 s was not reproduced.
+Still open: a failed sync does not update `LastSync`, so while the control plane hangs every command waits, not only
+the first; an expired lease takes the slow probe path. Found on the way and fixed for `bapedge exec` only: with the
+control plane slow or down, an enrolled machine judged commands by a `policy.cedar` in the project folder instead of
+its signed rules. Still open, from the code: the check in `cli_tools.go` (`NewAuthorizer("")`) and the MCP server
+(`internal/mcp/server.go`) can still pick the project file.
 
 ### NEW-18 (Bug, Low) "Logged Events" implied lifetime total - FIXED
 Relabelled "Local Ledger ... retained on this machine".

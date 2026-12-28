@@ -208,9 +208,16 @@ func BootstrapControlPlane(serverOverride string) (BootstrapResult, error) {
 		}
 	}
 
+	// With usable rules on disk, a slow control plane must not hold the command for long. Two
+	// seconds is what the background sync loop already allows.
+	syncTimeout := 5 * time.Second
+	if hasLocalPolicy {
+		syncTimeout = 2 * time.Second
+	}
+
 	// If connected, sync policy.cedar from the active control plane
 	if connected && activeURL != "" {
-		bundle, isFallback, syncErr := policyStore.SyncWithServer(activeURL, "", 5*time.Second)
+		bundle, isFallback, syncErr := policyStore.SyncWithServer(activeURL, "", syncTimeout)
 		if syncErr == nil && !isFallback {
 			cedarPath := filepath.Join(policyStore.Directory(), "policy.cedar")
 			if fi, err := os.Stat(cedarPath); err != nil || fi.Size() == 0 {
