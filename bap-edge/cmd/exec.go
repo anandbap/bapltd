@@ -32,6 +32,7 @@ import (
 	"bap-edge/internal/history"
 	"bap-edge/internal/learn"
 	"bap-edge/internal/pinning"
+	"bap-edge/internal/policystore"
 	"bap-edge/internal/sandbox"
 	"bap-edge/internal/snapshot"
 	"bap-edge/internal/state"
@@ -699,6 +700,13 @@ func isTamperingAttempt(cmdStr string) (bool, string) {
 	return false, ""
 }
 
+// useBootstrapPolicy says whether to judge the command by the rules bootstrap chose. With the
+// control plane unreachable, an enrolled machine keeps its verified signed rules: a policy.cedar in
+// the project folder must not replace them. PolicyDigest is empty under the developer override.
+func useBootstrapPolicy(boot config.BootstrapResult, managed bool) bool {
+	return boot.PolicyPath != "" && (!boot.DegradedMode || (managed && boot.PolicyDigest != ""))
+}
+
 func generateExecutionReceipt(ec *execContext, result string, exitCode int) *types.ExecutionReceipt {
 	h := sha256.New()
 	h.Write([]byte(strings.TrimSpace(ec.fullCommand)))
@@ -1301,7 +1309,7 @@ func RunExec(args []string) {
 	if bootRes.ActiveURL != "" && (*serverFlag == "" || *serverFlag == epCfg.ControlPlaneURL) {
 		*serverFlag = bootRes.ActiveURL
 	}
-	if *policyPath == "" && !bootRes.DegradedMode && bootRes.PolicyPath != "" {
+	if *policyPath == "" && useBootstrapPolicy(bootRes, policystore.New("").Managed()) {
 		*policyPath = bootRes.PolicyPath
 	}
 
