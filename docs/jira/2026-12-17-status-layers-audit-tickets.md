@@ -41,8 +41,7 @@ remote control plane.
 Decision: two named axes. Layers L1-L5 = where an action can be intercepted. Controls C1-C5 = which check ran
 (the wire `defense_observations[].layer` value, unchanged). Status shows both with event counts and last-seen times;
 a layer or control with no evidence says NOT_OBSERVED.
-Open: `bap-controlplane/internal/endpoint/layers.go` hardcodes every layer `Active: true, Enforcing: true`
-(see NEW-9). Receipts say `layer-3` for content pinning and `layer-2` for the broker, which collides with status
+Open: the dashboards' layer attribution (see NEW-9). Receipts say `layer-3` for content pinning and `layer-2` for the broker, which collides with status
 numbering; docs now label them C3 and C2.
 
 ### NEW-7 (Feature, High) No way to review what flowed through BAP - FIXED
@@ -62,10 +61,11 @@ Fix: audit events for auto-approve on/off (who, duration, until); approver ident
 review reports an approval-source table (human / auto_approve / policy / remembered_rule / session) and lists each
 window and manual approval with time and actor. Status shows an open auto-approve window.
 
-### NEW-9 (Bug, Medium) Control plane layers reference reports constants as active and enforcing - OPEN
-`layers.go` `GetLayersReference` sets `Active: true, Enforcing: true` for all five layers regardless of evidence.
-Either derive from reported evidence or rename it a capability reference and stop surfacing it as posture.
-Check `layers_test.go` and any dashboard consumer first.
+### NEW-9 (Bug, Medium) Control plane layers reference reports constants as active and enforcing - FIXED 2026-12-27
+The layer reference has no `active`/`enforcing` fields now. The v1 dashboard says "not checked" and UNCHECKED
+instead of all layers on and COMPLIANT. The activity, call and transcript APIs no longer pick a layer from the
+command text or add layers, and v3 names only what was reported ("Layer not reported" otherwise). The v1
+dashboard, including its made-up "Enroll Agent" row, was retired the same day.
 
 ### NEW-10 (Bug, Medium) Wrong remediation on expired-policy denial - FIXED 2026-12-27
 An expired policy now says to run `bapedge login`, then `bapedge sync`. Installed `bapedge` needs a rebuild.
@@ -112,6 +112,18 @@ block the first command, or should degrade quickly to local governance.
 From the code on 2026-12-27, not timed: with a fresh signed policy the only wait found is session start, capped at
 800 ms; with an older usable policy a sync adds up to 5 s; with no usable policy and a remote control plane the
 probes can wait about 42 s.
+Changed on 2026-12-27: with usable rules on disk the sync wait is 2 s, not 5 s. The 9 s was not reproduced.
+Still open: a failed sync does not update `LastSync`, so while the control plane hangs every command waits, not only
+the first; an expired lease takes the slow probe path. Found on the way and fixed for `bapedge exec` only: with the
+control plane slow or down, an enrolled machine judged commands by a `policy.cedar` in the project folder instead of
+its signed rules. `bapedge why` and the MCP server had the same gap, also fixed: on an enrolled machine they use the
+signed rules and stop if those cannot be trusted. In any build made without `-tags devoverride`, an enrolled machine now also ignores `--policy`
+and `BAP_POLICY_PATH` unless an administrator has switched the developer override on for it, and `exec` and `mcp`
+ignore `--server`. Still open, from the code: `BAP_STATE_DIR` makes a machine look unenrolled for local commands;
+`sync`, `watch` and `delegate` still take `--server`.
+Gateway, 2026-12-27: `BAP_GATEWAY_URL` on the control plane is now sent, signed, to enrolled machines. Without a
+developer build or override they use that gateway, or with none set only one on the same computer. Still open:
+`bapedge agent` accepts only a gateway on `127.0.0.1`, so it cannot use a gateway on another computer.
 
 ### NEW-18 (Bug, Low) "Logged Events" implied lifetime total - FIXED
 Relabelled "Local Ledger ... retained on this machine".

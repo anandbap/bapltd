@@ -48,6 +48,15 @@ type LayerStatus struct {
 	Description string   `json:"description"`
 }
 
+// LayerReference says what a layer can do. It has no active or enforcing field: the control plane
+// has not checked any machine when it returns one.
+type LayerReference struct {
+	LayerID     LayerID  `json:"layer_id"`
+	Name        string   `json:"name"`
+	Primitives  []string `json:"primitives"`
+	Description string   `json:"description"`
+}
+
 // EndpointReport summarizes the posture of an agent/developer laptop.
 type EndpointReport struct {
 	Hostname         string          `json:"hostname"`
@@ -129,7 +138,7 @@ func NewManager(signingKey string) *Manager {
 }
 
 // GetLayersReference returns the authoritative 5-layer defense-in-depth definition mapped per OS.
-func (m *Manager) GetLayersReference(osName string) []LayerStatus {
+func (m *Manager) GetLayersReference(osName string) []LayerReference {
 	osLower := strings.ToLower(osName)
 	var prim4, prim1 []string
 
@@ -168,44 +177,34 @@ func (m *Manager) GetLayersReference(osName string) []LayerStatus {
 		"Multi-tenant SaaS egress validation (BAP-530)",
 	}
 
-	return []LayerStatus{
+	return []LayerReference{
 		{
 			LayerID:     Layer1CooperativeHooks,
 			Name:        "Layer 1: Agent-Native Cooperative Hooks",
-			Active:      true,
-			Enforcing:   true,
 			Primitives:  prim1,
 			Description: "Fast user-space interception (<1ms). PreToolUse hooks, prompt classification, and workspace invariants.",
 		},
 		{
 			LayerID:     Layer2MCPAuthority,
 			Name:        "Layer 2: Model Context Protocol (MCP) Authority Boundary",
-			Active:      true,
-			Enforcing:   true,
 			Primitives:  prim2,
 			Description: "Managed MCP tool catalog (bapmcp.exe) gating tool execution with Cedar policy authorization.",
 		},
 		{
 			LayerID:     Layer3TerminalShims,
 			Name:        "Layer 3: Tool Call & Terminal Interceptor Shims",
-			Active:      true,
-			Enforcing:   true,
 			Primitives:  prim3,
 			Description: "Dynamic PATH shims (.bapstate/shims-*) trapping unmediated child subshells and routing to bapedge exec.",
 		},
 		{
 			LayerID:     Layer4KernelExecutionCtrl,
 			Name:        "Layer 4: OS Kernel Boundary Sandbox & Local Broker",
-			Active:      true,
-			Enforcing:   true,
 			Primitives:  prim4,
 			Description: "Kernel-level hard containment (Job Objects/Landlock/Seatbelt) and in-process Cedar execution broker.",
 		},
 		{
 			LayerID:     Layer5GatewayPEP,
 			Name:        "Layer 5: Authoritative Network Gateway PEP & Perimeter Backstop",
-			Active:      true,
-			Enforcing:   true,
 			Primitives:  prim5,
 			Description: "Enterprise perimeter policy enforcement point guarding microservices, APIs, and databases via single-use grant burning.",
 		},

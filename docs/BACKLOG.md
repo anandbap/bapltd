@@ -86,7 +86,7 @@ Status: proposed, not approved (2026-12-25). Each company picks which kinds of c
 ## Ready now
 
 No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and the ticket files.
-Checked against the code on 2026-12-27 and still open: NEW-9, NEW-15, NEW-43 (events are kept in memory),
+Checked against the code on 2026-12-27 and still open: NEW-15, NEW-43 (events are kept in memory),
 NEW-61. Not re-checked: NEW-14, NEW-17, NEW-25, NEW-41 item 6, NEW-64, identity and grants, sandbox, the audit
 and hookless items.
 
@@ -104,7 +104,6 @@ and hookless items.
 
 **Dashboard and records**
 - One place to edit grant rules (NEW-61).
-- Layers reference reports constants as active (NEW-9, also the rest of NEW-6).
 - Events tab, check-in state and sync gaps (NEW-25, NEW-43).
 
 **Sandbox**

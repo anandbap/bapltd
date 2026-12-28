@@ -237,6 +237,7 @@ func spoolFileHookDecision(decision, reason string) error {
 			"outcome_category": outcome,
 			"deviation_reason": reason,
 			"trace_id":         id,
+			"reporting_layer":  "hook",
 		}
 		if actBody, err := json.Marshal(activityEvt); err == nil {
 			actBody, err = MinimizeTelemetryJSON(actBody)

@@ -638,6 +638,12 @@ bapcontrolplane serve [flags]       # Run server in foreground (alias for 'start
 bapcontrolplane version             # Display semantic version, git commit, and build info
 ```
 
+**Local trial.** `start` defaults to production mode, which refuses to run without keys and a policy age. On your own
+machine, from a source checkout, run `.\scripts\start_local_cp.ps1`: it keeps the signing secret and database
+between restarts, so enrolled machines stay registered. Without a checkout use
+`bapcontrolplane start --mode dev --policy <path>`. Without a policy file the server **allows everything**, and
+without `BAP_SECRET_KEY` it signs with a new key at every start.
+
 ### 3.2 Flags & Options for `start` / `serve`
 
 | Flag | Default | Description |

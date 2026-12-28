@@ -8,6 +8,7 @@ import (
 
 	"bap-edge/internal/config"
 	"bap-edge/internal/mcp"
+	"bap-edge/internal/policystore"
 )
 
 const mcpUsage = `bapmcp - BAP Model Context Protocol (MCP) Execution & Policy Broker
@@ -93,6 +94,16 @@ func RunMCP(args []string) error {
 		*modeFlag = epCfg.EnforcementMode // an administrator's lock is not a default
 	}
 	noteClaimedSession(*sessionFlag)
+	*serverFlag = config.ReportingEndpoint(*serverFlag)
+
+	*policyPath = permittedPolicyPath(*policyPath)
+	if *policyPath == "" {
+		enrolled, err := policystore.New("").EnrolledPolicyPath()
+		if err != nil {
+			return fmt.Errorf("signed company policy cannot be used: %w", err)
+		}
+		*policyPath = enrolled
+	}
 
 	cfg := mcp.ServerConfig{
 		PolicyPath:       *policyPath,

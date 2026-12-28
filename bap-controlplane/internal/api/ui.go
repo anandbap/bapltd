@@ -38,17 +38,6 @@ func (s *Server) registerControlPlaneRoutes() {
 		_, _ = w.Write(v2Data)
 	}
 
-	serveV1 := func(w http.ResponseWriter, r *http.Request) {
-		v1Data, err := fs.ReadFile(webFS, "index.html")
-		if err != nil {
-			http.Error(w, "legacy asset unavailable", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(v1Data)
-	}
-
 	s.mux.HandleFunc("/dashboard/v3", func(w http.ResponseWriter, r *http.Request) {
 		target := "/dashboard/v3/"
 		if r.URL.RawQuery != "" {
@@ -69,31 +58,17 @@ func (s *Server) registerControlPlaneRoutes() {
 	s.mux.HandleFunc("/dashboard/v2/", func(w http.ResponseWriter, r *http.Request) {
 		serveV2(w, r)
 	})
-	s.mux.HandleFunc("/dashboard/v1", func(w http.ResponseWriter, r *http.Request) {
-		target := "/dashboard/v1/"
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-	})
-	s.mux.HandleFunc("/dashboard/v1/", func(w http.ResponseWriter, r *http.Request) {
-		serveV1(w, r)
-	})
-	s.mux.HandleFunc("/dashboard/legacy", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/dashboard/?v=legacy", http.StatusTemporaryRedirect)
-	})
-	s.mux.HandleFunc("/dashboard/legacy/", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/dashboard/?v=legacy", http.StatusTemporaryRedirect)
-	})
+	// The retired v1 addresses land on the current dashboard. The query is dropped: ?persona= would serve v2.
+	for _, path := range []string{"/dashboard/v1", "/dashboard/v1/", "/dashboard/legacy", "/dashboard/legacy/"} {
+		s.mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/dashboard/", http.StatusTemporaryRedirect)
+		})
+	}
 
 	s.mux.HandleFunc("/dashboard/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/dashboard/" {
 			if r.URL.Query().Get("persona") != "" || r.URL.Query().Get("v") == "v2" {
 				serveV2(w, r)
-				return
-			}
-			if r.URL.Query().Get("v") == "legacy" || r.URL.Query().Get("v") == "v1" {
-				serveV1(w, r)
 				return
 			}
 			serveV3(w, r)
