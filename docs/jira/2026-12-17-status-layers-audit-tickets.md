@@ -120,7 +120,10 @@ its signed rules. `bapedge why` and the MCP server had the same gap, also fixed:
 signed rules and stop if those cannot be trusted. In any build made without `-tags devoverride`, an enrolled machine now also ignores `--policy`
 and `BAP_POLICY_PATH` unless an administrator has switched the developer override on for it, and `exec` and `mcp`
 ignore `--server`. Still open, from the code: `BAP_STATE_DIR` makes a machine look unenrolled for local commands;
-`BAP_GATEWAY_URL` is not pinned by enrollment; `sync`, `watch` and `delegate` still take `--server`.
+`sync`, `watch` and `delegate` still take `--server`.
+Gateway, 2026-12-27: `BAP_GATEWAY_URL` on the control plane is now sent, signed, to enrolled machines. Without a
+developer build or override they use that gateway, or with none set only one on the same computer. Still open:
+`bapedge agent` accepts only a gateway on `127.0.0.1`, so it cannot use a gateway on another computer.
 
 ### NEW-18 (Bug, Low) "Logged Events" implied lifetime total - FIXED
 Relabelled "Local Ledger ... retained on this machine".
