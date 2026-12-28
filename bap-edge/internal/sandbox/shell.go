@@ -91,6 +91,9 @@ func explicitShellCommand(command, shell string) *exec.Cmd {
 	}
 	cmd := exec.Command(shell)
 	cmd.Err = fmt.Errorf("requested shell %q is unavailable or unsupported on %s; no alternate shell was used", shell, runtime.GOOS)
+	if shell == "pwsh" && runtime.GOOS == "windows" {
+		cmd.Err = fmt.Errorf("%w. pwsh is PowerShell 7, which was not found; for Windows PowerShell use --shell powershell", cmd.Err)
+	}
 	return cmd
 }
 

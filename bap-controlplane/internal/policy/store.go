@@ -90,6 +90,8 @@ type SyncResponse struct {
 	// DangerGrants are the loosening options an administrator switched on for this machine, each
 	// signed on its own (see danger.go). Absent when none is on, which also clears any the machine held.
 	DangerGrants []DangerGrant `json:"danger_grants,omitempty"`
+	// Gateway is the administrator's gateway (see gateway.go). Absent when none is set.
+	Gateway *Gateway `json:"gateway,omitempty"`
 }
 
 type Store struct {

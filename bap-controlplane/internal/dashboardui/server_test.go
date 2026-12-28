@@ -101,24 +101,18 @@ func TestDashboardServesAssetsAndProxiesAPI(t *testing.T) {
 		t.Fatalf("v2 dashboard asset response: %d", v2Page.Code)
 	}
 
-	// Dedicated V1 routes test
-	v1Redirect := httptest.NewRecorder()
-	handler.ServeHTTP(v1Redirect, httptest.NewRequest("GET", "/dashboard/v1", nil))
-	if v1Redirect.Code != 307 || v1Redirect.Header().Get("Location") != "/dashboard/v1/" {
-		t.Fatalf("v1 redirect response: %d, location: %s", v1Redirect.Code, v1Redirect.Header().Get("Location"))
+	// Retired v1 addresses land on the current dashboard.
+	for _, path := range []string{"/dashboard/v1", "/dashboard/v1/?persona=cio", "/dashboard/legacy", "/dashboard/legacy/"} {
+		old := httptest.NewRecorder()
+		handler.ServeHTTP(old, httptest.NewRequest("GET", path, nil))
+		if old.Code != 307 || old.Header().Get("Location") != "/dashboard/" {
+			t.Fatalf("%s: %d %s", path, old.Code, old.Header().Get("Location"))
+		}
 	}
-
-	v1Page := httptest.NewRecorder()
-	handler.ServeHTTP(v1Page, httptest.NewRequest("GET", "/dashboard/v1/", nil))
-	if v1Page.Code != 200 || !strings.Contains(v1Page.Body.String(), "BAP Control Plane") {
-		t.Fatalf("v1 dashboard asset response: %d", v1Page.Code)
-	}
-
-	// Legacy V1 preservation route test
-	legacyPage := httptest.NewRecorder()
-	handler.ServeHTTP(legacyPage, httptest.NewRequest("GET", "/dashboard/?v=legacy", nil))
-	if legacyPage.Code != 200 || !strings.Contains(legacyPage.Body.String(), "BAP Control Plane") {
-		t.Fatalf("legacy dashboard asset response: %d", legacyPage.Code)
+	legacy := httptest.NewRecorder()
+	handler.ServeHTTP(legacy, httptest.NewRequest("GET", "/dashboard/?v=legacy", nil))
+	if legacy.Code != 200 || !strings.Contains(legacy.Body.String(), "Agent Watch V3") {
+		t.Fatalf("?v=legacy should serve v3: %d", legacy.Code)
 	}
 }
 

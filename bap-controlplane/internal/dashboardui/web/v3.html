@@ -1281,74 +1281,49 @@
   }
 
   /* ---------- dynamic per-activity defense layer telemetry ---------- */
-  function resolveDefenseLayer(layerStr, actionText, kind, reasonText) {
+  // Only the layer an event reported counts. The command and reason text say nothing about who saw it.
+  function resolveDefenseLayer(layerStr) {
     var raw = String(layerStr || '').toLowerCase();
-    var act = String(actionText || '').toLowerCase();
-    var rea = String(reasonText || '').toLowerCase();
-
-    // 1. Layer 3: Shims & Cryptographic FIM (Secret Shield & Tamper Defense)
-    if (raw.indexOf('3') !== -1 || raw.indexOf('shim') !== -1 || raw.indexOf('fim') !== -1 ||
-        /\.env|password|secret|credential|id_rsa|id_ecdsa|id_ed25519|\.aws|\.ssh|private.*key|shadow|pins\.json|policy\.cedar/.test(act) ||
-        /secret|credential|fim|tamper|pins\.json/.test(rea)) {
-      return { id: 3, code: 'L3', name: 'Shims & FIM', icon: '🛑', cls: 'l3', desc: 'File integrity monitoring & secret shield' };
-    }
-
-    // 2. Layer 5: Gateway PEP (Network Egress & Exfiltration Boundary)
-    if (raw.indexOf('5') !== -1 || raw.indexOf('gateway') !== -1 || raw.indexOf('pep') !== -1 || raw.indexOf('egress') !== -1 ||
-        /curl|wget|nc\s|netcat|raw\s*socket|http:\/\/|https:\/\/|api\.external|download|upload|exfiltrat/.test(act) ||
-        /network|egress|gateway|exfiltration/.test(rea)) {
-      return { id: 5, code: 'L5', name: 'Gateway PEP', icon: '🌐', cls: 'l5', desc: 'Zero-trust egress gateway proxy' };
-    }
-
-    // 3. Layer 2: MCP Boundary (Model Context Protocol tool boundary)
-    if (raw.indexOf('2') !== -1 || raw.indexOf('mcp') !== -1 || raw.indexOf('sdk') !== -1 ||
-        /mcp__|mcp:|bap_request_task_grant|mcp_tool|grant_tool|model_context/.test(act) ||
-        /mcp|grant/.test(rea)) {
-      return { id: 2, code: 'L2', name: 'MCP Boundary', icon: '⚡', cls: 'l2', desc: 'Model Context Protocol tool boundary PEP' };
-    }
-
-    // 4. Prompt turns are always Layer 1 (In-Harness Hook)
-    if (kind === 'prompt' || act === 'user_prompt_submitted' || act.indexOf('user_prompt') !== -1) {
-      return { id: 1, code: 'L1', name: 'In-Harness Hook', icon: '🛡️', cls: 'l1', desc: 'User prompt observed and attested by hook' };
-    }
-
-    // 5. Layer 1: In-Harness Hook (Native tool inspection: Glob, Grep, FileRead, git status, git log, git diff)
-    if (raw.indexOf('1') !== -1 || raw.indexOf('hook') !== -1 || raw.indexOf('harness') !== -1 || raw.indexOf('plugin') !== -1 || raw.indexOf('launcher') !== -1 ||
-        /^(glob|grep|fileread|read_file|git\s+status|git\s+log|git\s+diff|inspect)/.test(act.trim())) {
+    if (/^(hook|plugin|harness|launcher)$/.test(raw)) {
       return { id: 1, code: 'L1', name: 'In-Harness Hook', icon: '🛡️', cls: 'l1', desc: 'Pre-tool hook inspection in agent runner' };
     }
-
-    // 6. Layer 4: Kernel Execution Sandbox (Broker) for shell commands and script execution
-    return { id: 4, code: 'L4', name: 'Broker Sandbox', icon: '🔒', cls: 'l4', desc: 'bapedge execution broker sandbox' };
+    if (/^(mcp|sdk)$/.test(raw)) {
+      return { id: 2, code: 'L2', name: 'MCP Boundary', icon: '⚡', cls: 'l2', desc: 'Model Context Protocol tool boundary PEP' };
+    }
+    if (/^(shim|fim)$/.test(raw)) {
+      return { id: 3, code: 'L3', name: 'Shims & FIM', icon: '🛑', cls: 'l3', desc: 'File integrity monitoring & secret shield' };
+    }
+    if (raw === 'broker') {
+      return { id: 4, code: 'L4', name: 'Broker Sandbox', icon: '🔒', cls: 'l4', desc: 'bapedge execution broker sandbox' };
+    }
+    if (raw === 'gateway') {
+      return { id: 5, code: 'L5', name: 'Gateway PEP', icon: '🌐', cls: 'l5', desc: 'Zero-trust egress gateway proxy' };
+    }
+    return { id: 0, code: '', name: 'Layer not reported', icon: '', cls: '', desc: raw ? 'Reported by "' + raw + '", which is not one of the five layers' : 'This event did not say which layer saw it' };
   }
 
-  function renderEventDefenseBadge(repLayer, corrobLayers, status, actionText, kind, reasonText) {
-    var l = resolveDefenseLayer(repLayer, actionText, kind, reasonText);
+  function renderEventDefenseBadge(repLayer, corrobLayers, status, kind) {
+    var l = resolveDefenseLayer(repLayer);
     var isBlocked = status === 'blocked' || status === 'deny' || status === 'denied';
     var isShadow = status === 'shadow' || status === 'audit';
     var isLimited = status === 'narrowed' || status === 'limited' || status === 'allowed-limited';
     var stateTag = isBlocked ? 'BLOCKED AT' : (isShadow ? 'AUDIT FLAGGED' : (isLimited ? 'ATTENUATED BY' : (kind === 'prompt' ? 'PROMPT INTERCEPT' : 'ENFORCED BY')));
     var pillCls = isBlocked ? 'active-defense-pill blocked' : (isShadow ? 'active-defense-pill shadow' : ('active-defense-pill ' + l.cls));
 
+    // With no layer there is nothing to credit: keep the outcome, drop "enforced by".
+    if (!l.id) stateTag = isBlocked ? 'BLOCKED' : (isShadow ? 'AUDIT FLAGGED' : (isLimited ? 'ATTENUATED' : ''));
+
     var mainPill = '<span class="' + pillCls + '" title="' + esc(l.desc) + '">' +
-      l.icon + ' <b>' + l.code + ': ' + esc(l.name) + '</b> <span style="opacity:0.85;font-size:10px;margin-left:2px">[' + stateTag + ']</span></span>';
+      (l.id ? l.icon + ' <b>' + l.code + ': ' + esc(l.name) + '</b>' : '<b>' + esc(l.name) + '</b>') +
+      (stateTag ? ' <span style="opacity:0.85;font-size:10px;margin-left:2px">[' + stateTag + ']</span>' : '') + '</span>';
 
     var corrobHtml = '';
     var corrobSet = {};
-    if (l.id === 3) {
-      corrobSet['L4 Broker'] = true;
-      corrobSet['L1 Hook'] = true;
-    } else if (l.id === 5) {
-      corrobSet['L4 Broker'] = true;
-    } else if (l.id === 2) {
-      corrobSet['L1 Hook'] = true;
-    } else if (l.id === 4) {
-      corrobSet['L1 Hook'] = true;
-    }
+    // Only layers that reported are listed: none is assumed from the kind of action.
     var corrobList = Array.isArray(corrobLayers) ? corrobLayers : [];
     corrobList.forEach(function (c) {
-      var cl = resolveDefenseLayer(c, actionText, kind, reasonText);
-      if (cl.id !== l.id) {
+      var cl = resolveDefenseLayer(c);
+      if (cl.id && cl.id !== l.id) {
         corrobSet[cl.code + ' ' + cl.name] = true;
       }
     });
@@ -1477,7 +1452,7 @@
       var badgeHtml = (f.blocked ? '<span class="chip no">Blocked</span>' : (f.narrowed ? '' : (f.shadow ? '<span class="chip wr" style="background:#fef7e0;color:#b06000;border:1px solid #f9ab00" title="Executed on host in audit mode; would be blocked by policy in enforce mode">Audit Allowed (Flagged)</span>' : (f.unknown ? '<span class="chip wr">Not evaluated</span>' : '<span class="chip ok">Allowed</span>')))) + narrowBadge;
       var itemStatus = f.blocked ? 'blocked' : (f.narrowed ? 'narrowed' : (f.shadow ? 'shadow' : 'allowed'));
       var feedLayersHtml = '<div style="margin-top:6px">' +
-        renderEventDefenseBadge(f.reportingLayer, f.corroboratingLayers || f.layers, itemStatus, f.did || f.ask, 'action') +
+        renderEventDefenseBadge(f.reportingLayer, f.corroboratingLayers || f.layers, itemStatus, 'action') +
         '</div>';
       li.innerHTML = '<div class="row"><div class="av" aria-hidden="true">' + esc(ini) + '</div><div><div class="who">' + esc(f.who) + '</div>' +
         '<div class="ask">' + askHtml + badgeHtml + '</div>' +
@@ -1682,7 +1657,7 @@
       '<div><small>Desktop app or terminal?</small><span class="pill a">Not recorded</span></div></div>' +
       '<div style="margin:14px 0;padding:12px 14px;background:rgba(15,23,42,0.03);border-radius:10px;border:1px solid var(--line)">' +
       '<small style="display:block;font-size:11px;font-weight:700;color:var(--ink-3);text-transform:uppercase;margin-bottom:6px">Active Enforcing Defense Layer</small>' +
-      renderEventDefenseBadge(m.reportingLayer || 'broker', m.layers, m.deny > 0 ? 'blocked' : 'allowed', m.cat, 'action') +
+      renderEventDefenseBadge(m.reportingLayer, m.layers, m.deny > 0 ? 'blocked' : 'allowed', 'action') +
       '</div>' +
       '<div class="mono">trace ' + esc(m.id) + '</div><div style="margin-top:12px">' + gap + '</div>';
   }
@@ -1704,7 +1679,7 @@
     }
     var last = hits.reduce(function (a, b) { return (Date.parse(b.timestamp) || 0) >= (Date.parse(a.timestamp) || 0) ? b : a; });
     var deny = hits.filter(function (e) { return /deny|denied/i.test(e.policy_decision || ''); }).length;
-    body.innerHTML = sessHtml({ headline: 'This conversation is on the record.', app: last.application || 'unknown', n: hits.length, decision: last.policy_decision || '-', deny: deny, last: hhmm(Date.parse(last.timestamp)), cat: last.intent_category || last.intent || '-', id: last.trace_id });
+    body.innerHTML = sessHtml({ headline: 'This conversation is on the record.', app: last.application || 'unknown', n: hits.length, decision: last.policy_decision || '-', deny: deny, last: hhmm(Date.parse(last.timestamp)), cat: last.intent_category || last.intent || '-', id: last.trace_id, reportingLayer: last.reporting_layer, layers: last.corroborating_layers });
   }
   $('sessForm').addEventListener('submit', function (e) {
     e.preventDefault(); S.sessId = $('sessId').value.trim();
@@ -1742,29 +1717,29 @@
         var activeLayers = {};
         (r.items || []).forEach(function(it) {
           if (it.kind === 'prompt') {
-            activeLayers[1] = resolveDefenseLayer('hook', it.text, 'prompt', it.reason);
+            var plyr = resolveDefenseLayer(it.reporting_layer);
+            activeLayers[plyr.id] = plyr;
           } else if (it.kind === 'action') {
-            var lyr = resolveDefenseLayer(it.reporting_layer, it.action, 'action', it.reason);
+            var lyr = resolveDefenseLayer(it.reporting_layer);
             activeLayers[lyr.id] = lyr;
           }
         });
         (r.calls || []).forEach(function(c) {
-          var lyr = resolveDefenseLayer(c.reporting_layer, c.action, 'action', c.reason);
+          var lyr = resolveDefenseLayer(c.reporting_layer);
           activeLayers[lyr.id] = lyr;
           (c.layers || c.corroborating_layers || []).forEach(function(cl) {
-            var clyr = resolveDefenseLayer(cl, c.action, 'action', c.reason);
+            var clyr = resolveDefenseLayer(cl);
             activeLayers[clyr.id] = clyr;
           });
         });
-        if (Object.keys(activeLayers).length === 0) {
-          activeLayers[1] = resolveDefenseLayer('hook', '', 'prompt', '');
-          activeLayers[4] = resolveDefenseLayer('broker', '', 'action', '');
-        }
+        // "Not reported" (id 0) is shown only when no event named a layer.
+        if (Object.keys(activeLayers).length > 1) delete activeLayers[0];
+        if (Object.keys(activeLayers).length === 0) activeLayers[0] = resolveDefenseLayer('');
         var drawerLayersHtml = '<div style="display:inline-flex;gap:5px;flex-wrap:wrap;margin-top:4px">' +
           Object.keys(activeLayers).sort().map(function(k) {
             var al = activeLayers[k];
             return '<span class="active-defense-pill ' + al.cls + '" style="font-size:10.5px;padding:2px 7px">' +
-              al.icon + ' ' + al.code + ': ' + esc(al.name) + ' [ACTIVE]</span>';
+              (al.id ? al.icon + ' ' + al.code + ': ' + esc(al.name) + ' [REPORTED]' : esc(al.name)) + '</span>';
           }).join('') + '</div>';
         $('dSteps').innerHTML = [
           ['Who', esc(whoVal)],
@@ -1833,7 +1808,7 @@
         var isNarrowed = isAction && !isDeny && !isShadow && (i.narrowing_applied === true || i.outcome === 'allowed_limited' || /limited/i.test(i.decision || ''));
         if (i.kind === 'prompt') {
           nPrompt++;
-          var promptLayerBadge = renderEventDefenseBadge(i.reporting_layer || 'hook', i.layers, 'allowed', '', 'prompt');
+          var promptLayerBadge = renderEventDefenseBadge(i.reporting_layer, i.layers, 'allowed', 'prompt');
           labelHtml = '<div style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:6px">' +
             '<span>' + esc('Prompt ' + nPrompt + ' of ' + total) + '</span>' +
             promptLayerBadge + '</div>';
@@ -1844,7 +1819,7 @@
         } else if (isShadow) {
           cls += ' shadow-audit';
           var badge = '<span class="chip wr" style="margin:0 8px 0 0;font-size:10.5px;padding:2px 8px;letter-spacing:.05em;background:#fef7e0;color:#b06000;border:1px solid #f9ab00">AUDIT FLAGGED</span>';
-          var actionLayerBadge = renderEventDefenseBadge(i.reporting_layer, i.corroborating_layers || i.layers, 'shadow', i.action, 'action', i.reason);
+          var actionLayerBadge = renderEventDefenseBadge(i.reporting_layer, i.corroborating_layers || i.layers, 'shadow', 'action');
           labelHtml = '<div style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:6px">' +
             '<span style="display:inline-flex;align-items:center">' + badge + '<span style="color:#d97706;font-weight:600">Agent action (Audit Mode)</span></span>' +
             actionLayerBadge + '</div>';
@@ -1852,7 +1827,7 @@
         } else if (isNarrowed) {
           cls += ' narrowed';
           var badge = '<span class="chip limited" style="margin:0 8px 0 0;font-size:10.5px;padding:2px 8px">ALLOWED-LIMITED</span>';
-          var actionLayerBadge = renderEventDefenseBadge(i.reporting_layer, i.corroborating_layers || i.layers, 'narrowed', i.action, 'action', i.reason);
+          var actionLayerBadge = renderEventDefenseBadge(i.reporting_layer, i.corroborating_layers || i.layers, 'narrowed', 'action');
           labelHtml = '<div style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:6px">' +
             '<span style="display:inline-flex;align-items:center">' + badge + '<span style="color:#c2410c;font-weight:700">ZSP Scope Attenuated (Least Privilege)</span></span>' +
             actionLayerBadge + '</div>';
@@ -1861,7 +1836,7 @@
           cls += isDeny ? ' deny' : ' allow';
           var badge = isDeny ? '<span class="chip no" style="margin:0 8px 0 0;font-size:10.5px;padding:2px 8px;letter-spacing:.05em">BLOCKED</span>' : (i.outcome === 'failed' ? '<span class="chip wr" title="Allowed by policy, but the command exited with an error" style="margin:0 8px 0 0;font-size:10.5px;padding:2px 8px;letter-spacing:.05em;background:#fef7e0;color:#b06000;border:1px solid #f9ab00">ALLOWED &middot; EXIT ' + esc(String(i.exit_code || 1)) + '</span>' : '<span class="chip ok" style="margin:0 8px 0 0;font-size:10.5px;padding:2px 8px;letter-spacing:.05em">ALLOWED</span>');
           var actionColor = isDeny ? 'var(--bad)' : 'var(--ok)';
-          var actionLayerBadge = renderEventDefenseBadge(i.reporting_layer, i.corroborating_layers || i.layers, isDeny ? 'blocked' : 'allowed', i.action, 'action', i.reason);
+          var actionLayerBadge = renderEventDefenseBadge(i.reporting_layer, i.corroborating_layers || i.layers, isDeny ? 'blocked' : 'allowed', 'action');
           labelHtml = '<div style="display:flex;align-items:center;justify-content:space-between;width:100%;flex-wrap:wrap;gap:6px">' +
             '<span style="display:inline-flex;align-items:center">' + badge + '<span style="color:' + actionColor + ';font-weight:600">Agent action</span></span>' +
             actionLayerBadge + '</div>';
@@ -1934,7 +1909,7 @@
     var rawAsk = f.ask || 'Session activity';
     $('dTitle').textContent = rawAsk.length > 300 ? rawAsk.slice(0, 300) + '…' : rawAsk;
     $('dTitle').title = rawAsk.length > 300 ? rawAsk : '';
-    var drawerInitLayers = renderEventDefenseBadge(f.reportingLayer, f.corroboratingLayers || f.layers, f.blocked ? 'blocked' : (f.shadow ? 'shadow' : 'allowed'), f.did || f.ask, 'action');
+    var drawerInitLayers = renderEventDefenseBadge(f.reportingLayer, f.corroboratingLayers || f.layers, f.blocked ? 'blocked' : (f.shadow ? 'shadow' : 'allowed'), 'action');
     $('dSteps').innerHTML = [
       ['Who', esc(f.who)],
       ['Latest action', esc(f.did)],
@@ -2227,8 +2202,7 @@
     var s = stories[id];
     if (!s) {
       var inc = S.incident;
-      var actionText = (inc && inc.tried) || '';
-      var storyLayer = resolveDefenseLayer((inc && inc.layer) || '', actionText, 'action');
+      var storyLayer = resolveDefenseLayer(inc && inc.layer);
       s = {
         title: (inc && inc.asked) ? 'Blocked Risky Action' : 'Risky Action Intercepted',
         steps: [
@@ -2239,9 +2213,8 @@
         ],
         receipt: { id: id || '#rec-live', time: new Date().toISOString().slice(11, 19) + ' UTC', agent: 'Governed Agent', rule: 'bap-zero-trust', decision: 'BLOCKED before running' },
         tech: [
-          'Defense In-Depth: ' + storyLayer.code + ' ' + storyLayer.name + ' [BLOCKED AT]',
+          'Defense In-Depth: ' + (storyLayer.id ? storyLayer.code + ' ' + storyLayer.name + ' [BLOCKED AT]' : storyLayer.name),
           'Interception: ' + storyLayer.desc,
-          'Enforced by: bapedge execution broker (Zero standing privilege)',
           'Evaluator: Cedar Zero-Trust policy invariants',
           'Status: Pre-execution interception (Zero host side effects)'
         ]
@@ -2694,7 +2667,7 @@
           var isBlocked = !isShadow(a) && (/deny|denied|block/i.test(a.policy_decision || '') || /^(denied|blocked)$/i.test(a.action_status || '') || a.outcome_category === 'Blocked');
           var storyId = a.session_id || a.agent_id || 'live-story';
           if (isBlocked) {
-            var blockLayerObj = resolveDefenseLayer(a.reporting_layer || (a.layers && a.layers[0]), a.action || a.tool, 'action');
+            var blockLayerObj = resolveDefenseLayer(a.reporting_layer || (a.layers && a.layers[0]));
             stories[storyId] = {
               title: 'Blocked ' + (a.action || a.tool || 'risky action'),
               steps: [
@@ -2705,9 +2678,8 @@
               ],
               receipt: { id: a.trace_id || a.grant_id || '#rec-live', time: a.timestamp || 'Just now', agent: (a.agent_name || a.agent_type || a.agent_id || 'agent'), rule: 'bap-zero-trust', decision: 'BLOCKED before running' },
               tech: [
-                'Enforcing Defense Layer: ' + blockLayerObj.code + ' ' + blockLayerObj.name + ' [BLOCKED AT]',
+                'Enforcing Defense Layer: ' + (blockLayerObj.id ? blockLayerObj.code + ' ' + blockLayerObj.name + ' [BLOCKED AT]' : blockLayerObj.name),
                 'Layer Function: ' + blockLayerObj.desc,
-                'Enforced by: bapedge daemon (Broker Sandbox)',
                 'Evaluator: Cedar Zero-Trust policy engine',
                 'Status: Pre-execution interception (Zero host side effects)'
               ]

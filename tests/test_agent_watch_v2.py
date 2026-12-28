@@ -14,37 +14,25 @@ class TestAgentWatchV2(unittest.TestCase):
     def setUpClass(cls):
         cls.base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
         cls.v2_html_path = os.path.join(cls.base_dir, "bap-controlplane", "internal", "dashboardui", "web", "v2.html")
-        cls.v1_html_path = os.path.join(cls.base_dir, "bap-controlplane", "internal", "dashboardui", "web", "index.html")
         cls.server_go_path = os.path.join(cls.base_dir, "bap-controlplane", "internal", "dashboardui", "server.go")
         cls.matrix_doc_path = os.path.join(cls.base_dir, "docs", "agent_watch_v2_feature_matrix_and_ia.md")
 
         with open(cls.v2_html_path, "r", encoding="utf-8") as f:
             cls.v2_content = f.read()
 
-        with open(cls.v1_html_path, "r", encoding="utf-8") as f:
-            cls.v1_content = f.read()
-
         with open(cls.server_go_path, "r", encoding="utf-8") as f:
             cls.server_go = f.read()
 
-    def test_routing_and_legacy_preservation_in_server(self):
-        """Verify server.go provides dual routing for V2 and legacy V1."""
+    def test_v2_routing_and_retired_v1_addresses(self):
+        """Verify server.go serves V2 and still answers the retired V1 addresses."""
         self.assertIn("/dashboard/v2", self.server_go)
-        self.assertIn("/dashboard/v1", self.server_go)
-        self.assertIn("/dashboard/legacy", self.server_go)
         self.assertIn("v2.html", self.server_go)
-        self.assertIn("index.html", self.server_go)
-        self.assertIn('?v=legacy', self.server_go)
+        self.assertIn("/dashboard/v1", self.server_go)
+        self.assertNotIn("index.html", self.server_go)
 
-    def test_legacy_v1_has_v2_switcher(self):
-        """Verify legacy V1 includes a clean switcher to V2."""
-        self.assertIn("/dashboard/v2/", self.v1_content)
-        self.assertIn("Agent Watch V2", self.v1_content)
-
-    def test_v2_has_v1_switcher(self):
-        """Verify V2 provides a seamless return toggle to Classic V1."""
-        self.assertIn("/dashboard/v1", self.v2_content)
-        self.assertIn("Classic V1", self.v2_content)
+    def test_v2_has_no_v1_switcher(self):
+        """V1 is retired; V2 must not link to it."""
+        self.assertNotIn("/dashboard/v1", self.v2_content)
 
     def test_three_purpose_built_workspaces_present(self):
         """Verify the three dedicated workspaces exist with appropriate navigation."""

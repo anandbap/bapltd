@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"bap-edge/internal/capability"
+	"bap-edge/internal/config"
 	"bap-edge/internal/identityd"
 )
 
@@ -97,7 +98,11 @@ func parseAgentArgs(args []string, workspace string) (agentOptions, error) {
 	if o.definition == "" {
 		o.definition = strings.TrimSuffix(filepath.Base(command[0]), ".exe")
 	}
+	// Only when one was asked for: an agent with no gateway is not given one.
 	if *gateway != "" {
+		if *gateway = config.PermittedGatewayURL(*gateway); *gateway == "" {
+			return agentOptions{}, errors.New("that gateway is not allowed: an enrolled machine uses its administrator's gateway, or one on this machine")
+		}
 		u, err := url.Parse(*gateway)
 		if err != nil || u.Scheme != "http" || u.User != nil || strings.Trim(u.Path, "/") != "" {
 			return agentOptions{}, errors.New("--gateway must be an origin on this machine, such as http://127.0.0.1:8081")

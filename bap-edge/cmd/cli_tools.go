@@ -1608,7 +1608,11 @@ func RunWhy(args []string) error {
 		escapesWorkspace = authz.CheckCommandWorkspaceEscape(workspaceRoot, targetCmd)
 	}
 
-	authorizer, err := authz.NewAuthorizer("")
+	policyPath, err := policystore.New("").EnrolledPolicyPath()
+	if err != nil {
+		return fmt.Errorf("signed company policy cannot be used: %w", err)
+	}
+	authorizer, err := authz.NewAuthorizer(policyPath)
 	if err != nil {
 		return fmt.Errorf("failed to initialize Cedar authorizer: %w", err)
 	}

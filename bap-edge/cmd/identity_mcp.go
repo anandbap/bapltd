@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-edge/internal/config"
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/identityd"
 )
@@ -39,6 +40,7 @@ func identityMCP(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	*gateway = config.PermittedGatewayURL(*gateway)
 	base, err := url.Parse(strings.TrimRight(*gateway, "/"))
 	if err != nil || base.Host == "" || base.User != nil || base.Path != "" || (base.Scheme != "http" && base.Scheme != "https") {
 		return errors.New("--gateway must be the gateway's origin, for example http://127.0.0.1:8081")

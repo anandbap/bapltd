@@ -134,6 +134,9 @@ class TestEndpointLayeredEnforcement(unittest.TestCase):
         self.assertIn("LAYER_3_TERMINAL_SHIMS", layer_ids)
         self.assertIn("LAYER_4_KERNEL_EXECUTION_CONTROL", layer_ids)
         self.assertIn("LAYER_5_GATEWAY_PEP", layer_ids)
+        for layer in data["layers"]:
+            self.assertNotIn("active", layer)
+            self.assertNotIn("enforcing", layer)
 
         # Check Windows primitives in Layer 4
         layer_4 = next(l for l in data["layers"] if l["layer_id"] == "LAYER_4_KERNEL_EXECUTION_CONTROL")
