@@ -37,6 +37,17 @@ func TestExplicitShellPreservesCommandAndLanguage(t *testing.T) {
 	}
 }
 
+func TestMissingPwshNamesWindowsPowerShell(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the hint is for Windows")
+	}
+	t.Setenv("PATH", t.TempDir()) // no pwsh to find
+	err := BuildExecCmdWithShell("git status", "pwsh").Err
+	if err == nil || !strings.Contains(err.Error(), "--shell powershell") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestNativeShellSemantics(t *testing.T) {
 	for _, shell := range []string{"bash", "sh", "zsh", "powershell", "pwsh", "cmd"} {
 		t.Run(shell, func(t *testing.T) {
