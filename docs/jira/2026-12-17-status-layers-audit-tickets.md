@@ -117,8 +117,10 @@ Still open: a failed sync does not update `LastSync`, so while the control plane
 the first; an expired lease takes the slow probe path. Found on the way and fixed for `bapedge exec` only: with the
 control plane slow or down, an enrolled machine judged commands by a `policy.cedar` in the project folder instead of
 its signed rules. `bapedge why` and the MCP server had the same gap, also fixed: on an enrolled machine they use the
-signed rules and stop if those cannot be trusted. Still open, from the code: an explicit `--policy` (or
-`BAP_POLICY_PATH` for `exec`) is used as given, even on an enrolled machine.
+signed rules and stop if those cannot be trusted. In any build made without `-tags devoverride`, an enrolled machine now also ignores `--policy`
+and `BAP_POLICY_PATH` unless an administrator has switched the developer override on for it, and `exec` and `mcp`
+ignore `--server`. Still open, from the code: `BAP_STATE_DIR` makes a machine look unenrolled for local commands;
+`BAP_GATEWAY_URL` is not pinned by enrollment; `sync`, `watch` and `delegate` still take `--server`.
 
 ### NEW-18 (Bug, Low) "Logged Events" implied lifetime total - FIXED
 Relabelled "Local Ledger ... retained on this machine".
