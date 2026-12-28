@@ -1149,6 +1149,9 @@ func RunExec(args []string) {
 			*modeFlag = "enforce"
 		}
 	}
+	// An enrolled or locked machine talks to its own control plane only: another one could hide a
+	// revocation or freeze.
+	*serverFlag = config.ReportingEndpoint(*serverFlag)
 	if *reportingLayer != "broker" && *reportingLayer != "hook" && *reportingLayer != "shim" {
 		fmt.Fprintln(os.Stderr, "Invalid reporting layer")
 		os.Exit(1)
@@ -1309,6 +1312,8 @@ func RunExec(args []string) {
 	if bootRes.ActiveURL != "" && (*serverFlag == "" || *serverFlag == epCfg.ControlPlaneURL) {
 		*serverFlag = bootRes.ActiveURL
 	}
+	// After bootstrap, which may only just have pinned the company key.
+	*policyPath = permittedPolicyPath(*policyPath)
 	if *policyPath == "" && useBootstrapPolicy(bootRes, policystore.New("").Managed()) {
 		*policyPath = bootRes.PolicyPath
 	}

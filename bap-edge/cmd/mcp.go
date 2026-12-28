@@ -94,7 +94,9 @@ func RunMCP(args []string) error {
 		*modeFlag = epCfg.EnforcementMode // an administrator's lock is not a default
 	}
 	noteClaimedSession(*sessionFlag)
+	*serverFlag = config.ReportingEndpoint(*serverFlag)
 
+	*policyPath = permittedPolicyPath(*policyPath)
 	if *policyPath == "" {
 		enrolled, err := policystore.New("").EnrolledPolicyPath()
 		if err != nil {
