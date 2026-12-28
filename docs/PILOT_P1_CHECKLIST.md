@@ -25,7 +25,7 @@ $cp = "https://YOUR-CONTROL-PLANE"
 ## 1. Install
 
 ```powershell
-pip install bap-ltd==1.16.3
+pip install bap-ltd==1.16.4
 ```
 
 ```powershell
