@@ -2569,6 +2569,7 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 	resp.ServerVersion = version.Version
 	resp.MinEdgeVersion = s.minEdgeVersion
 	if machine != "" {
+		resp.Gateway = s.policyStore.SignedGateway(req.AssetID, os.Getenv("BAP_GATEWAY_URL"))
 		detail := fmt.Sprintf("%s · client %s", resp.Directive, agentVer)
 		for _, g := range resp.DangerGrants {
 			detail += " · danger: " + g.ID

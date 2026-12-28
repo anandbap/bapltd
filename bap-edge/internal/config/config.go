@@ -171,6 +171,7 @@ func ResolveEndpoints() EndpointsConfig {
 		cfg.ControlPlaneURL = enrolled
 		cfg.ConfigSource = "workstation_enrollment"
 	}
+	cfg.GatewayURL = PermittedGatewayURL(cfg.GatewayURL)
 
 	return cfg
 }
