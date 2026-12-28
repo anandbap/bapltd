@@ -550,6 +550,17 @@ func (s *Store) Current() (string, string, PolicyState, error) {
 	return "", "", PolicyState{}, ErrNoPolicyFound
 }
 
+// EnrolledPolicyPath is the verified signed policy of an enrolled machine, so that a policy.cedar in
+// a project folder is not used in its place. It is empty on a machine that is not enrolled, and an
+// error when the signed rules cannot be trusted: the caller must not fall back to another file.
+func (s *Store) EnrolledPolicyPath() (string, error) {
+	if !s.Managed() {
+		return "", nil
+	}
+	path, _, _, err := s.Current()
+	return path, err
+}
+
 // SyncWithServer calls bapcontrolplane /api/v1/policy/sync.
 // If control plane is offline/down, it falls back to cached settings seamlessly.
 func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration) (Bundle, bool, error) {
