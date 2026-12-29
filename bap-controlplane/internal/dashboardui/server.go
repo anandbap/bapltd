@@ -134,13 +134,17 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"control_plane_url": controlPlane.String()})
 	})
-	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	guarded := func(w http.ResponseWriter, r *http.Request) {
 		if !allowRemoteAdmin && isAdminPath(r.URL.Path) && !isLoopback(r.RemoteAddr) {
 			http.Error(w, "remote administrative dashboard access is disabled", http.StatusForbidden)
 			return
 		}
 		proxy.ServeHTTP(w, r)
-	}))
+	}
+	mux.HandleFunc("/api/", guarded)
+	// A sign-in made at the control plane is a cookie for the host, so this port receives it too.
+	mux.HandleFunc("/admin/me", guarded)
+	mux.HandleFunc("/admin/signout", guarded)
 	// The control plane serves the roles page; forward it so the dashboard's own port has it too.
 	mux.Handle("/agents", proxy)
 	mux.Handle("/agents/app.js", proxy)
@@ -166,7 +170,7 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 }
 
 func isAdminPath(path string) bool {
-	return path == "/api/v1/tenancy" || strings.HasPrefix(path, "/api/v1/tenancy/") ||
+	return path == "/admin/me" || path == "/api/v1/tenancy" || strings.HasPrefix(path, "/api/v1/tenancy/") ||
 		strings.HasPrefix(path, "/api/v1/control/") ||
 		strings.HasPrefix(path, "/api/v1/admin/") ||
 		path == "/api/v1/sessions/reset" ||
