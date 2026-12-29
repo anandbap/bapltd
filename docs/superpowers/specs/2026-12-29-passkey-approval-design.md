@@ -21,6 +21,9 @@ session, effect, resource and expiry, with replay rejected.
 2. If the control plane is unreachable, edge decides from past approvals, then Windows Hello.
 3. Offline tolerance is 10 minutes, configurable up to 4 hours. After that, deny.
 4. Offline: reuse exact past approvals; ask Windows Hello for anything new or risky.
+5. Any passkey provider that reports user verification is accepted: Bitwarden, a phone, Windows
+   Hello or a security key. This widens decision 4: offline, "Windows Hello" means the Windows
+   passkey prompt with whichever provider answers it.
 
 ## Goals
 
@@ -159,7 +162,9 @@ With passkey mode on, the typed code is refused everywhere **(my call for each r
 | `zsp policy-sign` | Passkey |
 | `dev-override on` | Passkey where the build allows overrides at all |
 
-The plan must start by listing every place that accepts a human approval, so none is missed.
+Planning found more paths than this table: the in-line step-up prompt, `trust` and `permissions`,
+and the egress and policy boundary approvals. They need a passkey too **(my call)**. The plan's
+Task 9 lists every path for the owner's review before changing any.
 
 ## Turning it on
 
@@ -178,12 +183,24 @@ approvals are refused until then. An install with no control plane keeps the typ
 - A revoked passkey or changed rule is not seen offline, for at most the window.
 - Expiry relies on the machine clock, which a standard Windows user cannot change by default.
 - The native prompt does not show the action.
+- The provider decides what counts as user verification. If a password manager counts an already
+  unlocked vault, software that controls the desktop might approve with a click. The owner chose
+  to accept any provider (decision 5). The synced flag is recorded in the audit trail.
+- A phone may not work without internet access. Not tested.
 
 ## Build order
 
 1. **Trial first:** a passkey enrolled in the browser with Windows Hello can be used from
-   `webauthn.dll` under the same RP ID. Not tested. If it fails, edge enrolls a second, native
-   passkey and the rest of the design holds.
+   `webauthn.dll` under the same RP ID. If it fails, edge enrolls a second, native passkey and
+   the rest of the design holds.
+
+   Result, 2026-12-29, on `localhost`, as the owner reported it: **passed with Bitwarden, not yet
+   tried with Windows Hello.** Bitwarden took the enrollment in the browser. The native call was
+   then answered from the phone, and the signature and user verification checked out. A real
+   host name over HTTPS is also untried.
+
+   The owner then chose to accept any provider (decision 5), and reported that with Bitwarden
+   as the default, choosing another option offers Windows Hello too.
 2. Control plane: registration, assertion, storage, pages.
 3. Signed bundle: mode, budget, keys. Lease limits.
 4. Edge: record verification, online approval, every other path.

@@ -1,6 +1,8 @@
 package policystore
 
 import (
+	"bap-edge/internal/passkey"
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -311,6 +313,21 @@ func encodeSensitivePaths(list []string) string {
 	return string(data)
 }
 
+// encodeApproverKeys is the canonical signed form: a JSON array sorted by credential ID.
+// Keep in sync with bap-controlplane/internal/policy.EncodeApproverKeys.
+func encodeApproverKeys(keys []passkey.Key) string {
+	if len(keys) == 0 {
+		return ""
+	}
+	sorted := append([]passkey.Key(nil), keys...)
+	sort.Slice(sorted, func(i, j int) bool { return bytes.Compare(sorted[i].CredentialID, sorted[j].CredentialID) < 0 })
+	data, err := json.Marshal(sorted)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // verifyBundleAgainstPin checks algorithm, key id, asset binding and the signature over every
 // enforcement-relevant field.
 func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest string) error {
@@ -336,6 +353,12 @@ func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest st
 	}
 	if enc := encodeSensitivePaths(b.SensitivePaths); enc != "" {
 		payload = append(payload, []byte("sensitive_paths="+enc+"\n")...)
+	}
+	if b.ApprovalMode != "" {
+		payload = append(payload, []byte("approval_mode="+b.ApprovalMode+"\n")...)
+	}
+	if enc := encodeApproverKeys(b.ApproverKeys); enc != "" {
+		payload = append(payload, []byte("approver_keys="+enc+"\n")...)
 	}
 	if b.ValidUntil != "" {
 		payload = append(payload, []byte("valid_until="+b.ValidUntil+"\n")...)

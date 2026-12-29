@@ -49,7 +49,7 @@ type PendingApproval struct {
 	ExpiresAt           time.Time `json:"expires_at"`
 	DecidedAt           time.Time `json:"decided_at,omitempty"`
 	DecidedBy           string    `json:"decided_by,omitempty"`
-	GrantID            string    `json:"grant_id,omitempty"`
+	GrantID             string    `json:"grant_id,omitempty"`
 	Command             string    `json:"command,omitempty"` // the shell command, empty for other requests
 	Workspace           string    `json:"workspace,omitempty"`
 	Shell               string    `json:"shell,omitempty"`

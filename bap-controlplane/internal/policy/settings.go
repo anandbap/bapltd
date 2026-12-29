@@ -39,6 +39,7 @@ type SettingsSnapshot struct {
 	Danger            DangerSnapshot           `json:"danger"`         // loosening options switched on per machine
 	ProgramExceptions []ProgramException       `json:"program_exceptions"`
 	SensitivePaths    []string                 `json:"sensitive_paths"`
+	ApprovalMode      string                   `json:"approval_mode"` // typed_code (default) | passkey
 }
 
 type persistedSettings struct {
@@ -58,6 +59,7 @@ type persistedSettings struct {
 
 	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
 	SensitivePaths    []string           `json:"sensitive_paths,omitempty"`
+	ApprovalMode      string             `json:"approval_mode,omitempty"`
 }
 
 // EnrolledAssetFor derives the asset id for an enrolled workstation: the hardware id it
@@ -161,6 +163,7 @@ func (s *Store) EnablePersistence(path string) error {
 	s.bundle.PermissionTiers = normalizePermissionTiers(ps.PermissionTiers)
 	s.bundle.ProgramExceptions = ps.ProgramExceptions
 	s.bundle.SensitivePaths = ps.SensitivePaths
+	s.bundle.ApprovalMode = ps.ApprovalMode
 	if ps.AssetOverrides != nil {
 		s.assetOverrides = ps.AssetOverrides
 	}
@@ -220,7 +223,7 @@ func (s *Store) saveSettingsLocked() error {
 		return nil
 	}
 	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, PermissionTiers: s.bundle.PermissionTiers, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
-		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles, ProgramExceptions: s.bundle.ProgramExceptions, SensitivePaths: s.bundle.SensitivePaths}
+		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles, ProgramExceptions: s.bundle.ProgramExceptions, SensitivePaths: s.bundle.SensitivePaths, ApprovalMode: s.bundle.ApprovalMode}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return err
@@ -367,6 +370,7 @@ func (s *Store) Settings() SettingsSnapshot {
 	out.PermissionSet = copyTiers(s.bundle.PermissionTiers)
 	out.ProgramExceptions = append([]ProgramException{}, s.bundle.ProgramExceptions...)
 	out.SensitivePaths = append([]string{}, s.bundle.SensitivePaths...)
+	out.ApprovalMode = effectiveApprovalMode(s.bundle.ApprovalMode)
 	for inst, a := range s.enrolledAssets {
 		out.EnrolledAssets[inst] = a
 	}

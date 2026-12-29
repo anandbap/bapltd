@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"bap-controlplane/internal/passkey"
 	"bap-controlplane/pkg/types"
 )
 
@@ -59,6 +60,12 @@ type Bundle struct {
 	// SensitivePaths are files a person approves before an agent changes them. Signed, omitted when empty.
 	SensitivePaths []string `json:"sensitive_paths,omitempty"`
 
+	// ApprovalMode is how a person approves a held request: "" means a typed code. ApproverKeys are
+	// the passkeys of the person this bundle was issued to, only in passkey mode. Signed, omitted
+	// when empty.
+	ApprovalMode string        `json:"approval_mode,omitempty"`
+	ApproverKeys []passkey.Key `json:"approver_keys,omitempty"`
+
 	// Asset-scoped Ed25519 signature (see CanonicalBundlePayload). Filled per sync response.
 	AssetID          string `json:"asset_id,omitempty"`
 	SigAlg           string `json:"sig_alg,omitempty"`
@@ -81,6 +88,8 @@ type SyncRequest struct {
 	InstalledAssetID    string `json:"installed_asset_id,omitempty"`
 	AgentVersion        string `json:"agent_version,omitempty"`
 	RiskTier            string `json:"risk_tier,omitempty"`
+	// User is who the workstation credential names; never read from the request body.
+	User string `json:"-"`
 }
 
 type SyncResponse struct {
@@ -120,6 +129,8 @@ type Store struct {
 
 	issuer   string                            // the address machines enrolled with (BAP_PUBLIC_URL); danger grants are bound to it
 	dangerOn map[string]map[string]DangerEntry // asset -> option -> who switched it on, until when
+
+	approverKeys func(user string) []passkey.Key // the passkeys sent in a person's bundle
 }
 
 // SetSigner enables asset-scoped Ed25519 signing of every sync response.
@@ -251,6 +262,7 @@ func (s *Store) updateLocked(cedarCode, schema string, killSwitch bool) Bundle {
 		PermissionTiers:       s.bundle.PermissionTiers,
 		ProgramExceptions:     s.bundle.ProgramExceptions,
 		SensitivePaths:        s.bundle.SensitivePaths,
+		ApprovalMode:          s.bundle.ApprovalMode,
 		Version:               newVersion,
 		Digest:                digest,
 		Signature:             sig,
@@ -351,7 +363,7 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 	}()
 
 	if s.bundle.KillSwitch {
-		signed := s.signedFor(s.applyAssetOverride(s.bundle, req.AssetID), req.AssetID)
+		signed := s.signedFor(s.withApprovers(s.applyAssetOverride(s.bundle, req.AssetID), req.User), req.AssetID)
 		return SyncResponse{
 			Directive: DirectiveKillSwitch,
 			Bundle:    &signed,
@@ -369,6 +381,7 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 			tb.PermissionTiers = s.bundle.PermissionTiers
 			tb.ProgramExceptions = s.bundle.ProgramExceptions
 			tb.SensitivePaths = s.bundle.SensitivePaths
+			tb.ApprovalMode = s.bundle.ApprovalMode
 			target = tb
 		}
 	}
@@ -377,7 +390,8 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 
 	// A client is only "current" when it already holds this exact version, digest AND a
 	// signed copy for its own asset (a stored copy signed for another asset is not current).
-	if s.maxPolicyAge == 0 && req.InstalledVersion == target.Version && req.InstalledDigest == target.Digest &&
+	// Passkeys change without the version changing, so in that mode every sync sends the bundle.
+	if s.maxPolicyAge == 0 && target.ApprovalMode == "" && req.InstalledVersion == target.Version && req.InstalledDigest == target.Digest &&
 		(s.signer == nil || (req.InstalledKeyID == s.signer.KeyID() && req.InstalledAssetID == req.AssetID)) {
 		return SyncResponse{
 			Directive:    DirectiveCurrent,
@@ -385,7 +399,7 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 		}
 	}
 
-	signed := s.signedFor(target, req.AssetID)
+	signed := s.signedFor(s.withApprovers(target, req.User), req.AssetID)
 	return SyncResponse{
 		Directive:    DirectiveUpdateRequired,
 		Bundle:       &signed,
