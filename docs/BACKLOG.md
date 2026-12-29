@@ -172,6 +172,10 @@ and hookless items.
     (`bap-edge/policy.cedar`), so it needs rules on arguments.
   - Signed program exceptions exist (program, arguments, owner, reason, expiry); a reason from the person asking
     was not found. Suggested first step: agents only.
+  - **People in `bapsh` (parked 2026-12-28):** a signed-in person works in `bapsh`, so BAP can ask the reason and
+    record the command. Needs an interactive prompt (today `-c` only), a human identity (the caller defaults to
+    `agent`) and rules for people. Voluntary first: run it there, give the reason once, and security matches its
+    alerts to the record. Making it required needs Windows to block the tools everywhere else.
 - Test and build approval for other languages; list every action of a command in its receipt (NEW-64; approvals
   per session are already counted by `bapedge zsp stats`).
 
