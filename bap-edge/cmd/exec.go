@@ -1475,7 +1475,7 @@ func RunExec(args []string) {
 				} else if grant != nil {
 					ec.zspGrantID = grant.GrantID
 					ec.zspApproval = approvalSourceFor(grant)
-					ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow)
+					ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow, liveApprovalLookup)
 				}
 			}
 
@@ -1812,7 +1812,7 @@ func RunExec(args []string) {
 		} else if grant != nil {
 			ec.zspGrantID = grant.GrantID
 			ec.zspApproval = approvalSourceFor(grant)
-			ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow)
+			ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow, liveApprovalLookup)
 			if !ec.decisionOnly {
 				executionAuthorization = authz.NewExecutionAuthorization(grant, zspChecks, workspaceRoot, ec.sessionID)
 			}

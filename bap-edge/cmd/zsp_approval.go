@@ -222,7 +222,7 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	if approve && !humanApprovalChallengeWithReader(p.SessionID, p.Actions, p.Resources, goal, reader) {
 		return fmt.Errorf("%w: interactive human approval challenge failed or no terminal is attached", authz.ErrHighRiskApprovalRequired)
 	}
-	req, grant, err := authz.DecidePendingApprovalReviewed(authz.ResolveZSPDir(), id, approve, *p)
+	req, grant, err := authz.DecidePendingApprovalReviewed(authz.ResolveZSPDir(), id, approve, approvalActor(), *p)
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,7 @@ func TestReviewListsTheRulesThatApprovedActions(t *testing.T) {
 	rows := []Row{
 		{SessionID: "sess-real-1", Executable: "go", Decision: "allow", Approval: "session", ApprovalDetail: detail, Time: at},
 		{SessionID: "sess-real-1", Executable: "go", Decision: "allow", Approval: "session", ApprovalDetail: detail, Time: at.Add(time.Minute)},
-		{SessionID: "sess-real-1", Executable: "go", Decision: "allow", Approval: "human", Time: at.Add(2 * time.Minute)},
+		{SessionID: "sess-real-1", Executable: "go", Decision: "allow", Approval: "human", ApprovalDetail: "one-time-approval request=req-9 approved_by=anand", Time: at.Add(2 * time.Minute)},
 	}
 	rep := Review(rows, ReviewOptions{})
 	if len(rep.RuleUses) != 1 {

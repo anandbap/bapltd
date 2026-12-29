@@ -255,7 +255,7 @@ func Review(rows []Row, opts ReviewOptions) *Report {
 			rep.Totals.Allowed++
 			if src := ApprovalSource(r); src != "" {
 				rep.ApprovedBy[src]++
-				if r.ApprovalDetail != "" {
+				if r.ApprovalDetail != "" && src != SourceHuman {
 					ruleUse(uses, src, r.ApprovalDetail, ts)
 				}
 			}

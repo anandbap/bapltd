@@ -37,7 +37,7 @@ func TestReviewedApprovalRejectsChangedRequestBeforeMinting(t *testing.T) {
 			if err := writeFileAtomic(approvalPath(dir, p.ID), raw, 0600); err != nil {
 				t.Fatal(err)
 			}
-			_, grant, err := DecidePendingApprovalReviewed(dir, p.ID, true, *reviewed)
+			_, grant, err := DecidePendingApprovalReviewed(dir, p.ID, true, "dev", *reviewed)
 			if !errors.Is(err, ErrApprovalChanged) || grant != nil {
 				t.Fatalf("changed request minted: %+v %v", grant, err)
 			}
@@ -56,11 +56,14 @@ func TestReviewedApprovalMintsOnlyOnceForUnchangedFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decided, grant, err := DecidePendingApprovalReviewed(dir, p.ID, true, *reviewed)
+	decided, grant, err := DecidePendingApprovalReviewed(dir, p.ID, true, "dev", *reviewed)
 	if err != nil || grant == nil || decided.Status != "approved" || grant.SessionID != reviewed.SessionID {
 		t.Fatalf("unchanged fixture refused: %+v %v", decided, err)
 	}
-	if _, second, err := DecidePendingApprovalReviewed(dir, p.ID, true, *reviewed); !errors.Is(err, ErrApprovalDecided) || second != nil {
+	if stored, _ := GetPendingApproval(dir, p.ID); stored.DecidedBy != "dev" {
+		t.Fatalf("approver not recorded: %+v", stored)
+	}
+	if _, second, err := DecidePendingApprovalReviewed(dir, p.ID, true, "dev", *reviewed); !errors.Is(err, ErrApprovalDecided) || second != nil {
 		t.Fatalf("review replay minted another grant: %+v %v", second, err)
 	}
 }
