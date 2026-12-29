@@ -72,12 +72,13 @@ func (s *Server) checkpointStores() map[string]checkpointCodec {
 	return map[string]checkpointCodec{"registry": s.registry, "policy": s.policyStore, "sessions": s.sessionStore,
 		"tokens": s.minter, "otc": s.otcStore, "governance": s.govStore, "escalations": s.escalationMgr,
 		"write_approvals": s.writeApprovals, "intents": s.intentMgr, "device_sign_ins": deviceSignIns{s},
-		"saas_bindings": s.saasTokenMgr, "step_ups": s.endpointMgr, "work_categories": customWorkCategories{s}, "access": s.access, "passkeys": s.passkeys}
+		"saas_bindings": s.saasTokenMgr, "step_ups": s.endpointMgr, "work_categories": customWorkCategories{s}, "access": s.access, "passkeys": s.passkeys,
+		"tenancy": s.tenancy}
 }
 
 // Stores added after checkpoints were first written. An older checkpoint lacks them, and they start
 // empty. Every other store must be present.
-var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true, "saas_bindings": true, "step_ups": true, "work_categories": true, "access": true, "passkeys": true}
+var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true, "saas_bindings": true, "step_ups": true, "work_categories": true, "access": true, "passkeys": true, "tenancy": true}
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.

@@ -90,7 +90,11 @@ type Event struct {
 	ZSPConcept          string   `json:"zsp_concept,omitempty"`
 	// KeyExchange is the TLS key exchange of the connection the action arrived on, set by the
 	// component that terminated it: the gateway for its events, otherwise the control plane (hash v6).
-	KeyExchange  string `json:"tls_key_exchange,omitempty"`
+	KeyExchange string `json:"tls_key_exchange,omitempty"`
+	// RealmID and EnclaveID say whose event this is (hash v7). Only Store.Stamp sets them: whatever a
+	// reporter sends is dropped.
+	RealmID      string `json:"realm_id,omitempty"`
+	EnclaveID    string `json:"enclave_id,omitempty"`
 	PreviousHash string `json:"previous_hash"`
 	EventHash    string `json:"event_hash"`
 }
@@ -107,6 +111,8 @@ type Store struct {
 	verifiedCount    int
 	verifiedHash     string
 	integrityFailure error
+	// Stamp sets the RealmID and EnclaveID of an event being ingested. Set it before serving.
+	Stamp func(*Event)
 }
 
 // AttachDB binds the durable authority_audit SQLite database so evicted events remain
@@ -296,6 +302,13 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		}
 		if ev.KeyExchange != "" {
 			ev.HashVersion = 6
+		}
+		ev.RealmID, ev.EnclaveID = "", ""
+		if s.Stamp != nil {
+			s.Stamp(&ev)
+		}
+		if ev.RealmID != "" || ev.EnclaveID != "" {
+			ev.HashVersion = 7
 		}
 
 		h := sha256.New()
@@ -504,5 +517,10 @@ func writeEventIdentity(h hash.Hash, ev Event) {
 		exchange, _ := json.Marshal(ev.KeyExchange)
 		h.Write([]byte("\x00bap-tls-key-exchange-v6\x00"))
 		h.Write(exchange)
+	}
+	if ev.HashVersion >= 7 {
+		tenant, _ := json.Marshal([]string{ev.RealmID, ev.EnclaveID})
+		h.Write([]byte("\x00bap-tenancy-v7\x00"))
+		h.Write(tenant)
 	}
 }

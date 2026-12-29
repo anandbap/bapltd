@@ -5,6 +5,8 @@ WORKDIR /app
 
 # Copy dependency manifests
 COPY bap-controlplane/go.mod bap-controlplane/go.sum* ./bap-controlplane/
+# The control plane's go.mod points at this sibling module.
+COPY bap-layers/ ./bap-layers/
 WORKDIR /app/bap-controlplane
 ENV GOTOOLCHAIN=auto
 RUN go mod download

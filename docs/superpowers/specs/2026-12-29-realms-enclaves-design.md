@@ -69,14 +69,15 @@ Each action maps to one or more controls. Each control gets a level, and the str
 3. No Realm entry for the control: `deny` (not permitted).
 4. `locked`: the stricter of the Realm level and the Enclave level.
 5. `default`: the Enclave level if set, never looser than the Realm's `floor`; otherwise the Realm level.
-6. A live exception replaces the result for its target.
+6. A live exception replaces the result for its target. It never lifts a denial from rules 1 to 3, or a
+   kill switch.
 
 An Enclave layer must exist and be signed, but a control it does not mention inherits the Realm's result.
 An Enclave entry for a control the Realm does not list permits nothing. In a deeper tree, only the Realm's
 direct children may loosen a `default` rule; lower levels only tighten.
 
 **Exceptions** are written only by a Realm admin and are part of the signed Realm layer:
-`{id, control, target (node or machine), level, reason, granted_by, expires_at}`. The narrowest target
+`{id, control, target (node or machine), level, reason, granted_by, granted_at, expires_at}`. The narrowest target
 wins (machine, then Enclave, then Realm); between equals, the stricter level. They last at most 24 hours
 for the five switch controls and 90 days for others.
 

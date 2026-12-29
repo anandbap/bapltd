@@ -45,6 +45,7 @@ import (
 	"bap-controlplane/internal/sandbox"
 	"bap-controlplane/internal/session"
 	"bap-controlplane/internal/syncstate"
+	"bap-controlplane/internal/tenancy"
 	"bap-controlplane/internal/workload"
 	"bap-controlplane/internal/writeapproval"
 	"bap-controlplane/pkg/jose"
@@ -142,6 +143,8 @@ type Server struct {
 	workloadIssuer *workload.Issuer
 	// passkeys holds enrolled passkeys and the approvals waiting on them.
 	passkeys *passkey.Store
+	// tenancy is the Realm, its Enclaves and which one every machine belongs to.
+	tenancy *tenancy.Store
 }
 
 type deviceAuthSession struct {
@@ -236,7 +239,9 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		},
 		mux:         http.NewServeMux(),
 		serverEpoch: session.GenerateSessionID("cp"),
+		tenancy:     tenancy.New(),
 	}
+	auditStore.Stamp = s.stampTenancy
 	// Agent instances outlive a restart: without this a redeploy would orphan every running agent.
 	if err := s.instances.Persist(sessStore.PersistenceDB()); err != nil {
 		log.Printf("[WARN] agent instance registry is in memory only: %v", err)
@@ -841,6 +846,7 @@ func (s *Server) policyEnrollment(instanceID, reportedAssetID string) types.Poli
 		reportedAssetID = "" // hostile or malformed: fall back to the derived id
 	}
 	out.PolicyAssetID = s.policyStore.BindEnrolledAsset(instanceID, reportedAssetID)
+	s.inheritTenancy(instanceID, out.PolicyAssetID)
 	if sg := s.policyStore.Signer(); sg != nil {
 		out.PolicyKeyID = sg.KeyID()
 		out.PolicyPublicKey = sg.PublicKeyB64()
