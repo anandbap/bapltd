@@ -268,6 +268,8 @@ Not in step 4: managed workload hosts receive no layers, so they are given no En
   `GET|POST /api/v1/tenancy/layer` and `/admin/me`. A test walks every registered route.
 - Changes are patches: a control set to null is inherited (Enclave) or no longer permitted (Realm). An
   Enclave write is checked against the Realm's limits and refused naming the control.
+- An Enclave admin may turn their kill switch on and add sensitive paths. Only a Realm admin may turn
+  it off or remove a path.
 - Exceptions: Realm admin only, with target, reason and expiry; revocable.
 - `cedar_forbid` cannot be written: machines do not evaluate layer Cedar yet.
 
