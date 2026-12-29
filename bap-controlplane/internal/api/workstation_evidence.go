@@ -61,4 +61,9 @@ func boundWorkstationEvidence(ev *audit.Event) {
 	ev.CallerHash = clipText(ev.CallerHash, maxEvidenceID)
 	ev.ParentPID, ev.ProcessPID = clipPID(ev.ParentPID), clipPID(ev.ProcessPID)
 	ev.PolicyEvalMs, ev.PreExecMs = clipMs(ev.PolicyEvalMs), clipMs(ev.PreExecMs)
+	if d := ev.LayerDecision; d != nil {
+		d.Level, d.Control, d.Source = clipText(d.Level, maxEvidenceID), clipText(d.Control, maxEvidenceID), clipText(d.Source, maxEvidenceID)
+		d.Node, d.ExceptionID = clipText(d.Node, maxEvidenceID), clipText(d.ExceptionID, maxEvidenceID)
+		d.Next = clipText(d.Next, maxEvidenceText)
+	}
 }

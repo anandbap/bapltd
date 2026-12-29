@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bap-controlplane/pkg/types"
+	"bap-layers"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -93,10 +94,13 @@ type Event struct {
 	KeyExchange string `json:"tls_key_exchange,omitempty"`
 	// RealmID and EnclaveID say whose event this is (hash v7). Only Store.Stamp sets them: whatever a
 	// reporter sends is dropped.
-	RealmID      string `json:"realm_id,omitempty"`
-	EnclaveID    string `json:"enclave_id,omitempty"`
-	PreviousHash string `json:"previous_hash"`
-	EventHash    string `json:"event_hash"`
+	RealmID   string `json:"realm_id,omitempty"`
+	EnclaveID string `json:"enclave_id,omitempty"`
+	// LayerDecision is what the policy layers decided for this action and why (hash v8). The
+	// component that decided reports it.
+	LayerDecision *layers.Record `json:"layer_decision,omitempty"`
+	PreviousHash  string         `json:"previous_hash"`
+	EventHash     string         `json:"event_hash"`
 }
 
 type Store struct {
@@ -310,6 +314,10 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		if ev.RealmID != "" || ev.EnclaveID != "" {
 			ev.HashVersion = 7
 		}
+		ev.LayerDecision = copyRecord(ev.LayerDecision)
+		if ev.LayerDecision != nil {
+			ev.HashVersion = 8
+		}
 
 		h := sha256.New()
 		h.Write([]byte(ev.PreviousHash))
@@ -329,6 +337,7 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		s.events = append(s.events, ev)
 		acceptedCopy := ev
 		acceptedCopy.DefenseObservations = append([]types.DefenseObservation(nil), ev.DefenseObservations...)
+		acceptedCopy.LayerDecision = copyRecord(ev.LayerDecision)
 		accepted = append(accepted, acceptedCopy)
 	}
 
@@ -355,6 +364,7 @@ func (s *Store) List(limit int) []Event {
 		copy(result, s.events[start:])
 		for i := range result {
 			result[i].DefenseObservations = append([]types.DefenseObservation(nil), result[i].DefenseObservations...)
+			result[i].LayerDecision = copyRecord(result[i].LayerDecision)
 		}
 		return result
 	}
@@ -385,6 +395,7 @@ func (s *Store) List(limit int) []Event {
 	result = append(result, prefix...)
 	for _, ev := range s.events {
 		ev.DefenseObservations = append([]types.DefenseObservation(nil), ev.DefenseObservations...)
+		ev.LayerDecision = copyRecord(ev.LayerDecision)
 		result = append(result, ev)
 	}
 	return result
@@ -414,6 +425,7 @@ func (s *Store) ListBySession(sessionID string) []Event {
 	for _, ev := range s.events {
 		if ev.SessionID == sessionID {
 			ev.DefenseObservations = append([]types.DefenseObservation(nil), ev.DefenseObservations...)
+			ev.LayerDecision = copyRecord(ev.LayerDecision)
 			result = append(result, ev)
 		}
 	}
@@ -523,4 +535,18 @@ func writeEventIdentity(h hash.Hash, ev Event) {
 		h.Write([]byte("\x00bap-tenancy-v7\x00"))
 		h.Write(tenant)
 	}
+	if ev.HashVersion >= 8 {
+		decision, _ := json.Marshal(ev.LayerDecision)
+		h.Write([]byte("\x00bap-layer-decision-v8\x00"))
+		h.Write(decision)
+	}
+}
+
+// copyRecord keeps a caller from changing a stored, already hashed decision.
+func copyRecord(r *layers.Record) *layers.Record {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	return &c
 }

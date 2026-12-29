@@ -965,6 +965,7 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		CallerBinary:        ec.callerBinary,
 		CallerHash:          ec.callerHash,
 	}
+	entry.LayerDecision = ec.commandLayerDecision(entry.PolicyDecision)
 	if ec.authorizerMS != nil {
 		entry.PolicyEvalMs = *ec.authorizerMS
 	}
