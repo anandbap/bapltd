@@ -262,6 +262,9 @@ func CanonicalBundlePayload(b Bundle, assetID string) []byte {
 	if enc := EncodeProgramExceptions(b.ProgramExceptions); enc != "" {
 		payload += "program_exceptions=" + enc + "\n"
 	}
+	if enc := EncodeSensitivePaths(b.SensitivePaths); enc != "" {
+		payload += "sensitive_paths=" + enc + "\n"
+	}
 	if b.ValidUntil != "" {
 		payload += "valid_until=" + b.ValidUntil + "\n"
 	}

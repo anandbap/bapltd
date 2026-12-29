@@ -296,6 +296,21 @@ func encodeProgramExceptions(list []ProgramException) string {
 	return string(data)
 }
 
+// encodeSensitivePaths is the canonical signed form: a sorted JSON array.
+// Keep in sync with bap-controlplane/internal/policy.EncodeSensitivePaths.
+func encodeSensitivePaths(list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	sorted := append([]string(nil), list...)
+	sort.Strings(sorted)
+	data, err := json.Marshal(sorted)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // verifyBundleAgainstPin checks algorithm, key id, asset binding and the signature over every
 // enforcement-relevant field.
 func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest string) error {
@@ -318,6 +333,9 @@ func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest st
 	}
 	if enc := encodeProgramExceptions(b.ProgramExceptions); enc != "" {
 		payload = append(payload, []byte("program_exceptions="+enc+"\n")...)
+	}
+	if enc := encodeSensitivePaths(b.SensitivePaths); enc != "" {
+		payload = append(payload, []byte("sensitive_paths="+enc+"\n")...)
 	}
 	if b.ValidUntil != "" {
 		payload = append(payload, []byte("valid_until="+b.ValidUntil+"\n")...)

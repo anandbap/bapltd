@@ -63,6 +63,12 @@ func TestSensitiveFloorAndExactResource(t *testing.T) {
 func TestSensitiveListUnreadableRefuses(t *testing.T) {
 	_, ws := batchFixture(t)
 	previous := CompanySensitivePaths
+	CompanySensitivePaths = func() ([]string, error) { return []string{"deploy/prod.yml", "infra/"}, nil }
+	for p, want := range map[string]bool{"deploy/prod.yml": true, "Infra/main.tf": true, "deploy/test.yml": false} {
+		if _, got, err := SensitiveFile(p, ws, ws); err != nil || got != want {
+			t.Errorf("%s: sensitive = %v (%v), want %v", p, got, err, want)
+		}
+	}
 	CompanySensitivePaths = func() ([]string, error) { return nil, errors.New("expired") }
 	t.Cleanup(func() { CompanySensitivePaths = previous })
 	action, _, _ := ResolveZSPActionAndResource("", "", "", "Write", "main.go", ws)

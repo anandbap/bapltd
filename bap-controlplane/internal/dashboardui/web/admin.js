@@ -226,6 +226,7 @@
         renderGrantRules(data);
         renderPermissions(data);
         renderExceptions(data);
+        renderSensitive(data);
         renderDanger(data);
         loadSuggestions();
       }
@@ -329,6 +330,44 @@
     var id = b && b.getAttribute && b.getAttribute('data-pe-remove');
     if (!id || !root.confirm('Remove the exception "' + id + '"?')) return Promise.resolve();
     return saveException({remove: id});
+  }
+  var spBusy = false;
+  function spControls() {
+    var allow = authorized() && !spBusy;
+    $('spAdd').disabled = !allow;
+    Array.prototype.forEach.call($('spList').querySelectorAll ? $('spList').querySelectorAll('button') : [], function (el) { el.disabled = !allow; });
+  }
+  function renderSensitive(data) {
+    if (!data || !$('spList')) return;
+    var list = data.sensitive_paths || [];
+    $('spList').innerHTML = list.map(function (p) {
+      return '<div style="display:flex;gap:12px;align-items:center;justify-content:space-between;margin:8px 0">' +
+        '<code>' + esc(p) + '</code><button class="btn" data-sp-remove="' + esc(p) + '">Remove</button></div>';
+    }).join('');
+    showMessage('spStatus', list.length ? list.length + ' added path(s).' : 'Only the built-in CI files.');
+    spControls();
+  }
+  function saveSensitive(body) {
+    if (!authorized() || spBusy) return Promise.resolve();
+    var run = epoch;
+    spBusy = true; spControls(); showMessage('spStatus', 'Saving...');
+    return post('/api/v1/admin/policy/settings', {sensitive_path: body}).then(function (data) {
+      if (run !== epoch) return;
+      if (!data || !data.sensitive_paths) throw new Error((data && (data.error || data.message)) || 'the control plane did not confirm the change');
+      renderSensitive(data);
+      if (body.add) $('spPath').value = '';
+    }).catch(function (err) { if (run === epoch) showMessage('spStatus', 'Not saved: ' + err.message); })
+      .finally(function () { if (run === epoch) { spBusy = false; spControls(); } });
+  }
+  function addSensitive() {
+    var path = $('spPath').value.trim();
+    return path ? saveSensitive({add: path}) : Promise.resolve();
+  }
+  function onSensitiveClick(event) {
+    var b = event.target && event.target.closest ? event.target.closest('button') : event.target;
+    var path = b && b.getAttribute && b.getAttribute('data-sp-remove');
+    if (!path || !root.confirm('Stop asking before an agent changes "' + path + '"?')) return Promise.resolve();
+    return saveSensitive({remove: path});
   }
   var sugKinds = {loosen: 'Prompts keep coming', review: 'High risk: review', tighten: 'Review: possible misuse'};
   function renderSuggestions(data) {
@@ -573,6 +612,7 @@
     dangerData = null; dangerBusy = false; if ($('dzAsset')) { $('dzInfo').innerHTML = ''; $('dzAsset').innerHTML = ''; $('dzOption').innerHTML = ''; $('dzAccept').checked = false; showMessage('dzStatus', 'Not loaded.'); }
     refreshEventsView();
     peBusy = false; if ($('peList')) { $('peList').innerHTML = ''; showMessage('peStatus', 'Not loaded.'); }
+    spBusy = false; if ($('spList')) { $('spList').innerHTML = ''; showMessage('spStatus', 'Not loaded.'); }
     if ($('permSuggestions')) { $('permSuggestions').innerHTML = ''; showMessage('permSuggestStatus', 'Not loaded.'); }
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
@@ -592,6 +632,7 @@
       if ($('permSuggestRefresh')) $('permSuggestRefresh').addEventListener('click', loadSuggestions);
       if ($('permSuggestions')) $('permSuggestions').addEventListener('click', onSuggestClick);
       if ($('peList')) { $('peAdd').addEventListener('click', addException); $('peList').addEventListener('click', onExceptionClick); }
+      if ($('spList')) { $('spAdd').addEventListener('click', addSensitive); $('spList').addEventListener('click', onSensitiveClick); }
       if ($('waSave')) $('waSave').addEventListener('click', saveWriteApproval);
       if ($('grList')) { $('grEnforce').addEventListener('change', onGrantEnforce); $('grAdd').addEventListener('click', addGrantRule); $('grList').addEventListener('click', onGrantRemove); }
       if ($('dzAsset')) {

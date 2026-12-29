@@ -602,6 +602,17 @@
             </div>
             <p id="peStatus" role="status" aria-live="polite">Not loaded.</p>
           </section>
+          <section class="panel" aria-labelledby="spHeading">
+            <h2 id="spHeading">Sensitive paths</h2>
+            <p>An agent's change to these files needs a person. CI workflows, CI actions and CODEOWNERS are always included. Give a file, or a folder ending in /, relative to the project. Entries apply to every repository on every machine.</p>
+            <p><b>Before adding the first one, update BAP on every machine:</b> an older version rejects the signed policy and blocks all commands.</p>
+            <div id="spList"></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+              <label>Path <input id="spPath" placeholder="deploy/prod.yml or infra/" style="width:260px"></label>
+              <button class="btn" id="spAdd">Add path</button>
+            </div>
+            <p id="spStatus" role="status" aria-live="polite">Not loaded.</p>
+          </section>
           <section class="panel" aria-labelledby="promptHeading">
             <h2 id="promptHeading">Prompt reporting</h2>
             <p>Controls whether the text of user prompts is reported to this control plane. It applies to the whole fleet, is signed with the policy bundle, and reaches machines on their next policy sync. It cannot be changed from a workstation.</p>
@@ -1580,6 +1591,8 @@
     if (wk.length) out.push('<h3>Refusals by cause</h3>' + revTable(['Cause', 'Refusals'], wk.map(function (k) { return '<tr><td>' + esc(k.replace(/_/g, ' ')) + '</td><td>' + why[k] + '</td></tr>'; })));
     var lay = r.events_by_reporting_layer || {}, lk = Object.keys(lay).sort();
     if (lk.length) out.push('<h3>Where actions were seen</h3>' + revTable(['Reporting layer', 'Actions'], lk.map(function (k) { return '<tr><td>' + esc(k || '(unlabeled)') + '</td><td>' + lay[k] + '</td></tr>'; })));
+    var well = r.went_well || [];
+    if (well.length) out.push('<h3>What went well</h3><ul>' + well.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>');
     var fs = (r.findings || []).map(function (f) { return '<tr><td><span class="hist-chip ' + (f.severity === 'warn' ? 'warn' : '') + '">' + esc(f.severity) + '</span></td><td>' + esc(String(f.kind).replace(/_/g, ' ')) + (f.session_id ? '<br><small class="mono">' + esc(String(f.session_id).slice(0, 12)) + '</small>' : '') + '</td><td>' + esc(f.detail) + (f.suggest ? '<br><small>→ ' + esc(f.suggest) + '</small>' : '') + '</td></tr>'; });
     out.push('<h3>Suspected misses and mistakes (' + fs.length + ')</h3>' + (fs.length ? revTable(['Severity', 'Kind', 'Evidence and next step'], fs) : '<div class="pending">None found in this window. See the limits below.</div>'));
     var ss = (r.sessions || []).filter(function (s) { return !s.fixture; }).slice(0, 50).map(function (s) { return '<tr data-hist-session="' + esc(s.session_id) + '" tabindex="0"><td class="mono">' + esc(String(s.session_id).slice(0, 12)) + '</td><td>' + esc(s.source || '') + '</td><td>' + s.events + '</td><td>' + s.allowed + '</td><td>' + s.blocked + '</td><td>' + esc((s.reporting_layers || []).join(', ')) + '</td><td>' + esc(String(s.last).replace('T', ' ').slice(0, 19)) + '</td></tr>'; });

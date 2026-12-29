@@ -44,10 +44,11 @@ async function main() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../bap-controlplane/internal/dashboardui/web/admin.js'), 'utf8'), ctx);
   const deps = {
     isAdmin:()=>admin, isLive:()=>live, requireAdminLogin() {}, onDecision(){changed++;},
-    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode, grant_rules:grantRules} : url.includes('recommendations') ? {recommendations:[recommendation]} : url.includes('escalation') ? fixture : policy; },
+    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode, grant_rules:grantRules, sensitive_paths:['<b>.yml']} : url.includes('recommendations') ? {recommendations:[recommendation]} : url.includes('escalation') ? fixture : policy; },
     async apiFetch(url, options) {
       const body = options.body ? JSON.parse(options.body) : null; calls.push({url, body});
       if (url.endsWith('/policy/settings')) {
+        if (body.sensitive_path) return {json:async()=>({sensitive_paths:body.sensitive_path.add ? [body.sensitive_path.add] : []})};
         if (body.grant_rules) { grantRules = body.grant_rules; return {json:async()=>({grant_rules:grantRules})}; }
         if (failPromptSave) throw new Error('HTTP 403: unauthorized');
         if (!unconfirmedPromptSave) promptMode = body.prompt_capture;
@@ -87,6 +88,13 @@ async function main() {
   assert.equal(promptRadios.find(r => r.checked).value, 'required');
   assert.ok(promptRadios.every(r => !r.disabled));
   assert.equal(el('promptSave').disabled, true, 'Loaded unchanged setting cannot be saved');
+  assert.match(el('spList').innerHTML, /&lt;b&gt;\.yml/, 'sensitive paths are shown escaped');
+  el('spPath').value = ' infra/ ';
+  await el('spAdd').events.click();
+  assert.deepEqual(calls.pop().body, {sensitive_path:{add:'infra/'}});
+  await el('spList').events.click({target:{getAttribute:() => 'infra/'}});
+  assert.deepEqual(calls.pop().body, {sensitive_path:{remove:'infra/'}});
+  assert.equal(el('spList').innerHTML, '');
   selectPromptMode('off');
   assert.equal(el('promptSave').disabled, false);
   failPromptSave = true;
