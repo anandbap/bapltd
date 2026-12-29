@@ -338,17 +338,26 @@ $interceptorBin = Join-Path $binDir "interceptor.exe"
 Deploy-BinarySafe -SourcePath $interceptorBin -DestinationPath (Join-Path $claudeHooksDir "interceptor.exe") -DisplayName "claude interceptor.exe"
 
 $claudeSettingsPath = Join-Path $claudeHome "settings.json"
-$claudeSettings = [ordered]@{
-    hooks = [ordered]@{
-        SessionStart     = @(@{ hooks = @(@{ type = "command"; command = (Join-Path $claudeHooksDir "interceptor.exe") }) })
-        UserPromptSubmit = @(@{ hooks = @(@{ type = "command"; command = (Join-Path $claudeHooksDir "interceptor.exe") }) })
-        PreToolUse       = @(@{ matcher = "*"; hooks = @(@{ type = "command"; command = (Join-Path $claudeHooksDir "interceptor.exe") }) })
-        PostToolUse      = @(@{ matcher = "mcp__.*"; hooks = @(@{ type = "command"; command = (Join-Path $claudeHooksDir "interceptor.exe") }) })
-        PostToolUseFailure = @(@{ matcher = "mcp__.*"; hooks = @(@{ type = "command"; command = (Join-Path $claudeHooksDir "interceptor.exe") }) })
-        SessionEnd       = @(@{ hooks = @(@{ type = "command"; command = (Join-Path $claudeHooksDir "interceptor.exe") }) })
-    }
+# args makes Claude Code start the program directly. Without it the command goes through Git Bash,
+# which eats the backslashes, and the hook silently never runs.
+$claudeHook = @{ type = "command"; command = ((Join-Path $claudeHooksDir "interceptor.exe") -replace '\\', '/'); args = @() }
+$bapClaudeHooks = [ordered]@{
+    SessionStart       = @(@{ hooks = @($claudeHook) })
+    UserPromptSubmit   = @(@{ hooks = @($claudeHook) })
+    PreToolUse         = @(@{ matcher = "*"; hooks = @($claudeHook) })
+    PostToolUse        = @(@{ matcher = "mcp__.*"; hooks = @($claudeHook) })
+    PostToolUseFailure = @(@{ matcher = "mcp__.*"; hooks = @($claudeHook) })
+    SessionEnd         = @(@{ hooks = @($claudeHook) })
 }
-$claudeSettings | ConvertTo-Json -Depth 5 | Set-Content -Path $claudeSettingsPath -Encoding UTF8
+# Keep the person's other settings; only the hooks are ours.
+$claudeSettings = [pscustomobject]@{}
+if (Test-Path $claudeSettingsPath) {
+    Copy-Item -LiteralPath $claudeSettingsPath -Destination "$claudeSettingsPath.bak" -Force
+    $existing = Get-Content -LiteralPath $claudeSettingsPath -Raw | ConvertFrom-Json
+    if ($existing) { $claudeSettings = $existing }
+}
+$claudeSettings | Add-Member -NotePropertyName hooks -NotePropertyValue $bapClaudeHooks -Force
+$claudeSettings | ConvertTo-Json -Depth 32 | Set-Content -Path $claudeSettingsPath -Encoding UTF8
 Write-Host "[+] Claude Code global hooks active in $claudeSettingsPath" -ForegroundColor Green
 
 # 5. Global Google Antigravity Plugin & MCP Configuration

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -49,8 +50,9 @@ func checkHookCommands(files []string, lookPath func(string) (string, error)) []
 		var doc struct {
 			Hooks map[string][]struct {
 				Hooks []struct {
-					Type    string `json:"type"`
-					Command string `json:"command"`
+					Type    string          `json:"type"`
+					Command string          `json:"command"`
+					Args    json.RawMessage `json:"args"`
 				} `json:"hooks"`
 			} `json:"hooks"`
 		}
@@ -69,7 +71,12 @@ func checkHookCommands(files []string, lookPath func(string) (string, error)) []
 					if (h.Type != "" && h.Type != "command") || cmd == "" || strings.ContainsAny(cmd, "$%") {
 						continue
 					}
-					if why := resolveHookCommand(cmd, lookPath); why != "" {
+					why := resolveHookCommand(cmd, lookPath)
+					// Without args, Claude Code hands the command to Git Bash, so a file that exists still never runs.
+					if why == "" && runtime.GOOS == "windows" && h.Args == nil && strings.Contains(cmd, `\`) && !strings.HasPrefix(cmd, `"`) {
+						why = "Git Bash removes the backslashes, so it cannot run"
+					}
+					if why != "" {
 						out = append(out, hookProblem{Settings: f, Event: event, Command: cmd, Why: why})
 					}
 				}
@@ -104,7 +111,7 @@ func hookCommandLines(problems []hookProblem, checked int) []string {
 	if len(problems) == 0 {
 		return []string{fmt.Sprintf("    OK - every hook command in %d settings file(s) resolves to a file", checked)}
 	}
-	lines := []string{fmt.Sprintf("    MISSING - %d hook command(s) do not exist, so those hooks fail silently and nothing is recorded:", len(problems))}
+	lines := []string{fmt.Sprintf("    MISSING - %d hook command(s) cannot run, so those hooks fail silently and nothing is recorded:", len(problems))}
 	for _, p := range problems {
 		lines = append(lines, fmt.Sprintf("      - %s: %s (%s) in %s", p.Event, p.Command, p.Why, p.Settings))
 	}
@@ -120,7 +127,7 @@ func hookCommandFindings(problems []hookProblem) []history.Finding {
 		out = append(out, history.Finding{
 			Severity: history.SeverityWarn,
 			Kind:     "hook_command_missing",
-			Detail:   fmt.Sprintf("the %s hook runs %s, which does not exist (%s); that hook fails silently and its events are never recorded (%s)", p.Event, p.Command, p.Why, p.Settings),
+			Detail:   fmt.Sprintf("the %s hook runs %s, which cannot run (%s); that hook fails silently and its events are never recorded (%s)", p.Event, p.Command, p.Why, p.Settings),
 			Suggest:  "reinstall the integration (`bapedge setup`) or point the hook at an adapter that exists",
 		})
 	}

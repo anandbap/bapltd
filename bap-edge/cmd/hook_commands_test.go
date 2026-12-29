@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -44,9 +45,18 @@ func TestExistingHookCommandIsNotReported(t *testing.T) {
 	if err := os.WriteFile(adapter, []byte("x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	settings := writeSettings(t, dir, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":`+jsonString(adapter)+`}]}]}}`)
+	settings := writeSettings(t, dir, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":`+jsonString(adapter)+`,"args":[]}]}]}}`)
 	if got := checkHookCommands([]string{settings}, noPath); len(got) != 0 {
 		t.Fatalf("an existing hook command was reported: %+v", got)
+	}
+	// The same file without args goes through Git Bash on Windows, which cannot run it.
+	shelled := writeSettings(t, t.TempDir(), `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":`+jsonString(adapter)+`}]}]}}`)
+	want := 0
+	if runtime.GOOS == "windows" {
+		want = 1
+	}
+	if got := checkHookCommands([]string{shelled}, noPath); len(got) != want {
+		t.Fatalf("a backslash path run by a shell: got %+v, want %d problem(s)", got, want)
 	}
 	if lines := strings.Join(hookCommandLines(nil, 1), "\n"); !strings.Contains(lines, "OK") {
 		t.Errorf("a clean result must be visible: %s", lines)
