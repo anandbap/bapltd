@@ -83,6 +83,46 @@ Status: not started (2026-12-25).
 
 Status: proposed, not approved (2026-12-25). Each company picks which kinds of command need a person.
 
+## Access to outside services (from the Keycard comparison)
+
+Compared on 2026-12-28 with [Keycard's docs](https://docs.keycard.ai/llms.txt): the main concept pages and a few
+guides, not all of them.
+
+**Done or started 2026-12-28**
+- Done: the stand-in credential exchange refuses (501) instead of returning BAP's own token under a service's
+  name.
+- Cloud access design: [ADR-018](adr/ADR-018-Cloud-Access-Through-Token-Trust.md), proposed, needs decisions.
+- Keycard ratings in [vendor_capability_taxonomy.json](vendor_capability_taxonomy.json) and the dashboard
+  corrected.
+
+**Next, to decide after those**
+- One resource catalog: each API and MCP server registered once, with how its credentials are issued. Today they
+  are spread over the gateway's `--apis` file, `BAP_MCP_CONFIG`, two environment variables and grant rules.
+- Per-user access to GitHub, Slack and Google, if customers need it: stored consent, encrypted refresh tokens,
+  refresh and per-person revocation, including agents that run while the person is away. Today the gateway uses
+  one shared token per service. BAP would then hold long-lived user credentials.
+- MCP gateway: several servers on one gateway, and per-tool rules in Cedar rather than a separate allow list.
+- Workload sign-in with ordinary OIDC tokens (AWS, Azure, GCP, GitHub Actions). Today only SPIFFE JWT-SVIDs.
+
+- Policy history and restore: earlier versions of the grant rules can be listed and put back.
+
+**Deferred**
+- Several isolated zones (own keys, rules, administrators) in one deployment. Cheaper to decide early.
+- User and group sync (SCIM).
+- MCP dynamic client registration.
+- Audit export in OCSF to object storage (BAP has a SIEM exporter in CEF).
+
+**Decided against**
+- A default rule that lets every signed-in user reach every resource.
+
+## Hook records show as UNCLASSIFIED
+
+Status: not started (2026-12-28). `recordNativeDefenseDecision` (`bap-edge/cmd/defense_observation.go`) writes
+one record per tool call with decision `observed`, no tool name or command, and the real allow or deny only
+inside `defense_observations`. The calls summary counts `observed` as unrecognized, so every hooked call adds
+an UNCLASSIFIED row and hides the hook's verdict. Fix: join the hook record to its action, or have it carry
+the tool name and verdict, without counting one action twice.
+
 ## Ready now
 
 No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and the ticket files.

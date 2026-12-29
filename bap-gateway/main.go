@@ -3,15 +3,12 @@ package main
 import (
 	"bap-gateway/internal/egress"
 	"bap-gateway/internal/httptransport"
-	"bap-gateway/internal/tokenexchange"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -19,7 +16,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -33,7 +29,7 @@ import (
 type GatewayConfig struct {
 	Port         int
 	ControlPlane string
-	// SecretKey signs the downstream credentials this gateway brokers. It is
+	// SecretKey is no longer used: the gateway issues no downstream credentials. It is
 	// never used to verify grants: those verify with the issuer's public keys.
 	SecretKey string
 	// Issuer is the expected grant issuer; empty means the control plane's
@@ -161,7 +157,7 @@ Common Flags for 'start' / 'serve':
                        needs --tls-cert here, not a TLS terminator in front
   --min-assurance <l>  Refuse grants whose instance assurance is below label|process|isolated|attested
                        (default: $BAP_GATEWAY_MIN_ASSURANCE; a grant with no assurance counts as label)
-  --secret <key>       Signing secret for brokered downstream credentials (never used for grants)
+  --secret <key>       Unused; accepted so existing launch scripts keep working
   --consume            Spend grant uses at the control plane via RFC 7662 introspection (default: true)
                        With --consume=false the gateway verifies offline and accepts each grant once
 
@@ -264,7 +260,7 @@ func runStart(args []string) {
 	if envSec := os.Getenv("BAP_SECRET_KEY"); envSec != "" {
 		defaultSecret = envSec
 	}
-	secret := fs.String("secret", defaultSecret, "Signing secret for brokered downstream credentials")
+	secret := fs.String("secret", defaultSecret, "Unused")
 	audience := fs.String("audience", os.Getenv("BAP_GATEWAY_AUDIENCE"), "This gateway's resource identifier (RFC 8707)")
 	issuer := fs.String("issuer", os.Getenv("BAP_GRANT_ISSUER"), "Trusted grant issuer (default: control plane metadata)")
 	issuerJWKS := fs.String("issuer-jwks", os.Getenv("BAP_GRANT_ISSUER_JWKS"), "File or URL of the issuer's JWKS")
@@ -394,9 +390,8 @@ func runStart(args []string) {
 	mux.HandleFunc("/api/v1/egress", pepEgressGuard(cfg, egressNext))
 	mux.HandleFunc("/egress/", pepEgressGuard(cfg, egressNext))
 
-	// Ephemeral JIT Token Brokering & Single-Use Grant Exchange Gateway (BAP-563)
-	exchangeGw := tokenexchange.NewTokenExchangeGateway(cfg.SecretKey)
-	mux.HandleFunc("/api/v1/egress/exchange", handleTokenExchange(cfg, exchangeGw))
+	// Kept so a caller is told why, instead of a 404.
+	mux.HandleFunc("/api/v1/egress/exchange", handleCredentialExchange(cfg))
 
 	addr := fmt.Sprintf("%s:%d", listenHost, cfg.Port)
 	log.Printf("===============================================================================")
@@ -1051,140 +1046,14 @@ func handleEgressProxy(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// TokenExchangeRequest represents the body payload for JIT downstream credential brokering (BAP-563)
-type TokenExchangeRequest struct {
-	Service    string `json:"service"`
-	TargetEnv  string `json:"target_env"`
-	TaskID     string `json:"task_id"`
-	GrantToken string `json:"grant_token,omitempty"`
-}
-
-// credentialExchangeAction is the action a grant must cover to be exchanged for a downstream
-// credential. The resource is credential://<service>/<target environment>.
-const credentialExchangeAction = "credential.exchange"
-
-const maxExchangeBody = 64 << 10
-
-var targetEnvPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-
-// handleTokenExchange verifies a BAP grant for the requested service and environment, uses it up,
-// and brokers an ephemeral downstream token
-func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExchangeGateway) http.HandlerFunc {
+// handleCredentialExchange refuses every request: BAP issues no credential for another service.
+// The request is not read, so no grant is spent. See docs/adr/ADR-018 for the planned cloud access.
+func handleCredentialExchange(cfg GatewayConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		cfg := cfg.observedAt(r)
-		if r.Method != http.MethodPost {
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
-				"error":   "MethodNotAllowed",
-				"message": "Only POST is supported for JIT token exchange",
-			})
-			return
-		}
-
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxExchangeBody))
-		if err != nil {
-			writeUnreadableRequest(w, err)
-			return
-		}
-		var req TokenExchangeRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error":   "InvalidPayload",
-				"message": "Malformed JSON payload: " + err.Error(),
-			})
-			return
-		}
-
-		grantToken := grantToken(r)
-		if grantToken == "" {
-			grantToken = req.GrantToken
-		}
-
-		sessID := r.Header.Get("X-BAP-Session-ID")
-
-		if grantToken == "" {
-			emitGatewayAuditWithTenant(cfg, sessID, "rogue-agent", "unknown", "/api/v1/egress/exchange", r.Method, "deny",
-				"BLOCKED: Missing BAP Grant for JIT token exchange", "", req.Service, time.Since(start).Milliseconds(), 401)
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error":         "AccessDenied",
-				"pep_decision":  "DENY",
-				"message":       "Missing BAP grant for JIT credential exchange",
-				"required_auth": "Authorization: DPoP <bap_grant> with a DPoP proof (RFC 9449)",
-			})
-			return
-		}
-
-		service := strings.ToLower(strings.TrimSpace(req.Service))
-		targetEnv := strings.ToLower(strings.TrimSpace(req.TargetEnv))
-		resource := "credential://" + service + "/" + targetEnv
-		deny := func(status int, reason string) {
-			emitGatewayAuditWithTenant(cfg, sessID, "agent", "token-broker", "/api/v1/egress/exchange", r.Method, "deny",
-				"BROKERING DENIED: "+reason, "", resource, time.Since(start).Milliseconds(), status)
-			writeJSON(w, status, map[string]any{
-				"error":        "Forbidden",
-				"pep_decision": "DENY",
-				"message":      reason,
-			})
-		}
-
-		// A request that could never be brokered is refused before the grant is used.
-		if !tokenexchange.ApprovedService(service) {
-			deny(http.StatusForbidden, fmt.Sprintf("%v: %q", tokenexchange.ErrUnapprovedService, req.Service))
-			return
-		}
-		if !targetEnvPattern.MatchString(targetEnv) {
-			deny(http.StatusBadRequest, "target_env must be 1 to 32 letters, digits or hyphens")
-			return
-		}
-
-		var requestDigest string
-		if cfg.UseConsume {
-			r.Body = io.NopCloser(bytes.NewReader(raw))
-			if requestDigest, err = digestRequest(r, resource); err != nil {
-				writeUnreadableRequest(w, err)
-				return
-			}
-		}
-		// The gateway names the action and resource, and the grant must cover both.
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		valid, claims, err := validateGrantWithDetails(cfg, r, grantToken, credentialExchangeAction, resource, sessID, requestDigest)
-		if !valid || err != nil {
-			reason := "Invalid, expired, or replayed BAP Grant"
-			if err != nil {
-				reason = err.Error()
-			}
-			status := http.StatusForbidden
-			if errors.Is(err, errOfflineReplay) {
-				status = http.StatusUnauthorized
-			} else if errors.Is(err, errReplayCacheFull) {
-				status = http.StatusServiceUnavailable
-			}
-			deny(status, "BAP Grant verification failed: "+reason)
-			return
-		}
-
-		// Broker downstream credential (burns the grant here too, which offline verification
-		// relies on to refuse a replay)
-		cred, err := exchangeGw.BrokerDownstreamCredential(service, targetEnv, req.TaskID, sessID, grantToken)
-		if err != nil {
-			status := http.StatusForbidden
-			if strings.Contains(err.Error(), "GrantAlreadyBurned") {
-				status = http.StatusUnauthorized
-			}
-			deny(status, err.Error())
-			return
-		}
-
-		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, "/api/v1/egress/exchange", r.Method, "allow",
-			fmt.Sprintf("JIT credential brokered for service %s (env: %s)", cred.Service, cred.TargetEnv),
-			"", resource, time.Since(start).Milliseconds(), 200)
-
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status":            "success",
-			"gateway":           "bap-gateway-pep",
-			"pep_decision":      "ALLOW",
-			"credential":        cred,
-			"security_boundary": "Downstream JIT Credential Isolation Enforced",
+		const reason = "BAP does not issue credentials for other services; no grant was used"
+		emitGatewayAudit(cfg.observedAt(r), "", "unknown", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED: "+reason, 0, http.StatusNotImplemented)
+		writeJSON(w, http.StatusNotImplemented, map[string]any{
+			"error": "NotImplemented", "gateway": "bap-gateway-pep", "pep_decision": "DENY", "message": reason,
 		})
 	}
 }

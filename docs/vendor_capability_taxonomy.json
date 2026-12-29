@@ -16,7 +16,7 @@
       "principle": "Trust",
       "name": "Workload Identity & Cryptographic Attestation",
       "bap": { "grade": "partial", "evidence": "bap-controlplane/internal/instances/registry.go", "notes": "Control-plane-issued per-instance SPIFFE-format IDs bound to an instance key, at process assurance. No standard SVID issuance, trust bundle or external workload attestation" },
-      "keycard": { "grade": "verified", "evidence": "https://www.keycard.ai/docs/identity", "notes": "JWT/OIDC workload assertion minting" },
+      "keycard": { "grade": "claimed", "evidence": "https://docs.keycard.ai/guides/workload-identity/spiffe.md", "notes": "Vendor docs read 2026-12-28: workload identity (including SPIFFE), private key JWT, client ID documents or secrets" },
       "runlayer": { "grade": "partial", "evidence": "https://runlayer.com/docs/auth", "notes": "Kubernetes service account token delegation" },
       "air_security": { "grade": "partial", "evidence": "https://airsecurity.io/docs/identity", "notes": "API key mapping at LLM gateway" }
     },
@@ -25,7 +25,7 @@
       "principle": "Contain",
       "name": "Host & Process Sandboxing",
       "bap": { "grade": "verified", "evidence": "bap-edge/internal/sandbox/sandbox_windows.go", "notes": "Windows Job Objects, restricted tokens, Linux Landlock LSM, and 5-layer tool defense" },
-      "keycard": { "grade": "unsupported", "evidence": "https://www.keycard.ai/blog/defining-auth-for-agents/", "notes": "Delegates OS-level process containment to host runtime" },
+      "keycard": { "grade": "unknown", "evidence": "https://docs.keycard.ai/guides/run-agents-in-a-sandbox.md", "notes": "A Kubernetes sandbox with an egress proxy is announced; the proxy is not released" },
       "runlayer": { "grade": "partial", "evidence": "https://runlayer.com/docs/sandbox", "notes": "Docker container boundaries without kernel eBPF/LSM hardening" },
       "air_security": { "grade": "unsupported", "evidence": "https://airsecurity.io/docs/architecture", "notes": "LLM reverse proxy; zero endpoint process supervision" }
     },
@@ -34,7 +34,7 @@
       "principle": "Contain",
       "name": "Shell, Browser & Network Bypass Prevention",
       "bap": { "grade": "verified", "evidence": "bap-edge/internal/antibypass/antibypass.go", "notes": "Multi-vector regex interception for raw sockets, subshells, curl, and honeytoken canaries" },
-      "keycard": { "grade": "partial", "evidence": "https://www.keycard.ai/docs/proxy", "notes": "Intercepts HTTP/REST tool calls; does not intercept local host shell or raw sockets" },
+      "keycard": { "grade": "unknown", "evidence": "https://docs.keycard.ai/guides/secure-agentic-coding.md", "notes": "No local shell or network controls seen in the pages read; the coding-agent launcher puts tokens in the agent environment" },
       "runlayer": { "grade": "partial", "evidence": "https://runlayer.com/docs/network", "notes": "Egress IP filtering at container network namespace" },
       "air_security": { "grade": "partial", "evidence": "https://airsecurity.io/docs/proxy", "notes": "LLM prompt and tool payload filtering at the gateway" }
     },
@@ -43,7 +43,7 @@
       "principle": "Evidence",
       "name": "End-to-End Action Attribution & Audit Chaining",
       "bap": { "grade": "verified", "evidence": "bap-controlplane/internal/governance/store.go", "notes": "Full cryptographic SHA-256 hash chaining linking user, session, task, grant, decision, and result" },
-      "keycard": { "grade": "verified", "evidence": "https://www.keycard.ai/docs/audit", "notes": "Signed audit log of token issuance and gateway events" },
+      "keycard": { "grade": "claimed", "evidence": "https://docs.keycard.ai/reference/security-architecture.md", "notes": "Per-zone audit logs of issuance and policy decisions; no hash chain seen in the pages read" },
       "runlayer": { "grade": "claimed", "evidence": "https://runlayer.com/docs/logging", "notes": "Container stdout/stderr forwarding to cloud logs" },
       "air_security": { "grade": "verified", "evidence": "https://airsecurity.io/docs/visibility", "notes": "LLM prompt/completion trace logging" }
     },
@@ -52,7 +52,7 @@
       "principle": "Risk-Based Acceleration",
       "name": "Tiered Governance & Automated Risk Policy",
       "bap": { "grade": "verified", "evidence": "bap-controlplane/pkg/types/risk.go", "notes": "Multi-variable risk scoring rubric (Tier 1 to 4) gating self-service vs mandatory HITL step-up" },
-      "keycard": { "grade": "partial", "evidence": "https://www.keycard.ai/docs/policy", "notes": "Static policy roles per agent type" },
+      "keycard": { "grade": "partial", "evidence": "https://docs.keycard.ai/concepts/policies.md", "notes": "Cedar with groups and versioned policy sets; no risk tiering seen in the pages read" },
       "runlayer": { "grade": "unsupported", "evidence": "https://runlayer.com/docs/policy", "notes": "Uniform container deployment profiles" },
       "air_security": { "grade": "partial", "evidence": "https://airsecurity.io/docs/rules", "notes": "Risk scoring based on prompt semantic heuristics" }
     }
