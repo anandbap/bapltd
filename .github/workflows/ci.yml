@@ -67,6 +67,9 @@ jobs:
             GOOS=darwin GOARCH=arm64 go test -c ./internal/identityd -o /dev/null
           fi
 
+      - name: Test policy layers
+        run: go -C bap-layers test ./...
+
       - name: Test BAP Control Plane
         shell: bash
         run: |
@@ -244,7 +247,7 @@ jobs:
         env:
           BAP_REQUIRE_NATIVE_SHELLS: '1'
         run: |
-          for module in bap-edge bap-controlplane cchook bap-gateway copilot; do
+          for module in bap-edge bap-layers bap-controlplane cchook bap-gateway copilot; do
             (cd "$module" && go test -v -race -timeout=5m ./...) || exit 1
           done
 
