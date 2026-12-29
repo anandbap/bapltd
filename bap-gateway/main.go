@@ -53,6 +53,9 @@ type GatewayConfig struct {
 	MinAssurance string
 	// Derive names the action and resource of a request. Nil uses deriveOperation.
 	Derive func(method, path string) (action, resource string)
+	// ResourceExcludesQuery leaves the query out of the resource, for calls whose rules name something
+	// wider than one URL. The request digest still covers the query.
+	ResourceExcludesQuery bool
 	// keyExchange is set on a per-request copy of the config, for that request's audit events: the
 	// TLS key exchange of the client's connection, empty when this process did not terminate TLS.
 	keyExchange string
@@ -157,6 +160,7 @@ Common Flags for 'start' / 'serve':
                        needs --tls-cert here, not a TLS terminator in front
   --min-assurance <l>  Refuse grants whose instance assurance is below label|process|isolated|attested
                        (default: $BAP_GATEWAY_MIN_ASSURANCE; a grant with no assurance counts as label)
+  --aws <file>         S3 buckets to list and read through AWS token trust (or $BAP_GATEWAY_AWS)
   --secret <key>       Unused; accepted so existing launch scripts keep working
   --consume            Spend grant uses at the control plane via RFC 7662 introspection (default: true)
                        With --consume=false the gateway verifies offline and accepts each grant once
@@ -270,6 +274,7 @@ func runStart(args []string) {
 	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
 	apisFile := fs.String("apis", os.Getenv("BAP_GATEWAY_APIS"), "JSON file naming the APIs to protect: backends, and which action each method and path is")
 	minAssurance := fs.String("min-assurance", os.Getenv("BAP_GATEWAY_MIN_ASSURANCE"), "Weakest instance assurance accepted: label, process, isolated, attested (default: any)")
+	awsFile := fs.String("aws", os.Getenv("BAP_GATEWAY_AWS"), "JSON file naming the S3 buckets agents may list and read through AWS token trust")
 
 	tlsCert := fs.String("tls-cert", os.Getenv("BAP_GATEWAY_TLS_CERT"), "TLS certificate PEM file; serves HTTPS when set")
 	tlsKey := fs.String("tls-key", os.Getenv("BAP_GATEWAY_TLS_KEY"), "TLS private key PEM file")
@@ -371,6 +376,18 @@ func runStart(args []string) {
 		}
 		apis.mount(mux, cfg)
 		log.Printf("[bap-gateway] Protected APIs           : %d operations from %s", len(apis.routes), *apisFile)
+	}
+
+	if *awsFile != "" {
+		table, err := loadAWS(*awsFile)
+		if err != nil {
+			log.Fatalf("[bap-gateway] %v", err)
+		}
+		if cfg.GatewayToken == "" {
+			log.Fatal("[bap-gateway] --aws needs BAP_GATEWAY_TOKEN")
+		}
+		table.mount(mux, cfg, newAWSCreds(cfg))
+		log.Printf("[bap-gateway] AWS S3 (read only)         : %d buckets from %s", len(table.buckets), *awsFile)
 	}
 
 	// Protected Backend Endpoints (Guarded by Gateway PEP)
@@ -617,7 +634,7 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			derive = cfg.Derive
 		}
 		action, resource := derive(r.Method, r.URL.Path)
-		if r.URL.RawQuery != "" {
+		if r.URL.RawQuery != "" && !cfg.ResourceExcludesQuery {
 			resource += "?" + r.URL.RawQuery
 		}
 		sessID := r.Header.Get("X-BAP-Session-ID")
@@ -670,6 +687,9 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			r.URL.Path, claims.Sub, claims.AppID, durationMs)
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
+		if claims.Instance != "" {
+			r.Header.Set("X-BAP-Verified-Instance", claims.Instance)
+		}
 		r.Header.Set("X-BAP-Verified-App", claims.AppID)
 		r.Header.Set("X-BAP-Verified-Grant", claims.GrantID)
 		if claims.Action != "" {
