@@ -233,7 +233,10 @@ func ApproveForSession(zspDir string, p PendingApproval, ttl time.Duration, by s
 		Command: strings.TrimSpace(p.Command), Workspace: canonicalBatchWorkspace(p.Workspace),
 		Shell:   batchShell([]string{p.Shell}),
 		Actions: uniqueSorted(p.Actions), Resources: uniqueSorted(p.Resources),
-		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID,
+		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID, Approval: p.Approval,
+	}
+	if !ruleApproved(rule) {
+		return nil, fmt.Errorf("%w: the request was not approved with a passkey for this session", ErrPasskeyRequired)
 	}
 	rule.Signature = ruleSignature(secret, rule)
 	data, err := json.MarshalIndent(rule, "", "  ")
@@ -262,7 +265,7 @@ func matchSessionRule(zspDir, sessionID, command, workspace string, shell ...str
 	ws := canonicalBatchWorkspace(workspace)
 	for _, r := range rules {
 		if r.Session != sessionID || r.Scope != scope || !IsSessionRuleID(r.ID) || r.Workspace != ws || r.Shell != batchShell(shell) ||
-			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL {
+			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL || !ruleApproved(r) {
 			continue
 		}
 		rule := r

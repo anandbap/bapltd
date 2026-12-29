@@ -20,6 +20,7 @@ import (
 
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/identity"
+	"bap-edge/internal/passkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 )
@@ -490,6 +491,14 @@ func SubmitTaskEnvelope(
 		zspDir, sessionID, clientType, mission, goal, promptText,
 		actions, resources, authorizedBy, "human_interactive_prompt", maxUses, ttl,
 	)
+}
+
+// SubmitTaskEnvelopeWithRecord is an out-of-band approval that carries the person's passkey record.
+func SubmitTaskEnvelopeWithRecord(zspDir, sessionID, clientType, mission, goal, promptText string, actions, resources []string,
+	authorizedBy string, approval passkey.Record, maxUses int, ttl time.Duration, requestingSessionIDOpt ...string,
+) (*types.TaskGrant, *types.TaskAuthorizationEnvelope, error) {
+	return submitTaskEnvelopeBound(zspDir, sessionID, clientType, mission, goal, promptText, actions, resources, authorizedBy,
+		"human_interactive_oob", maxUses, ttl, &types.TaskGrant{Approval: &approval}, requestingSessionIDOpt...)
 }
 
 // SubmitTaskEnvelopeWithDelegation creates, signs, evaluates, and persists a 4-Tuple Task Authorization
@@ -1114,13 +1123,7 @@ func verifyGrantChecks(
 				if err != nil {
 					return nil, err
 				}
-				needs := needsApprovalNow(pol, resolved, fullCommand, workspaceRoot, batchShell(shell))
-				if checked != nil && checked.DelegationType == DelegationOfflineHistory {
-					err = checkHistoryGrant(zspDir, checked, resolved, fullCommand, workspaceRoot, needs, time.Now())
-				} else {
-					err = checkGrantApproval(checked, resolved, fullCommand, needs, time.Now())
-				}
-				if err != nil {
+				if err := checkPasskeyUse(zspDir, pol, checked, resolved, fullCommand, workspaceRoot, batchShell(shell), time.Now()); err != nil {
 					return nil, err
 				}
 			}

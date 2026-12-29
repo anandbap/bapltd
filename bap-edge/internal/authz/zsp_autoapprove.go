@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"bap-edge/internal/passkey"
 )
 
 // Optional ZSP step-up auto-approve (BAP-1100).
@@ -38,6 +40,8 @@ type autoApproveRecord struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	EnabledBy string    `json:"enabled_by"`
 	Signature string    `json:"signature"`
+	// Approval is the passkey record that opened the window, which passkey mode requires.
+	Approval *passkey.Record `json:"approval,omitempty"`
 }
 
 func autoApprovePath(zspDir string) string {
@@ -68,12 +72,29 @@ func SetAutoApprove(zspDir string, on bool, ttl time.Duration, by string) (time.
 	if ttl > MaxAutoApproveWindow {
 		ttl = MaxAutoApproveWindow
 	}
+	if on, _ := passkeyMode(); on {
+		return time.Time{}, ErrPasskeyRequired
+	}
+	return writeAutoApprove(zspDir, time.Now().UTC().Add(ttl), by, nil)
+}
+
+// SetAutoApproveApproved opens a window the person signed with their passkey.
+func SetAutoApproveApproved(zspDir string, until time.Time, by string, approval passkey.Record) (time.Time, error) {
+	if zspDir == "" {
+		zspDir = ResolveZSPDir()
+	}
+	if !StatementApproved(&approval, AutoApproveStatement(until)) || until.After(time.Now().Add(MaxAutoApproveWindow)) {
+		return time.Time{}, ErrPasskeyRequired
+	}
+	return writeAutoApprove(zspDir, until.UTC(), by, &approval)
+}
+
+func writeAutoApprove(zspDir string, until time.Time, by string, approval *passkey.Record) (time.Time, error) {
 	secret, err := loadOrCreatePEPSecret(zspDir)
 	if err != nil {
 		return time.Time{}, err
 	}
-	now := time.Now().UTC()
-	rec := autoApproveRecord{EnabledAt: now, ExpiresAt: now.Add(ttl), EnabledBy: by}
+	rec := autoApproveRecord{EnabledAt: time.Now().UTC(), ExpiresAt: until, EnabledBy: by, Approval: approval}
 	rec.Signature = autoApproveSignature(secret, rec)
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -106,7 +127,8 @@ func AutoApproveStatus(zspDir string) (active bool, expires time.Time, by string
 	if !hmac.Equal([]byte(autoApproveSignature(secret, rec)), []byte(rec.Signature)) {
 		return false, time.Time{}, ""
 	}
-	if !time.Now().UTC().Before(rec.ExpiresAt) || rec.ExpiresAt.Sub(rec.EnabledAt) > MaxAutoApproveWindow {
+	if !time.Now().UTC().Before(rec.ExpiresAt) || rec.ExpiresAt.Sub(rec.EnabledAt) > MaxAutoApproveWindow ||
+		!StatementApproved(rec.Approval, AutoApproveStatement(rec.ExpiresAt)) {
 		return false, rec.ExpiresAt, rec.EnabledBy
 	}
 	return true, rec.ExpiresAt, rec.EnabledBy

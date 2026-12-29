@@ -12,6 +12,7 @@ import (
 
 	"bap-edge/internal/authz"
 	"bap-edge/internal/config"
+	"bap-edge/internal/passkey"
 	"bap-edge/internal/policystore"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/version"
@@ -48,6 +49,13 @@ type devOverrideFile struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 	AuthorizedBy string    `json:"authorized_by"`
 	Reason       string    `json:"reason,omitempty"`
+	// Approval is the passkey record that opened the window, which passkey mode requires.
+	Approval *passkey.Record `json:"approval,omitempty"`
+}
+
+// devOverrideStatement is what a person signs to open an override window.
+func devOverrideStatement(until time.Time) string {
+	return "turn on the developer override until " + until.UTC().Format(time.RFC3339)
 }
 
 // resolveEnvironment returns the deployment environment from BAP_ENVIRONMENT or config.
@@ -185,10 +193,16 @@ func devOverrideActive() (bool, string) {
 // still disclose an active workstation marker used by another installed build.
 func configuredDevOverride() (bool, string) {
 
+	// In passkey mode only a marker a person signed counts: not the environment, not a config file.
+	passkeys, _ := approvalPasskeys()
+
 	// 1. Check environment variable BAP_DEV_OVERRIDE or BAP_DEV_MODE
 	raw := strings.TrimSpace(os.Getenv("BAP_DEV_OVERRIDE"))
 	if raw == "" {
 		raw = strings.TrimSpace(os.Getenv("BAP_DEV_MODE"))
+	}
+	if passkeys {
+		raw = ""
 	}
 	if raw != "" {
 		if until, ok := parseDevOverrideExpiry(raw); ok {
@@ -216,7 +230,7 @@ func configuredDevOverride() (bool, string) {
 		if data, err := os.ReadFile(m); err == nil {
 			var d devOverrideFile
 			if json.Unmarshal(data, &d) == nil && d.Active {
-				if d.ExpiresAt.After(time.Now()) {
+				if d.ExpiresAt.After(time.Now()) && authz.StatementApproved(d.Approval, devOverrideStatement(d.ExpiresAt)) {
 					return true, fmt.Sprintf("[BAP DEV OVERRIDE ACTIVE until %s] Anti-tampering and task-grant checks are suspended; credentials, revocation and policy still apply.", d.ExpiresAt.Format(time.RFC3339))
 				}
 			}
@@ -234,7 +248,7 @@ func configuredDevOverride() (bool, string) {
 			var cfg struct {
 				DevOverride bool `json:"dev_override"`
 			}
-			if json.Unmarshal(data, &cfg) == nil && cfg.DevOverride {
+			if json.Unmarshal(data, &cfg) == nil && cfg.DevOverride && !passkeys {
 				return true, "[BAP DEV OVERRIDE ACTIVE via config] Anti-tampering and task-grant checks are suspended; credentials, revocation and policy still apply."
 			}
 		}
@@ -300,6 +314,10 @@ func RunDevOverride(args []string) error {
 			ExpiresAt:    expiresAt,
 			AuthorizedBy: userName,
 			Reason:       *reasonFlag,
+		}
+		var err error
+		if d.Approval, err = confirmStatement("dev-override:on", "workstation", devOverrideStatement(expiresAt)); err != nil {
+			return err
 		}
 
 		data, _ := json.MarshalIndent(d, "", "  ")

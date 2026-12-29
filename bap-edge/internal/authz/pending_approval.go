@@ -54,6 +54,8 @@ type PendingApproval struct {
 	Command             string    `json:"command,omitempty"` // the shell command, empty for other requests
 	Workspace           string    `json:"workspace,omitempty"`
 	Shell               string    `json:"shell,omitempty"`
+	// Approval is the passkey record a request was approved with, which a rule made from it keeps.
+	Approval *passkey.Record `json:"approval,omitempty"`
 }
 
 func approvalsDir(zspDir string) string { return filepath.Join(zspDir, "approvals") }
@@ -260,6 +262,7 @@ func decidePendingApproval(zspDir, id string, approve bool, by string, reviewed 
 			grant = g
 			p.Status = "approved"
 			p.GrantID = g.GrantID
+			p.Approval = rec
 			if rec != nil {
 				if err := SaveHistory(zspDir, *rec); err != nil {
 					return err

@@ -86,7 +86,7 @@ func matchToolRule(zspDir, sessionID, action, workspace string) *RememberedRule 
 	for _, r := range rules {
 		if r.Session != sessionID || !IsSessionRuleID(r.ID) || r.Command != "" || r.Workspace != ws ||
 			len(r.Actions) != 1 || r.Actions[0] != action ||
-			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL {
+			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL || !ruleApproved(r) {
 			continue
 		}
 		rule := r
