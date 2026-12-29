@@ -93,6 +93,9 @@ guides, not all of them.
   name.
 - Cloud access: [ADR-018](adr/ADR-018-Cloud-Access-Through-Token-Trust.md). Read-only S3 is built; the test against
   a real AWS account is left ([CLOUD_ACCESS.md](CLOUD_ACCESS.md)). Then: SDK scripts, writes, Azure and GCP.
+  **AWS test parked (2026-12-28).** It may not need the hosted control plane: AWS fetches only the two public
+  `/cloud` files, which could sit on a static HTTPS host while the control plane runs locally with the same
+  secret key. Not tried.
 - Keycard ratings in [vendor_capability_taxonomy.json](vendor_capability_taxonomy.json) and the dashboard
   corrected.
 
@@ -125,6 +128,14 @@ writable by developers and agents, so it may carry policy but never be trusted f
    server. Suggested first.
 2. Signed policy from git: CI signs, the machine checks a key pinned at setup, with an expiry.
 3. Solo mode: one person, their own policy file, labelled guardrails rather than enforcement.
+
+**CI signing (option 2) parked (2026-12-28):** the control plane stays the only policy source. Build it only if a
+customer needs disconnected or air-gapped machines.
+- For: policy changes work with the control plane down; policy is reviewed in pull requests.
+- Against: whoever controls the CI job controls every machine; kill switch and revocation wait for the next fetch;
+  a bundle is signed for one machine and taken only from the enrolled server, so both would change; second-person
+  approval, central audit, gateway grants and cloud access still need a control plane.
+- The CI key must be its own, not the release key.
 
 ## Hook records show as UNCLASSIFIED
 
