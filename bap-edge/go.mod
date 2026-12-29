@@ -2,7 +2,10 @@ module bap-edge
 
 go 1.27.0
 
+replace bap-layers => ../bap-layers
+
 require (
+	bap-layers v0.0.0-00010101000000-000000000000
 	github.com/cedar-policy/cedar-go v1.8.0
 	github.com/go-webauthn/webauthn v0.18.2
 	golang.org/x/sys v0.48.0

@@ -42,17 +42,25 @@ func Open(s SignedLayer, pub ed25519.PublicKey) Slot {
 }
 
 func open(s SignedLayer, pub ed25519.PublicKey) (*Layer, error) {
-	if len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, append([]byte(signingPrefix), s.Payload...), s.Signature) {
-		return nil, errors.New("bad signature")
+	var l Layer
+	if err := openSigned(signingPrefix, s, pub, &l); err != nil {
+		return nil, err
+	}
+	return &l, l.Check()
+}
+
+// openSigned verifies the payload as received, then decodes all of it into v.
+func openSigned(prefix string, s SignedLayer, pub ed25519.PublicKey, v any) error {
+	if len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, append([]byte(prefix), s.Payload...), s.Signature) {
+		return errors.New("bad signature")
 	}
 	dec := json.NewDecoder(bytes.NewReader(s.Payload))
 	dec.DisallowUnknownFields()
-	var l Layer
-	if err := dec.Decode(&l); err != nil {
-		return nil, err
+	if err := dec.Decode(v); err != nil {
+		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("data after the layer")
+		return errors.New("data after the payload")
 	}
-	return &l, l.Check()
+	return nil
 }

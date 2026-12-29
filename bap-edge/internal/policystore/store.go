@@ -6,6 +6,7 @@ import (
 	"bap-edge/internal/passkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/version"
+	"bap-layers"
 	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
@@ -144,6 +145,8 @@ type SyncResponse struct {
 	// signed on its own, bound to the machine, the control plane's domain and key, and short-lived.
 	DangerGrants []DangerGrant `json:"danger_grants,omitempty"`
 	Gateway      *Gateway      `json:"gateway,omitempty"`
+	// Layers are the signed Realm and Enclave layers for this machine (see layers.go).
+	Layers *layers.Bundle `json:"layers,omitempty"`
 }
 
 type Store struct {
@@ -719,6 +722,7 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 			}
 			if kb.KillSwitch {
 				if err := s.accept(kb, liveAuthority); err == nil {
+					s.keepLayers(syncResp.Layers)
 					return Bundle{}, false, ErrKillSwitchActive
 				}
 				undoFreshPin()
@@ -756,6 +760,7 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 		s.adoptServerURL(serverURL)
 		s.StoreDangerGrants(syncResp.DangerGrants)
 		s.storeGateway(syncResp.Gateway)
+		s.keepLayers(syncResp.Layers)
 		return *syncResp.Bundle, false, nil
 	}
 
@@ -768,6 +773,7 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 	s.adoptServerURL(serverURL)
 	s.StoreDangerGrants(syncResp.DangerGrants)
 	s.storeGateway(syncResp.Gateway)
+	s.keepLayers(syncResp.Layers)
 	cedarData, _ := os.ReadFile(cedarPath)
 	schemaData, _ := os.ReadFile(schemaPath)
 	return Bundle{

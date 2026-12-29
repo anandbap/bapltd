@@ -151,6 +151,11 @@ func (s *Store) PinEnrollment(keyID, publicKeyB64, assetID, serverURL string) er
 		return fmt.Errorf("%w: this machine is enrolled with %s; refusing to re-pin to %s. Moving a machine to a different control plane needs an administrator to remove its enrollment (%s) first",
 			ErrPolicyTampered, existing.ServerURL, normalizeServerURL(serverURL), s.pinPath())
 	}
+	// A reinstalled control plane names a new realm, which the cached layers would refuse. The next sync
+	// restores them.
+	if err := os.Remove(s.layersPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return s.writePin(TrustAnchor{KeyID: keyID, PublicKey: publicKeyB64, AssetID: assetID, ServerURL: normalizeServerURL(serverURL), PinnedAt: time.Now().UTC().Format(time.RFC3339)})
 }
 

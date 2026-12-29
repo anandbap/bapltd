@@ -197,14 +197,28 @@ never re-encoded. Decoding rejects unknown fields.
 - [ ] Run; fail. Implement. Run all module suites; PASS.
 - [ ] **Stop for review.**
 
-## Steps 3 to 7 (outline)
+## Step 3: signed bundle
 
-3. **Bundle.** Sync returns signed realm and enclave layers plus signed membership; the edge and `cchook`
-   verify, cache and evaluate with `bap-layers`; per-node rollback refusal; delete the old bundle settings,
-   toggles, danger grants, tier bundles and local override; move the three Cedar groups to controls; wire
-   `passkey` per decision into each approval path; apply the floor in audit mode and limit developer
-   override to developer builds (if approved). Check `Dockerfile` and release builds can see `bap-layers`.
-   Test: one table of requests gives identical decisions online and offline.
+Sync carries the layers beside the old bundle. Nothing enforces them yet (step 3b).
+
+- [x] **Task 8, `bap-layers/bundle.go`:** `Membership`, `Bundle{Membership, Layers}`, `Bundle.Stack(pub, asset)`,
+  `Accept(prev Marks, b, pub, asset)`. Refuses an older layer version per node, an older or dropped
+  membership, another realm and another machine's membership. Membership expiry caps the enclave layer.
+- [x] **Task 9, control plane:** `policy.Signer` seals layers; the realm layer carries the fleet kill switch,
+  sensitive paths and prompt capture, and its version rises when they change; `/api/v1/policy/sync` returns
+  `layers` to an enrolled machine.
+- [x] **Task 10, edge:** `policystore` accepts, caches and reopens the bundle against the pinned key.
+  Test: one table of requests gives identical decisions from the bytes as sent and as cached.
+
+## Step 3b: enforce the layers
+
+The edge classifies commands into controls and decides with `bap-layers`; delete the old bundle settings,
+toggles, danger grants, tier bundles and local override; move the three Cedar groups to controls
+(`policy.cedar` is a protected file, so a person edits it); wire `passkey` per decision into each approval
+path; apply the floor in audit mode; limit developer override to developer builds; `cchook` follows.
+
+## Steps 4 to 7 (outline)
+
 4. **Enrollment.** Enrollment codes carry an Enclave; group mapping for sign-in; refuse no match.
 5. **Roles.** Scoped admin sessions; deny-by-default route table; a test that walks every admin route.
 6. **Explain.** `Decision.Next`; decision fields in audit events; `bapedge policy what-if`; control plane endpoint.
