@@ -22,6 +22,9 @@ type checkpointState struct {
 	Danger         map[string]map[string]DangerEntry
 	AgentApprovals map[string]AgentApproval
 	AgentRoles     map[string]AgentRole
+	// ApprovalMode repeats Bundle.ApprovalMode so that an older checkpoint, which lacks it, keeps what
+	// the settings file held instead of dropping back to typed codes.
+	ApprovalMode *string
 }
 
 // UseCheckpointPersistence disables legacy per-setting file writes once the server's atomic
@@ -70,6 +73,7 @@ func (s *Store) MarshalCheckpoint() ([]byte, error) {
 		Danger:          danger,
 		AgentApprovals:  approvals,
 		AgentRoles:      roles,
+		ApprovalMode:    &s.bundle.ApprovalMode,
 	})
 }
 
@@ -92,7 +96,12 @@ func (s *Store) RestoreCheckpoint(raw []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	mode := s.bundle.ApprovalMode
+	if state.ApprovalMode != nil {
+		mode = *state.ApprovalMode
+	}
 	s.bundle = state.Bundle
+	s.bundle.ApprovalMode = mode
 	s.tierBundles = state.Tiers
 	s.assetOverrides = state.Overrides
 	s.enrolledAssets = state.Assets

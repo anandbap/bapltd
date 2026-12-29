@@ -10,7 +10,7 @@ import (
 func TestDashboardPagesDoNotCarryTheAdminToken(t *testing.T) {
 	s := setupTestServer()
 	s.adminToken = "admin-token-that-must-stay-private"
-	for _, page := range []string{"/dashboard/", "/dashboard/?v=v2", "/dashboard/?v=legacy","/dashboard/v2/", "/dashboard/v3/"} {
+	for _, page := range []string{"/dashboard/", "/dashboard/?v=v2", "/dashboard/?v=legacy", "/dashboard/v2/", "/dashboard/v3/"} {
 		w := serve(s, "GET", page, nil, nil) // serve() calls from loopback
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", page, w.Code)

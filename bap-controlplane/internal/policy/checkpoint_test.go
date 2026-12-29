@@ -29,6 +29,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 
 		ProgramExceptions: []ProgramException{{ID: "a"}},
 		SensitivePaths:    []string{"a"},
+		ApprovalMode:      ApprovalModePasskey,
 	}
 	for i, v := 0, reflect.ValueOf(want); i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
@@ -38,6 +39,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 	from := NewStore("", "")
 	from.bundle.Version, from.bundle.ZSPReadExempt, from.bundle.PromptCapture, from.bundle.PermissionTiers = want.Version, want.FleetReadExempt, want.PromptCapture, want.PermissionTiers
 	from.bundle.ProgramExceptions, from.bundle.SensitivePaths = want.ProgramExceptions, want.SensitivePaths
+	from.bundle.ApprovalMode = want.ApprovalMode
 	from.assetOverrides, from.enrolledAssets, from.approvedEffects, from.recommendations = want.AssetOverrides, want.EnrolledAssets, want.ApprovedEffects, want.Recommendations
 	from.writeApproval, from.grantRules, from.dangerOn, from.agentApprovals, from.agentRoles = want.WriteApproval, want.GrantRules, want.Danger, want.AgentApprovals, want.AgentRoles
 
@@ -80,10 +82,11 @@ func TestOlderCheckpointKeepsTheSettingsTheFileHeld(t *testing.T) {
 	s := NewStore("", "")
 	s.grantRules = &GrantRules{Enforce: true}
 	s.agentRoles = map[string]AgentRole{"role": {Name: "role"}}
+	s.bundle.ApprovalMode = ApprovalModePasskey
 	if err := s.RestoreCheckpoint([]byte(`{"Tiers":{},"Overrides":{},"Assets":{},"Effects":{}}`)); err != nil {
 		t.Fatal(err)
 	}
-	if s.grantRules == nil || len(s.agentRoles) != 1 {
-		t.Fatalf("settings were dropped: %v %v", s.grantRules, s.agentRoles)
+	if s.grantRules == nil || len(s.agentRoles) != 1 || s.bundle.ApprovalMode != ApprovalModePasskey {
+		t.Fatalf("settings were dropped: %v %v %q", s.grantRules, s.agentRoles, s.bundle.ApprovalMode)
 	}
 }

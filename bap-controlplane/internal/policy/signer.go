@@ -265,6 +265,12 @@ func CanonicalBundlePayload(b Bundle, assetID string) []byte {
 	if enc := EncodeSensitivePaths(b.SensitivePaths); enc != "" {
 		payload += "sensitive_paths=" + enc + "\n"
 	}
+	if b.ApprovalMode != "" {
+		payload += "approval_mode=" + b.ApprovalMode + "\n"
+	}
+	if enc := EncodeApproverKeys(b.ApproverKeys); enc != "" {
+		payload += "approver_keys=" + enc + "\n"
+	}
 	if b.ValidUntil != "" {
 		payload += "valid_until=" + b.ValidUntil + "\n"
 	}

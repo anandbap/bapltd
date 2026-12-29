@@ -37,6 +37,7 @@ import (
 	"bap-controlplane/internal/intent"
 	"bap-controlplane/internal/notary"
 	"bap-controlplane/internal/otc"
+	"bap-controlplane/internal/passkey"
 	"bap-controlplane/internal/pilot"
 	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/privacy"
@@ -139,6 +140,8 @@ type Server struct {
 	// access holds time-limited, approved exceptions to the grant rules.
 	access         *access.Store
 	workloadIssuer *workload.Issuer
+	// passkeys holds enrolled passkeys and the approvals waiting on them.
+	passkeys *passkey.Store
 }
 
 type deviceAuthSession struct {
@@ -214,6 +217,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
 		writeApprovals:  writeapproval.NewStore(),
 		access:          access.NewStore(),
+		passkeys:        passkey.NewStore(),
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
 		instances:       instances.New(),
 		agentActivity:   newAgentActivity(sessStore.PersistenceDB()),
@@ -399,6 +403,8 @@ func (s *Server) registerRoutes() {
 	s.registerOAuthRoutes()
 	s.registerAdminSignIn()
 	s.registerMyHistory()
+	s.registerPasskeyRoutes()
+	s.registerPasskeyApprovalRoutes()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
 	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
@@ -2551,6 +2557,7 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		machine = claims.InstanceID
+		req.User = strings.ToLower(claims.UserEmail) // whose passkeys go in the bundle
 		asset, ok := s.policyStore.EnrolledAsset(claims.InstanceID)
 		if !ok { // enrolled before asset binding existed: bind on first authenticated sync
 			reported := req.AssetID
@@ -2719,9 +2726,39 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				Reason  string  `json:"reason"`
 				Confirm string  `json:"confirm"`
 			} `json:"danger"`
+			ApprovalMode *string `json:"approval_mode"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+			return
+		}
+		if mode := req.ApprovalMode; mode != nil {
+			// Organization-wide, sent on its own, so that a refused request changes nothing.
+			if req.SensitivePath != nil || req.ProgramException != nil || req.Danger != nil || req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil ||
+				req.WriteApproval != nil || req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil ||
+				strings.TrimSpace(req.AssetID) != "" {
+				writeError(w, http.StatusBadRequest, "approval_mode is organization-wide and must be sent on its own")
+				return
+			}
+			if *mode == policy.ApprovalModePasskey {
+				if _, _, err := s.passkeyRP(); err != nil {
+					writeError(w, http.StatusConflict, err.Error())
+					return
+				}
+			}
+			before := s.policyStore.ApprovalMode()
+			err := s.policyStore.SetApprovalMode(*mode)
+			if errors.Is(err, policy.ErrApprovalMode) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
+				return
+			}
+			s.auditPasskey(s.adminName(r), "policy-settings", "policy-settings --approval_mode="+*mode, "ALLOW",
+				"Approval mode changed from "+before+" to "+*mode)
+			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if sp := req.SensitivePath; sp != nil {

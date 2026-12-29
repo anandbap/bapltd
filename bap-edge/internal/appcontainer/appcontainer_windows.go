@@ -401,7 +401,7 @@ func Start(o Options) (*Process, error) {
 		if packagesCanRead(r) {
 			continue
 		}
-		if err := g.add(r,func() error { return Grant(sid, r, "RX") }); err != nil {
+		if err := g.add(r, func() error { return Grant(sid, r, "RX") }); err != nil {
 			return nil, err
 		}
 	}
