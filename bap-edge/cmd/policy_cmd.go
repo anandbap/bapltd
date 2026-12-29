@@ -20,6 +20,7 @@ import (
 //
 //	policy show                what is in force here, from the control plane's signed policy
 //	policy test "<command>"    which rule decides a command on this machine
+//	policy what-if "<command>" which layer decides each effect of it, and what a person can do
 //
 // The control plane owns the policy. An administrator changes it there (dashboard, or
 // `bapcontrolplane policy ...`) and every enrolled machine accepts the signed result on its next
@@ -35,11 +36,13 @@ func RunPolicy(args []string) error {
 		return policyShow(rest)
 	case "test", "explain":
 		return policyTest(rest)
+	case "what-if":
+		return policyWhatIf(rest)
 	case "set", "allow", "approve", "deny", "preset", "reset", "suggest", "suggestions":
 		return errors.New("the permission policy is owned by the control plane and cannot be changed from a workstation; " +
 			"change it in the dashboard or with `bapcontrolplane policy " + verb + "` on the control plane, and this machine will accept the signed result on its next sync")
 	}
-	return fmt.Errorf("usage: bapedge policy show | test \"<command>\"   (policy is changed on the control plane)")
+	return fmt.Errorf("usage: bapedge policy show | test \"<command>\" | what-if \"<command>\"   (policy is changed on the control plane)")
 }
 
 // policyArgs separates --json from the positional arguments.
@@ -101,11 +104,11 @@ func policyShow(args []string) error {
 	return nil
 }
 
-func policyTest(args []string) error {
+// explainArgs runs nothing: it answers what would be decided for the command in args.
+func explainArgs(verb string, args []string) (verdict authz.PermitVerdict, asJSON bool, err error) {
 	asJSON, pos := policyArgs(args)
-	var err error
 	if len(pos) == 0 {
-		return fmt.Errorf("usage: bapedge policy test \"<command>\"")
+		return verdict, asJSON, fmt.Errorf("usage: bapedge policy %s \"<command>\"", verb)
 	}
 	// --shell <name> declares the shell the command is written for: quoting rules differ between
 	// bash and cmd, and so does what the broker can see through.
@@ -122,13 +125,53 @@ func policyTest(args []string) error {
 	command := strings.Join(words, " ")
 	policy, err := authz.DefaultPermissionPolicy()
 	if err != nil {
+		return verdict, asJSON, err
+	}
+	return authz.ExplainCommand(policy, command, authz.GetWorkspaceRoot(), shell), asJSON, nil
+}
+
+func printVerdictJSON(verdict authz.PermitVerdict) error {
+	b, err := json.Marshal(verdict)
+	if err != nil {
 		return err
 	}
-	verdict := authz.ExplainCommand(policy, command, authz.GetWorkspaceRoot(), shell)
+	fmt.Println(string(b))
+	return nil
+}
+
+func policyWhatIf(args []string) error {
+	verdict, asJSON, err := explainArgs("what-if", args)
+	if err != nil {
+		return err
+	}
 	if asJSON {
-		b, _ := json.Marshal(verdict)
-		fmt.Println(string(b))
-		return nil
+		return printVerdictJSON(verdict)
+	}
+	for _, r := range verdict.Rows {
+		fmt.Printf("%s %s\n  %s by %s, control %s", r.Action, r.Resource, r.Level, r.Source, r.Control)
+		if r.Node != "" {
+			fmt.Printf(", node %s version %d", r.Node, r.Version)
+		}
+		if r.ExceptionID != "" {
+			fmt.Printf(", %s", r.ExceptionID)
+		}
+		fmt.Println()
+		if r.Next != "" {
+			fmt.Printf("  next: %s\n", r.Next)
+		}
+	}
+	fmt.Printf("\nBAP would: %s\n  %s\n", strings.ToUpper(verdict.Outcome), verdict.Reason)
+	fmt.Println("(nothing was run or permitted)")
+	return nil
+}
+
+func policyTest(args []string) error {
+	verdict, asJSON, err := explainArgs("test", args)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printVerdictJSON(verdict)
 	}
 	for _, r := range verdict.Rows {
 		fmt.Printf("%-8s %-28s %-22s rule=%s\n", strings.ToUpper(r.Tier), r.Action, r.Resource, r.Rule)

@@ -1,6 +1,10 @@
 package authz
 
-import "testing"
+import (
+	"testing"
+
+	"bap-layers"
+)
 
 func TestExplainCommandMatchesTheAutomaticPath(t *testing.T) {
 	_, ws := batchFixture(t)
@@ -37,10 +41,28 @@ func TestExplainCommandMatchesTheAutomaticPath(t *testing.T) {
 	}
 }
 
+// A file named by a command is judged as the workspace resource the broker checks, not as a raw
+// file:// path, which no workspace rule covers.
+func TestExplainCommandJudgesTheResourcesTheBrokerChecks(t *testing.T) {
+	_, ws := batchFixture(t)
+	policy, err := DefaultPermissionPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := ExplainCommand(policy, "cat notes.txt", ws, "bash")
+	if v.Outcome != "auto-permit" || len(v.Rows) != 1 {
+		t.Fatalf("%+v", v)
+	}
+	if r := v.Rows[0]; r.Tier != string(TierAllow) || r.Control != layers.ControlInspect || r.Level != "allow" || r.Source == "" || r.Next != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestIsReadOnlyPolicyControl(t *testing.T) {
 	for _, ok := range [][]string{
 		{"bapedge", "policy"}, {"bapedge", "policy", "show"}, {"bapedge", "policy", "test", "git status"},
 		{"bapedge", "policy", "explain", "x"}, {"bapedge.exe", "policy", "--json"},
+		{"bapedge", "policy", "what-if", "git push"},
 	} {
 		if !IsReadOnlyPolicyControl(ok) {
 			t.Errorf("read-only policy command refused: %v", ok)

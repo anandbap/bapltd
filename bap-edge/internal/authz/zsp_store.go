@@ -192,7 +192,7 @@ func IsReadOnlyPolicyControl(tokens []string) bool {
 		return true // bare `bapedge policy` defaults to `show`
 	}
 	switch strings.ToLower(strings.Trim(tokens[2], "\"'")) {
-	case "show", "list", "status", "test", "explain", "--json", "-json":
+	case "show", "list", "status", "test", "explain", "what-if", "--json", "-json":
 		return true
 	default:
 		return false
