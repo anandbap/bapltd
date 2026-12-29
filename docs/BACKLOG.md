@@ -158,6 +158,20 @@ and hookless items.
   an installed build. BAP's own source and the scripts CI runs need the company list (not built;
   `docs/superpowers/plans/2026-12-28-sensitive-paths.md`, Part 2). A non-`mcp__` tool with a `command`
   argument is judged as a command (left from item 5).
+  **Sensitive paths parked (2026-12-28):** built-in list committed (d3919f02). Left: the live check on an installed
+  build, then Part 2.
+- **Idea (2026-12-28): reason before run.** Enterprises that allow a command but ask "why" afterwards (for example
+  `sha256sum`) can ask first. Levels: allow; run with a reason (no approver, reviewed later); approve (someone
+  else); never (no way to ask). Only administrator-listed commands can be requested; every attempt is logged.
+  Not designed. Limits:
+  - BAP sees agent commands and commands run through it, not what a person types in their own terminal. Covering
+    that needs AppLocker or WDAC to block and BAP to run after the grant; endpoint privilege tools (CyberArk EPM,
+    BeyondTrust; not checked) do versions of this. Separate product decision.
+  - A name rule is weak: `Get-FileHash` or a script does the same as `sha256sum`.
+  - Arguments matter (`certutil -hashfile` against `-urlcache`); the default policy now blocks any `certutil`
+    (`bap-edge/policy.cedar`), so it needs rules on arguments.
+  - Signed program exceptions exist (program, arguments, owner, reason, expiry); a reason from the person asking
+    was not found. Suggested first step: agents only.
 - Test and build approval for other languages; list every action of a command in its receipt (NEW-64; approvals
   per session are already counted by `bapedge zsp stats`).
 
