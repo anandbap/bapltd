@@ -42,8 +42,11 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 	originalDirector := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		originalDirector(r)
+		asked := r.Host
 		r.Host = controlPlane.Host
-		if r.Header.Get("Origin") != "" {
+		// Only this dashboard's own pages may pass as the control plane's. Any other origin is forwarded
+		// as it came, for the control plane to refuse. r.Host is still the address the browser asked.
+		if origin := r.Header.Get("Origin"); origin == "https://"+asked || r.TLS == nil && origin == "http://"+asked {
 			r.Header.Set("Origin", controlPlane.Scheme+"://"+controlPlane.Host)
 		}
 	}
