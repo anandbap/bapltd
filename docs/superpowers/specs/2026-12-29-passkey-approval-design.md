@@ -86,6 +86,10 @@ the bundle (`bap-edge/internal/policystore/trust.go`).
   shared administrator token cannot enroll a passkey.
 - The first passkey needs only that sign-in. Adding or replacing one needs an existing passkey
   or an administrator reset **(my call)**.
+- Without an identity provider (one-time-code enrollment), `bapedge passkey enroll` asks for a
+  one-time link with the workstation credential. A program on that machine could ask too, so the
+  first passkey added this way approves nothing until an administrator confirms it, comparing a
+  short code with its owner. The link's pass opens neither the history nor the approval page.
 - The RP ID is the control plane's host name. It needs HTTPS or `localhost`, not an IP address.
   Changing it means enrolling again.
 - Administrators can list and revoke passkeys. Every change is audited.
