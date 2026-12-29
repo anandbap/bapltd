@@ -2707,6 +2707,10 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				Add    *policy.ProgramException `json:"add"`
 				Remove string                   `json:"remove"`
 			} `json:"program_exception"`
+			SensitivePath *struct {
+				Add    string `json:"add"`
+				Remove string `json:"remove"`
+			} `json:"sensitive_path"`
 			Danger *struct {
 				Asset   string  `json:"asset_id"`
 				Option  string  `json:"option"`
@@ -2718,6 +2722,34 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
+			return
+		}
+		if sp := req.SensitivePath; sp != nil {
+			// Organization-wide, sent on its own, so that a refused request changes nothing.
+			if req.ProgramException != nil || req.Danger != nil || req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil ||
+				req.WriteApproval != nil || req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil ||
+				strings.TrimSpace(req.AssetID) != "" || (sp.Add == "") == (sp.Remove == "") {
+				writeError(w, http.StatusBadRequest, "sensitive_path must be sent on its own, with either add or remove")
+				return
+			}
+			var err error
+			what := "added " + strconv.Quote(sp.Add)
+			if sp.Add != "" {
+				err = s.policyStore.AddSensitivePath(sp.Add)
+			} else {
+				err = s.policyStore.RemoveSensitivePath(sp.Remove)
+				what = "removed " + strconv.Quote(sp.Remove)
+			}
+			if errors.Is(err, policy.ErrSensitivePath) {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
+				return
+			}
+			record("policy-settings --sensitive_path "+what, "Sensitive path "+what)
+			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if pe := req.ProgramException; pe != nil {

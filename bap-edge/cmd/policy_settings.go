@@ -80,7 +80,18 @@ var (
 	permTiersAt    time.Time
 	permTiersLast  map[string]string
 	exceptionsLast []authz.ProgramException
+	sensitiveLast  []string
+	sensitiveErr   error
 )
+
+// managedSensitivePaths returns the administrator's sensitive paths from the same verified, signed
+// state. An enrolled machine whose state cannot be trusted gets an error, so writes are refused.
+func managedSensitivePaths() ([]string, error) {
+	managedPermissionTiers()
+	permTiersMu.Lock()
+	defer permTiersMu.Unlock()
+	return sensitiveLast, sensitiveErr
+}
 
 // managedProgramExceptions returns the administrator's program exceptions from the same verified,
 // signed state as the toggles. Anything unverifiable yields none.
@@ -100,6 +111,7 @@ func managedPermissionTiers() map[string]string {
 	defer permTiersMu.Unlock()
 	if permTiersAt.IsZero() || time.Since(permTiersAt) > 5*time.Second {
 		permTiersLast, exceptionsLast = nil, nil
+		sensitiveLast, sensitiveErr = nil, nil
 		store := policystore.New(policystore.DefaultPolicyDir())
 		if store.Managed() {
 			store.RefreshIfStale(config.ResolveEndpoints().ControlPlaneURL, policystore.DefaultMaxStaleness, 800*time.Millisecond)
@@ -108,6 +120,9 @@ func managedPermissionTiers() map[string]string {
 				for _, e := range st.ProgramExceptions {
 					exceptionsLast = append(exceptionsLast, authz.ProgramException(e))
 				}
+				sensitiveLast = st.SensitivePaths
+			} else {
+				sensitiveErr = fmt.Errorf("signed policy cannot be verified, so the company's sensitive paths are unknown: %v", err)
 			}
 		}
 		permTiersAt = time.Now()
@@ -118,6 +133,7 @@ func managedPermissionTiers() map[string]string {
 func init() {
 	authz.PermissionTierOverrides = managedPermissionTiers
 	authz.ProgramExceptionProvider = managedProgramExceptions
+	authz.CompanySensitivePaths = managedSensitivePaths
 	authz.HandoffEnabled = func() bool { return config.ResolveEndpoints().Handoff() }
 	authz.ReadExemptProvider = managedReadExempt
 	authz.ApprovedEffectsProvider = managedApprovedEffects

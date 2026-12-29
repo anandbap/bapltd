@@ -56,6 +56,9 @@ type Bundle struct {
 	// ProgramExceptions are programs an administrator lets run without approval. Signed, omitted when empty.
 	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
 
+	// SensitivePaths are files a person approves before an agent changes them. Signed, omitted when empty.
+	SensitivePaths []string `json:"sensitive_paths,omitempty"`
+
 	// Asset-scoped Ed25519 signature (see CanonicalBundlePayload). Filled per sync response.
 	AssetID          string `json:"asset_id,omitempty"`
 	SigAlg           string `json:"sig_alg,omitempty"`
@@ -247,6 +250,7 @@ func (s *Store) updateLocked(cedarCode, schema string, killSwitch bool) Bundle {
 		PromptCapture:         s.bundle.PromptCapture,
 		PermissionTiers:       s.bundle.PermissionTiers,
 		ProgramExceptions:     s.bundle.ProgramExceptions,
+		SensitivePaths:        s.bundle.SensitivePaths,
 		Version:               newVersion,
 		Digest:                digest,
 		Signature:             sig,
@@ -364,6 +368,7 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 			tb.PromptCapture = s.bundle.PromptCapture
 			tb.PermissionTiers = s.bundle.PermissionTiers
 			tb.ProgramExceptions = s.bundle.ProgramExceptions
+			tb.SensitivePaths = s.bundle.SensitivePaths
 			target = tb
 		}
 	}

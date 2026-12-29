@@ -28,6 +28,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 		AgentRoles:     map[string]AgentRole{"role": {Name: "role"}},
 
 		ProgramExceptions: []ProgramException{{ID: "a"}},
+		SensitivePaths:    []string{"a"},
 	}
 	for i, v := 0, reflect.ValueOf(want); i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
@@ -36,7 +37,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 	}
 	from := NewStore("", "")
 	from.bundle.Version, from.bundle.ZSPReadExempt, from.bundle.PromptCapture, from.bundle.PermissionTiers = want.Version, want.FleetReadExempt, want.PromptCapture, want.PermissionTiers
-	from.bundle.ProgramExceptions = want.ProgramExceptions
+	from.bundle.ProgramExceptions, from.bundle.SensitivePaths = want.ProgramExceptions, want.SensitivePaths
 	from.assetOverrides, from.enrolledAssets, from.approvedEffects, from.recommendations = want.AssetOverrides, want.EnrolledAssets, want.ApprovedEffects, want.Recommendations
 	from.writeApproval, from.grantRules, from.dangerOn, from.agentApprovals, from.agentRoles = want.WriteApproval, want.GrantRules, want.Danger, want.AgentApprovals, want.AgentRoles
 
