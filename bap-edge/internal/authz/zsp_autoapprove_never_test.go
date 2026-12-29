@@ -52,10 +52,10 @@ func TestAutoApproveNeverCoversPublishDeleteAdminOrEgress(t *testing.T) {
 
 func TestNoAutoApproveFlagComesFromPolicyData(t *testing.T) {
 	p := defaultPolicyForTest(t)
-	if d := p.decide("git:push:write", "workspace://current"); d.Tier != TierApprove || !d.NoAutoApprove {
+	if d := decideWith(p, "git:push:write", "workspace://current"); d.Tier != TierApprove || !d.NoAutoApprove {
 		t.Fatalf("git push must be approve-tier and no_auto_approve, got %+v", d)
 	}
-	if d := p.decide("dev:go:-C", "workspace://current"); d.Tier != TierApprove || d.NoAutoApprove {
+	if d := decideWith(p, "dev:go:-C", "workspace://current"); d.Tier != TierApprove || d.NoAutoApprove {
 		t.Fatalf("an ordinary build must stay auto-approvable, got %+v", d)
 	}
 }

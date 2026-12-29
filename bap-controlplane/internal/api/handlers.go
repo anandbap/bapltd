@@ -250,6 +250,10 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 	if err := s.auditSync.Persist(sessStore.PersistenceDB()); err != nil {
 		log.Printf("[WARN] audit sync state is in memory only: %v", err)
 	}
+	// Machines refuse a new Realm and an older membership, so the tree must outlive a restart.
+	if err := s.tenancy.Persist(sessStore.PersistenceDB()); err != nil {
+		log.Printf("[WARN] the Realm and Enclave tree is in memory only: %v", err)
+	}
 	s.initActivityEngine()
 	s.registerRoutes()
 
@@ -447,11 +451,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/policy/pubkey", s.handlePolicyPubKey)
 	s.mux.HandleFunc("/api/v1/admin/policy/settings", s.handlePolicySettings)
 	s.mux.HandleFunc("/api/v1/admin/policy/rotate-key", s.handlePolicyRotateKey)
-	s.mux.HandleFunc("/api/v1/admin/policy/suggestions", s.handlePermissionSuggestions)
-	s.mux.HandleFunc("/api/v1/policy/recommendations", s.handleWorkstationRecommendations)
-	s.mux.HandleFunc("/api/v1/admin/policy/recommendations", s.handleAdminRecommendations)
-	s.mux.HandleFunc("/api/v1/admin/policy/recommendations/", s.handleAdminRecommendations)
-	s.mux.HandleFunc("/api/v1/admin/policy/approvals", s.handleAdminApprovals)
 	s.mux.HandleFunc("/api/v1/policy/tier", s.handleEnforcementTier)
 	s.mux.HandleFunc("/api/v1/control/tier", s.handleEnforcementTier)
 	s.mux.HandleFunc("/api/v1/audit/ingest", s.handleAuditIngest)
@@ -2592,11 +2591,7 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[bapcontrolplane] policy sync: layers for %s not sent: %v", req.AssetID, err)
 		}
 		resp.Layers = bundle
-		detail := fmt.Sprintf("%s · client %s", resp.Directive, agentVer)
-		for _, g := range resp.DangerGrants {
-			detail += " · danger: " + g.ID
-		}
-		s.events.add("policy_sync", machine, detail)
+		s.events.add("policy_sync", machine, fmt.Sprintf("%s · client %s", resp.Directive, agentVer))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -2713,69 +2708,28 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				ID   string `json:"id"`
 				Tier string `json:"tier"`
 			} `json:"permission_tier"`
-			PermissionPreset *string            `json:"permission_preset"`
-			PermissionReset  *bool              `json:"permission_reset"`
-			GrantRules       *policy.GrantRules `json:"grant_rules"`
-			WriteApproval    *struct {
+			GrantRules    *policy.GrantRules `json:"grant_rules"`
+			WriteApproval *struct {
 				Approver            *string `json:"approver"`
 				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
 				Enforce             *bool   `json:"enforce"`
 			} `json:"write_approval"`
-			ProgramException *struct {
-				Add    *policy.ProgramException `json:"add"`
-				Remove string                   `json:"remove"`
-			} `json:"program_exception"`
 			SensitivePath *struct {
 				Add    string `json:"add"`
 				Remove string `json:"remove"`
 			} `json:"sensitive_path"`
-			Danger *struct {
-				Asset   string  `json:"asset_id"`
-				Option  string  `json:"option"`
-				Enabled bool    `json:"enabled"`
-				Hours   float64 `json:"hours"`
-				Reason  string  `json:"reason"`
-				Confirm string  `json:"confirm"`
-			} `json:"danger"`
-			ApprovalMode *string `json:"approval_mode"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		// A setting this server does not have is refused, not silently ignored.
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
-			return
-		}
-		if mode := req.ApprovalMode; mode != nil {
-			// Organization-wide, sent on its own, so that a refused request changes nothing.
-			if req.SensitivePath != nil || req.ProgramException != nil || req.Danger != nil || req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil ||
-				req.WriteApproval != nil || req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil ||
-				strings.TrimSpace(req.AssetID) != "" {
-				writeError(w, http.StatusBadRequest, "approval_mode is organization-wide and must be sent on its own")
-				return
-			}
-			if *mode == policy.ApprovalModePasskey {
-				if _, _, err := s.passkeyRP(); err != nil {
-					writeError(w, http.StatusConflict, err.Error())
-					return
-				}
-			}
-			before := s.policyStore.ApprovalMode()
-			err := s.policyStore.SetApprovalMode(*mode)
-			if errors.Is(err, policy.ErrApprovalMode) {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
-				return
-			}
-			s.auditPasskey(s.adminName(r), "policy-settings", "policy-settings --approval_mode="+*mode, "ALLOW",
-				"Approval mode changed from "+before+" to "+*mode)
-			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if sp := req.SensitivePath; sp != nil {
 			// Organization-wide, sent on its own, so that a refused request changes nothing.
-			if req.ProgramException != nil || req.Danger != nil || req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil ||
-				req.WriteApproval != nil || req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil ||
+			if req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil ||
+				req.WriteApproval != nil || req.PermissionTier != nil ||
 				strings.TrimSpace(req.AssetID) != "" || (sp.Add == "") == (sp.Remove == "") {
 				writeError(w, http.StatusBadRequest, "sensitive_path must be sent on its own, with either add or remove")
 				return
@@ -2800,77 +2754,10 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
-		if pe := req.ProgramException; pe != nil {
-			// Organization-wide, sent on its own, so that a refused request changes nothing.
-			if req.Danger != nil || req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
-				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil || strings.TrimSpace(req.AssetID) != "" ||
-				(pe.Add == nil) == (pe.Remove == "") {
-				writeError(w, http.StatusBadRequest, "program_exception must be sent on its own, with either add or remove")
-				return
-			}
-			var err error
-			var what string
-			if pe.Add != nil {
-				err = s.policyStore.AddProgramException(*pe.Add)
-				added, _ := json.Marshal(pe.Add)
-				what = "added " + string(added)
-			} else {
-				err = s.policyStore.RemoveProgramException(pe.Remove)
-				what = "removed " + pe.Remove
-			}
-			if errors.Is(err, policy.ErrProgramException) {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
-				return
-			}
-			record("policy-settings --program_exception "+what, "Program exception "+what)
-			writeJSON(w, http.StatusOK, s.policyStore.Settings())
-			return
-		}
-		if req.Danger != nil {
-			// The danger zone. Sent on its own, so that a refused request changes nothing. Switching an
-			// option ON needs the machine's id typed back and a reason; switching it OFF needs neither.
-			if req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
-				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil || strings.TrimSpace(req.AssetID) != "" {
-				writeError(w, http.StatusBadRequest, "danger must be sent on its own")
-				return
-			}
-			d := req.Danger
-			asset := strings.TrimSpace(d.Asset)
-			if d.Enabled && strings.TrimSpace(d.Confirm) != asset {
-				writeError(w, http.StatusBadRequest, "To switch a danger-zone option on, type the machine's id in confirm")
-				return
-			}
-			if d.Enabled && d.Hours <= 0 {
-				writeError(w, http.StatusBadRequest, "hours is required to switch a danger-zone option on")
-				return
-			}
-			entry, err := s.policyStore.SetDanger(asset, d.Option, d.Enabled, time.Duration(d.Hours*float64(time.Hour)), "admin", d.Reason)
-			if errors.Is(err, policy.ErrDangerSetting) {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
-				return
-			}
-			if d.Enabled {
-				record(fmt.Sprintf("policy-settings --danger %s on machine %s", d.Option, asset),
-					fmt.Sprintf("DANGER ZONE: %s switched ON for machine %s until %s. Reason: %s", d.Option, asset, entry.Until, entry.Reason))
-			} else {
-				record(fmt.Sprintf("policy-settings --danger %s off machine %s", d.Option, asset),
-					fmt.Sprintf("Danger zone: %s switched OFF for machine %s", d.Option, asset))
-			}
-			writeJSON(w, http.StatusOK, s.policyStore.Settings())
-			return
-		}
 		if req.GrantRules != nil {
 			// Sent on its own, so that a refused request changes nothing.
 			if strings.TrimSpace(req.AssetID) != "" || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
-				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil {
+				req.PermissionTier != nil {
 				writeError(w, http.StatusBadRequest, "grant_rules is organization-wide and must be sent on its own")
 				return
 			}
@@ -2915,25 +2802,14 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
-		if req.PermissionTier != nil || req.PermissionPreset != nil || (req.PermissionReset != nil && *req.PermissionReset) {
-			// Organization-wide permission toggles, sent on their own so a refused request changes nothing.
+		if req.PermissionTier != nil {
+			// The command deny list, sent on its own so a refused request changes nothing.
 			if asset := strings.TrimSpace(req.AssetID); (asset != "" && asset != policy.FleetAssetID) || req.PromptCapture != nil || req.ZSPReadExempt != nil {
-				writeError(w, http.StatusBadRequest, "permission toggles are fleet-wide and must be sent on their own")
+				writeError(w, http.StatusBadRequest, "denied commands are fleet-wide and must be sent on their own")
 				return
 			}
-			var perr error
-			var what string
-			switch {
-			case req.PermissionTier != nil:
-				perr = s.policyStore.SetPermissionTier(req.PermissionTier.ID, req.PermissionTier.Tier)
-				what = fmt.Sprintf("toggle %s=%s", req.PermissionTier.ID, strings.ToLower(req.PermissionTier.Tier))
-			case req.PermissionPreset != nil:
-				perr = s.policyStore.SetPermissionPreset(*req.PermissionPreset)
-				what = "preset " + strings.ToLower(*req.PermissionPreset)
-			default:
-				perr = s.policyStore.ResetPermissionTiers()
-				what = "reset to defaults"
-			}
+			perr := s.policyStore.SetPermissionTier(req.PermissionTier.ID, req.PermissionTier.Tier)
+			what := fmt.Sprintf("%s=%s", req.PermissionTier.ID, strings.ToLower(req.PermissionTier.Tier))
 			if errors.Is(perr, policy.ErrPermissionSetting) {
 				writeError(w, http.StatusBadRequest, perr.Error())
 				return
@@ -2942,7 +2818,7 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+perr.Error())
 				return
 			}
-			record("policy-settings --permission "+what, "Permission toggles changed: "+what)
+			record("policy-settings --permission "+what, "Denied commands changed: "+what)
 			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}

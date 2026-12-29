@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"bap-controlplane/internal/passkey"
-	"bap-controlplane/pkg/types"
 	"bap-layers"
 )
 
@@ -33,7 +32,6 @@ type Bundle struct {
 	StrictToolEnforcement bool   `json:"strict_tool_enforcement"`    // Tier 2 tool enforcement (Default: false)
 	EnforcementTier       string `json:"enforcement_tier,omitempty"` // "tier_1_standard" (default) or "tier_2_strict"
 	UpdatedAt             string `json:"updated_at"`
-	RiskTier              string `json:"risk_tier,omitempty"`
 
 	// ZSPReadExempt lets plain read-only inspection inside the workspace run without a task
 	// grant. Credentials, outside-workspace targets and mutations are never covered.
@@ -45,26 +43,13 @@ type Bundle struct {
 	// omitted from it when empty so existing signatures keep verifying.
 	PromptCapture string `json:"prompt_capture,omitempty"`
 
-	// ApprovedEffects are canonical effects (for example dev:go:test) an administrator approved for
-	// THIS machine from a recommendation: they run in the workspace without a task grant. Part of the
-	// signed payload; empty (omitted) for machines with no approvals, so their signature is unchanged.
-	ApprovedEffects []string `json:"approved_effects,omitempty"`
-
-	// PermissionTiers are administrator-set tiers for permission toggles (toggle id -> allow|approve|deny),
-	// only those away from their default. Part of the signed payload and omitted when empty, so a fleet
-	// that never touched them keeps its signature.
+	// PermissionTiers are the denied commands ("cmd.<program>" -> "deny"). Signed, omitted when empty.
 	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
-
-	// ProgramExceptions are programs an administrator lets run without approval. Signed, omitted when empty.
-	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
 
 	// SensitivePaths are files a person approves before an agent changes them. Signed, omitted when empty.
 	SensitivePaths []string `json:"sensitive_paths,omitempty"`
 
-	// ApprovalMode is how a person approves a held request: "" means a typed code. ApproverKeys are
-	// the passkeys of the person this bundle was issued to, only in passkey mode. Signed, omitted
-	// when empty.
-	ApprovalMode string        `json:"approval_mode,omitempty"`
+	// ApproverKeys are the passkeys of the person this bundle was issued to. Signed, omitted when empty.
 	ApproverKeys []passkey.Key `json:"approver_keys,omitempty"`
 
 	// Asset-scoped Ed25519 signature (see CanonicalBundlePayload). Filled per sync response.
@@ -88,7 +73,6 @@ type SyncRequest struct {
 	InstalledKeyID      string `json:"installed_key_id,omitempty"`
 	InstalledAssetID    string `json:"installed_asset_id,omitempty"`
 	AgentVersion        string `json:"agent_version,omitempty"`
-	RiskTier            string `json:"risk_tier,omitempty"`
 	// User is who the workstation credential names; never read from the request body.
 	User string `json:"-"`
 }
@@ -100,9 +84,6 @@ type SyncResponse struct {
 	ServerVersion  string        `json:"server_version,omitempty"`
 	MinEdgeVersion string        `json:"min_edge_version,omitempty"`
 	Message        string        `json:"message,omitempty"`
-	// DangerGrants are the loosening options an administrator switched on for this machine, each
-	// signed on its own (see danger.go). Absent when none is on, which also clears any the machine held.
-	DangerGrants []DangerGrant `json:"danger_grants,omitempty"`
 	// Gateway is the administrator's gateway (see gateway.go). Absent when none is set.
 	Gateway *Gateway `json:"gateway,omitempty"`
 	// Layers are the signed Realm and Enclave layers for this machine (see layers.go).
@@ -115,23 +96,16 @@ type Store struct {
 	signingKey   []byte
 	signer       *Signer
 	bundle       Bundle
-	tierBundles  map[types.RiskTier]Bundle
 
 	assetOverrides map[string]AssetOverride
 	enrolledAssets map[string]string // enrolled workstation instance id -> asset id
 	settingsPath   string
-
-	approvedEffects map[string][]string // asset id -> admin-approved effects
-	recommendations []Recommendation
 
 	writeApproval  *WriteApprovalSettings // nil means the defaults
 	grantRules     *GrantRules            // nil means not enforced
 	agentApprovals map[string]AgentApproval
 	agentRoles     map[string]AgentRole
 	grantDecider   *compiledGrantRules // grantRules compiled to Cedar; rebuilt when they change
-
-	issuer   string                            // the address machines enrolled with (BAP_PUBLIC_URL); danger grants are bound to it
-	dangerOn map[string]map[string]DangerEntry // asset -> option -> who switched it on, until when
 
 	approverKeys func(user string) []passkey.Key // the passkeys sent in a person's bundle
 }
@@ -195,8 +169,7 @@ func NewStore(initialCedar, initialSchema string) *Store {
 
 func NewStoreWithKey(initialCedar, initialSchema string, signingKey []byte) *Store {
 	s := &Store{
-		signingKey:  signingKey,
-		tierBundles: make(map[types.RiskTier]Bundle),
+		signingKey: signingKey,
 	}
 	s.Update(initialCedar, initialSchema, false)
 	return s
@@ -263,9 +236,7 @@ func (s *Store) updateLocked(cedarCode, schema string, killSwitch bool) Bundle {
 		ZSPReadExempt:         readExempt,
 		PromptCapture:         s.bundle.PromptCapture,
 		PermissionTiers:       s.bundle.PermissionTiers,
-		ProgramExceptions:     s.bundle.ProgramExceptions,
 		SensitivePaths:        s.bundle.SensitivePaths,
-		ApprovalMode:          s.bundle.ApprovalMode,
 		Version:               newVersion,
 		Digest:                digest,
 		Signature:             sig,
@@ -277,42 +248,6 @@ func (s *Store) updateLocked(cedarCode, schema string, killSwitch bool) Bundle {
 		UpdatedAt:             time.Now().UTC().Format(time.RFC3339),
 	}
 	_ = s.saveSettingsLocked()
-	return s.bundle
-}
-
-// SetTierPolicy updates or defines an explicit policy bundle tailored for a specific agent risk tier (BAP-733).
-func (s *Store) SetTierPolicy(tier types.RiskTier, cedarCode, schema string) Bundle {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	hasher := sha256.New()
-	hasher.Write([]byte(cedarCode))
-	if schema != "" {
-		hasher.Write([]byte(schema))
-	}
-	digest := hex.EncodeToString(hasher.Sum(nil))
-
-	bundle := Bundle{
-		Version:     s.bundle.Version,
-		Digest:      digest,
-		PolicyCedar: cedarCode,
-		SchemaJSON:  schema,
-		KillSwitch:  false,
-		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
-		RiskTier:    string(tier),
-	}
-	s.tierBundles[tier] = bundle
-	return bundle
-}
-
-// GetPolicyBundleForTier retrieves the designated policy bundle for an agent's evaluated risk tier (BAP-733).
-func (s *Store) GetPolicyBundleForTier(tier types.RiskTier) Bundle {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if tb, exists := s.tierBundles[tier]; exists {
-		return tb
-	}
 	return s.bundle
 }
 
@@ -373,40 +308,21 @@ func (s *Store) Sync(req SyncRequest) (response SyncResponse) {
 		}
 	}
 
-	target := s.bundle
-	if req.RiskTier != "" {
-		if tb, exists := s.tierBundles[types.RiskTier(req.RiskTier)]; exists {
-			// Tier bundles carry their own Cedar rules but inherit fleet-wide enforcement flags.
-			tb.StrictToolEnforcement = s.bundle.StrictToolEnforcement
-			tb.EnforcementTier = s.bundle.EnforcementTier
-			tb.ZSPReadExempt = s.bundle.ZSPReadExempt
-			tb.PromptCapture = s.bundle.PromptCapture
-			tb.PermissionTiers = s.bundle.PermissionTiers
-			tb.ProgramExceptions = s.bundle.ProgramExceptions
-			tb.SensitivePaths = s.bundle.SensitivePaths
-			tb.ApprovalMode = s.bundle.ApprovalMode
-			target = tb
-		}
-	}
 	// Machine-scoped overrides win over the fleet default (keyed by hardware asset id).
-	target = s.applyAssetOverride(target, req.AssetID)
+	target := s.applyAssetOverride(s.bundle, req.AssetID)
 
 	// A client is only "current" when it already holds this exact version, digest AND a
 	// signed copy for its own asset (a stored copy signed for another asset is not current).
-	// Passkeys change without the version changing, so in that mode every sync sends the bundle.
-	if s.maxPolicyAge == 0 && target.ApprovalMode == "" && req.InstalledVersion == target.Version && req.InstalledDigest == target.Digest &&
+	// Passkeys change without the version changing, so a sync that carries them always sends the bundle.
+	if s.maxPolicyAge == 0 && !s.sendsApproverKeys(req.User) && req.InstalledVersion == target.Version && req.InstalledDigest == target.Digest &&
 		(s.signer == nil || (req.InstalledKeyID == s.signer.KeyID() && req.InstalledAssetID == req.AssetID)) {
-		return SyncResponse{
-			Directive:    DirectiveCurrent,
-			DangerGrants: s.dangerGrantsLocked(req.AssetID),
-		}
+		return SyncResponse{Directive: DirectiveCurrent}
 	}
 
 	signed := s.signedFor(s.withApprovers(target, req.User), req.AssetID)
 	return SyncResponse{
-		Directive:    DirectiveUpdateRequired,
-		Bundle:       &signed,
-		DangerGrants: s.dangerGrantsLocked(req.AssetID),
+		Directive: DirectiveUpdateRequired,
+		Bundle:    &signed,
 	}
 }
 

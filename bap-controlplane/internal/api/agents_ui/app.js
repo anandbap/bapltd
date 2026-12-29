@@ -55,7 +55,6 @@ async function refresh() {
     const next = await api("/api/v1/admin/agents/overview");
     next.access = (await api("/api/v1/access-requests")).requests;
     next.passkeys = (await api("/api/v1/admin/passkeys")).passkeys;
-    next.approval_mode = (await api("/api/v1/admin/policy/settings")).approval_mode || "typed_code";
     if (unreachable) { unreachable = false; showError(""); }
     const text = JSON.stringify(next);
     if (text !== last) { state = next; render(); last = text; }
@@ -590,7 +589,6 @@ function render() {
   $("mode").textContent = state.enforce ? "Blocking anything no rule allows" : "Watch mode: nothing is blocked";
   $("mode").className = "badge " + (state.enforce ? "enforce" : "watch");
   $("toggle").textContent = state.enforce ? "Switch to watch mode" : "Start blocking";
-  $("approvalmode").value = state.approval_mode;
   $("who").replaceChildren(signin().email ? document.createTextNode("Signed in as " + signin().email)
     : signin().on ? signInLink("Sign in with your identity provider") : "");
   if (!typing) {
@@ -626,13 +624,6 @@ const saveTrust = enforce => act(async () => {
   typing = false;
 });
 $("nets").oninput = $("proxies").oninput = () => { typing = true; };
-$("approvalmode").onchange = () => {
-  const mode = $("approvalmode").value;
-  const question = mode === "passkey" ? "Require a passkey for every approval, on every machine? A person without one cannot approve."
-    : "Go back to typed codes for every machine?";
-  if (!confirm(question)) { $("approvalmode").value = state.approval_mode; return; }
-  act(() => api("/api/v1/admin/policy/settings", {approval_mode: mode}));
-};
 $("neton").onchange = () => saveTrust($("neton").checked);
 $("netform").onsubmit = e => { e.preventDefault(); saveTrust($("neton").checked); };
 

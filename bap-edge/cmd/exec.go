@@ -1428,11 +1428,13 @@ func RunExec(args []string) {
 
 			if ec.shadow() {
 				overridden, _ := devOverrideActive()
-				ec.recordShadowFloor(authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden))
+				if ec.blockFloor(authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden)) {
+					return
+				}
 			}
 
 			if isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsWorkspaceReadOnlyToolCall(*toolNameFlag, *targetFlag, wsRoot) &&
-				!authz.IsApprovedToolCall(*toolNameFlag, *targetFlag, wsRoot) && !authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) && !authz.IsHarnessOnlyToolCall(*toolNameFlag, *targetFlag) {
+				!authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) && !authz.IsHarnessOnlyToolCall(*toolNameFlag, *targetFlag) {
 				var svid *types.CryptographicAgentSVID
 				var grant *types.TaskGrant
 				var zspErr error
@@ -1519,12 +1521,6 @@ func RunExec(args []string) {
 	}
 	fullCommand = sandbox.CleanCommandString(fullCommand)
 	ec.fullCommand = fullCommand
-	if verb, humanOnly := humanOnlyBAPCommand(fullCommand); humanOnly && (verb == "recommend" || verb == "review recommend") && isAgentEnvironment(ec.source) {
-		if ec.refuse(types.ExecResponse{Allowed: false, ExitCode: 1, Reason: "Recommendation submission is a human-operator action", Suggestion: "Ask the developer to inspect and submit this recommendation in their own terminal."}) {
-			return
-		}
-	}
-
 	// In enforcement only a person chooses shadow mode. Audit mode records the request and allows it.
 	if isAgentEnvironment(ec.source) && authz.SwitchesEnforcementMode(fullCommand) {
 		if ec.refuse(types.ExecResponse{Allowed: false, Reason: "Security Invariant Violation: switching the enforcement mode is a human-operator action", Suggestion: "AGENT: stop and ask the developer. Do not retry or work around this.", Mode: ec.enforcementMode}) {
@@ -1534,6 +1530,9 @@ func RunExec(args []string) {
 	if ec.shadow() {
 		overridden, _ := devOverrideActive()
 		cwd, _ := os.Getwd()
+		if ec.blockFloor(authz.Floor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden)) {
+			return
+		}
 		ec.recordShadowFloor(authz.ShadowFloor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden))
 	}
 
@@ -1753,8 +1752,7 @@ func RunExec(args []string) {
 	var executionAuthorization *authz.ExecutionAuthorization
 	if allowed && isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsZSPControlCommand(fullCommand) &&
 		(authz.IsAutomaticBatchCandidate(fullCommand, workspaceRoot, ec.shell) ||
-			(!authz.IsLocalReadOnlyCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell) &&
-				!authz.IsApprovedLocalCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell))) {
+			!authz.IsLocalReadOnlyCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell)) {
 		zspChecks := authz.ResolveZSPCommandChecks(fullCommand, executable, cmdArguments, "", "", workspaceRoot, ec.shell)
 		svid, grant, _, zspErr := authz.AuthorizeSessionCommandBatch(
 			authz.ResolveZSPDir(),

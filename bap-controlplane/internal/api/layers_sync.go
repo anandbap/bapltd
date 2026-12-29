@@ -2,12 +2,17 @@ package api
 
 import "bap-layers"
 
-// signedLayers is what governs one machine under the layered policy. A machine in no Enclave is given the
-// Realm layer alone, which it evaluates as a missing layer.
+// signedLayers is what governs one machine under the layered policy. A machine no one has placed joins
+// the default Enclave; one that names no machine is given the Realm layer alone, which it evaluates as
+// a missing layer.
 func (s *Server) signedLayers(asset string) (*layers.Bundle, error) {
 	node := s.tenancy.Realm().ID
 	var member *layers.Membership
-	if m, ok := s.tenancy.Membership(asset); ok {
+	if asset != "" {
+		m, err := s.tenancy.Enrol(asset)
+		if err != nil {
+			return nil, err
+		}
 		node = m.Enclave
 		member = &layers.Membership{Asset: asset, Realm: m.Realm, Enclave: m.Enclave, Version: m.Version}
 	}

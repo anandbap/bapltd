@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -247,26 +246,15 @@ func CanonicalBundlePayload(b Bundle, assetID string) []byte {
 		"bap-policy-v2\nasset=%s\nversion=%d\ndigest=%s\nkill=%t\nstrict=%t\ntier=%s\nzsp_read_exempt=%t\nupdated_at=%s\n",
 		assetID, b.Version, b.Digest, b.KillSwitch, b.StrictToolEnforcement, b.EnforcementTier, b.ZSPReadExempt, b.UpdatedAt,
 	)
-	// Only machines with approvals get this line, so every other machine's signed bytes are
-	// identical to before and older clients keep verifying.
-	if len(b.ApprovedEffects) > 0 {
-		payload += "approved_effects=" + strings.Join(sortedUnique(b.ApprovedEffects), ",") + "\n"
-	}
-	// Emitted only when the administrator changed it from the default, for the same reason.
+	// Each line below is emitted only when the administrator set it.
 	if b.PromptCapture != "" {
 		payload += "prompt_capture=" + b.PromptCapture + "\n"
 	}
 	if enc := EncodePermissionTiers(normalizePermissionTiers(b.PermissionTiers)); enc != "" {
 		payload += "permission_tiers=" + enc + "\n"
 	}
-	if enc := EncodeProgramExceptions(b.ProgramExceptions); enc != "" {
-		payload += "program_exceptions=" + enc + "\n"
-	}
 	if enc := EncodeSensitivePaths(b.SensitivePaths); enc != "" {
 		payload += "sensitive_paths=" + enc + "\n"
-	}
-	if b.ApprovalMode != "" {
-		payload += "approval_mode=" + b.ApprovalMode + "\n"
 	}
 	if enc := EncodeApproverKeys(b.ApproverKeys); enc != "" {
 		payload += "approver_keys=" + enc + "\n"
@@ -275,16 +263,4 @@ func CanonicalBundlePayload(b Bundle, assetID string) []byte {
 		payload += "valid_until=" + b.ValidUntil + "\n"
 	}
 	return []byte(payload)
-}
-
-func sortedUnique(in []string) []string {
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	uniq := out[:0]
-	for i, v := range out {
-		if i == 0 || v != out[i-1] {
-			uniq = append(uniq, v)
-		}
-	}
-	return uniq
 }

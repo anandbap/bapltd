@@ -95,7 +95,7 @@ func printHITLNextStep(p *authz.PendingApproval, sessionID, actions, resources s
 	fmt.Fprintf(os.Stderr, "  DEVELOPER, in your own terminal:\n")
 	fmt.Fprintf(os.Stderr, "      bapedge zsp approvals            # review pending requests\n")
 	how := "you will type a one-time code"
-	if passkeys, _ := approvalPasskeys(); passkeys {
+	if authz.RequiresPasskey(p.Actions, p.Resources) {
 		how = "a page opens for your passkey"
 	}
 	fmt.Fprintf(os.Stderr, "      %s zsp approve %s   # approve (%s)\n", state.EdgeCommand(), p.ID, how)
@@ -229,11 +229,11 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 			goal += fmt.Sprintf("  [AND REMEMBER this exact command for %d day(s)]", int(ttl.Hours()/24))
 		}
 	}
-	// In passkey mode the person approves on the control plane's page; no typed code is accepted.
+	// At passkey level the person approves on the control plane's page; no typed code is accepted.
 	var record *passkey.Record
 	actor := approvalActor()
 	offlineNote := ""
-	if passkeys, _ := approvalPasskeys(); approve && passkeys {
+	if approve && authz.RequiresPasskey(p.Actions, p.Resources) {
 		scope := "once"
 		if forSession {
 			scope = "session"
@@ -317,7 +317,7 @@ func zspDenialConcept(err error) string {
 		return "ZSP_WILDCARD_REJECTED"
 	case errors.Is(err, authz.ErrMintCapExceeded):
 		return "ZSP_MINT_CAP"
-	case errors.Is(err, authz.ErrPolicySignature), errors.Is(err, authz.ErrPermissionPolicyInvalid), errors.Is(err, authz.ErrSigningSecretMissing):
+	case errors.Is(err, authz.ErrPermissionPolicyInvalid), errors.Is(err, authz.ErrSigningSecretMissing):
 		return "ZSP_POLICY_ERROR"
 	}
 	return ""

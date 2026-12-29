@@ -4,7 +4,12 @@ import "testing"
 
 func TestSignedGateway(t *testing.T) {
 	// A localhost control plane may name a localhost gateway.
-	s, sg := dangerStore(t, "http://127.0.0.1:8080")
+	s := NewStore("permit(principal, action, resource);", "")
+	sg, err := LoadOrCreateSigner(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetSigner(sg)
 	g := s.SignedGateway("asset-1", " http://127.0.0.1:8081/ ")
 	if g == nil || g.URL != "http://127.0.0.1:8081" || !VerifyEd25519(sg.PublicKeyB64(), GatewayPayload("asset-1", g.URL), g.Signature) {
 		t.Fatalf("gateway = %+v", g)

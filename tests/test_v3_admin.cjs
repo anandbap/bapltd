@@ -34,7 +34,6 @@ async function main() {
   const policy = {version:3, digest:'fixture-digest', policy_cedar:'permit(principal, action, resource);', schema_json:'', kill_switch:true};
   const pending = {escalation_id:'esc-fixture', status:'PENDING', action:'fs:write', resource:'/workspace/report', reason:'<script>unsafe</script>', ephemeral_grant:'MUST_NOT_RENDER', requested_at:'2026-11-13T10:00:00Z'};
   const fixture = {escalations:[pending]};
-  const recommendation = {id:'rec-fixture',asset_id:'asset/a',instance_id:'workstation',action:'dev:go:test',status:'pending',command_hint:'<img src=x onerror=alert(1)>',justification:'Run tests',occurrences:2};
   const ctx = vm.createContext({console, Promise, Set, Date, Number, JSON, Error, document:{getElementById:el,
     querySelectorAll(selector) {
       assert.equal(selector, 'input[name="promptMode"]', 'Add an explicit fixture for new DOM queries');
@@ -44,7 +43,7 @@ async function main() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../bap-controlplane/internal/dashboardui/web/admin.js'), 'utf8'), ctx);
   const deps = {
     isAdmin:()=>admin, isLive:()=>live, requireAdminLogin() {}, onDecision(){changed++;},
-    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode, grant_rules:grantRules, sensitive_paths:['<b>.yml']} : url.includes('recommendations') ? {recommendations:[recommendation]} : url.includes('escalation') ? fixture : policy; },
+    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode, grant_rules:grantRules, sensitive_paths:['<b>.yml']} : url.includes('escalation') ? fixture : policy; },
     async apiFetch(url, options) {
       const body = options.body ? JSON.parse(options.body) : null; calls.push({url, body});
       if (url.endsWith('/policy/settings')) {
@@ -54,12 +53,6 @@ async function main() {
         if (!unconfirmedPromptSave) promptMode = body.prompt_capture;
         return {json:async()=>({prompt_capture:promptMode})};
       }
-      if (url.includes('/policy/recommendations/')) {
-        if (failDecision) throw new Error('HTTP 403: unauthorized');
-        recommendation.status = url.endsWith('/approve') ? 'approved' : 'rejected';
-        return {json:async()=>({...recommendation})};
-      }
-      if (options.method === 'DELETE') { recommendation.status='revoked'; return {json:async()=>({approved_effects:{}})}; }
       if (url.endsWith('/resolve')) {
         if (failDecision) throw new Error('HTTP 403: unauthorized');
         pending.status = body.decision === 'approve' ? 'APPROVED' : 'DENIED';
@@ -143,21 +136,6 @@ async function main() {
   assert.equal(decision.reviewer_email, 'reviewer@example.test');
   assert.equal(decision.ttl_seconds, 300);
 
-  assert.match(el('recommendationList').innerHTML, /&lt;img/);
-  assert.doesNotMatch(el('recommendationList').innerHTML, /<img/);
-  failDecision = true;
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','approve');
-  assert.equal(recommendation.status, 'pending');
-  assert.match(el('recommendationsStatus').textContent, /Decision not confirmed/);
-  failDecision = false;
-  el('recommendationNote').value = 'Reviewed local tests';
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','approve');
-  assert.equal(recommendation.status, 'approved');
-  assert.equal(calls.filter(c=>c.url.endsWith('/rec-fixture/approve')).at(-1).body.note, 'Reviewed local tests');
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','revoke');
-  assert.equal(recommendation.status, 'revoked');
-  assert.ok(calls.some(c=>c.url.includes('asset_id=asset%2Fa&action=dev%3Ago%3Atest')));
-
   el('policyScenarios').value = '[]';
   el('policyReason').value = 'Reviewed narrower workspace policy';
   await ctx.BAPAdmin.validate();
@@ -185,36 +163,19 @@ async function main() {
   assert.equal(deploy.kill_switch, true, 'Policy editing must preserve fleet freeze');
   assert.match(el('policyResult').textContent, /version 4 deployed/);
 
-  // Danger zone: nothing is sent until the risk box is ticked; the tick is the confirmation.
-  const danger = {danger:{options:[{id:'audit-mode',title:'Audit',consequence:'Records only'}], on:{}}, enrolled_assets:{'wkstn-1':'asset-1'}};
-  const realFetch = deps.apiFetch, realGet = deps.getJSON;
-  const sent = [];
-  deps.apiFetch = async (url, options) => { sent.push(JSON.parse(options.body)); return {json:async()=>danger}; };
-  deps.getJSON = async url => url.endsWith('/policy/settings') ? danger :
-    url.endsWith('/admin/events') ? {events:[{kind:'heartbeat',machine:'<img>',detail:'session s',count:3,last:'2026-12-19T10:00:00Z'}]} : realGet(url);
-  ctx.BAPAdmin.authChanged(); await flush();
-  el('dzAsset').value = 'asset-1'; el('dzOption').value = 'audit-mode'; el('dzHours').value = '2'; el('dzReason').value = 'testing';
-  el('dzAsset').events.change();
-  assert.equal(el('dzHours').value, '1', 'A new machine starts from the defaults');
-  await el('dzOn').events.click();
-  assert.equal(sent.length, 0, 'Nothing is sent without accepting the risk');
-  el('dzAccept').checked = true;
-  await el('dzOn').events.click(); await flush();
-  assert.deepEqual(sent[0].danger, {asset_id:'asset-1', option:'audit-mode', enabled:true, hours:1, reason:'Development testing', confirm:'asset-1'});
-  assert.equal(el('dzAccept').checked, false, 'Accepting the risk does not carry over');
-
   // Events: loaded only while the tab is open, and escaped.
+  const realGet = deps.getJSON;
+  deps.getJSON = async url => url.endsWith('/admin/events') ? {events:[{kind:'heartbeat',machine:'<img>',detail:'session s',count:3,last:'2026-12-19T10:00:00Z'}]} : realGet(url);
   ctx.setInterval = () => 1; ctx.clearInterval = () => {};
   ctx.BAPAdmin.events(true); await flush();
   assert.match(el('evRows').innerHTML, /Heartbeat/);
   assert.doesNotMatch(el('evRows').innerHTML, /<img>/);
   ctx.BAPAdmin.events(false);
-  deps.apiFetch = realFetch; deps.getJSON = realGet;
+  deps.getJSON = realGet;
 
   const beforeDemo = calls.length;
   live = false; ctx.BAPAdmin.authChanged();
   await ctx.BAPAdmin.validate(); await ctx.BAPAdmin.resolve('esc-fixture', 'deny');
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','approve');
   assert.equal(calls.length, beforeDemo, 'Demo mode cannot mutate the live backend');
   await el('promptSave').events.click();
   assert.equal(calls.length, beforeDemo, 'Demo mode cannot change prompt reporting');
@@ -230,7 +191,6 @@ async function main() {
   admin = false; ctx.BAPAdmin.authChanged(); release(policy); await flush();
   assert.equal(el('policyDraft').value, '');
   assert.equal(el('approvalList').innerHTML, '');
-  assert.equal(el('recommendationList').innerHTML, '');
   assert.equal(el('adminWorkspace').hidden, true);
   console.log('V3 admin policies and HITL approvals: passed');
 }

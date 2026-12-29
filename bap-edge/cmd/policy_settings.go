@@ -13,6 +13,7 @@ import (
 	"bap-edge/internal/config"
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/policystore"
+	"bap-layers"
 )
 
 // Prompt capture modes, owned by the control plane administrator.
@@ -22,20 +23,15 @@ const (
 	PromptCaptureOff            = "off"             // admin withholds prompt text fleet-wide
 )
 
-// managedPromptCaptureMode resolves the administrator's prompt-capture mode from the verified,
-// signed policy of this machine. It never reads an editable file: anything unenrolled, unsigned,
-// tampered or unverifiable yields the default (required), so a local edit can never turn prompt
-// reporting off, and only an Ed25519-signed bundle can change the answer.
+// managedPromptCaptureMode resolves the Realm's prompt-capture mode from this machine's verified
+// layers. Anything unenrolled, unsigned, tampered or unverifiable yields the default (required),
+// so a local edit can never turn prompt reporting off.
 func managedPromptCaptureMode() string {
-	store := policystore.New(policystore.DefaultPolicyDir())
-	if store.Managed() {
-		store.RefreshIfStale(config.ResolveEndpoints().ControlPlaneURL, policystore.DefaultMaxStaleness, 800*time.Millisecond)
-	}
-	_, _, st, err := store.Current()
-	if err != nil || st.SigAlg == "" {
-		return PromptCaptureRequired
-	}
-	switch strings.ToLower(strings.TrimSpace(st.PromptCapture)) {
+	return promptCaptureFrom(machineLayers())
+}
+
+func promptCaptureFrom(st layers.Stack) string {
+	switch strings.ToLower(strings.TrimSpace(st.PromptCapture(time.Now()))) {
 	case PromptCaptureUserControlled:
 		return PromptCaptureUserControlled
 	case PromptCaptureOff:
@@ -76,53 +72,38 @@ func RunPolicySetting(args []string) error {
 }
 
 var (
-	permTiersMu    sync.Mutex
-	permTiersAt    time.Time
-	permTiersLast  map[string]string
-	exceptionsLast []authz.ProgramException
-	sensitiveLast  []string
-	sensitiveErr   error
+	permTiersMu   sync.Mutex
+	permTiersAt   time.Time
+	permTiersLast map[string]string
 )
 
-// managedSensitivePaths returns the administrator's sensitive paths from the same verified, signed
-// state. An enrolled machine whose state cannot be trusted gets an error, so writes are refused.
+// managedSensitivePaths returns the sensitive paths of every layer. An enrolled machine whose
+// layers cannot be trusted gets an error, so writes are refused.
 func managedSensitivePaths() ([]string, error) {
-	managedPermissionTiers()
-	permTiersMu.Lock()
-	defer permTiersMu.Unlock()
-	return sensitiveLast, sensitiveErr
+	return sensitivePathsFrom(machineLayers())
 }
 
-// managedProgramExceptions returns the administrator's program exceptions from the same verified,
-// signed state as the toggles. Anything unverifiable yields none.
-func managedProgramExceptions() []authz.ProgramException {
-	managedPermissionTiers()
-	permTiersMu.Lock()
-	defer permTiersMu.Unlock()
-	return exceptionsLast
+func sensitivePathsFrom(st layers.Stack) ([]string, error) {
+	paths, err := st.SensitivePaths(time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("the company's sensitive paths are unknown: %w", err)
+	}
+	return paths, nil
 }
 
-// managedPermissionTiers returns the permission toggles an administrator set from the control plane,
-// only from the verified, signed state of an enrolled machine. Unenrolled, unsigned, tampered or
-// unverifiable state yields no toggles, i.e. the shipped defaults, so a local edit can never loosen
-// anything. Cached briefly because the policy is loaded several times per command.
+// managedPermissionTiers returns the commands an administrator denied, only from the verified,
+// signed state of an enrolled machine, and refreshes a stale cache. Cached briefly because the policy
+// is loaded several times per command.
 func managedPermissionTiers() map[string]string {
 	permTiersMu.Lock()
 	defer permTiersMu.Unlock()
 	if permTiersAt.IsZero() || time.Since(permTiersAt) > 5*time.Second {
-		permTiersLast, exceptionsLast = nil, nil
-		sensitiveLast, sensitiveErr = nil, nil
+		permTiersLast = nil
 		store := policystore.New(policystore.DefaultPolicyDir())
 		if store.Managed() {
 			store.RefreshIfStale(config.ResolveEndpoints().ControlPlaneURL, policystore.DefaultMaxStaleness, 800*time.Millisecond)
 			if _, _, st, err := store.Current(); err == nil && st.SigAlg != "" {
 				permTiersLast = st.PermissionTiers
-				for _, e := range st.ProgramExceptions {
-					exceptionsLast = append(exceptionsLast, authz.ProgramException(e))
-				}
-				sensitiveLast = st.SensitivePaths
-			} else {
-				sensitiveErr = fmt.Errorf("signed policy cannot be verified, so the company's sensitive paths are unknown: %v", err)
 			}
 		}
 		permTiersAt = time.Now()
@@ -130,13 +111,23 @@ func managedPermissionTiers() map[string]string {
 	return permTiersLast
 }
 
+// machineLayers is what governs this machine: the verified Realm and Enclave layers it was sent, or the
+// shipped baseline when no control plane manages it.
+func machineLayers() layers.Stack {
+	managedPermissionTiers() // refreshes a stale cache first
+	store := policystore.New(policystore.DefaultPolicyDir())
+	if !store.Managed() {
+		return authz.StandaloneStack()
+	}
+	return store.LayerStack()
+}
+
 func init() {
+	authz.PolicyLayers = machineLayers
 	authz.PermissionTierOverrides = managedPermissionTiers
-	authz.ProgramExceptionProvider = managedProgramExceptions
 	authz.CompanySensitivePaths = managedSensitivePaths
 	authz.HandoffEnabled = func() bool { return config.ResolveEndpoints().Handoff() }
 	authz.ReadExemptProvider = managedReadExempt
-	authz.ApprovedEffectsProvider = managedApprovedEffects
 	httptransport.PromptContentProvider = func() bool { return cachedPromptCaptureMode() != PromptCaptureOff }
 	// Options that loosen enforcement exist only while this machine's control plane has switched them
 	// on (see policystore/danger.go). The administrator's locked domain, when there is one, decides
@@ -185,23 +176,6 @@ func pinPolicyEnrollment(keyID, publicKey, assetID, serverURL, token string) {
 		}
 		fmt.Fprintf(os.Stderr, "[BAP] warning: enrolled, but the first signed policy sync failed (%v); policy pinning will be retried at the next sync\n", err)
 	}
-}
-
-// managedApprovedEffects returns the effects an administrator approved for this machine, only from
-// a verified, signed state of an enrolled machine. Anything else (unenrolled, tampered, unverifiable,
-// no approvals) means nothing is approved, so this can only ever narrow friction, never widen trust.
-func managedApprovedEffects() []string {
-	store := policystore.New(policystore.DefaultPolicyDir())
-	if !store.Managed() {
-		return nil
-	}
-	// Same freshness rule as the read exemption: an approval reaches this machine within seconds.
-	store.RefreshIfStale(config.ResolveEndpoints().ControlPlaneURL, policystore.DefaultMaxStaleness, 800*time.Millisecond)
-	_, _, st, err := store.Current()
-	if err != nil || st.SigAlg == "" {
-		return nil
-	}
-	return st.ApprovedEffects
 }
 
 // managedReadExempt resolves the control-plane-owned zsp_read_exempt setting from the

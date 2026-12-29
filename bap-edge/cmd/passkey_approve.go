@@ -43,13 +43,9 @@ var (
 	}
 )
 
-// approvalPasskeys reports whether approvals need a passkey, and the keys that count.
+// approvalPasskeys reports whether any level here asks for a passkey, and the keys that count.
 func approvalPasskeys() (bool, []passkey.Key) {
-	if authz.ApprovalPolicy == nil {
-		return false, nil
-	}
-	mode, keys := authz.ApprovalPolicy()
-	return mode == "passkey", keys
+	return authz.PasskeyMode()
 }
 
 // storedSessionToken is this machine's workstation credential, or "".

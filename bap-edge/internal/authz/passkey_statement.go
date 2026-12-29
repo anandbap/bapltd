@@ -11,7 +11,7 @@ import (
 	"bap-edge/pkg/types"
 )
 
-// A saved permission (a rule, a window, a trusted folder, an installed policy) keeps the passkey
+// A saved permission (a rule, a window, a trusted folder) keeps the passkey
 // record that created it. Its own HMAC is made with a secret on this machine, so in passkey mode it
 // is used only while that record verifies and says what the permission says.
 
@@ -28,11 +28,6 @@ func StatementApproved(rec *passkey.Record, statement string) bool {
 // AutoApproveStatement is what a person signs to open an auto-approve window.
 func AutoApproveStatement(until time.Time) string {
 	return "turn on auto-approve until " + until.UTC().Format(time.RFC3339)
-}
-
-// PolicyStatement is what a person signs to install a permission policy.
-func PolicyStatement(policy []byte) string {
-	return "install the permission policy " + batchCommandHash(string(policy))
 }
 
 // PermissionStatement is what a person signs to trust a folder. A session or project permission is
@@ -105,12 +100,12 @@ func checkRuleGrant(zspDir string, g *types.TaskGrant, checks []ZSPActionCheck, 
 
 // checkPasskeyUse is the passkey check for one use of a permit, by how the permit was made.
 func checkPasskeyUse(zspDir string, pol *PermissionPolicy, g *types.TaskGrant, checks []ZSPActionCheck, command, workspace, shell string, now time.Time) error {
-	if on, _ := passkeyMode(); !on || !needsApprovalNow(pol, checks, command, workspace, shell) {
-		return nil
-	}
 	var actions, resources []string
 	for _, c := range checks {
 		actions, resources = append(actions, c.Action), append(resources, c.CanonicalResource)
+	}
+	if !pol.requiresPasskey(actions, resources) || !needsApprovalNow(pol, checks, command, workspace, shell) {
+		return nil
 	}
 	ev := pol.Evaluate(actions, resources)
 	// A window stands in for a person only within what a window may cover.
@@ -121,7 +116,7 @@ func checkPasskeyUse(zspDir string, pol *PermissionPolicy, g *types.TaskGrant, c
 	case DelegationRememberedRule, DelegationFileRule:
 		return checkRuleGrant(zspDir, g, checks, command, workspace)
 	case DelegationAutoApprove:
-		never := slices.ContainsFunc(ev.NeedsApproval, func(d PairDecision) bool { return d.NoAutoApprove })
+		never := slices.ContainsFunc(ev.NeedsApproval, func(d PairDecision) bool { return d.NoAutoApprove || d.Passkey })
 		if windowMayCover && !never && AutoApproveActive != nil && AutoApproveActive() && !offlinePasskey() {
 			return nil
 		}

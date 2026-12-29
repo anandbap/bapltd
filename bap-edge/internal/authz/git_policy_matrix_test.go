@@ -30,57 +30,9 @@ func TestGitWorkflowTiers(t *testing.T) {
 	}
 	for _, c := range cases {
 		d := Decompose("git", c.cmd, c.cmd)
-		got := p.decide(d.CanonicalAction, d.CanonicalResource)
+		got := p.Evaluate([]string{d.CanonicalAction}, []string{d.CanonicalResource}).Decisions[0]
 		if got.Tier != c.want {
 			t.Errorf("%-52s -> %s %s via %s (%s); want %s", c.cmd, d.CanonicalAction, got.Tier, got.RuleID, d.CanonicalResource, c.want)
 		}
-	}
-}
-
-func TestPermissionTogglesChangeOnlyTheirRules(t *testing.T) {
-	base, err := baseDefaultPermissionPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tierOf := func(p *PermissionPolicy, cmd string) PermissionTier {
-		d := Decompose("git", cmd, cmd)
-		return p.decide(d.CanonicalAction, d.CanonicalResource).Tier
-	}
-
-	open := ApplyPermissionToggles(base, map[string]string{ToggleGitPush: "allow", ToggleGitRewrite: "allow"})
-	if tierOf(open, "git push origin main") != TierAllow || tierOf(open, "git reset --hard") != TierAllow {
-		t.Fatal("git-push and git-rewrite toggles should open their commands")
-	}
-	if tierOf(base, "git push origin main") != TierApprove {
-		t.Fatal("applying toggles must not modify the shared default policy")
-	}
-	if d := open.decide("credential:read", "workspace://current"); d.Tier != TierDeny {
-		t.Fatalf("credential access must stay denied, got %s", d.Tier)
-	}
-
-	strict := ApplyPermissionToggles(base, map[string]string{ToggleGitLocal: "approve", ToggleGitSync: "deny"})
-	if tierOf(strict, "git checkout main") != TierApprove || tierOf(strict, "git fetch") != TierDeny {
-		t.Fatal("toggles should also tighten")
-	}
-	if tierOf(strict, "git status") != TierAllow {
-		t.Fatal("inspection is not part of any toggle")
-	}
-
-	same := ApplyPermissionToggles(base, map[string]string{"no-such-toggle": "allow", ToggleGitPush: "bogus"})
-	if tierOf(same, "git push") != TierApprove {
-		t.Fatal("unknown toggles and invalid tiers must be ignored")
-	}
-}
-
-func TestPermissionTogglesApplyToTheEffectivePolicy(t *testing.T) {
-	PermissionTierOverrides = func() map[string]string { return map[string]string{ToggleGitPush: "allow"} }
-	defer func() { PermissionTierOverrides = nil }()
-	p, err := DefaultPermissionPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := Decompose("git", "git push", "git push")
-	if p.decide(d.CanonicalAction, d.CanonicalResource).Tier != TierAllow {
-		t.Fatal("the control-plane toggle must reach the policy the engine evaluates")
 	}
 }

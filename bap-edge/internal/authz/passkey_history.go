@@ -80,6 +80,9 @@ func ForgetHistory(zspDir string, want passkey.Request) error {
 	return nil
 }
 
+// unknownProgramRule asks for a person before a program BAP does not know runs.
+const unknownProgramRule = "approve-interpreters-and-unknown-exec"
+
 // HistoryEligible says whether an earlier approval may stand in for a person. Anything that always
 // needs a fresh one may not: publishing, deleting, network, governance, sensitive files and CI
 // files, and programs BAP does not know.

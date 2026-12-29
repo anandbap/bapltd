@@ -3,7 +3,6 @@ package cmd
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -22,9 +21,10 @@ func TestPolicyDecisionIsTheSameInEnforceAndAudit(t *testing.T) {
 	}{
 		{"echo hello", "allow", "allow", "allow"},
 		{"rm victim.txt", "approval_required", "pending_approval", "shadow_deny"},
-		{"cat .env", "deny", "deny", "shadow_deny"},
+		// The floor (credentials, BAP's own files) is refused in audit mode too.
+		{"cat .env", "deny", "deny", "deny"},
 		// Refusals that no approval would lift must never be recorded as "approval_required".
-		{"rm policy.cedar", "deny", "", "shadow_deny"},
+		{"rm policy.cedar", "deny", "", "deny"},
 		{"BAP_ENFORCEMENT_MODE=audit true", "deny", "", "shadow_deny"},
 		{"ls /", "deny", "", "shadow_deny"},
 	} {
@@ -133,23 +133,10 @@ func TestParseSessionFlags(t *testing.T) {
 // permitted without a new request and recorded as such. Decision-only so nothing is compiled.
 func TestSessionApprovalThroughTheBroker(t *testing.T) {
 	f := newRetryFixture(t)
-	// The default policy now allows go test in the workspace (`go -C <dir>` is no longer misclassified as an
-	// unknown action), so install a signed policy where it needs a human, as an organisation can choose.
-	raw, err := os.ReadFile(filepath.Join("..", "internal", "authz", "default_permission_policy.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	re := regexp.MustCompile(`("id":\s*"allow-build-and-test",\s*"tier":\s*)"allow"`)
-	if !re.Match(raw) {
-		t.Fatal("the default policy no longer has the allow-build-and-test rule this test tightens")
-	}
-	tight := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(tight, re.ReplaceAll(raw, []byte(`${1}"approve"`)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := authz.InstallSignedPermissionPolicy(f.zsp, tight); err != nil {
-		t.Fatal(err)
-	}
+	// The baseline allows go test in the workspace, so hold it to a realm where it needs a human, as an
+	// organisation can choose.
+	buildsNeedApproval(t)
+	t.Setenv("BAP_TEST_TYPED_BUILDS", "1") // the broker runs in a child process
 	const session = "sess-approve-for-session"
 	if err := os.MkdirAll(filepath.Join(f.root, "sub", "pkg"), 0700); err != nil {
 		t.Fatal(err)

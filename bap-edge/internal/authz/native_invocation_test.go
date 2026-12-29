@@ -1,13 +1,14 @@
 package authz
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"bap-layers"
 )
 
 func nativeCall(id, content string) NativeToolInvocation {
@@ -106,16 +107,9 @@ func TestNativeBindingAndCompletionFailClosed(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "policy":
-				p, _ := ParsePermissionPolicy(defaultPermissionPolicyJSON)
-				p.Rules = append(p.Rules, PermissionRule{ID: "new-rule", Tier: TierDeny, Scope: "any", Match: []string{"fs:file:write"}})
-				raw, _ := json.Marshal(p)
-				file := filepath.Join(ws, "policy-fixture.json")
-				if err := os.WriteFile(file, raw, 0600); err != nil {
-					t.Fatal(err)
-				}
-				if err := SignPermissionPolicyFile(dir, secret, file); err != nil {
-					t.Fatal(err)
-				}
+				usePolicy(t, func(p *PermissionPolicy) {
+					p.Rules = append(p.Rules, PermissionRule{ID: "new-rule", Control: layers.ControlInstallers, Scope: "any", Match: []string{"fs:file:write"}})
+				})
 			}
 			if _, _, _, err := AuthorizeNativeToolInvocation(dir, "native", "test", tool, target, ws, call); err == nil {
 				t.Fatal("changed or closed invocation authorized")

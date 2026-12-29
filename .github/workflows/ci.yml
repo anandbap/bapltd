@@ -107,15 +107,6 @@ jobs:
           BAP_TELEMETRY_E2E: '1'
         run: go test ./internal/api -run '^TestOnboardingProbeWireEndToEnd$' -count=1 -timeout=90s
 
-      - name: Test recommendation transport and durable restart with matching binaries
-        shell: bash
-        run: |
-          EXT=""
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then EXT=".exe"; fi
-          CONTROLPLANE_BIN="$RUNNER_TEMP/bap-recommendation-controlplane$EXT"
-          go -C bap-controlplane build -o "$CONTROLPLANE_BIN" ./cmd/server
-          BAP_RECOMMENDATION_E2E=1 BAP_CONTROLPLANE_TEST_BIN="$CONTROLPLANE_BIN" go -C bap-edge test ./cmd -run '^TestRecommendationWireEndToEnd$' -count=1 -timeout=90s
-
       - name: Set up Node for dashboard contract tests
         uses: actions/setup-node@v4
         with:

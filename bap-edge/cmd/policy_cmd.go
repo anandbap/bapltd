@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"bap-edge/internal/authz"
 	"bap-edge/internal/config"
 	"bap-edge/internal/policystore"
+	"bap-layers"
 )
 
 // RunPolicy implements `bapedge policy`, a read-only view of the permission policy this machine
@@ -56,72 +58,46 @@ func policyShow(args []string) error {
 	asJSON, _ := policyArgs(args)
 	store := policystore.New(policystore.DefaultPolicyDir())
 	managed := store.Managed()
-	var version uint64
-	var tiers map[string]string
 	if managed {
 		// Pick up anything the control plane has pushed since the last sync.
 		store.RefreshIfStale(config.ResolveEndpoints().ControlPlaneURL, 0, 3*time.Second)
-		if _, _, st, err := store.Current(); err == nil && st.SigAlg != "" {
-			version, tiers = st.Version, st.PermissionTiers
-		} else if err != nil {
-			return fmt.Errorf("the signed policy on this machine does not verify (%v); the shipped defaults are enforced", err)
-		}
 	}
-	catalog := authz.PermissionToggleCatalog()
-	banned := []string{}
-	for id, tier := range tiers {
-		if name, ok := strings.CutPrefix(id, "cmd."); ok && tier == "deny" {
-			banned = append(banned, name)
-		}
+	stack := machineLayers()
+	type row struct {
+		ID      string `json:"id"`
+		Level   string `json:"level"`
+		Source  string `json:"source"`
+		Version uint64 `json:"version"`
 	}
-	sort.Strings(banned)
+	ids := append(slices.Sorted(maps.Keys(layers.Baseline("").Rules)), layers.FloorControls...)
+	rows := make([]row, 0, len(ids))
+	for _, id := range ids {
+		d := layers.Evaluate(stack, []string{id}, time.Now())
+		rows = append(rows, row{id, d.Level.String(), string(d.Source), d.Version})
+	}
+	banned := append([]string{}, authz.DeniedCommands()...)
 	if asJSON {
-		type row struct {
-			ID      string `json:"id"`
-			Tier    string `json:"tier"`
-			Default string `json:"default"`
-			Risk    string `json:"risk"`
-		}
-		out := struct {
+		b, _ := json.Marshal(struct {
 			Enrolled       bool     `json:"enrolled"`
-			Version        uint64   `json:"version"`
-			Toggles        []row    `json:"toggles"`
+			Controls       []row    `json:"controls"`
 			DeniedCommands []string `json:"denied_commands"`
-		}{Enrolled: managed, Version: version, DeniedCommands: banned}
-		for _, t := range catalog {
-			tier := t.Default
-			if x, ok := tiers[t.ID]; ok {
-				tier = x
-			}
-			out.Toggles = append(out.Toggles, row{t.ID, tier, t.Default, t.Risk})
-		}
-		b, _ := json.Marshal(out)
+		}{managed, rows, banned})
 		fmt.Println(string(b))
 		return nil
 	}
 	if managed {
-		fmt.Printf("Permission toggles in force on this machine (signed policy version %d)\n\n", version)
+		fmt.Println("Levels in force on this machine, from your Realm and Enclave")
 	} else {
-		fmt.Println("This machine is not enrolled: the shipped defaults apply.")
-		fmt.Println()
+		fmt.Println("This machine is not enrolled: the shipped baseline applies.")
 	}
-	fmt.Printf("  %-16s %-9s %-9s %-7s %s\n", "TOGGLE", "IN FORCE", "DEFAULT", "RISK", "WHAT IT COVERS")
-	for _, t := range catalog {
-		tier := t.Default
-		if x, ok := tiers[t.ID]; ok {
-			tier = x
-		}
-		mark := ""
-		if tier != t.Default {
-			mark = "  *"
-		}
-		fmt.Printf("  %-16s %-9s %-9s %-7s %s%s\n", t.ID, tier, t.Default, t.Risk, t.Description, mark)
+	fmt.Printf("\n  %-20s %-8s %s\n", "CONTROL", "LEVEL", "SET BY")
+	for _, r := range rows {
+		fmt.Printf("  %-20s %-8s %s\n", r.ID, r.Level, r.Source)
 	}
 	if len(banned) > 0 {
 		fmt.Printf("\nDenied commands (administrator deny list): %s\n", strings.Join(banned, ", "))
 	}
-	fmt.Println("\n* set by the control plane. The control plane owns this policy: change it in the dashboard or with `bapcontrolplane policy`.")
-	fmt.Println("Credentials, secrets, policy files and BAP's own configuration are never toggles.")
+	fmt.Println("\nA workstation cannot change these.")
 	return nil
 }
 
@@ -158,6 +134,6 @@ func policyTest(args []string) error {
 		fmt.Printf("%-8s %-28s %-22s rule=%s\n", strings.ToUpper(r.Tier), r.Action, r.Resource, r.Rule)
 	}
 	fmt.Printf("\nBAP would: %s\n  %s\n", strings.ToUpper(verdict.Outcome), verdict.Reason)
-	fmt.Println("(rules: the shipped policy plus the signed control plane toggles on this machine; nothing was run or permitted)")
+	fmt.Println("(rules: the shipped policy plus the levels your Realm and Enclave set; nothing was run or permitted)")
 	return nil
 }

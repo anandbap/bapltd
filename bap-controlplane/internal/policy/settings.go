@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,42 +25,29 @@ type AssetOverride struct {
 
 // SettingsSnapshot is the admin-facing view of all enforcement settings.
 type SettingsSnapshot struct {
-	Version           uint64                   `json:"version"`
-	FleetReadExempt   bool                     `json:"fleet_zsp_read_exempt"`
-	PromptCapture     string                   `json:"prompt_capture"` // required (default) | user_controlled | off
-	AssetOverrides    map[string]AssetOverride `json:"asset_overrides"`
-	EnrolledAssets    map[string]string        `json:"enrolled_assets"`              // instance id -> asset id (find ids for overrides here)
-	ApprovedEffects   map[string][]string      `json:"approved_effects"`             // asset id -> effects approved from recommendations
-	PermissionTiers   map[string]string        `json:"permission_tiers"`             // every toggle -> effective tier
-	PermissionSet     map[string]string        `json:"permission_changed,omitempty"` // only toggles set away from default
-	PermissionCatalog []PermissionToggle       `json:"permission_catalog"`
-	PermissionPresets []PermissionPreset       `json:"permission_presets"`
-	WriteApproval     WriteApprovalSettings    `json:"write_approval"` // who may approve a degraded write
-	GrantRules        GrantRules               `json:"grant_rules"`    // which agents may be given which grants
-	Danger            DangerSnapshot           `json:"danger"`         // loosening options switched on per machine
-	ProgramExceptions []ProgramException       `json:"program_exceptions"`
-	SensitivePaths    []string                 `json:"sensitive_paths"`
-	ApprovalMode      string                   `json:"approval_mode"` // typed_code (default) | passkey
+	Version         uint64                   `json:"version"`
+	FleetReadExempt bool                     `json:"fleet_zsp_read_exempt"`
+	PromptCapture   string                   `json:"prompt_capture"` // required (default) | user_controlled | off
+	AssetOverrides  map[string]AssetOverride `json:"asset_overrides"`
+	EnrolledAssets  map[string]string        `json:"enrolled_assets"`  // instance id -> asset id (find ids for overrides here)
+	PermissionTiers map[string]string        `json:"permission_tiers"` // denied commands
+	WriteApproval   WriteApprovalSettings    `json:"write_approval"`   // who may approve a degraded write
+	GrantRules      GrantRules               `json:"grant_rules"`      // which agents may be given which grants
+	SensitivePaths  []string                 `json:"sensitive_paths"`
 }
 
 type persistedSettings struct {
-	Version         uint64                            `json:"version"`
-	FleetReadExempt bool                              `json:"fleet_zsp_read_exempt"`
-	PromptCapture   string                            `json:"prompt_capture,omitempty"`
-	PermissionTiers map[string]string                 `json:"permission_tiers,omitempty"`
-	AssetOverrides  map[string]AssetOverride          `json:"asset_overrides"`
-	EnrolledAssets  map[string]string                 `json:"enrolled_assets,omitempty"`
-	ApprovedEffects map[string][]string               `json:"approved_effects,omitempty"`
-	Recommendations []Recommendation                  `json:"recommendations,omitempty"`
-	WriteApproval   *WriteApprovalSettings            `json:"write_approval,omitempty"`
-	GrantRules      *GrantRules                       `json:"grant_rules,omitempty"`
-	Danger          map[string]map[string]DangerEntry `json:"danger,omitempty"`
-	AgentApprovals  map[string]AgentApproval          `json:"agent_approvals,omitempty"`
-	AgentRoles      map[string]AgentRole              `json:"agent_roles,omitempty"`
-
-	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
-	SensitivePaths    []string           `json:"sensitive_paths,omitempty"`
-	ApprovalMode      string             `json:"approval_mode,omitempty"`
+	Version         uint64                   `json:"version"`
+	FleetReadExempt bool                     `json:"fleet_zsp_read_exempt"`
+	PromptCapture   string                   `json:"prompt_capture,omitempty"`
+	PermissionTiers map[string]string        `json:"permission_tiers,omitempty"`
+	AssetOverrides  map[string]AssetOverride `json:"asset_overrides"`
+	EnrolledAssets  map[string]string        `json:"enrolled_assets,omitempty"`
+	WriteApproval   *WriteApprovalSettings   `json:"write_approval,omitempty"`
+	GrantRules      *GrantRules              `json:"grant_rules,omitempty"`
+	AgentApprovals  map[string]AgentApproval `json:"agent_approvals,omitempty"`
+	AgentRoles      map[string]AgentRole     `json:"agent_roles,omitempty"`
+	SensitivePaths  []string                 `json:"sensitive_paths,omitempty"`
 }
 
 // EnrolledAssetFor derives the asset id for an enrolled workstation: the hardware id it
@@ -161,24 +149,15 @@ func (s *Store) EnablePersistence(path string) error {
 	s.bundle.ZSPReadExempt = ps.FleetReadExempt
 	s.bundle.PromptCapture = NormalizePromptCapture(ps.PromptCapture)
 	s.bundle.PermissionTiers = normalizePermissionTiers(ps.PermissionTiers)
-	s.bundle.ProgramExceptions = ps.ProgramExceptions
 	s.bundle.SensitivePaths = ps.SensitivePaths
-	s.bundle.ApprovalMode = ps.ApprovalMode
 	if ps.AssetOverrides != nil {
 		s.assetOverrides = ps.AssetOverrides
 	}
 	if ps.EnrolledAssets != nil {
 		s.enrolledAssets = ps.EnrolledAssets
 	}
-	if ps.ApprovedEffects != nil {
-		s.approvedEffects = ps.ApprovedEffects
-	}
-	if ps.Recommendations != nil {
-		s.recommendations = ps.Recommendations
-	}
 	s.writeApproval = ps.WriteApproval
 	s.grantRules = ps.GrantRules
-	s.dangerOn = ps.Danger
 	s.agentApprovals = ps.AgentApprovals
 	s.agentRoles = ps.AgentRoles
 	if ps.Version >= s.bundle.Version {
@@ -223,7 +202,7 @@ func (s *Store) saveSettingsLocked() error {
 		return nil
 	}
 	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, PermissionTiers: s.bundle.PermissionTiers, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
-		ApprovedEffects: s.approvedEffects, Recommendations: s.recommendations, WriteApproval: s.writeApproval, GrantRules: s.grantRules, Danger: s.dangerOn, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles, ProgramExceptions: s.bundle.ProgramExceptions, SensitivePaths: s.bundle.SensitivePaths, ApprovalMode: s.bundle.ApprovalMode}
+		WriteApproval: s.writeApproval, GrantRules: s.grantRules, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles, SensitivePaths: s.bundle.SensitivePaths}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return err
@@ -354,23 +333,9 @@ func (s *Store) Settings() SettingsSnapshot {
 	if pc == "" {
 		pc = PromptCaptureRequired
 	}
-	out := SettingsSnapshot{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: pc, AssetOverrides: map[string]AssetOverride{}, EnrolledAssets: map[string]string{}, ApprovedEffects: map[string][]string{}, WriteApproval: effectiveWriteApproval(s.writeApproval), GrantRules: s.grantRulesLocked()}
-	out.Danger = s.dangerSnapshotLocked()
-	for asset, effects := range s.approvedEffects {
-		out.ApprovedEffects[asset] = append([]string(nil), effects...)
-	}
-	out.PermissionCatalog, out.PermissionPresets = PermissionCatalog()
-	out.PermissionTiers = map[string]string{}
-	for _, t := range permissionCatalog {
-		out.PermissionTiers[t.ID] = t.Default
-	}
-	for id, tier := range s.bundle.PermissionTiers {
-		out.PermissionTiers[id] = tier
-	}
-	out.PermissionSet = copyTiers(s.bundle.PermissionTiers)
-	out.ProgramExceptions = append([]ProgramException{}, s.bundle.ProgramExceptions...)
+	out := SettingsSnapshot{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: pc, AssetOverrides: map[string]AssetOverride{}, EnrolledAssets: map[string]string{}, PermissionTiers: map[string]string{}, WriteApproval: effectiveWriteApproval(s.writeApproval), GrantRules: s.grantRulesLocked()}
+	maps.Copy(out.PermissionTiers, s.bundle.PermissionTiers)
 	out.SensitivePaths = append([]string{}, s.bundle.SensitivePaths...)
-	out.ApprovalMode = effectiveApprovalMode(s.bundle.ApprovalMode)
 	for inst, a := range s.enrolledAssets {
 		out.EnrolledAssets[inst] = a
 	}
@@ -389,10 +354,6 @@ func (s *Store) Settings() SettingsSnapshot {
 func (s *Store) applyAssetOverride(b Bundle, assetID string) Bundle {
 	if ov, ok := s.assetOverrides[assetID]; ok && assetID != "" && ov.ZSPReadExempt != nil {
 		b.ZSPReadExempt = *ov.ZSPReadExempt
-	}
-	b.ApprovedEffects = nil
-	if assetID != "" && len(s.approvedEffects[assetID]) > 0 {
-		b.ApprovedEffects = append([]string(nil), s.approvedEffects[assetID]...)
 	}
 	return b
 }

@@ -70,7 +70,7 @@ func reviewPowerShell(script, dir, ws string) error {
 			}
 			i++
 			if authz.IsProtectedTarget(args[i].text, dir, ws) {
-				return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: redirection may not modify protected asset %q", args[i].text)
+				return floorError{fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: redirection may not modify protected asset %q", args[i].text)}
 			}
 			// Sensitive only from the folder the script moved to: nobody approved that name.
 			if c, sensitive := authz.SensitiveRedirect(args[i].text, at, ws); sensitive {
@@ -114,7 +114,7 @@ func reviewPowerShell(script, dir, ws string) error {
 	for _, segment := range segments {
 		for _, token := range segment.tokens {
 			if authz.LooksLikeCredentialPath(token.text) {
-				return fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", token.text)
+				return floorError{fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", token.text)}
 			}
 		}
 	}

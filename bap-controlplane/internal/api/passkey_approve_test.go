@@ -129,12 +129,9 @@ func TestDenyNeedsNoPasskey(t *testing.T) {
 
 func TestSyncSendsTheWorkstationUsersKeys(t *testing.T) {
 	s, token, key := approvalFixture(t, "git push")
-	if w := settingsCall(s, http.MethodPost, "/api/v1/admin/policy/settings", map[string]any{"approval_mode": "passkey"}, true); w.Code != 200 {
-		t.Fatal(w.Code, w.Body.String())
-	}
 	b, code := syncAs(t, s, token, "asset-1")
-	if code != 200 || b.ApprovalMode != "passkey" || len(b.ApproverKeys) != 1 || !bytes.Equal(b.ApproverKeys[0].CredentialID, key.id) {
-		t.Fatalf("%d %q %+v", code, b.ApprovalMode, b.ApproverKeys)
+	if code != 200 || len(b.ApproverKeys) != 1 || !bytes.Equal(b.ApproverKeys[0].CredentialID, key.id) {
+		t.Fatalf("%d %+v", code, b.ApproverKeys)
 	}
 }
 

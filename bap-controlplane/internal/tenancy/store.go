@@ -4,6 +4,7 @@ package tenancy
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -42,7 +43,11 @@ type Store struct {
 	nodes    map[string]Node
 	layers   map[string]layers.Layer
 	machines map[string]Membership
+	db       *sql.DB // nil keeps the tree in memory
 }
+
+// DefaultEnclave holds the machines no one has placed yet.
+const DefaultEnclave = "default"
 
 // New makes a tree with one Realm that holds the baseline layer.
 func New() *Store {
@@ -91,10 +96,61 @@ func (s *Store) AddNode(parent, name string) (Node, error) {
 			return Node{}, fmt.Errorf("%w: there is already a %q", ErrTenancy, n.Name)
 		}
 	}
-	n := Node{ID: newID(layers.KindEnclave), Kind: layers.KindEnclave, Parent: parent, Name: name}
-	s.nodes[n.ID] = n
-	s.layers[n.ID] = layers.Layer{Node: n.ID, Kind: n.Kind, Parent: parent, Name: name, Version: 1}
+	return s.addNode(newID(layers.KindEnclave), parent, name)
+}
+
+// addNode stores a new Enclave. Callers hold s.mu.
+func (s *Store) addNode(id, parent, name string) (Node, error) {
+	n := Node{ID: id, Kind: layers.KindEnclave, Parent: parent, Name: name}
+	l := layers.Layer{Node: n.ID, Kind: n.Kind, Parent: parent, Name: name, Version: 1}
+	if err := s.save(nodePrefix+n.ID, storedNode{n, l}); err != nil {
+		return Node{}, err
+	}
+	s.nodes[n.ID], s.layers[n.ID] = n, l
 	return n, nil
+}
+
+// Enrol returns the machine's membership, placing a machine in no Enclave in the default one.
+func (s *Store) Enrol(asset string) (Membership, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m, ok := s.machines[asset]; ok {
+		return m, nil
+	}
+	if asset == "" {
+		return Membership{}, fmt.Errorf("%w: no machine", ErrTenancy)
+	}
+	if s.db != nil { // another control plane may have placed it
+		if err := s.load(s.db); err != nil {
+			return Membership{}, err
+		}
+		if m, ok := s.machines[asset]; ok {
+			return m, nil
+		}
+	}
+	// Named by the Realm, so two control planes make the same default Enclave.
+	enclave := "enclave-" + DefaultEnclave + "-" + s.realm
+	for _, n := range s.nodes {
+		if strings.EqualFold(n.Name, DefaultEnclave) {
+			enclave = n.ID
+		}
+	}
+	if _, ok := s.nodes[enclave]; !ok {
+		if _, err := s.addNode(enclave, s.realm, DefaultEnclave); err != nil {
+			return Membership{}, err
+		}
+	}
+	return s.assign(asset, enclave)
+}
+
+// assign records a machine's Enclave. Callers hold s.mu.
+func (s *Store) assign(asset, enclaveID string) (Membership, error) {
+	m := Membership{Asset: asset, Realm: s.realm, Enclave: enclaveID, Version: s.machines[asset].Version + 1}
+	if err := s.save(machinePrefix+asset, m); err != nil {
+		return Membership{}, err
+	}
+	s.machines[asset] = m
+	return m, nil
 }
 
 // Chain returns the nodes from the Realm down to nodeID.
@@ -142,12 +198,11 @@ func (s *Store) AssignMachine(asset, enclaveID string) error {
 	if n, ok := s.nodes[enclaveID]; !ok || n.Kind != layers.KindEnclave {
 		return fmt.Errorf("%w: %q is not an enclave", ErrTenancy, enclaveID)
 	}
-	m := s.machines[asset]
-	if m.Enclave == enclaveID {
+	if s.machines[asset].Enclave == enclaveID {
 		return nil
 	}
-	s.machines[asset] = Membership{Asset: asset, Realm: s.realm, Enclave: enclaveID, Version: m.Version + 1}
-	return nil
+	_, err := s.assign(asset, enclaveID)
+	return err
 }
 
 // Membership returns the Enclave a machine belongs to.

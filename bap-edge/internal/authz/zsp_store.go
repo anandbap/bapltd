@@ -630,10 +630,6 @@ func submitTaskEnvelopeBound(
 	if delegationType == DelegationFileRule && binding != nil && len(resources) == 1 {
 		engine.rememberedRule = matchFileRule(zspDir, sessionID, resources[0], binding.WorkspaceRoot)
 	}
-	if delegationType == DelegationProgramException && binding != nil &&
-		matchProgramException(promptText, binding.WorkspaceRoot, binding.Shell) != nil && exceptionLifts(pol, actions, resources, pol.Evaluate(actions, resources)) {
-		engine.rememberedRule = &RememberedRule{Actions: actions, Resources: resources}
-	}
 	grant, err := engine.AuthorizeTaskEnvelope(env, maxUses, ttl)
 	if err != nil {
 		return nil, env, err
@@ -872,10 +868,17 @@ func ResolveZSPCommandChecks(fullCommand, executable, args, toolName, targetPath
 		seen[c.CanonicalResource] = true
 	}
 	if pipe, err := ParseAST(SanitizeCommandForAnalysis(fullCommand)); err == nil && pipe != nil {
+		named := map[string]bool{}
 		for _, node := range collectAtomicZSPNodes(pipe.Nodes) {
 			for _, c := range SensitiveChecks(node.Args, workspaceRoot, workspaceRoot) {
 				if !seen[c.CanonicalResource] {
 					seen[c.CanonicalResource] = true
+					checks = append(checks, c)
+				}
+			}
+			for _, c := range restrictedToolChecks(node.Args, 0) {
+				if !named[c.Action] {
+					named[c.Action] = true
 					checks = append(checks, c)
 				}
 			}

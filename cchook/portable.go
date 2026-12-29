@@ -50,9 +50,9 @@ func applyPortable(root string) {
 		edge += ".exe"
 	}
 	for name, value := range map[string]string{
-		"BAP_STATE_DIR":          dir,
-		"BAP_ZSP_DIR":            filepath.Join(dir, "zsp"),
-		"BAP_POLICY_DIR":         filepath.Join(dir, "policy"),
+		"BAP_STATE_DIR":  dir,
+		"BAP_ZSP_DIR":    filepath.Join(dir, "zsp"),
+		"BAP_POLICY_DIR": filepath.Join(dir, "policy"),
 		// BAP_CONFIG stays unset: a config named by variable may not set the approval mode.
 		"BAP_CREDENTIALS":        filepath.Join(dir, "credentials.json"),
 		"BAP_GLOBAL_PERMISSIONS": filepath.Join(dir, "global_permissions.json"),

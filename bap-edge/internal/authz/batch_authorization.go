@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -109,7 +110,6 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 	if err != nil || pipe == nil || len(pipe.Nodes) == 0 || len(pipe.Nodes) > 64 {
 		return nil, false
 	}
-	approved := approvedEffectSet()
 	var checks []ZSPActionCheck
 	for _, node := range pipe.Nodes {
 		if len(node.Args) == 0 || len(node.SubCommands) > 0 || node.Operator == "&" {
@@ -145,7 +145,7 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 				return nil, false
 			}
 		} else {
-			// Only simple inspection tools or explicitly machine-approved effects.
+			// Only simple inspection tools or local development effects.
 			action, _, _ := ResolveZSPActionAndResource(analysisCommand, node.Args[0], strings.Join(node.Args[1:], " "), "", "", workspace)
 			switch executable {
 			case "cat", "type", "head", "tail", "wc", "ls", "dir", "grep", "findstr":
@@ -154,10 +154,10 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 				}
 			default:
 				// Build, test and similar local development actions are candidates; whether they are
-				// granted is decided by the signed permission policy (the build-test toggle) in
-				// AuthorizeSessionCommandBatch. ApprovableEffect keeps installs, publishing, network,
+				// granted is decided by the layers (the build-test control) in
+				// AuthorizeSessionCommandBatch. localEffect keeps installs, publishing, network,
 				// interpreters and credentials out of this path whatever the policy says.
-				if !approved[action] && !autoGrantCeiling(action) {
+				if !autoGrantCeiling(action) {
 					return nil, false
 				}
 			}
@@ -368,7 +368,38 @@ func autoGrantCeiling(action string) bool {
 		// Action names vary (git:status, git:commit:write, git:pull:read); the list above is the limit.
 		return true
 	}
-	return ApprovableEffect(a)
+	return localEffect(a)
+}
+
+var effectShape = regexp.MustCompile(`^[a-z0-9][a-z0-9:_\-.]{1,62}$`)
+
+var neverLocalParts = []string{
+	":delete", ":push", ":install", ":publish", ":deploy", ":upload", ":exfil", ":sudo", ":admin", ":kill",
+}
+var neverLocalPrefixes = []string{"net:", "http", "db:", "cli:", "sys:", "iam:", "secret", "cred", "system:"}
+var localPrefixes = []string{"dev:", "fs:file:write", "fs:file:edit", "git:commit", "git:branch:write", "git:add", "git:stash"}
+
+// localEffect reports whether an action stays inside the local development loop.
+func localEffect(action string) bool {
+	if !effectShape.MatchString(action) {
+		return false
+	}
+	for _, p := range neverLocalPrefixes {
+		if strings.HasPrefix(action, p) {
+			return false
+		}
+	}
+	for _, part := range neverLocalParts {
+		if strings.Contains(action, part) {
+			return false
+		}
+	}
+	for _, p := range localPrefixes {
+		if strings.HasPrefix(action, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // AuthorizeSessionCommandBatch reuses existing authority before trying an exact,

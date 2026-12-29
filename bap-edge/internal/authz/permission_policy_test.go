@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bap-layers"
 )
 
 func mustDefault(t *testing.T) *PermissionPolicy {
@@ -18,24 +20,24 @@ func mustDefault(t *testing.T) *PermissionPolicy {
 	return p
 }
 
-func TestPermissionPolicy_DefaultParsesAndNeverAllowsByDefault(t *testing.T) {
-	p := mustDefault(t)
-	if p.DefaultTier == TierAllow {
-		t.Fatal("default tier must never be allow")
-	}
-	d := p.decide("some:unknown:action", "workspace://current")
-	if d.Tier != TierApprove || d.RuleID != "default" {
-		t.Fatalf("unknown action must hit default approve tier, got %+v", d)
+func decideWith(p *PermissionPolicy, action, resource string) PairDecision {
+	return p.Evaluate([]string{action}, []string{resource}).Decisions[0]
+}
+
+func TestPermissionPolicy_UnknownActionsAreUnmatched(t *testing.T) {
+	d := decideWith(mustDefault(t), "some:unknown:action", "workspace://current")
+	if d.Tier != TierApprove || d.RuleID != "default" || d.Layer.Control != layers.ControlUnmatched {
+		t.Fatalf("unknown action must be unmatched and need approval, got %+v", d)
 	}
 }
 
 func TestPermissionPolicy_ParseRejectsUnsafeDocuments(t *testing.T) {
 	good := string(defaultPermissionPolicyJSON)
 	cases := map[string]string{
-		"allow default":   strings.Replace(good, `"default_tier": "approve"`, `"default_tier": "allow"`, 1),
+		"no control":      strings.Replace(good, `"control": "floor.credentials",`, ``, 1),
 		"bad version":     strings.Replace(good, `"version": 1`, `"version": 2`, 1),
 		"unknown field":   strings.Replace(good, `"version": 1,`, `"version": 1, "backdoor": true,`, 1),
-		"bad tier":        strings.Replace(good, `"tier": "deny"`, `"tier": "maybe"`, 1),
+		"a tier":          strings.Replace(good, `"control": "floor.credentials",`, `"control": "inspect", "tier": "allow",`, 1),
 		"bad pattern":     strings.Replace(good, `"credential:*"`, `"credential:[*"`, 1),
 		"zero ceiling":    strings.Replace(good, `"max_mints_per_session": 200`, `"max_mints_per_session": 0`, 1),
 		"wildcard output": strings.Replace(good, `"repo:*": ["repo:read"]`, `"repo:*": ["repo:*"]`, 1),
@@ -70,20 +72,20 @@ func TestPermissionPolicy_BoundaryIsPrefixSafe(t *testing.T) {
 
 func TestPermissionPolicy_DenyBeatsAllowAndApprove(t *testing.T) {
 	p, err := ParsePermissionPolicy([]byte(`{
-	  "version":1,"default_tier":"approve","boundary_prefixes":["workspace://current"],
+	  "version":1,"boundary_prefixes":["workspace://current"],
 	  "ceiling":{"max_uses_per_grant":10,"max_ttl_seconds":60,"max_mints_per_session":5},
 	  "rules":[
-	    {"id":"a","tier":"allow","match":["x:*"]},
-	    {"id":"b","tier":"approve","match":["x:y"]},
-	    {"id":"c","tier":"deny","match":["x:y"]}
+	    {"id":"a","control":"inspect","match":["x:*"]},
+	    {"id":"b","control":"interpreters","match":["x:y"]},
+	    {"id":"c","control":"installers","match":["x:y"]}
 	  ]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := p.decide("x:y", "workspace://current"); d.Tier != TierDeny || d.RuleID != "c" {
+	if d := decideWith(p, "x:y", "workspace://current"); d.Tier != TierDeny || d.RuleID != "c" {
 		t.Fatalf("most restrictive rule must win, got %+v", d)
 	}
-	if d := p.decide("x:z", "workspace://current"); d.Tier != TierAllow {
+	if d := decideWith(p, "x:z", "workspace://current"); d.Tier != TierAllow {
 		t.Fatalf("expected allow for x:z, got %+v", d)
 	}
 }
@@ -92,11 +94,11 @@ func TestPermissionPolicy_DenyBeatsAllowAndApprove(t *testing.T) {
 // while POST, uploads and unknown hosts still require a human.
 func TestPermissionPolicy_DestinationAwareNetworkRule(t *testing.T) {
 	doc := `{
-	  "version":1,"default_tier":"approve","boundary_prefixes":["workspace://current"],
+	  "version":1,"boundary_prefixes":["workspace://current"],
 	  "ceiling":{"max_uses_per_grant":10,"max_ttl_seconds":60,"max_mints_per_session":5},
 	  "rules":[
-	    {"id":"net-default","tier":"approve","scope":"any","match":["http:*"]},
-	    {"id":"net-reference-get","tier":"allow","match":["http:get"],"resource_match":["https://www.cnn.com/*","https://cnn.com*"]}
+	    {"id":"net-default","control":"network-egress","scope":"any","match":["http:*"]},
+	    {"id":"net-reference-get","control":"inspect","match":["http:get"],"resource_match":["https://www.cnn.com/*","https://cnn.com*"]}
 	  ]}`
 	p, err := ParsePermissionPolicy([]byte(doc))
 	if err != nil {
@@ -104,88 +106,48 @@ func TestPermissionPolicy_DestinationAwareNetworkRule(t *testing.T) {
 	}
 	// Both rules match a GET to cnn.com; the more restrictive net-default would win, so a
 	// destination allow rule must be expressed as a narrower deny-by-exception policy.
-	if d := p.decide("http:get", "https://www.cnn.com/world"); d.Tier != TierApprove {
+	if d := decideWith(p, "http:get", "https://www.cnn.com/world"); d.Tier != TierApprove {
 		t.Fatalf("restrictive-wins semantics expected approve here, got %+v", d)
 	}
 
 	// Correct shape: the broad network rule only covers non-allow-listed destinations.
 	doc2 := `{
-	  "version":1,"default_tier":"approve","boundary_prefixes":["workspace://current"],
+	  "version":1,"boundary_prefixes":["workspace://current"],
 	  "ceiling":{"max_uses_per_grant":10,"max_ttl_seconds":60,"max_mints_per_session":5},
 	  "rules":[
-	    {"id":"net-reference-get","tier":"allow","match":["http:get"],"resource_match":["https://www.cnn.com/*","https://cnn.com*"]},
-	    {"id":"net-writes","tier":"approve","scope":"any","match":["http:post","http:put","http:patch","http:delete"]}
+	    {"id":"net-reference-get","control":"inspect","match":["http:get"],"resource_match":["https://www.cnn.com/*","https://cnn.com*"]},
+	    {"id":"net-writes","control":"network-egress","scope":"any","match":["http:post","http:put","http:patch","http:delete"]}
 	  ]}`
 	p2, err := ParsePermissionPolicy([]byte(doc2))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := p2.decide("http:get", "https://www.cnn.com/world"); d.Tier != TierAllow {
+	if d := decideWith(p2, "http:get", "https://www.cnn.com/world"); d.Tier != TierAllow {
 		t.Errorf("GET to allow-listed host must be allowed, got %+v", d)
 	}
-	if d := p2.decide("http:get", "https://evil.example/x"); d.Tier != TierApprove {
-		t.Errorf("GET to unknown host must need approval (default), got %+v", d)
+	if d := decideWith(p2, "http:get", "https://evil.example/x"); d.Tier != TierApprove {
+		t.Errorf("GET to unknown host must need approval (unmatched), got %+v", d)
 	}
-	if d := p2.decide("http:post", "https://www.cnn.com/x"); d.Tier != TierApprove {
+	if d := decideWith(p2, "http:post", "https://www.cnn.com/x"); d.Tier != TierApprove {
 		t.Errorf("POST must need approval even to an allow-listed host, got %+v", d)
 	}
 }
 
-func TestPermissionPolicy_SignedOverrideLifecycle(t *testing.T) {
+func TestPermissionPolicy_NothingInTheStateDirChangesIt(t *testing.T) {
 	dir := t.TempDir()
-	secret := "test-pepper-0123456789-0123456789-abcdef"
-
-	// No override -> embedded default.
-	if p, err := LoadPermissionPolicy(dir, secret); err != nil || p == nil {
-		t.Fatalf("expected default policy, got %v", err)
-	}
-
-	src := filepath.Join(t.TempDir(), "p.json")
-	custom := strings.Replace(string(defaultPermissionPolicyJSON), `"max_mints_per_session": 200`, `"max_mints_per_session": 3`, 1)
-	if err := os.WriteFile(src, []byte(custom), 0600); err != nil {
+	custom := strings.Replace(string(defaultPermissionPolicyJSON), `"max_mints_per_session": 200`, `"max_mints_per_session": 9999`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "permission-policy.json"), []byte(custom), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SignPermissionPolicyFile(dir, secret, src); err != nil {
-		t.Fatalf("sign: %v", err)
-	}
-	p, err := LoadPermissionPolicy(dir, secret)
-	if err != nil || p.Ceiling.MaxMintsPerSession != 3 {
-		t.Fatalf("signed override must load, got %v %+v", err, p)
-	}
-
-	// Tampering with the file after signing is a hard error, not a silent fallback to default.
-	target := filepath.Join(dir, permissionPolicyOverrideName)
-	if err := os.WriteFile(target, []byte(strings.Replace(custom, `"max_mints_per_session": 3`, `"max_mints_per_session": 9999`, 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadPermissionPolicy(dir, secret); !errors.Is(err, ErrPolicySignature) {
-		t.Fatalf("tampered override must fail signature check, got %v", err)
-	}
-
-	// A wrong secret must not verify either; an unsigned override must be refused.
-	_ = os.Remove(target + ".sig")
-	if _, err := LoadPermissionPolicy(dir, secret); !errors.Is(err, ErrPolicySignature) {
-		t.Fatalf("unsigned override must be refused, got %v", err)
-	}
-	if err := SignPermissionPolicyFile(dir, "", src); !errors.Is(err, ErrSigningSecretMissing) {
-		t.Fatalf("signing without a secret must fail closed, got %v", err)
+	p, err := LoadPermissionPolicy(dir, "test-pepper-0123456789-0123456789-abcdef")
+	if err != nil || p.Ceiling.MaxMintsPerSession != 200 {
+		t.Fatalf("a local file must change nothing, got %v %+v", err, p)
 	}
 }
 
-func TestPermissionPolicy_OverrideDrivesMintCapEndToEnd(t *testing.T) {
+func TestPermissionPolicy_MintCapEndToEnd(t *testing.T) {
 	dir := t.TempDir()
-	_, _, _, secret, err := EnsureSessionPrincipal(dir, "sess-ovr", "claude-code")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := filepath.Join(t.TempDir(), "p.json")
-	custom := strings.Replace(string(defaultPermissionPolicyJSON), `"max_mints_per_session": 200`, `"max_mints_per_session": 2`, 1)
-	if err := os.WriteFile(src, []byte(custom), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := SignPermissionPolicyFile(dir, secret, src); err != nil {
-		t.Fatal(err)
-	}
+	installPermitCap(t, 2)
 	for i := 0; i < 2; i++ {
 		if err := mintAs(t, dir, "sess-ovr", []string{"git:status"}, []string{escalationWorkspace}); err != nil {
 			t.Fatalf("mint %d should succeed: %v", i, err)
@@ -208,33 +170,5 @@ func TestPermissionPolicy_ClampCeiling(t *testing.T) {
 	}
 	if _, _, clamped := p.ClampCeiling(1, time.Minute); clamped {
 		t.Fatal("in-range request must not be clamped")
-	}
-}
-
-// The edge's read-only catalog must agree with the rules it describes.
-func TestPermissionToggleCatalogMatchesShippedRules(t *testing.T) {
-	p, err := baseDefaultPermissionPolicy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tier := map[string]string{}
-	for _, r := range p.Rules {
-		tier[r.ID] = string(r.Tier)
-	}
-	cat := PermissionToggleCatalog()
-	if len(cat) != len(toggleRules) {
-		t.Fatalf("catalog has %d toggles, rules map has %d", len(cat), len(toggleRules))
-	}
-	for _, c := range cat {
-		ids, ok := toggleRules[c.ID]
-		if !ok {
-			t.Errorf("%s is not a known toggle", c.ID)
-			continue
-		}
-		for _, id := range ids {
-			if tier[id] != c.Default {
-				t.Errorf("%s: catalog default %q but rule %s ships as %q", c.ID, c.Default, id, tier[id])
-			}
-		}
 	}
 }
