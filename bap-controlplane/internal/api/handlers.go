@@ -2587,6 +2587,11 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 	resp.MinEdgeVersion = s.minEdgeVersion
 	if machine != "" {
 		resp.Gateway = s.policyStore.SignedGateway(req.AssetID, os.Getenv("BAP_GATEWAY_URL"))
+		bundle, err := s.signedLayers(req.AssetID)
+		if err != nil {
+			log.Printf("[bapcontrolplane] policy sync: layers for %s not sent: %v", req.AssetID, err)
+		}
+		resp.Layers = bundle
 		detail := fmt.Sprintf("%s · client %s", resp.Directive, agentVer)
 		for _, g := range resp.DangerGrants {
 			detail += " · danger: " + g.ID

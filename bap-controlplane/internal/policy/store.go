@@ -11,6 +11,7 @@ import (
 
 	"bap-controlplane/internal/passkey"
 	"bap-controlplane/pkg/types"
+	"bap-layers"
 )
 
 type SyncDirective string
@@ -104,6 +105,8 @@ type SyncResponse struct {
 	DangerGrants []DangerGrant `json:"danger_grants,omitempty"`
 	// Gateway is the administrator's gateway (see gateway.go). Absent when none is set.
 	Gateway *Gateway `json:"gateway,omitempty"`
+	// Layers are the signed Realm and Enclave layers for this machine (see layers.go).
+	Layers *layers.Bundle `json:"layers,omitempty"`
 }
 
 type Store struct {

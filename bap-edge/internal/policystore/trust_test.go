@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bap-layers"
 )
 
 const testCedar = "permit(principal, action, resource);"
@@ -31,6 +33,7 @@ type fakeCP struct {
 
 	approved  []string          // administrator-approved effects delivered to enrolled machines
 	permTiers map[string]string // administrator permission toggles delivered to enrolled machines
+	layers    *layers.Bundle    // Realm and Enclave layers sent beside every answer
 
 	// Authenticated-enrollment behaviour: when enrolledAsset is set, a request carrying
 	// "Bearer <token>" is issued a bundle for enrolledAsset (the body is ignored); anyone else
@@ -94,7 +97,7 @@ func newFakeCP(t *testing.T) *fakeCP {
 		if cp.kill {
 			directive = "KILL_SWITCH"
 		} else if req.InstalledVersion == b.Version && req.InstalledKeyID == cp.keyID && req.InstalledAsset == req.AssetID {
-			_ = json.NewEncoder(w).Encode(map[string]any{"directive": "CURRENT"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"directive": "CURRENT", "layers": cp.layers})
 			return
 		}
 		proof := cp.replayProof
@@ -108,7 +111,7 @@ func newFakeCP(t *testing.T) *fakeCP {
 			}
 			proof = base64.StdEncoding.EncodeToString(ed25519.Sign(signKey, syncProofPayload(req.SyncNonce, boundDirective, b.SignatureEd25519)))
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"directive": directive, "bundle": b, "sync_signature": proof})
+		_ = json.NewEncoder(w).Encode(map[string]any{"directive": directive, "bundle": b, "sync_signature": proof, "layers": cp.layers})
 	})
 	cp.srv = httptest.NewServer(mux)
 	t.Cleanup(cp.srv.Close)
