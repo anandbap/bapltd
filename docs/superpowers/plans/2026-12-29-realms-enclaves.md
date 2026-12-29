@@ -235,9 +235,32 @@ machine in a `default` Enclave at its first sync, or every enrolled machine woul
 - [ ] **Task 16, removal:** program exceptions, approved effects, toggles, danger grants, approval mode and tier
   bundles, in the edge, control plane, console and `cchook`. A person deletes whole files.
 
-## Steps 4 to 7 (outline)
+## Step 4: enrollment into one Enclave
 
-4. **Enrollment.** Enrollment codes carry an Enclave; group mapping for sign-in; refuse no match.
+Rules (from the spec, with the choices it left open):
+
+- While the Realm has no Enclave other than `default`, every machine joins `default`. Once one exists, a
+  machine joins only the Enclave its code names or its sign-in groups map to.
+- Sign-in: the groups must map to exactly one Enclave. Google and GitHub send none, so a company sign-in is
+  added to the device page.
+- Re-enrolling never moves a machine. A code for another Enclave is refused, unspent. Only the admin move
+  route moves it.
+- A machine in no Enclave is sent the Realm layer without a membership, so it denies.
+
+Tasks, each test first:
+
+- **T1** `tenancy/placement.go`: `EnclaveNamed(name)`, `EnclaveForGroups(groups)`, `SetGroups(enclave, groups)`,
+  `CheckPlacement(asset, enclave)`, `Enrol(asset, enclave)`, `Enclaves()`; `ErrUnplaced`.
+- **T2** codes: `PreRegisterRequest.Enclave`, `DevOTCRequest.Enclave`, the code remembers it; register
+  checks placement before spending the code.
+- **T3** sign-in: resolve groups in `authorizeDeviceSession`; company sign-in from `/device` via
+  `/admin/callback`.
+- **T4** admin routes under `/api/v1/tenancy`: list, add an Enclave, map groups, move a machine.
+
+Not in step 4: managed workload hosts receive no layers, so they are given no Enclave.
+
+## Steps 5 to 7 (outline)
+
 5. **Roles.** Scoped admin sessions; deny-by-default route table; a test that walks every admin route.
 6. **Explain.** `Decision.Next`; decision fields in audit events; `bapedge policy what-if`; control plane endpoint.
 7. **Console.** Tree, effective levels with source, exceptions, what-if, in `dashboardui/web`.

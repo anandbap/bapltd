@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -166,6 +167,7 @@ type deviceAuthSession struct {
 	UserEmail    string
 	Department   string
 	Groups       []string
+	EnclaveID    string // where the machine goes if it has no Enclave yet
 	SessionToken string
 	AgentID      string
 	InstanceID   string
@@ -417,6 +419,7 @@ func (s *Server) registerRoutes() {
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
 	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
+	s.registerTenancyRoutes()
 	s.mux.HandleFunc("/api/v1/agents/register", s.handleRegisterEdge)
 	s.mux.HandleFunc("/api/v1/agents/register-edge", s.handleRegisterEdge)
 	s.mux.HandleFunc("/api/v1/agents/verify", s.handleVerifyAgent)
@@ -671,6 +674,12 @@ func (s *Server) handlePreRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	enclave, err := s.tenancy.EnclaveNamed(req.Enclave)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	agent, err := s.registry.PreRegister(req)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to register agent: "+err.Error())
@@ -687,6 +696,7 @@ func (s *Server) handlePreRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to generate one-time code: "+err.Error())
 		return
 	}
+	s.otcStore.SetEnclave(code, enclave)
 
 	resp := types.PreRegisterResponse{
 		AgentID:      agent.AgentID,
@@ -733,6 +743,15 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 				"server_version":   version.Version,
 				"message":          fmt.Sprintf("Your bapedge version (%s) is outdated and incompatible. Minimum required version is %s.", req.AgentVersion, s.minEdgeVersion),
 			})
+			return
+		}
+	}
+
+	// Nor does a code that cannot place this machine.
+	enclave, known := s.otcStore.Enclave(code)
+	if known {
+		if err := s.tenancy.CheckPlacement(s.enrollingAsset(req.InstanceID, req.AssetID), enclave); err != nil {
+			writeError(w, http.StatusForbidden, "Enrollment failed: "+err.Error())
 			return
 		}
 	}
@@ -828,7 +847,7 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 		SessionToken:             sessionToken,
 		ServerVersion:            version.Version,
 		MinSupportedAgentVersion: s.minEdgeVersion,
-		PolicyEnrollment:         s.policyEnrollment(enrolled.InstanceID, req.AssetID),
+		PolicyEnrollment:         s.policyEnrollment(enrolled.InstanceID, req.AssetID, enclave),
 	}
 	s.events.add("register", enrolled.InstanceID, "registered by "+userEmail)
 	writeJSON(w, http.StatusOK, resp)
@@ -836,7 +855,7 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 
 // policyEnrollment binds the machine's asset id to the just-authenticated workstation identity
 // (OTC register or OIDC login) and returns the signed-policy trust anchor for the client to pin.
-func (s *Server) policyEnrollment(instanceID, reportedAssetID string) types.PolicyEnrollment {
+func (s *Server) policyEnrollment(instanceID, reportedAssetID, enclaveID string) types.PolicyEnrollment {
 	out := types.PolicyEnrollment{}
 	if instanceID == "" {
 		return out
@@ -845,7 +864,7 @@ func (s *Server) policyEnrollment(instanceID, reportedAssetID string) types.Poli
 		reportedAssetID = "" // hostile or malformed: fall back to the derived id
 	}
 	out.PolicyAssetID = s.policyStore.BindEnrolledAsset(instanceID, reportedAssetID)
-	s.inheritTenancy(instanceID, out.PolicyAssetID)
+	s.inheritTenancy(instanceID, out.PolicyAssetID, enclaveID)
 	if sg := s.policyStore.Signer(); sg != nil {
 		out.PolicyKeyID = sg.KeyID()
 		out.PolicyPublicKey = sg.PublicKeyB64()
@@ -1013,6 +1032,12 @@ func (s *Server) handleDevOTCRequest(w http.ResponseWriter, r *http.Request) {
 		agentName = fmt.Sprintf("%s @ %s (%s Workstation)", ownerEmail, hostname, devTitle)
 	}
 
+	enclave, err := s.tenancy.EnclaveNamed(req.Enclave)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	preReq := types.PreRegisterRequest{
 		AppID:           appID,
 		OwnerEmail:      ownerEmail,
@@ -1034,6 +1059,7 @@ func (s *Server) handleDevOTCRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to generate OTC: "+err.Error())
 		return
 	}
+	s.otcStore.SetEnclave(code, enclave)
 
 	resp := types.DevOTCResponse{
 		AgentID:   agent.AgentID,
@@ -1109,17 +1135,10 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 		host = "localhost:8080"
 	}
 
+	// Only this control plane's page finishes the flow; a provider's own device page never reports back.
 	verificationURI := fmt.Sprintf("%s://%s/device", scheme, host)
 	if oidcCfg.VerificationURI != "" {
 		verificationURI = oidcCfg.VerificationURI
-	} else if oidcCfg.ClientID != "" && oidcCfg.IssuerURL != "" {
-		if provider == "entra" {
-			verificationURI = "https://login.microsoftonline.com/common/oauth2/deviceauth"
-		} else if provider == "okta" {
-			verificationURI = "https://auth.corp.okta.com/device"
-		}
-	} else if provider == "github" || provider == "google" {
-		verificationURI = fmt.Sprintf("%s://%s/device", scheme, host)
 	}
 
 	completeURI := fmt.Sprintf("%s://%s/device?user_code=%s", scheme, host, userCode)
@@ -1255,7 +1274,7 @@ func (s *Server) handleOIDCDeviceToken(w http.ResponseWriter, r *http.Request) {
 		ExpiresIn:    int(time.Until(session.ExpiresAt).Seconds()),
 		Provider:     session.Provider,
 	}
-	resp.PolicyEnrollment = s.policyEnrollment(session.InstanceID, req.AssetID)
+	resp.PolicyEnrollment = s.policyEnrollment(session.InstanceID, req.AssetID, session.EnclaveID)
 	s.events.add("register", session.InstanceID, "signed in with "+session.Provider)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1283,11 +1302,7 @@ func (s *Server) handleOIDCDeviceVerify(w http.ResponseWriter, r *http.Request) 
 	if department == "" {
 		department = "Engineering"
 	}
-	groups := req.Groups
-	if len(groups) == 0 {
-		groups = []string{"developers", "ai-assist-users"}
-	}
-	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, groups, "cli:exec", "mcp:access")
+	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, req.Groups, "cli:exec", "mcp:access")
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -1379,6 +1394,11 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 			dept = "Engineering"
 		}
 	}
+	// Chosen from what the identity provider said, before any placeholder groups are filled in.
+	enclave, err := s.tenancy.EnclaveForGroups(groups)
+	if err != nil {
+		return nil, err
+	}
 	if len(groups) == 0 {
 		groups = []string{"community-developers", "beta-testers"}
 	}
@@ -1443,6 +1463,7 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 	session.UserEmail = email
 	session.Department = dept
 	session.Groups = groups
+	session.EnclaveID = enclave
 	session.AgentID = enrolled.AgentID
 	session.AppID = enrolled.AppID
 	session.InstanceID = enrolled.InstanceID
@@ -1479,7 +1500,7 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
       <span>I initiated this sign-in from my own workstation (do not approve forwarded links).</span>
     </label>
 
-    <a id="googleLink" href="/api/v1/auth/oauth/start?provider=google&user_code={{USER_CODE}}" class="btn btn-google" onclick="return ensureConfirmed();">
+    {{COMPANY_LINK}}<a id="googleLink" href="/api/v1/auth/oauth/start?provider=google&user_code={{USER_CODE}}" class="btn btn-google" onclick="return ensureConfirmed();">
       <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.616z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.707c-.18-.54-.282-1.117-.282-1.707s.102-1.167.282-1.707V4.961H.957C.347 6.175 0 7.55 0 9s.347 2.825.957 4.039l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.961L3.964 7.293C4.672 5.166 6.656 3.58 9 3.58z"/></svg>
       Sign in with Google
     </a>
@@ -1505,6 +1526,8 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
       const c = confirmBox.checked ? '&confirm={{CONFIRM_TOKEN}}' : '';
       googleLink.href = '/api/v1/auth/oauth/start?provider=google&user_code=' + code + c;
       githubLink.href = '/api/v1/auth/oauth/start?provider=github&user_code=' + code + c;
+      const companyLink = document.getElementById('companyLink');
+      if (companyLink) companyLink.href = '/api/v1/auth/oauth/start?provider=company&user_code=' + code + c;
     }
 
     function ensureConfirmed() {
@@ -1522,6 +1545,12 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
 </body>
 </html>`
 	page := strings.ReplaceAll(htmlTmpl, "{{STYLE}}", pageStyle)
+	companyLink := ""
+	if slices.Contains(s.signInProviders(), "company") {
+		companyLink = `<a id="companyLink" href="/api/v1/auth/oauth/start?provider=company&user_code={{USER_CODE}}" class="btn btn-google" onclick="return ensureConfirmed();">Sign in with your company account</a>
+    `
+	}
+	page = strings.ReplaceAll(page, "{{COMPANY_LINK}}", companyLink)
 	page = strings.ReplaceAll(page, "{{USER_CODE}}", html.EscapeString(userCode))
 	page = strings.ReplaceAll(page, "{{CONFIRM_TOKEN}}", confirmToken)
 
@@ -1552,6 +1581,16 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
 	host := r.Host
 	if host == "" {
 		host = "localhost:8080"
+	}
+
+	if provider == "company" && slices.Contains(s.signInProviders(), provider) {
+		to, err := s.authorizeURL(r, provider, deviceStatePrefix+deviceState(r, userCode))
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "The identity provider could not be reached")
+			return
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+		return
 	}
 
 	if provider == "google" {
@@ -1612,7 +1651,7 @@ func (s *Server) handleGoogleComplete(w http.ResponseWriter, r *http.Request) {
 		provider = "google"
 	}
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", provider, []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", provider, nil)
 	if err != nil {
 		http.Error(w, "Authorization failed: "+err.Error(), http.StatusBadRequest)
 		return
@@ -1637,7 +1676,7 @@ func (s *Server) handleGitHubComplete(w http.ResponseWriter, r *http.Request) {
 	userCode := r.FormValue("user_code")
 	email := r.FormValue("email")
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", nil)
 	if err != nil {
 		http.Error(w, "Authorization failed: "+err.Error(), http.StatusBadRequest)
 		return
@@ -1679,7 +1718,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "google", []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "google", nil)
 	if err != nil {
 		http.Error(w, "Authorization error: "+err.Error(), http.StatusBadRequest)
 		return
@@ -1720,7 +1759,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", nil)
 	if err != nil {
 		http.Error(w, "Authorization error: "+err.Error(), http.StatusBadRequest)
 		return

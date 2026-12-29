@@ -31,9 +31,12 @@ func deviceState(r *http.Request, userCode string) string {
 	return userCode + "." + deviceStateProof(c.Value, userCode)
 }
 
+// deviceStatePrefix marks a device sign-in that returns to the company provider's one callback.
+const deviceStatePrefix = "device."
+
 // deviceStateCode returns the device code of a callback that belongs to this browser.
 func deviceStateCode(r *http.Request) (string, bool) {
-	state := r.URL.Query().Get("state")
+	state := strings.TrimPrefix(r.URL.Query().Get("state"), deviceStatePrefix)
 	i := strings.LastIndex(state, ".")
 	c, err := r.Cookie(deviceConfirmCookie)
 	if i <= 0 || err != nil {

@@ -25,6 +25,8 @@ type Node struct {
 	Kind   string `json:"kind"`
 	Parent string `json:"parent,omitempty"`
 	Name   string `json:"name,omitempty"`
+	// Groups are the identity-provider groups whose members enroll into this Enclave.
+	Groups []string `json:"groups,omitempty"`
 }
 
 // Membership is which Enclave a machine belongs to. Version rises with every move, so an old record
@@ -108,39 +110,6 @@ func (s *Store) addNode(id, parent, name string) (Node, error) {
 	}
 	s.nodes[n.ID], s.layers[n.ID] = n, l
 	return n, nil
-}
-
-// Enrol returns the machine's membership, placing a machine in no Enclave in the default one.
-func (s *Store) Enrol(asset string) (Membership, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if m, ok := s.machines[asset]; ok {
-		return m, nil
-	}
-	if asset == "" {
-		return Membership{}, fmt.Errorf("%w: no machine", ErrTenancy)
-	}
-	if s.db != nil { // another control plane may have placed it
-		if err := s.load(s.db); err != nil {
-			return Membership{}, err
-		}
-		if m, ok := s.machines[asset]; ok {
-			return m, nil
-		}
-	}
-	// Named by the Realm, so two control planes make the same default Enclave.
-	enclave := "enclave-" + DefaultEnclave + "-" + s.realm
-	for _, n := range s.nodes {
-		if strings.EqualFold(n.Name, DefaultEnclave) {
-			enclave = n.ID
-		}
-	}
-	if _, ok := s.nodes[enclave]; !ok {
-		if _, err := s.addNode(enclave, s.realm, DefaultEnclave); err != nil {
-			return Membership{}, err
-		}
-	}
-	return s.assign(asset, enclave)
 }
 
 // assign records a machine's Enclave. Callers hold s.mu.
