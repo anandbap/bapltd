@@ -85,7 +85,9 @@ func (l managedLayout) clientFile(client string) (managedFile, error) {
 			"hooks": map[string]any{"PreToolUse": []any{map[string]any{
 				"matcher": "*",
 				"hooks": []any{map[string]any{
-					"type": "command", "command": posix("claude"), "timeout": 60, "onFailure": "block",
+					// args starts the program directly: a quoted path in one string is not run by PowerShell.
+					"type": "command", "command": filepath.ToSlash(hook), "args": []string{"managed-hook", "--client", "claude"},
+					"timeout": 60, "onFailure": "block",
 				}},
 			}}},
 		})

@@ -549,8 +549,10 @@ class TestBAPInstallMultiPlatform(unittest.TestCase):
         claude_dir = os.path.join(workspace, ".claude")
         bap_install.configure_claude_code(claude_dir, hook, hook, hook)
         with open(os.path.join(claude_dir, "settings.json"), encoding="utf-8") as stream:
-            command = json.load(stream)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        self.assertEqual(command, '"' + hook.replace("\\", "/") + '"')
+            entry = json.load(stream)["hooks"]["PreToolUse"][0]["hooks"][0]
+        # No shell parses it: the plain path, started directly.
+        self.assertEqual(entry["command"], hook.replace("\\", "/"))
+        self.assertEqual(entry["args"], [])
 
     def test_portable_requires_dir(self):
         """Verify --portable/--isolated refuses to run without an explicit --dir target."""
