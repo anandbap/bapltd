@@ -117,11 +117,12 @@ guides, not all of them.
 
 ## Hook records show as UNCLASSIFIED
 
-Status: not started (2026-12-28). `recordNativeDefenseDecision` (`bap-edge/cmd/defense_observation.go`) writes
-one record per tool call with decision `observed`, no tool name or command, and the real allow or deny only
-inside `defense_observations`. The calls summary counts `observed` as unrecognized, so every hooked call adds
-an UNCLASSIFIED row and hides the hook's verdict. Fix: join the hook record to its action, or have it carry
-the tool name and verdict, without counting one action twice.
+Status: hook records fixed 2026-12-28 (they name the tool and call; reports read their verdict). Tests not run.
+
+Left:
+- Held calls show as PENDING and stay so after a person says no; approval state changes are not listed as actions.
+- In audit mode a shell command can appear twice: the shadow record names the tool before the command.
+- Two calls of one tool with no file argument, within 20 seconds, count as one action.
 
 ## Ready now
 

@@ -1,6 +1,6 @@
 {
  "session_id": "sess-report-parity-fixture",
- "expected": {"total_actions":7,"allowed":3,"failed":1,"allowed_limited":1,"blocked":1,"unclassified":1,"denied_but_allowed":1,"raw_events":11},
+ "expected": {"total_actions":12,"allowed":5,"failed":1,"allowed_limited":1,"blocked":2,"pending":2,"unclassified":1,"denied_but_allowed":1,"raw_events":20},
  "events": [
   {"timestamp":"2026-11-13T12:00:00Z","full_command":"git status","decision":"allow","reporting_layer":"hook","grant_id":"g","zsp_concept":"ZSP_GRANT_MINTED"},
   {"timestamp":"2026-11-13T12:00:01Z","full_command":"git status","decision":"allow","reporting_layer":"broker","grant_id":"g"},
@@ -13,6 +13,15 @@
   {"timestamp":"2026-11-13T12:01:00Z","full_command":"git status","decision":"allow","reporting_layer":"broker"},
   {"timestamp":"2026-11-13T12:02:00Z","full_command":"rm build/out.txt","decision":"shadow_deny","reporting_layer":"hook","reason":"[AUDIT MODE VIOLATION] ZeroStandingPrivilegeViolation: HumanApprovalRequired"},
   {"timestamp":"2026-11-13T12:02:01Z","full_command":"rm build/out.txt","decision":"shadow_deny","reporting_layer":"broker","reason":"[AUDIT MODE VIOLATION] ZeroStandingPrivilegeViolation: HumanApprovalRequired"},
-  {"timestamp":"2026-11-13T12:01:01Z","full_command":"USER_PROMPT_SUBMITTED","decision":"allow"}
+  {"timestamp":"2026-11-13T12:01:01Z","full_command":"USER_PROMPT_SUBMITTED","decision":"allow"},
+  {"timestamp":"2026-11-13T12:03:00Z","executable":"Read","full_command":"Read a.txt","decision":"observed","reporting_layer":"hook","defense_observations":[{"decision":"allow"}]},
+  {"timestamp":"2026-11-13T12:03:01Z","executable":"Write","full_command":"Write b.txt","decision":"observed","reporting_layer":"hook","defense_observations":[{"decision":"deny","reason":"tamper"}]},
+  {"timestamp":"2026-11-13T12:04:00Z","executable":"Bash","full_command":"ls","decision":"observed","reporting_layer":"hook","defense_observations":[{"decision":"allow"}]},
+  {"timestamp":"2026-11-13T12:04:01Z","full_command":"ls","decision":"allow","reporting_layer":"broker"},
+  {"timestamp":"2026-11-13T12:05:00Z","executable":"defense_hook","decision":"observed","reporting_layer":"hook","defense_observations":[{"decision":"deny"}]},
+  {"timestamp":"2026-11-13T12:06:00Z","executable":"Bash","full_command":"git push","decision":"observed","reporting_layer":"hook","defense_observations":[{"decision":"pending_approval"}]},
+  {"timestamp":"2026-11-13T12:06:01Z","full_command":"git push","decision":"pending_approval","reporting_layer":"broker","exit_code":1},
+  {"timestamp":"2026-11-13T12:06:30Z","full_command":"rm x","decision":"handed_off","reporting_layer":"hook"},
+  {"timestamp":"2026-11-13T12:06:31Z","executable":"zsp_approval","full_command":"req-1 actions=git:push","decision":"observed","reporting_layer":"broker","reason":"approval_pending req=req-1"}
  ]
 }
