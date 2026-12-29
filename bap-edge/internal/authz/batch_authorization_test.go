@@ -1,14 +1,14 @@
 package authz
 
 import (
-	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"bap-layers"
 )
 
 func batchFixture(t *testing.T) (string, string) {
@@ -241,20 +241,9 @@ func TestAutomaticBatchReevaluatesSignedPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, secret, err := EnsureSessionPrincipal(dir, "policy-session", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy, _ := ParsePermissionPolicy(defaultPermissionPolicyJSON)
-	policy.Rules = append(policy.Rules, PermissionRule{ID: "deny-log", Tier: TierDeny, Scope: "any", Match: []string{"git:log"}})
-	raw, _ := json.Marshal(policy)
-	path := filepath.Join(ws, "policy-fixture.json")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := SignPermissionPolicyFile(dir, secret, path); err != nil {
-		t.Fatal(err)
-	}
+	usePolicy(t, func(p *PermissionPolicy) {
+		p.Rules = append(p.Rules, PermissionRule{ID: "deny-log", Control: layers.ControlInstallers, Scope: "any", Match: []string{"git:log"}})
+	})
 	if _, _, _, err := AuthorizeSessionCommandBatch(dir, "policy-session", "test", command, ws, commandChecks(command, ws), true, nil); err == nil {
 		t.Fatal("stale grant bypassed policy change")
 	}
@@ -270,23 +259,13 @@ func TestAutomaticBatchCanBeRestrictedWithoutDisablingZSP(t *testing.T) {
 }
 
 func TestAutomaticBatchHonorsApprovalTierAndMintCeiling(t *testing.T) {
-	for _, tier := range []PermissionTier{TierApprove, TierDeny} {
-		t.Run(string(tier), func(t *testing.T) {
+	// The baseline asks for a typed approval under the first control and denies the second.
+	for _, control := range []string{layers.ControlInterpreters, layers.ControlInstallers} {
+		t.Run(control, func(t *testing.T) {
 			dir, ws := batchFixture(t)
-			_, _, _, secret, err := EnsureSessionPrincipal(dir, "tier-session", "test")
-			if err != nil {
-				t.Fatal(err)
-			}
-			policy, _ := ParsePermissionPolicy(defaultPermissionPolicyJSON)
-			policy.Rules = append(policy.Rules, PermissionRule{ID: "restrict-log", Tier: tier, Scope: "any", Match: []string{"git:log"}})
-			raw, _ := json.Marshal(policy)
-			path := filepath.Join(ws, "policy-fixture.json")
-			if err := os.WriteFile(path, raw, 0600); err != nil {
-				t.Fatal(err)
-			}
-			if err := SignPermissionPolicyFile(dir, secret, path); err != nil {
-				t.Fatal(err)
-			}
+			usePolicy(t, func(p *PermissionPolicy) {
+				p.Rules = append(p.Rules, PermissionRule{ID: "restrict-log", Control: control, Scope: "any", Match: []string{"git:log"}})
+			})
 			command := "git status; git log --oneline -n 10"
 			if _, _, _, err := AuthorizeSessionCommandBatch(dir, "tier-session", "test", command, ws, commandChecks(command, ws), false, nil); err == nil {
 				t.Fatal("restricted batch received authority")
@@ -297,20 +276,7 @@ func TestAutomaticBatchHonorsApprovalTierAndMintCeiling(t *testing.T) {
 		})
 	}
 	dir, ws := batchFixture(t)
-	_, _, _, secret, err := EnsureSessionPrincipal(dir, "cap-session", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy, _ := ParsePermissionPolicy(defaultPermissionPolicyJSON)
-	policy.Ceiling.MaxMintsPerSession = 1
-	raw, _ := json.Marshal(policy)
-	path := filepath.Join(ws, "policy-fixture.json")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := SignPermissionPolicyFile(dir, secret, path); err != nil {
-		t.Fatal(err)
-	}
+	installPermitCap(t, 1)
 	command := "git status; git log --oneline -n 10"
 	if _, _, _, err := AuthorizeSessionCommandBatch(dir, "cap-session", "test", command, ws, commandChecks(command, ws), true, nil); err != nil {
 		t.Fatal(err)

@@ -57,9 +57,9 @@ func TestMixedGrantTakesTheStrictestClass(t *testing.T) {
 }
 
 func TestLegacyPolicyWithoutClassesIsLabelledMultiUse(t *testing.T) {
-	p, err := ParsePermissionPolicy([]byte(`{"version":1,"default_tier":"approve","boundary_prefixes":["workspace://current"],
+	p, err := ParsePermissionPolicy([]byte(`{"version":1,"boundary_prefixes":["workspace://current"],
 		"ceiling":{"max_uses_per_grant":1000,"max_ttl_seconds":3600,"max_mints_per_session":100},
-		"rules":[{"id":"r","tier":"allow","match":["fs:file:write"],"reason":"x"}]}`))
+		"rules":[{"id":"r","control":"workspace-edit","match":["fs:file:write"],"reason":"x"}]}`))
 	if err != nil {
 		t.Fatalf("an override without classes must still load: %v", err)
 	}
@@ -70,10 +70,10 @@ func TestLegacyPolicyWithoutClassesIsLabelledMultiUse(t *testing.T) {
 }
 
 func TestInvalidCeilingClassIsRejected(t *testing.T) {
-	_, err := ParsePermissionPolicy([]byte(`{"version":1,"default_tier":"approve","boundary_prefixes":["workspace://current"],
+	_, err := ParsePermissionPolicy([]byte(`{"version":1,"boundary_prefixes":["workspace://current"],
 		"ceiling":{"max_uses_per_grant":1,"max_ttl_seconds":300,"max_mints_per_session":10,
 		"classes":[{"id":"","match":["fs:file:write"],"max_uses_per_grant":5,"max_ttl_seconds":60}]},
-		"rules":[{"id":"r","tier":"allow","match":["fs:file:write"],"reason":"x"}]}`))
+		"rules":[{"id":"r","control":"workspace-edit","match":["fs:file:write"],"reason":"x"}]}`))
 	if err == nil {
 		t.Fatal("a ceiling class without an id must be rejected")
 	}

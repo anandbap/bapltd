@@ -138,18 +138,6 @@ func TestConnectorCheckRefusesACredentialCommand(t *testing.T) {
 
 func TestConnectorPermitCapRaisesNoApprovalRequest(t *testing.T) {
 	f := newRetryFixture(t)
-	raw, err := os.ReadFile(filepath.Join("..", "internal", "authz", "default_permission_policy.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	edited := strings.Replace(string(raw), `"max_mints_per_session": 200`, `"max_mints_per_session": 1`, 1)
-	policy := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(policy, []byte(edited), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := authz.InstallSignedPermissionPolicy(f.zsp, policy); err != nil {
-		t.Fatal(err)
-	}
 	const session = "sess-cap"
 	connectorCall(session, "", nil)
 	list := pendingToolRequests(t, f)
@@ -161,6 +149,13 @@ func TestConnectorPermitCapRaisesNoApprovalRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	connectorCall(session, "", nil) // spends the one permit the approval issued
+	// Use up the session's permit allowance: every permit file counts, spent or not.
+	for i := 0; i < 200; i++ {
+		spent := filepath.Join(f.zsp, "grants", session, fmt.Sprintf("spent-%d.json", i))
+		if err := os.WriteFile(spent, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ok, reason := connectorCall(session, "", nil)
 	if ok || !strings.Contains(reason, "cap ") || len(pendingToolRequests(t, f)) != 1 {
 		t.Fatalf("allowed=%v reason=%q requests=%d", ok, reason, len(pendingToolRequests(t, f)))

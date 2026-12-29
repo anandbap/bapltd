@@ -17,18 +17,3 @@ func validDeniedCommandID(id string) bool {
 	name, ok := strings.CutPrefix(id, deniedCommandPrefix)
 	return ok && deniedCommandName.MatchString(name)
 }
-
-// withDeniedCommands copies the deny-list entries of from into a new set of toggles, so that
-// applying a preset or resetting the toggles never silently lifts a ban.
-func withDeniedCommands(toggles, from map[string]string) map[string]string {
-	out := copyTiers(toggles)
-	for id, tier := range from {
-		if validDeniedCommandID(id) {
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[id] = tier
-		}
-	}
-	return out
-}

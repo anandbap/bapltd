@@ -90,11 +90,12 @@ func usePasskeyApproval(t *testing.T) (*approvalPage, *authz.PendingApproval) {
 	}))
 	t.Cleanup(srv.Close)
 
-	previousPolicy, previousURL, previousOpen, previousWait, previousPoll := authz.ApprovalPolicy, approvalServerURL, openApprovalURL, approvalWait, approvalPollEvery
+	previousKeys, previousURL, previousOpen, previousWait, previousPoll := authz.ApproverKeys, approvalServerURL, openApprovalURL, approvalWait, approvalPollEvery
 	t.Cleanup(func() {
-		authz.ApprovalPolicy, approvalServerURL, openApprovalURL, approvalWait, approvalPollEvery = previousPolicy, previousURL, previousOpen, previousWait, previousPoll
+		authz.ApproverKeys, approvalServerURL, openApprovalURL, approvalWait, approvalPollEvery = previousKeys, previousURL, previousOpen, previousWait, previousPoll
 	})
-	authz.ApprovalPolicy = func() (string, []passkey.Key) { return "passkey", []passkey.Key{key} }
+	authz.ApproverKeys = func() []passkey.Key { return []passkey.Key{key} }
+	passkeyLevels(t)
 	approvalServerURL = func() string { return srv.URL }
 	openApprovalURL = func(string) error { return nil }
 	approvalWait, approvalPollEvery = 200*time.Millisecond, 10*time.Millisecond
@@ -176,7 +177,7 @@ func TestApproveStillRefusedInAgentContext(t *testing.T) {
 
 func TestNoEnrolledKeySaysWhereToEnroll(t *testing.T) {
 	_, p := usePasskeyApproval(t)
-	authz.ApprovalPolicy = func() (string, []passkey.Key) { return "passkey", nil }
+	noApproverKeys(t)
 	if err := decide(p.ID); err == nil || !strings.Contains(err.Error(), "bapedge passkey enroll") {
 		t.Fatal(err)
 	}

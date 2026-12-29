@@ -45,9 +45,8 @@ func TestDurableAuthorityRestart(t *testing.T) {
 	dir := t.TempDir()
 	s := durableFixture(t, dir)
 	token, _ := enroll(t, s, "developer", "instance", "asset")
-	_, rec, _ := recPost(t, s, token, map[string]any{"action": "dev:go:test"})
-	if w := settingsCall(s, "POST", adminRecPrefix+"/"+rec.ID+"/approve", map[string]any{"note": "reviewed"}, true); w.Code != 200 {
-		t.Fatal(w.Code, w.Body.String())
+	if err := s.policyStore.SetPermissionTier("cmd.certutil", "deny"); err != nil {
+		t.Fatal(err)
 	}
 	sess, err := s.sessionStore.Start(session.SessionStartRequest{SessionID: "frozen-session", AppID: "developer", InstanceID: "instance"})
 	if err != nil {
@@ -66,7 +65,7 @@ func TestDurableAuthorityRestart(t *testing.T) {
 	count := len(s.auditStore.List(0))
 	s.sessionStore.Close()
 	restarted := durableFixture(t, dir)
-	if b := syncBundle(t, restarted, token); b.Version != version || len(b.ApprovedEffects) != 1 {
+	if b := syncBundle(t, restarted, token); b.Version != version || b.PermissionTiers["cmd.certutil"] != "deny" {
 		t.Fatalf("policy lost: %+v", b)
 	}
 	if _, err := restarted.workstationIdentity(requestWithBearer(token)); err != nil {

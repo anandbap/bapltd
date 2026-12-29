@@ -40,24 +40,25 @@ func TestWorkstationCannotChangePolicyAndNeedsNoAdminToken(t *testing.T) {
 	}
 }
 
-func TestPolicyShowListsEveryToggleWithItsDefault(t *testing.T) {
+func TestPolicyShowListsEveryControlWithItsLevel(t *testing.T) {
 	out := captureStdout(t, func() {
 		if err := RunPolicy([]string{"show", "--json"}); err != nil {
 			t.Fatal(err)
 		}
 	})
 	var got struct {
-		Toggles []struct{ ID, Tier, Default string }
+		Controls []struct{ ID, Level, Source string }
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if len(got.Toggles) != len(authz.PermissionToggleIDs()) {
-		t.Fatalf("catalog and toggle ids disagree: %d vs %d", len(got.Toggles), len(authz.PermissionToggleIDs()))
+	levels := map[string]string{}
+	for _, c := range got.Controls {
+		levels[c.ID] = c.Level
 	}
-	for _, tg := range got.Toggles {
-		if tg.Tier == "" || tg.Default == "" {
-			t.Errorf("%+v", tg)
+	for id, want := range map[string]string{"inspect": "allow", "git-push": "typed", "installers": "deny", "floor.credentials": "deny"} {
+		if levels[id] != want {
+			t.Errorf("%s: %q, want %q (%s)", id, levels[id], want, out)
 		}
 	}
 }

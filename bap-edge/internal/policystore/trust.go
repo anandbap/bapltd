@@ -245,23 +245,11 @@ func (s *Store) pinFromServer(client *http.Client, serverURL, expectKeyID, asset
 //
 // approved lists the machine's administrator-approved effects; the line is only emitted when the
 // list is non-empty, so machines without approvals sign and verify exactly as before.
-func canonicalPayload(assetID string, version uint64, digest string, kill, strict bool, tier string, readExempt bool, updatedAt string, approved ...string) []byte {
-	payload := fmt.Sprintf(
+func canonicalPayload(assetID string, version uint64, digest string, kill, strict bool, tier string, readExempt bool, updatedAt string) []byte {
+	return []byte(fmt.Sprintf(
 		"bap-policy-v2\nasset=%s\nversion=%d\ndigest=%s\nkill=%t\nstrict=%t\ntier=%s\nzsp_read_exempt=%t\nupdated_at=%s\n",
 		assetID, version, digest, kill, strict, tier, readExempt, updatedAt,
-	)
-	if len(approved) > 0 {
-		list := append([]string(nil), approved...)
-		sort.Strings(list)
-		uniq := list[:0]
-		for i, v := range list {
-			if i == 0 || v != list[i-1] {
-				uniq = append(uniq, v)
-			}
-		}
-		payload += "approved_effects=" + strings.Join(uniq, ",") + "\n"
-	}
-	return []byte(payload)
+	))
 }
 
 func verifyEd25519(pin TrustAnchor, payload []byte, sigB64 string) bool {
@@ -288,19 +276,6 @@ func encodePermissionTiers(tiers map[string]string) string {
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, ",")
-}
-
-// encodeProgramExceptions is the canonical signed form: one line of JSON in the order sent.
-// Keep in sync with bap-controlplane/internal/policy.EncodeProgramExceptions.
-func encodeProgramExceptions(list []ProgramException) string {
-	if len(list) == 0 {
-		return ""
-	}
-	data, err := json.Marshal(list)
-	if err != nil {
-		return ""
-	}
-	return string(data)
 }
 
 // encodeSensitivePaths is the canonical signed form: a sorted JSON array.
@@ -345,22 +320,16 @@ func verifyBundleAgainstPin(pin TrustAnchor, assetID string, b Bundle, digest st
 	if b.AssetID != assetID {
 		return fmt.Errorf("%w: bundle was issued for asset %q, not this machine (%q); if the control plane was reinstalled or this machine's enrollment changed, run `bap login` to re-enroll", ErrPolicyTampered, b.AssetID, assetID)
 	}
-	payload := canonicalPayload(assetID, b.Version, digest, b.KillSwitch, b.StrictToolEnforcement, b.EnforcementTier, b.ZSPReadExempt, b.UpdatedAt, b.ApprovedEffects...)
-	// Same position as the control plane: after approved_effects, before valid_until, and only when set.
+	payload := canonicalPayload(assetID, b.Version, digest, b.KillSwitch, b.StrictToolEnforcement, b.EnforcementTier, b.ZSPReadExempt, b.UpdatedAt)
+	// Same order as the control plane, before valid_until, and each only when set.
 	if b.PromptCapture != "" {
 		payload = append(payload, []byte("prompt_capture="+b.PromptCapture+"\n")...)
 	}
 	if enc := encodePermissionTiers(b.PermissionTiers); enc != "" {
 		payload = append(payload, []byte("permission_tiers="+enc+"\n")...)
 	}
-	if enc := encodeProgramExceptions(b.ProgramExceptions); enc != "" {
-		payload = append(payload, []byte("program_exceptions="+enc+"\n")...)
-	}
 	if enc := encodeSensitivePaths(b.SensitivePaths); enc != "" {
 		payload = append(payload, []byte("sensitive_paths="+enc+"\n")...)
-	}
-	if b.ApprovalMode != "" {
-		payload = append(payload, []byte("approval_mode="+b.ApprovalMode+"\n")...)
 	}
 	if enc := encodeApproverKeys(b.ApproverKeys); enc != "" {
 		payload = append(payload, []byte("approver_keys="+enc+"\n")...)

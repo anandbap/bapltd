@@ -34,9 +34,10 @@ func usePasskeyMode(t *testing.T) testApprover {
 	cose := append([]byte{0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20}, point[1:33]...)
 	cose = append(append(cose, 0x22, 0x58, 0x20), point[33:]...)
 	a := testApprover{private, passkey.Key{User: "dev@example.test", CredentialID: []byte("cred-1"), PublicKey: cose, RPID: "cp.example.test", Origin: "https://cp.example.test"}}
-	previous := ApprovalPolicy
-	t.Cleanup(func() { ApprovalPolicy = previous })
-	ApprovalPolicy = func() (string, []passkey.Key) { return approvalModePasskey, []passkey.Key{a.key} }
+	previous := ApproverKeys
+	t.Cleanup(func() { ApproverKeys = previous })
+	ApproverKeys = func() []passkey.Key { return []passkey.Key{a.key} }
+	askForPasskeys(t)
 	return a
 }
 

@@ -8,7 +8,7 @@ import (
 
 func approvalScopePolicy(t *testing.T, rule string) *PermissionPolicy {
 	t.Helper()
-	policy, err := ParsePermissionPolicy([]byte(`{"version":1,"default_tier":"approve",
+	policy, err := ParsePermissionPolicy([]byte(`{"version":1,
 		"boundary_prefixes":["workspace://current"],
 		"ceiling":{"max_uses_per_grant":1,"max_ttl_seconds":300,"max_mints_per_session":10},
 		"rules":[` + rule + `]}`))
@@ -41,11 +41,11 @@ func TestApprovalScopeKeepsWorkspaceAndTargetDenials(t *testing.T) {
 		check ZSPActionCheck
 	}{
 		"workspace rule": {
-			`{"id":"d","tier":"deny","scope":"workspace","match":["cli:fixture-unknown-tool:exec"],"reason":"r"}`,
+			`{"id":"d","control":"installers","scope":"workspace","match":["cli:fixture-unknown-tool:exec"],"reason":"r"}`,
 			ZSPActionCheck{Action: "cli:fixture-unknown-tool:exec", CanonicalResource: "system://local"},
 		},
 		"target rule": {
-			`{"id":"d","tier":"deny","match":["tool:webfetch"],"resource_match":["file://vault/*"],"reason":"r"}`,
+			`{"id":"d","control":"installers","match":["tool:webfetch"],"resource_match":["file://vault/*"],"reason":"r"}`,
 			ZSPActionCheck{Action: "tool:webfetch", CanonicalResource: "file://vault/x.txt"},
 		},
 	} {

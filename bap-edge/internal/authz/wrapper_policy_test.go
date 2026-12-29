@@ -11,7 +11,7 @@ func strictest(t *testing.T, p *PermissionPolicy, cmd string) (PermissionTier, s
 	}
 	worst, why := TierAllow, ""
 	for _, a := range acts {
-		d := p.decide(a.CanonicalAction, a.CanonicalResource)
+		d := decideWith(p, a.CanonicalAction, a.CanonicalResource)
 		if tierRank(d.Tier) > tierRank(worst) || why == "" {
 			if tierRank(d.Tier) >= tierRank(worst) {
 				worst, why = d.Tier, a.CanonicalAction+" via "+d.RuleID

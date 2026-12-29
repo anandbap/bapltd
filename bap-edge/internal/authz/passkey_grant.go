@@ -9,48 +9,56 @@ import (
 
 	"bap-edge/internal/passkey"
 	"bap-edge/pkg/types"
+	"bap-layers"
 )
 
-// In passkey mode a permit for anything the policy holds for a person must carry that person's
-// signed approval. The permit's own HMAC is made with a secret on this machine, so it proves nothing
-// about a person; the passkey record does.
+// A permit for an action at passkey level must carry that person's signed approval. The permit's own
+// HMAC is made with a secret on this machine, so it proves nothing about a person; the passkey record
+// does.
 
-const approvalModePasskey = "passkey"
-
-// ApprovalPolicy, installed by the command layer, returns the signed approval mode and the passkeys
-// that count. Nil means typed codes (library and test use).
-var ApprovalPolicy func() (mode string, keys []passkey.Key)
+// ApproverKeys, installed by the command layer, returns the signed passkeys that count on this machine.
+var ApproverKeys func() []passkey.Key
 
 // ErrPasskeyRequired is returned when an approval lacks a passkey record that covers it.
 var ErrPasskeyRequired = errors.New("BAP POLICY DENIAL: this needs a passkey approval")
 
-func passkeyMode() (bool, []passkey.Key) {
-	if ApprovalPolicy == nil {
-		return false, nil
+// PasskeyMode reports whether any level on this machine asks for a passkey, and the keys that count.
+// It governs what has no single decision behind it: trusted folders, saved rules, windows.
+func PasskeyMode() (bool, []passkey.Key) {
+	st, now := currentLayers(), time.Now()
+	for _, id := range controlIDs() {
+		if layers.Evaluate(st, []string{id}, now).Level == layers.Passkey {
+			if ApproverKeys == nil {
+				return true, nil
+			}
+			return true, ApproverKeys()
+		}
 	}
-	mode, keys := ApprovalPolicy()
-	return mode == approvalModePasskey, keys
+	return false, nil
 }
+
+// RequiresPasskey reports whether any of these actions on these resources is at passkey level.
+func RequiresPasskey(actions, resources []string) bool {
+	p, err := DefaultPermissionPolicy()
+	return err != nil || p.requiresPasskey(actions, resources)
+}
+
+func (p *PermissionPolicy) requiresPasskey(actions, resources []string) bool {
+	return slices.ContainsFunc(p.Evaluate(actions, resources).Decisions, func(d PairDecision) bool { return d.Passkey })
+}
+
+func passkeyMode() (bool, []passkey.Key) { return PasskeyMode() }
 
 // needsApprovalNow answers from the current policy, never from how the permit says it was made.
 // checks carry resolved resources.
 func needsApprovalNow(pol *PermissionPolicy, checks []ZSPActionCheck, command, workspace, shell string) bool {
-	var actions, resources []string
-	var all PolicyEvaluation
 	for _, c := range checks {
-		actions, resources = append(actions, c.Action), append(resources, c.CanonicalResource)
 		ev := pol.Evaluate([]string{c.Action}, []string{c.CanonicalResource})
-		all.NeedsApproval = append(all.NeedsApproval, ev.NeedsApproval...)
-		all.Denied = append(all.Denied, ev.Denied...)
+		if len(ev.Denied) > 0 || len(ev.NeedsApproval) > 0 {
+			return true
+		}
 	}
-	if len(all.Denied) > 0 {
-		return true
-	}
-	if len(all.NeedsApproval) == 0 {
-		return false
-	}
-	// An administrator's program exception is signed policy, so it needs no person.
-	return !(matchProgramException(command, workspace, shell) != nil && exceptionLifts(pol, actions, resources, all))
+	return false
 }
 
 // checkGrantApproval refuses a permit whose use needs a person and has no record that covers it.

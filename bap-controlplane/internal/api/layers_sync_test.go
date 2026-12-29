@@ -42,8 +42,12 @@ func TestSyncCarriesSignedLayers(t *testing.T) {
 		t.Fatal("an unenrolled caller was given layers")
 	}
 	unassigned := syncLayers(t, s, token)
-	if unassigned == nil || decide(unassigned).Source != layers.SourceLayerMissing {
-		t.Fatalf("a machine in no enclave: %+v", unassigned)
+	// A machine no one has placed joins the default enclave.
+	if unassigned == nil || decide(unassigned).Level != layers.Allow {
+		t.Fatalf("a machine no one placed: %+v", unassigned)
+	}
+	if m, ok := s.tenancy.Membership("asset-a"); !ok || m.Version != 1 {
+		t.Fatalf("membership = %+v %v", m, ok)
 	}
 
 	enclave, err := s.tenancy.AddEnclave("payments")
@@ -62,7 +66,7 @@ func TestSyncCarriesSignedLayers(t *testing.T) {
 		t.Fatal(err)
 	}
 	realm := s.tenancy.Realm().ID
-	if marks.Realm != realm || marks.Membership != 1 || marks.Nodes[enclave.ID] != 1 {
+	if marks.Realm != realm || marks.Membership != 2 || marks.Nodes[enclave.ID] != 1 {
 		t.Fatalf("marks = %+v", marks)
 	}
 	for _, l := range assigned.Stack(ed25519.PublicKey(pub), "asset-a").Chain {

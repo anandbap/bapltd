@@ -76,8 +76,6 @@ func approvalDetailFor(g *types.TaskGrant, rules ruleLookup, window windowLookup
 				r.ID, cleanApprover(r.CreatedBy), rfc(r.CreatedAt), rfc(r.ExpiresAt), r.RequestID)
 		}
 		return fmt.Sprintf("remembered-rule rule=%s (rule file not found: who approved it cannot be shown)", g.RuleID)
-	case authz.DelegationProgramException:
-		return fmt.Sprintf("program-exception rule=%s (set by an administrator in the signed policy)", g.RuleID)
 	case authz.DelegationAutoApprove:
 		if on, until, by := window(); on {
 			return fmt.Sprintf("auto-approve-window opened_by=%s until=%s", cleanApprover(by), rfc(until))

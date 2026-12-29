@@ -141,11 +141,11 @@ func (e *ZSPEngine) AuthorizeTaskEnvelope(env *types.TaskAuthorizationEnvelope, 
 	}
 	// 4c. Step-up auto-approve (BAP-1100) must never cover effects the policy marks no_auto_approve:
 	// publishing, destructive, administrative and network-egress effects always need a real human.
-	fromRule := env.AuthorizedBy.DelegationType == DelegationRememberedRule || env.AuthorizedBy.DelegationType == DelegationProgramException
+	fromRule := env.AuthorizedBy.DelegationType == DelegationRememberedRule
 	if env.AuthorizedBy.DelegationType == DelegationAutoApprove || fromRule {
 		var never []PairDecision
 		for _, d := range ev.NeedsApproval {
-			if d.NoAutoApprove {
+			if d.NoAutoApprove || d.Passkey { // no window stands in for a passkey
 				never = append(never, d)
 			}
 		}
@@ -156,9 +156,8 @@ func (e *ZSPEngine) AuthorizeTaskEnvelope(env *types.TaskAuthorizationEnvelope, 
 	// A file rule may satisfy NoAutoApprove, but only for the one sensitive file it names.
 	fromFileRule := env.AuthorizedBy.DelegationType == DelegationFileRule &&
 		allIn(allowedActions, []string{SensitiveWriteAction})
-	// Offline, a person's saved rules count for nothing; an administrator's signed exception still does.
-	remembered := (fromRule || fromFileRule) && e.rememberedRule != nil &&
-		(env.AuthorizedBy.DelegationType == DelegationProgramException || !offlinePasskey()) &&
+	// Offline, a person's saved rules count for nothing.
+	remembered := (fromRule || fromFileRule) && e.rememberedRule != nil && !offlinePasskey() &&
 		allIn(allowedActions, e.rememberedRule.Actions) && allIn(allowedResources, e.rememberedRule.Resources)
 	if len(ev.NeedsApproval) > 0 && !remembered && !isOutOfBandApproved(env) {
 		return nil, fmt.Errorf("%w: %s", ErrHighRiskApprovalRequired, FormatPairs(ev.NeedsApproval))

@@ -251,7 +251,7 @@ func decidePendingApproval(zspDir, id string, approve bool, by string, reviewed 
 					return err
 				}
 				binding = &types.TaskGrant{Approval: rec}
-			} else if on, _ := passkeyMode(); on {
+			} else if RequiresPasskey(p.Actions, p.Resources) {
 				return ErrPasskeyRequired
 			}
 			g, _, sErr := submitTaskEnvelopeBound(zspDir, p.SessionID, p.ClientType, p.Mission, p.Goal, p.Goal,

@@ -10,13 +10,12 @@ import (
 	"bap-edge/pkg/version"
 )
 
-// Shadow (audit) mode only observes. Every operation is evaluated and what enforcement would have
-// decided is recorded, but the final verdict is always allow: nothing is refused in audit mode,
-// including credential access, changes to BAP itself, human-only commands, revocation and the kill
-// switch. A binary built with `-tags unlinkaudit` has no audit mode and enforces everything.
+// Shadow (audit) mode observes. Every operation is evaluated and what enforcement would have
+// decided is recorded, but the verdict is allow, except for the floor: credential access and
+// changes to BAP itself are refused in every mode. A binary built with `-tags unlinkaudit` has no
+// audit mode and enforces everything.
 //
-// ShadowFloor below names the most serious of those would-be refusals so the record can say so.
-// It reads command text and cannot see what a script or program does once it runs.
+// Floor and ShadowFloor read command text and cannot see what a script or program does once it runs.
 
 // IsShadowMode reports whether an enforcement mode records violations instead of stopping them.
 // It is always false in a `-tags unlinkaudit` build.
@@ -70,8 +69,8 @@ const protectedChange = "changing BAP policy, configuration, hooks or binaries"
 // dir is where it runs.
 // protectedAllowed is set while a developer override suspends the protection of BAP's own files.
 func ShadowFloor(command, dir, workspaceRoot string, protectedAllowed bool) (string, bool) {
-	if CommandReferencesCredential(command) || canaryRe.MatchString(command) {
-		return "credential access", true
+	if why, blocked := Floor(command, dir, workspaceRoot, protectedAllowed); blocked {
+		return why, true
 	}
 	if verb, humanOnly := HumanOnlyBAPCommand(command); humanOnly {
 		return "the human-only command \"bap " + verb + "\"", true
@@ -81,6 +80,15 @@ func ShadowFloor(command, dir, workspaceRoot string, protectedAllowed bool) (str
 	}
 	if stopProcessRe.MatchString(command) {
 		return "stopping a BAP process", true
+	}
+	return "", false
+}
+
+// Floor reports whether a command does what no Realm or Enclave can permit and no mode lets
+// through: it reads credentials, or changes BAP's own policy, configuration, hooks or state.
+func Floor(command, dir, workspaceRoot string, protectedAllowed bool) (string, bool) {
+	if CommandReferencesCredential(command) || canaryRe.MatchString(command) {
+		return "credential access", true
 	}
 	protected := func(target string) bool {
 		target = strings.Trim(target, "\"'`")
@@ -122,7 +130,7 @@ func ShadowFloor(command, dir, workspaceRoot string, protectedAllowed bool) (str
 	return "", false
 }
 
-// NativeShadowFloor is ShadowFloor for a native file tool acting on target.
+// NativeShadowFloor is Floor for a native file tool acting on target.
 func NativeShadowFloor(action, target, workspaceRoot string, protectedAllowed bool) (string, bool) {
 	if target == "" {
 		return "", false

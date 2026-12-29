@@ -9,23 +9,26 @@ import (
 
 	"bap-edge/internal/authz"
 	"bap-edge/internal/capability"
-	"bap-edge/internal/passkey"
 )
 
-// passkeyModeOn switches passkey mode on with no enrolled key, for what must hold without one.
+// passkeyModeOn asks for passkeys with none enrolled, for what must hold without one.
 func passkeyModeOn(t *testing.T) {
 	t.Helper()
-	previous := authz.ApprovalPolicy
-	t.Cleanup(func() { authz.ApprovalPolicy = previous })
-	authz.ApprovalPolicy = func() (string, []passkey.Key) { return "passkey", nil }
+	noApproverKeys(t)
+	passkeyLevels(t)
 }
 
-// typedMode pins typed-code mode, to lay down what a forger with this machine's secret could write.
+func noApproverKeys(t *testing.T) {
+	t.Helper()
+	previous := authz.ApproverKeys
+	t.Cleanup(func() { authz.ApproverKeys = previous })
+	authz.ApproverKeys = nil
+}
+
+// typedMode pins typed-code levels, to lay down what a forger with this machine's secret could write.
 func typedMode(t *testing.T) {
 	t.Helper()
-	previous := authz.ApprovalPolicy
-	t.Cleanup(func() { authz.ApprovalPolicy = previous })
-	authz.ApprovalPolicy = nil
+	underBaseline(t, nil)
 }
 
 func TestForgedRememberedRuleIsIgnored(t *testing.T) {
@@ -155,7 +158,7 @@ func TestTrustRefusesTypedCodeInPasskeyMode(t *testing.T) {
 	if err := authz.SavePermission(ws, perm); err != nil || !trusted() {
 		t.Fatalf("the signed trust must hold: %v", err)
 	}
-	authz.ApprovalPolicy = func() (string, []passkey.Key) { return "passkey", nil }
+	noApproverKeys(t)
 	if trusted() {
 		t.Fatal("trust held after its passkey was revoked")
 	}
@@ -186,41 +189,6 @@ func TestEgressRefusesTypedCodeInPasskeyMode(t *testing.T) {
 	}
 	if got := approvedBoundary(saved).EgressAllow; len(got) != 1 {
 		t.Fatalf("the signed host was dropped: %v", got)
-	}
-}
-
-func TestPolicyInstallRefusesTypedCodeInPasskeyMode(t *testing.T) {
-	typedMode(t)
-	dir := t.TempDir()
-	source := filepath.Join("..", "internal", "authz", "default_permission_policy.json")
-	data, err := os.ReadFile(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _, _, secret, err := authz.EnsureSessionPrincipal(dir, "s1", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := authz.InstallSignedPermissionPolicy(dir, source); err != nil {
-		t.Fatal(err)
-	}
-
-	usePasskeyApproval(t)
-	if _, err := authz.LoadPermissionPolicy(dir, secret); err == nil {
-		t.Fatal("a policy no passkey approved was loaded")
-	}
-	if err := authz.InstallSignedPermissionPolicy(dir, source); !errors.Is(err, authz.ErrPasskeyRequired) {
-		t.Fatal(err)
-	}
-	rec, err := confirmStatement("policy:install", "workstation", authz.PolicyStatement(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := authz.InstallApprovedPermissionPolicy(dir, data, *rec); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := authz.LoadPermissionPolicy(dir, secret); err != nil {
-		t.Fatal(err)
 	}
 }
 

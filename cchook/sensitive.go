@@ -49,7 +49,7 @@ func decideStandalonePatch(sessionID, workspaceRoot string, payload HookPayload)
 		}
 		norm := strings.ToLower(filepath.ToSlash(target))
 		if looksLikeCredentialPath(norm) || isProtectedBAPAsset(norm) {
-			outputDecision("deny", fmt.Sprintf("Security Invariant Violation: a patch may not change %q", target), "Protected or credential file")
+			outputDecision("deny", fmt.Sprintf(floorPrefix+"Security Invariant Violation: a patch may not change %q", target), "Protected or credential file")
 			return
 		}
 		if !isShadowMode() && isPathOutsideWorkspace(workspaceRoot, target) {

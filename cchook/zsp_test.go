@@ -76,6 +76,8 @@ func setupZSPHookTestEnv(t *testing.T) (repoRoot, bapOut, interOut string) {
 	t.Setenv("BAP_STATE_DIR", stateDir)
 	t.Setenv("BAP_POLICY_DIR", "")
 	t.Setenv("BAP_CREDENTIALS", "")
+	// A control plane running on this machine must not enrol the test's state.
+	t.Setenv("BAP_SERVER_URL", "http://127.0.0.1:1")
 	t.Setenv("BAP_ZSP_DIR", zspDir)
 	// These tests cover the grant and approval flow, which is `approval ask`; handoff is the default.
 	if err := os.WriteFile(filepath.Join(stateDir, "config.json"), []byte(`{"approval":"ask"}`), 0o600); err != nil {

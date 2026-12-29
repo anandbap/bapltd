@@ -2,13 +2,12 @@ package authz
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"bap-layers"
 )
 
 const testTool = "mcp__chat__send_message"
@@ -107,7 +106,7 @@ func TestParallelToolCallsEachSpendAPermit(t *testing.T) {
 
 func TestToolRuleStopsAtTheSessionPermitCap(t *testing.T) {
 	dir, ws := batchFixture(t)
-	installPermitCap(t, dir, 3)
+	installPermitCap(t, 3)
 	approveTool(t, dir, ws, "s1", testTool)
 	var err error
 	for i := 0; i < 10 && err == nil; i++ {
@@ -160,31 +159,18 @@ func TestSubagentToolsNeedNoApproval(t *testing.T) {
 	}
 }
 
-// installToolRule signs a policy that adds one rule for testTool to the default policy.
-func installToolRule(t *testing.T, dir, tier string) {
+// installToolRule adds one rule to the shipped policy that puts testTool under control.
+func installToolRule(t *testing.T, control string) {
 	t.Helper()
-	raw, err := os.ReadFile("default_permission_policy.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rule := `"rules": [ {"id": "test-tool", "tier": "` + tier + `", "match": ["tool:` + testTool + `"]},`
-	edited := strings.Replace(string(raw), `"rules": [`, rule, 1)
-	if edited == string(raw) {
-		t.Fatal("the default policy no longer has a rules list")
-	}
-	path := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := InstallSignedPermissionPolicy(dir, path); err != nil {
-		t.Fatal(err)
-	}
+	usePolicy(t, func(p *PermissionPolicy) {
+		p.Rules = append(p.Rules, PermissionRule{ID: "test-tool", Control: control, Match: []string{"tool:" + testTool}})
+	})
 }
 
 func TestDenyRuleBeatsToolApproval(t *testing.T) {
 	dir, ws := batchFixture(t)
 	approveTool(t, dir, ws, "s1", testTool)
-	installToolRule(t, dir, "deny")
+	installToolRule(t, layers.ControlInstallers) // the baseline denies it
 	if err := callTool(dir, ws, "s1", testTool, "a"); !errors.Is(err, ErrActionDenied) {
 		t.Fatalf("want a policy denial, got %v", err)
 	}
@@ -192,28 +178,14 @@ func TestDenyRuleBeatsToolApproval(t *testing.T) {
 
 func TestAllowRuleNeedsNoToolApproval(t *testing.T) {
 	dir, ws := batchFixture(t)
-	installToolRule(t, dir, "allow")
+	installToolRule(t, layers.ControlInspect) // the baseline allows it
 	if err := callTool(dir, ws, "s1", testTool, "a"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // A shorter cap keeps the test quick; the refusal must name it.
-func installPermitCap(t *testing.T, dir string, limit int) {
+func installPermitCap(t *testing.T, limit int) {
 	t.Helper()
-	raw, err := os.ReadFile("default_permission_policy.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	edited := strings.Replace(string(raw), `"max_mints_per_session": 200`, `"max_mints_per_session": `+strconv.Itoa(limit), 1)
-	if edited == string(raw) {
-		t.Fatal("the default policy no longer sets max_mints_per_session to 200")
-	}
-	path := filepath.Join(t.TempDir(), "policy.json")
-	if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := InstallSignedPermissionPolicy(dir, path); err != nil {
-		t.Fatal(err)
-	}
+	usePolicy(t, func(p *PermissionPolicy) { p.Ceiling.MaxMintsPerSession = limit })
 }

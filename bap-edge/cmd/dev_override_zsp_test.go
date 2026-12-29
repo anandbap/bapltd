@@ -27,6 +27,10 @@ func TestDevOverrideExecHelper(t *testing.T) {
 	if os.Getenv("BAP_TEST_AT_CONSOLE") == "1" {
 		personAtConsole = func() bool { return true }
 	}
+	// Layers set by the parent test do not reach this process either.
+	if os.Getenv("BAP_TEST_TYPED_BUILDS") == "1" {
+		buildsNeedApproval(t)
+	}
 	// The Windows package TestMain replaces BAP_STATE_DIR; restore this child
 	// fixture's explicit state directory before exercising the broker.
 	_ = os.Setenv("BAP_STATE_DIR", os.Getenv("BAP_TEST_OVERRIDE_STATE_DIR"))

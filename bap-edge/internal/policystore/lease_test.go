@@ -20,7 +20,7 @@ func expiredStore(t *testing.T) (*Store, *httptest.Server) {
 	signed := func(until time.Time) Bundle {
 		b := Bundle{Version: 1, PolicyCedar: "permit(principal, action, resource);", AssetID: "asset-test", SigAlg: "ed25519", KeyID: "key-test", ValidUntil: until.UTC().Format(time.RFC3339)}
 		b.Digest = ComputeDigest(b.PolicyCedar, "")
-		payload := canonicalPayload(b.AssetID, b.Version, b.Digest, false, false, "", false, "", nil...)
+		payload := canonicalPayload(b.AssetID, b.Version, b.Digest, false, false, "", false, "")
 		payload = append(payload, []byte("valid_until="+b.ValidUntil+"\n")...)
 		b.SignatureEd25519 = base64.StdEncoding.EncodeToString(ed25519.Sign(private, payload))
 		return b
@@ -63,7 +63,7 @@ func TestSignedLeaseCannotBeExtendedLocally(t *testing.T) {
 	}
 	b := Bundle{Version: 1, PolicyCedar: "permit(principal, action, resource);", AssetID: "asset-test", SigAlg: "ed25519", KeyID: "key-test", ValidUntil: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)}
 	b.Digest = ComputeDigest(b.PolicyCedar, "")
-	payload := canonicalPayload(b.AssetID, b.Version, b.Digest, false, false, "", false, "", nil...)
+	payload := canonicalPayload(b.AssetID, b.Version, b.Digest, false, false, "", false, "")
 	payload = append(payload, []byte("valid_until="+b.ValidUntil+"\n")...)
 	b.SignatureEd25519 = base64.StdEncoding.EncodeToString(ed25519.Sign(private, payload))
 	if err := store.Accept(b); err != nil {

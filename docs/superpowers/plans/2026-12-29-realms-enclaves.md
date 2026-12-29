@@ -217,6 +217,24 @@ toggles, danger grants, tier bundles and local override; move the three Cedar gr
 (`policy.cedar` is a protected file, so a person edits it); wire `passkey` per decision into each approval
 path; apply the floor in audit mode; limit developer override to developer builds; `cchook` follows.
 
+### Step 3b tasks
+
+A machine with no control plane has no Realm: it is held to the shipped baseline. An enrolled machine is held
+to its signed layers. Until step 4 assigns machines at enrollment, the control plane puts an unassigned
+machine in a `default` Enclave at its first sync, or every enrolled machine would be refused everything.
+
+- [ ] **Task 11, levels from layers:** permission rules name a `control`, not a tier; `authz.PolicyLayers`
+  supplies the stack; toggles and the local `permission-policy.json` override stop applying.
+- [ ] **Task 12, tool controls:** network tools, installers and public registries become the actions of
+  `exfil-tools`, `installers` and `public-registry`, detected from the command as Cedar does today.
+- [ ] **Task 13, passkey per decision:** a `passkey` level needs a passkey record in every approval path; the
+  fleet approval mode stops applying.
+- [ ] **Task 14, switches and floor:** the five switches follow the layers instead of danger grants; audit mode
+  refuses credential access and changes to BAP; developer override only in developer builds.
+- [ ] **Task 15, layer settings:** sensitive paths and prompt capture come from the layers; the default Enclave.
+- [ ] **Task 16, removal:** program exceptions, approved effects, toggles, danger grants, approval mode and tier
+  bundles, in the edge, control plane, console and `cchook`. A person deletes whole files.
+
 ## Steps 4 to 7 (outline)
 
 4. **Enrollment.** Enrollment codes carry an Enclave; group mapping for sign-in; refuse no match.

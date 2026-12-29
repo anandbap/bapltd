@@ -647,41 +647,6 @@ func RunZSP(args []string) error {
 	case "coach":
 		return runZSPCoach(rest)
 
-	case "policy-sign":
-		// BAP-925: install an administrator permission-policy override, HMAC-signed with the PEP secret.
-		if err := refuseAgentContext("policy-sign is a human-operator action and cannot run inside an agent session"); err != nil {
-			return err
-		}
-		fs := flag.NewFlagSet("zsp policy-sign", flag.ContinueOnError)
-		fileFlag := fs.String("file", "", "Permission policy JSON to validate, sign and install")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		if strings.TrimSpace(*fileFlag) == "" {
-			return fmt.Errorf("--file is required")
-		}
-		if passkeys, _ := approvalPasskeys(); passkeys {
-			// What is signed and what is installed are the same bytes.
-			data, err := os.ReadFile(*fileFlag)
-			if err != nil {
-				return err
-			}
-			if _, err := authz.ParsePermissionPolicy(data); err != nil {
-				return err
-			}
-			rec, err := confirmStatement("policy:install", "workstation", authz.PolicyStatement(data))
-			if err != nil {
-				return err
-			}
-			if err := authz.InstallApprovedPermissionPolicy(authz.ResolveZSPDir(), data, *rec); err != nil {
-				return err
-			}
-		} else if err := authz.InstallSignedPermissionPolicy(authz.ResolveZSPDir(), *fileFlag); err != nil {
-			return err
-		}
-		fmt.Printf("[BAP ZERO-TRUST] Permission policy validated, signed and installed in %s\n", authz.ResolveZSPDir())
-		return nil
-
 	case "check":
 		fs := flag.NewFlagSet("zsp check", flag.ContinueOnError)
 		sessFlag := fs.String("session-id", "", "Session ID")
@@ -829,6 +794,5 @@ Subcommands:
   approve    Approve a pending request by id (human only, one-time code)
   deny       Deny a pending request by id (human only)
   autoapprove on|off|status   Optional bounded auto-approve of approve-tier requests (on is human only)
-  coach [list|forget <id>]    Commands you asked BAP to remember (approve <id> --remember)
-  policy-sign  Validate, sign and install a permission-policy override (human only)`)
+  coach [list|forget <id>]    Commands you asked BAP to remember (approve <id> --remember)`)
 }

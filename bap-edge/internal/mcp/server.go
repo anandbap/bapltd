@@ -447,11 +447,21 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 		_ = os.Setenv("BAP_OP_ID", opID)
 	}
 
-	// Audit mode records what enforcement always refuses and still runs the command.
+	// Audit mode records what enforcement always refuses and still runs the command, unless it is
+	// the floor, which no mode lets through.
 	if isAudit {
 		cwd, _ := os.Getwd()
-		if why, blocked := authz.ShadowFloor(cleaned, cwd, authz.GetWorkspaceRoot(), false); blocked {
-			allowed, reason = false, "BAP POLICY DENIAL: "+why+" is permanently denied"
+		why, floor := authz.Floor(cleaned, cwd, authz.GetWorkspaceRoot(), false)
+		if floor {
+			isAudit, allowed = false, false
+		} else {
+			var blocked bool
+			if why, blocked = authz.ShadowFloor(cleaned, cwd, authz.GetWorkspaceRoot(), false); blocked {
+				allowed = false
+			}
+		}
+		if why != "" {
+			reason = "BAP POLICY DENIAL: " + why + " is permanently denied"
 		}
 	}
 
@@ -836,7 +846,7 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 	}
 
 	// 1. Check secret paths (.env, .ssh, ~/.aws)
-	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret && !auditAllows(cfg, "bap_write_file", pathVal, "credential access: "+reason) {
+	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret {
 		return CallToolResult{
 			Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] Security Invariant Violation: Access to sensitive credential stores is strictly forbidden: %s", reason)}},
 			IsError: true,
@@ -857,8 +867,7 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 		}
 	}
 
-	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused &&
-		!auditAllows(cfg, "bap_write_file", pathVal, "modifying a BAP protected asset") {
+	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused {
 		return res
 	}
 	if res, refused := refuseSensitiveFile(absPath, workspaceRoot); refused &&
@@ -931,7 +940,7 @@ func handleReadFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 	} else {
 		absPath = filepath.Clean(filepath.Join(workspaceRoot, pathVal))
 	}
-	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret && !auditAllows(cfg, "bap_read_file", pathVal, "credential access: "+reason) {
+	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret {
 		return CallToolResult{
 			Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] Security Invariant Violation: Access to sensitive credential stores is strictly forbidden: %s", reason)}},
 			IsError: true,
@@ -975,7 +984,7 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 	} else {
 		absPath = filepath.Clean(filepath.Join(workspaceRoot, pathVal))
 	}
-	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret && !auditAllows(cfg, "bap_edit_file", pathVal, "credential access: "+reason) {
+	if isSecret, reason := authz.IsForbiddenSecretPath(absPath); isSecret {
 		return CallToolResult{
 			Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] Security Invariant Violation: Access to sensitive credential stores is strictly forbidden: %s", reason)}},
 			IsError: true,
@@ -993,8 +1002,7 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 			}
 		}
 	}
-	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused &&
-		!auditAllows(cfg, "bap_edit_file", pathVal, "modifying a BAP protected asset") {
+	if res, refused := refuseProtectedTarget(absPath, workspaceRoot); refused {
 		return res
 	}
 	if res, refused := refuseSensitiveFile(absPath, workspaceRoot); refused &&
