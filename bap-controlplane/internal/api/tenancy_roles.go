@@ -189,6 +189,7 @@ func (s *Server) editLayer(w http.ResponseWriter, r *http.Request, c tenancyCall
 			writeError(w, http.StatusBadRequest, "An Enclave sets levels, not rules")
 			return
 		}
+		req.TightenOnly = c.realm != roleAdmin
 		err = s.tenancy.EditEnclave(n.ID, req.EnclaveEdit)
 	}
 	if err != nil {

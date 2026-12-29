@@ -97,6 +97,53 @@ func TestAnEnclaveAdminEditsOnlyTheirOwnEnclave(t *testing.T) {
 	}
 }
 
+// An Enclave admin may tighten the kill switch and sensitive paths; only a Realm admin may loosen them.
+func TestOnlyARealmAdminLoosensAnEnclavesSwitchAndPaths(t *testing.T) {
+	s, payments, _ := rolesServer(t)
+	admin := cookieFor(s, roleEnclave, "payments-admins")
+	post := func(who map[string]string, field string, value any) (int, string) {
+		return as(s, who, "POST", "/api/v1/tenancy/layer", map[string]any{"node": "payments", field: value})
+	}
+
+	for _, tighten := range []struct {
+		field string
+		value any
+	}{
+		{"kill_switch", true},
+		{"sensitive_paths", []string{"deploy/**"}},
+		{"sensitive_paths", []string{"deploy/**", "secrets/**"}},
+	} {
+		if code, body := post(admin, tighten.field, tighten.value); code != http.StatusOK {
+			t.Fatalf("tightening %s: %d %s", tighten.field, code, body)
+		}
+	}
+
+	before, _ := s.tenancy.Layer(payments)
+	for _, loosen := range []struct {
+		field string
+		value any
+	}{
+		{"kill_switch", false},
+		{"sensitive_paths", []string{}},
+		{"sensitive_paths", []string{"deploy/**", "other/**"}},
+	} {
+		code, body := post(admin, loosen.field, loosen.value)
+		if code != http.StatusBadRequest || !strings.Contains(body, loosen.field) || !strings.Contains(body, "Realm admin") {
+			t.Errorf("loosening %s to %v: %d %s", loosen.field, loosen.value, code, body)
+		}
+	}
+	if after, _ := s.tenancy.Layer(payments); after.Version != before.Version {
+		t.Errorf("a refused edit changed the layer: %+v", after)
+	}
+
+	boss := cookieFor(s, roleAdmin)
+	for field, value := range map[string]any{"kill_switch": false, "sensitive_paths": []string{}} {
+		if code, body := post(boss, field, value); code != http.StatusOK {
+			t.Errorf("realm admin loosening %s: %d %s", field, code, body)
+		}
+	}
+}
+
 func TestViewersOnlyRead(t *testing.T) {
 	s, _, _ := rolesServer(t)
 	const layer = "/api/v1/tenancy/layer"

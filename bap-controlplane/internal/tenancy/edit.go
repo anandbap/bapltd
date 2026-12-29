@@ -16,6 +16,20 @@ type EnclaveEdit struct {
 	Set            map[string]*layers.Level `json:"set,omitempty"`
 	KillSwitch     *bool                    `json:"kill_switch,omitempty"`
 	SensitivePaths *[]string                `json:"sensitive_paths,omitempty"`
+	// TightenOnly refuses turning the kill switch off or removing a sensitive path, which is for a
+	// Realm admin. The caller's role sets it, never the request.
+	TightenOnly bool `json:"-"`
+}
+
+// loosens rejects an edit that would take away a protection l already has.
+func (e EnclaveEdit) loosens(l layers.Layer) error {
+	if e.KillSwitch != nil && l.KillSwitch && !*e.KillSwitch {
+		return fmt.Errorf("%w: only a Realm admin can turn kill_switch off", ErrTenancy)
+	}
+	if e.SensitivePaths != nil && slices.ContainsFunc(l.SensitivePaths, func(p string) bool { return !slices.Contains(*e.SensitivePaths, p) }) {
+		return fmt.Errorf("%w: only a Realm admin can remove an entry from sensitive_paths", ErrTenancy)
+	}
+	return nil
 }
 
 // knownControl rejects a misspelt control, which would otherwise be stored and never apply.
@@ -103,6 +117,12 @@ func (s *Store) EditEnclave(enclaveID string, edit EnclaveEdit) error {
 	return s.change(enclaveID, func(l *layers.Layer) error {
 		if l.Kind != layers.KindEnclave {
 			return fmt.Errorf("%w: %q is not an enclave", ErrTenancy, enclaveID)
+		}
+		// Checked here, under the store's lock, against the layer the edit is applied to.
+		if edit.TightenOnly {
+			if err := edit.loosens(*l); err != nil {
+				return err
+			}
 		}
 		if l.Set == nil {
 			l.Set = map[string]layers.Level{}
