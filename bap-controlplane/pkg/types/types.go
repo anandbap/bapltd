@@ -57,6 +57,9 @@ type RegisteredAgent struct {
 	AgentVersion        string      `json:"agent_version,omitempty"`
 	ProtocolVersion     int         `json:"protocol_version,omitempty"`
 	Subagents           []string    `json:"subagents,omitempty"`
+	// RealmID and EnclaveID come from the machine the agent enrolled on, never from a request.
+	RealmID   string `json:"realm_id,omitempty"`
+	EnclaveID string `json:"enclave_id,omitempty"`
 }
 
 type PreRegisterRequest struct {

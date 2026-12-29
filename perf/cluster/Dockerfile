@@ -8,6 +8,7 @@ ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=$GOPROXY CGO_ENABLED=0 GOTOOLCHAIN=auto
 WORKDIR /src
 COPY bap-controlplane/ bap-controlplane/
+COPY bap-layers/ bap-layers/
 COPY bap-gateway/ bap-gateway/
 COPY perf/ perf/
 RUN go -C bap-controlplane build -trimpath -o /out/bapcontrolplane ./cmd/server \

@@ -177,7 +177,7 @@ func TestAuditIngestRecordsTheObservedKeyExchange(t *testing.T) {
 
 	for id, want := range map[string]string{"kx-hybrid": "X25519MLKEM768", "kx-classical": "X25519"} {
 		event := eventNamed(s.auditStore.List(0), func(e audit.Event) bool { return e.EventID == id })
-		if event == nil || event.KeyExchange != want || event.HashVersion != 6 {
+		if event == nil || event.KeyExchange != want || event.HashVersion != 7 {
 			t.Fatalf("%s: want %s, got %+v", id, want, event)
 		}
 	}
@@ -195,7 +195,7 @@ func TestAuditIngestWithoutTLSRecordsNoKeyExchange(t *testing.T) {
 	defer ts.Close()
 	ingestOne(t, ts.Client(), ts.URL, `[{"event_id":"kx-plain","decision":"allow","tls_key_exchange":"X25519MLKEM768"}]`)
 	event := eventNamed(s.auditStore.List(0), func(e audit.Event) bool { return e.EventID == "kx-plain" })
-	if event == nil || event.KeyExchange != "" || event.HashVersion != 2 {
+	if event == nil || event.KeyExchange != "" || event.HashVersion != 7 {
 		t.Fatalf("a TLS terminator's leg must stay unrecorded: %+v", event)
 	}
 }
