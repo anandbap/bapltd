@@ -65,7 +65,10 @@ async function main() {
         return {json:async()=>({status:pending.status})};
       }
       if (url.endsWith('/validate')) return {json:async()=>({valid:true,policy_count:1})};
-      if (url.endsWith('/simulate')) return {json:async()=>({draft_policy_valid:true,total_evaluated:2,denied_to_allowed:1,allowed_to_denied:0,diff_items:[]})};
+      if (url.endsWith('/simulate')) return {json:async()=>({draft_policy_valid:true,total_evaluated:2,denied_to_allowed:1,allowed_to_denied:0,diff_items:[],
+        replay:{since:'30d', events_read:3, truncated:true, commands_replayed:3, people:1, newly_denied:2, newly_allowed:0,
+          days:[{day:'2026-12-27', runs:2}], rows:[{who:'a@example.test', runs:2, command:'<img src=x>', change:'denied'}],
+          more_rows:0, unreplayable:['context.user_email'], permits_changed:false, workstations_behind:1}})};
       if (url.endsWith('/deploy')) return {json:async()=>({...policy,version:4,policy_cedar:body.policy_cedar})};
       throw new Error('Unexpected URL ' + url);
     }
@@ -153,8 +156,21 @@ async function main() {
   assert.equal(el('policyDeploy').disabled, true, 'Validation alone is insufficient');
   await ctx.BAPAdmin.simulate();
   assert.equal(el('policyDeploy').disabled, false);
+  assert.equal(calls.filter(c => c.url.endsWith('/simulate')).at(-1).body.since, '30d');
+  const shown = el('policyReplay').innerHTML;
+  assert.match(shown, /a@example\.test/);
+  assert.match(shown, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(shown, /<img/);
+  assert.match(shown, /context\.user_email/);
+  assert.match(shown, /newest 3 records/);
+  assert.match(shown, /may have records/);
+  el('policySince').value = '7d'; el('policySince').events.change();
+  assert.equal(el('policyDeploy').disabled, true, 'A changed window needs a new simulation');
+  assert.equal(el('policyReplay').innerHTML, '');
+  await ctx.BAPAdmin.simulate();
   el('policyDraft').value += '\n// edited after review'; el('policyDraft').events.input();
   assert.equal(el('policyDeploy').disabled, true, 'Editing invalidates prior validation and simulation');
+  assert.equal(el('policyReplay').innerHTML, '', 'A changed draft must not keep the old answer');
   await ctx.BAPAdmin.validate(); await ctx.BAPAdmin.simulate(); await ctx.BAPAdmin.deploy();
   const deploy = calls.find(c=>c.url.endsWith('/deploy')).body;
   assert.equal(deploy.expected_version, 3);

@@ -5666,43 +5666,51 @@ func (s *Server) handleSimulateCedarPolicy(w http.ResponseWriter, r *http.Reques
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20) // 2MB
 	var req struct {
-		DraftPolicy            string            `json:"draft_policy"`
-		Scenarios              []policy.Scenario `json:"scenarios,omitempty"`
-		IncludeHistoricalAudit bool              `json:"include_historical_audit"`
-		MaxHistorical          int               `json:"max_historical,omitempty"`
+		DraftPolicy string            `json:"draft_policy"`
+		Scenarios   []policy.Scenario `json:"scenarios,omitempty"`
+		Since       string            `json:"since"` // replay recorded commands this far back; empty means don't
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
-
-	scenarios := req.Scenarios
-	if req.IncludeHistoricalAudit && s.auditStore != nil {
-		limit := req.MaxHistorical
-		if limit <= 0 || limit > 100 {
-			limit = 50
-		}
-		events := s.auditStore.List(limit)
-		for i, ev := range events {
-			scenarios = append(scenarios, policy.Scenario{
-				ID:               fmt.Sprintf("audit-%d-%s", i, ev.EventID),
-				Executable:       ev.Executable,
-				FullCommand:      ev.FullCommand,
-				Args:             ev.Arguments,
-				EscapesWorkspace: false,
-			})
+	now := time.Now()
+	var since time.Time
+	if req.Since != "" {
+		var err error
+		if since, err = parseReviewSince(req.Since, now); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 	}
 
 	currentBundle := s.policyStore.GetBundle()
-	report, err := policy.SimulatePolicySandbox(currentBundle.PolicyCedar, req.DraftPolicy, scenarios)
+	report, err := policy.SimulatePolicySandbox(currentBundle.PolicyCedar, req.DraftPolicy, req.Scenarios)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error": err.Error(),
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, report)
+	out := struct {
+		*policy.SimulationReport
+		Replay *replaySummary `json:"replay,omitempty"`
+	}{SimulationReport: report}
+	if req.Since != "" && s.auditStore != nil {
+		replay, err := replayRules(currentBundle.PolicyCedar, req.DraftPolicy, s.auditStore.List(replayEventLimit), since, now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Replay failed: "+err.Error())
+			return
+		}
+		replay.Since = req.Since
+		for _, row := range s.auditSync.Snapshot(now.UTC()) {
+			if row.Unsent > 0 || row.Status == "not_checking_in" {
+				replay.WorkstationsBehind++
+			}
+		}
+		out.Replay = &replay
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // BAP-1401: handleAnalyzePrompt
