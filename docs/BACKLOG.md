@@ -154,7 +154,9 @@ NEW-61. Not re-checked: NEW-14, NEW-17, NEW-25, NEW-41 item 6, NEW-64, identity 
 and hookless items.
 
 **Approvals and refusals**
-- Tighten: agents can edit BAP's own policy code and CI workflows with no approval (NEW-41 item 6). A non-`mcp__` tool with a `command`
+- Tighten: agents can edit CI workflows with no approval (NEW-41 item 6): built-in list written, not yet verified on
+  an installed build. BAP's own source and the scripts CI runs need the company list (not built;
+  `docs/superpowers/plans/2026-12-28-sensitive-paths.md`, Part 2). A non-`mcp__` tool with a `command`
   argument is judged as a command (left from item 5).
 - Test and build approval for other languages; list every action of a command in its receipt (NEW-64; approvals
   per session are already counted by `bapedge zsp stats`).

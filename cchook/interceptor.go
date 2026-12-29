@@ -810,6 +810,7 @@ type AntigravityToolCall struct {
 // HookPayload represents the Claude Code, Antigravity, Codex, Copilot, and generic lifecycle event payload.
 type HookPayload struct {
 	TurnID             string                 `json:"turn_id,omitempty"`
+	Cwd                string                 `json:"cwd,omitempty"`
 	HookEventName      string                 `json:"hook_event_name"`
 	HookEventNameCamel string                 `json:"hookEventName,omitempty"`
 	EventName          string                 `json:"event_name,omitempty"`
@@ -3491,6 +3492,12 @@ func main() {
 		return
 	}
 
+	// A patch names its files inside its text, so it is decided file by file and never run blind.
+	if strings.EqualFold(payload.ToolName, "apply_patch") {
+		decideStandalonePatch(sessionID, workspaceRoot, payload)
+		return
+	}
+
 	// 4. Intercept direct file inspection/modification tools (Read, View, Edit, Write)
 	targetFile := payload.ToolInput.FilePath
 	if targetFile == "" {
@@ -3525,6 +3532,11 @@ func main() {
 		// Mutating tools (Edit, Write) outside workspace are strictly forbidden unless step-up approved.
 		// Shadow mode asks nobody: the broker below records the write and applies its floor.
 		if (payload.ToolName == "Edit" || payload.ToolName == "Write") && !isShadowMode() && isPathOutsideWorkspace(workspaceRoot, targetFile) {
+			// Folder trust and step-up never cover a file that needs its own approval.
+			if needsFileApproval(targetFile) {
+				outputDecision("deny", fmt.Sprintf("%q needs approval and is outside the workspace, so it cannot be approved from here", targetFile), "Open the folder that holds this file as the workspace, or ask the developer to make the change.")
+				return
+			}
 			stepUpDec := headlessStepUpDecision()
 			if stepUpDec == "approve" || stepUpDec == "once" || stepUpDec == "allow" || isSessionTrustGranted(sessionID, targetFile, payload.ToolName) {
 				outputDecision("allow", "", fmt.Sprintf("[STEP-UP AUTHORIZED] Human operator authorized modifying file outside workspace: %s", targetFile))

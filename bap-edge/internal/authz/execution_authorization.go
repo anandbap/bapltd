@@ -61,6 +61,17 @@ func (a *ExecutionAuthorization) Spend(args []string, workspaceRoot, sessionID s
 	return true
 }
 
+// Covers reports whether the brokered execution's grant named this operation, spent or not.
+func (a *ExecutionAuthorization) Covers(c ZSPActionCheck, workspaceRoot, sessionID string) bool {
+	if a == nil {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.remaining[operationKey(c.Action, resolveZSPCheckResource(c, workspaceRoot, sessionID))]
+	return ok
+}
+
 func operationKey(action, resource string) string {
 	return strings.ToLower(strings.TrimSpace(action)) + "\x00" + resource
 }

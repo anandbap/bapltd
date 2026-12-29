@@ -264,6 +264,9 @@ func ApprovalNoticeFor(p *PendingApproval, detail, agentTail string) string {
 		if tool, ok := SessionApprovableTool(*p); ok {
 			tip = fmt.Sprintf(" (allows %s with any arguments for the rest of this session; BAP checks the name, not what it does; add --once for this call only)", tool)
 		}
+		if file, ok := SessionApprovableFile(*p); ok {
+			tip = fmt.Sprintf(" (allows edits to %s for the rest of this session; add --once for this change only)", file)
+		}
 	}
 	if cmd != "" {
 		if scope, err := SessionScope(cmd); err == nil {

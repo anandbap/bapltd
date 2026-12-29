@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"bap-edge/internal/authz"
@@ -52,6 +53,7 @@ func Preflight(script string, opts Options) error {
 func reviewPowerShell(script, dir, ws string) error {
 	segments := scanPowerShell(script)
 	reason := ""
+	at := dir // follows literal Set-Location, for the sensitive-file check
 	for _, segment := range segments {
 		name, args, namedAtRunTime := segment.command()
 		argv := []string{name}
@@ -70,10 +72,35 @@ func reviewPowerShell(script, dir, ws string) error {
 			if authz.IsProtectedTarget(args[i].text, dir, ws) {
 				return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: redirection may not modify protected asset %q", args[i].text)
 			}
+			// Sensitive only from the folder the script moved to: nobody approved that name.
+			if c, sensitive := authz.SensitiveRedirect(args[i].text, at, ws); sensitive {
+				if _, named := authz.SensitiveRedirect(args[i].text, dir, ws); !named {
+					if err := guardSensitive([]authz.ZSPActionCheck{c}, ws, "", nil); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		if name != "" {
 			if err := guardProtectedCommand(argv, dir, ws); err != nil {
 				return err
+			}
+			// A sensitive file named only relative to a folder the script moved to is not one anyone
+			// approved, so it is refused.
+			// shortcut: literal Set-Location only; a computed folder is not followed.
+			switch strings.ToLower(name) {
+			case "cd", "chdir", "sl", "set-location", "pushd", "push-location":
+				if len(argv) == 2 {
+					if filepath.IsAbs(argv[1]) {
+						at = argv[1]
+					} else {
+						at = filepath.Join(at, argv[1])
+					}
+				}
+			default:
+				if err := guardSensitive(authz.HiddenSensitive(argv, at, ws), ws, "", nil); err != nil {
+					return err
+				}
 			}
 		}
 		if reason == "" {

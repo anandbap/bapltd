@@ -153,7 +153,10 @@ func (e *ZSPEngine) AuthorizeTaskEnvelope(env *types.TaskAuthorizationEnvelope, 
 			return nil, fmt.Errorf("%w: %s (step-up auto-approve never covers this effect)", ErrHighRiskApprovalRequired, FormatPairs(never))
 		}
 	}
-	remembered := fromRule && e.rememberedRule != nil &&
+	// A file rule may satisfy NoAutoApprove, but only for the one sensitive file it names.
+	fromFileRule := env.AuthorizedBy.DelegationType == DelegationFileRule &&
+		allIn(allowedActions, []string{SensitiveWriteAction})
+	remembered := (fromRule || fromFileRule) && e.rememberedRule != nil &&
 		allIn(allowedActions, e.rememberedRule.Actions) && allIn(allowedResources, e.rememberedRule.Resources)
 	if len(ev.NeedsApproval) > 0 && !remembered && !isOutOfBandApproved(env) {
 		return nil, fmt.Errorf("%w: %s", ErrHighRiskApprovalRequired, FormatPairs(ev.NeedsApproval))
@@ -429,6 +432,10 @@ func resourceMatchesGrant(allowedRes, targetResource string) bool {
 	}
 	if a == t {
 		return true
+	}
+	// One file, never a prefix: ci.yml must not cover ci.yml.bak.
+	if strings.HasPrefix(a, repoFileScheme) || strings.HasPrefix(t, repoFileScheme) {
+		return false
 	}
 	if a == "workspace://current" || a == "workspace://." {
 		if t == "workspace://current" || t == "workspace://." || t == "repo:local" ||
