@@ -392,6 +392,10 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/svid/jwt", s.handleSVIDIssue)
 	s.mux.HandleFunc("/.well-known/spiffe-bundle.json", s.handleSVIDBundle)
 	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
+	// ADR-018. Only the first two are meant to be reachable from the internet.
+	s.mux.HandleFunc("/cloud/.well-known/openid-configuration", s.handleCloudDiscovery)
+	s.mux.HandleFunc("/cloud/jwks", s.handleCloudJWKS)
+	s.mux.HandleFunc("/api/v1/cloud/token", s.handleCloudToken)
 	s.registerOAuthRoutes()
 	s.registerAdminSignIn()
 	s.registerMyHistory()

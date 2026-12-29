@@ -46,6 +46,7 @@ func identityAddr(flagValue string) string {
 //	bapedge identity grant --action A --resource R   get a grant for this instance
 //	bapedge identity present --method M --url U < token   signed headers for a grant of this instance
 //	bapedge identity mcp --gateway URL           MCP server: lets the agent call APIs behind the gateway
+//	bapedge identity cloud exec --gateway URL -- aws ...  list and read S3 through the gateway (ADR-018)
 func RunIdentity(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: bapedge identity serve|run|spawn|fingerprint|scan|whoami|grant|present")
@@ -69,6 +70,8 @@ func RunIdentity(args []string) error {
 		return identitySVID(args[1:])
 	case "mcp":
 		return identityMCP(args[1:], os.Stdin, os.Stdout)
+	case "cloud":
+		return identityCloud(args[1:])
 	case "present":
 		if identityd.AddrFromEnv() == "" {
 			os.Setenv(identityd.AddrEnv, identityAddr(""))

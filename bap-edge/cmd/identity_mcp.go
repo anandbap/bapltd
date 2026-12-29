@@ -143,10 +143,14 @@ func bapTools() []map[string]any {
 // operation asks the gateway which action and resource a call is. ok is false when the gateway does not
 // protect it.
 func (b *bapRequester) operation(method, path string) (action, resource string, ok bool, err error) {
+	return b.operationAt("/.well-known/bap-operation", method, path)
+}
+
+func (b *bapRequester) operationAt(route, method, path string) (action, resource string, ok bool, err error) {
 	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
 		return "", "", false, errors.New("path must start with a single /")
 	}
-	resp, err := b.client.Get(b.gateway + "/.well-known/bap-operation?" + url.Values{"method": {method}, "path": {path}}.Encode())
+	resp, err := b.client.Get(b.gateway + route + "?" + url.Values{"method": {method}, "path": {path}}.Encode())
 	if err != nil {
 		return "", "", false, fmt.Errorf("the gateway is not reachable: %w", err)
 	}
@@ -205,6 +209,32 @@ func (b *bapRequester) request(method, path, body string) string {
 	return outcome + ": " + detail
 }
 
+// sign gets a one-use grant for the operation and has the identity service sign the request with it.
+// outcome is empty when headers may be sent.
+func (b *bapRequester) sign(action, resource string, present identityd.PresentRequest) (headers map[string]string, outcome, detail string) {
+	data, err := identityd.Do(b.addr, "/v1/grant", map[string]any{"action": action, "resource": resource, "max_uses": 1})
+	if err != nil {
+		return nil, "REFUSED", "no grant was issued: " + err.Error() + "\nIf no grant rule covers this, bap_request_access can ask an administrator."
+	}
+	var granted struct {
+		Grant struct {
+			Token string `json:"token"`
+		} `json:"grant"`
+	}
+	if json.Unmarshal(data, &granted) != nil || granted.Grant.Token == "" {
+		return nil, "ERROR", "the identity service returned no grant token"
+	}
+	present.Token = granted.Grant.Token
+	signed, err := identityd.Do(b.addr, "/v1/present", present)
+	if err != nil {
+		return nil, "REFUSED", "the request was not signed: " + err.Error()
+	}
+	if err := json.Unmarshal(signed, &headers); err != nil {
+		return nil, "ERROR", "the identity service returned unreadable headers"
+	}
+	return headers, "", ""
+}
+
 func (b *bapRequester) do(method, path, body string) (outcome, action, detail string) {
 	target, err := url.Parse(b.gateway + path)
 	if err != nil || target.Fragment != "" {
@@ -218,31 +248,14 @@ func (b *bapRequester) do(method, path, body string) (outcome, action, detail st
 		return "REFUSED", "", fmt.Sprintf("%s %s is not an operation this gateway protects, so it is not allowed", method, path)
 	}
 
-	data, err := identityd.Do(b.addr, "/v1/grant", map[string]any{"action": action, "resource": resource, "max_uses": 1})
-	if err != nil {
-		return "REFUSED", action, "no grant was issued: " + err.Error() + "\nIf no grant rule covers this, bap_request_access can ask an administrator."
-	}
-	var granted struct {
-		Grant struct {
-			Token string `json:"token"`
-		} `json:"grant"`
-	}
-	if json.Unmarshal(data, &granted) != nil || granted.Grant.Token == "" {
-		return "ERROR", action, "the identity service returned no grant token"
-	}
-
-	present := identityd.PresentRequest{Method: method, URL: target.String(), Token: granted.Grant.Token}
+	present := identityd.PresentRequest{Method: method, URL: target.String()}
 	if body != "" {
 		present.BodyB64 = base64.StdEncoding.EncodeToString([]byte(body))
 		present.Headers = map[string]string{"Content-Type": "application/json"}
 	}
-	signed, err := identityd.Do(b.addr, "/v1/present", present)
-	if err != nil {
-		return "REFUSED", action, "the request was not signed: " + err.Error()
-	}
-	var headers map[string]string
-	if err := json.Unmarshal(signed, &headers); err != nil {
-		return "ERROR", action, "the identity service returned unreadable headers"
+	headers, outcome, detail := b.sign(action, resource, present)
+	if outcome != "" {
+		return outcome, action, detail
 	}
 
 	req, err := http.NewRequest(method, target.String(), strings.NewReader(body))

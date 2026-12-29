@@ -2,8 +2,10 @@ package authz
 
 import (
 	"crypto/ed25519"
+	"crypto/hmac"
 	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"log"
@@ -55,7 +57,11 @@ type TokenMinter struct {
 	svid              *svid.Issuer // JWT-SVIDs; nil only if its keys could not be derived
 	prevGrantJWKs     []jose.JWK   // verification-only keys from BAP_PREVIOUS_SECRET_KEY during rotation
 	verified          verifiedSignatures
+	cloudSeed         []byte // seeds the ADR-018 cloud token key, which signs nothing else
 }
+
+// CloudKeySeed seeds the key of the cloud token issuer.
+func (tm *TokenMinter) CloudKeySeed() []byte { return tm.cloudSeed }
 
 // SVID returns the issuer of JWT-SVIDs, or nil when its keys could not be derived.
 func (tm *TokenMinter) SVID() *svid.Issuer { return tm.svid }
@@ -113,6 +119,9 @@ func NewTokenMinterWithKeys(secretKey string, keys Keys, defaultTTL time.Duratio
 	if tm.svid, err = svid.NewIssuer(keys.SVID); err != nil {
 		log.Printf("[bapcontrolplane] JWT-SVIDs are unavailable: %v", err)
 	}
+	cloud := hmac.New(sha256.New, []byte(keys.SVID))
+	cloud.Write([]byte("bap.cloud.es256.v1"))
+	tm.cloudSeed = cloud.Sum(nil)
 	epoch := make([]byte, 16)
 	if _, err := rand.Read(epoch); err != nil {
 		panic("cannot initialize authority epoch")

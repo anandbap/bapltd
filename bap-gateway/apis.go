@@ -51,7 +51,7 @@ type apiTable struct {
 }
 
 // Paths the gateway serves itself. A configured pattern may not reach into them.
-var reservedAPIPrefixes = []string{"api", "egress", "health", ".well-known"}
+var reservedAPIPrefixes = []string{"api", "aws", "egress", "health", ".well-known"}
 
 func loadAPIs(file string, getenv func(string) string) (*apiTable, error) {
 	raw, err := os.ReadFile(file)

@@ -91,7 +91,8 @@ guides, not all of them.
 **Done or started 2026-12-28**
 - Done: the stand-in credential exchange refuses (501) instead of returning BAP's own token under a service's
   name.
-- Cloud access design: [ADR-018](adr/ADR-018-Cloud-Access-Through-Token-Trust.md), proposed, needs decisions.
+- Cloud access: [ADR-018](adr/ADR-018-Cloud-Access-Through-Token-Trust.md). Read-only S3 is built; the test against
+  a real AWS account is left ([CLOUD_ACCESS.md](CLOUD_ACCESS.md)). Then: SDK scripts, writes, Azure and GCP.
 - Keycard ratings in [vendor_capability_taxonomy.json](vendor_capability_taxonomy.json) and the dashboard
   corrected.
 
@@ -114,6 +115,16 @@ guides, not all of them.
 
 **Decided against**
 - A default rule that lets every signed-in user reach every resource.
+
+## Policy from the repository, and working without a control plane
+
+Raised by the owner on 2026-12-28 while the hosted control plane was down. Not designed. A repository is
+writable by developers and agents, so it may carry policy but never be trusted for it. Options, smallest first:
+
+1. A tighten-only file in the repository: extra `forbid` rules on top of the machine's policy. No signing, no
+   server. Suggested first.
+2. Signed policy from git: CI signs, the machine checks a key pinned at setup, with an expiry.
+3. Solo mode: one person, their own policy file, labelled guardrails rather than enforcement.
 
 ## Hook records show as UNCLASSIFIED
 
