@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-edge/internal/passkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 )
@@ -119,6 +120,9 @@ func RaisePendingApproval(zspDir string, p PendingApproval) (*PendingApproval, e
 		out = &p
 		return nil
 	})
+	if err == nil {
+		approveFromHistory(zspDir, out)
+	}
 	return out, err
 }
 
@@ -194,17 +198,29 @@ func (p *PendingApproval) CheckReviewed(reviewed PendingApproval) error {
 // out-of-band delegation) or denies a pending request. Callers must have already verified a human is
 // present (terminal one-time code); this function does not and must never be reachable by an agent.
 func DecidePendingApproval(zspDir, id string, approve bool) (*PendingApproval, *types.TaskGrant, error) {
-	return decidePendingApproval(zspDir, id, approve, "", nil)
+	return decidePendingApproval(zspDir, id, approve, "", nil, nil)
+}
+
+// DecidePendingApprovalWithRecord approves a request with the person's passkey record, which must be
+// of exactly that request.
+func DecidePendingApprovalWithRecord(zspDir, id string, rec passkey.Record, by string) (*PendingApproval, *types.TaskGrant, error) {
+	return decidePendingApproval(zspDir, id, true, by, nil, &rec)
+}
+
+// DecidePendingApprovalReviewedWithRecord is DecidePendingApprovalWithRecord for a request the
+// person was shown here first.
+func DecidePendingApprovalReviewedWithRecord(zspDir, id string, rec passkey.Record, by string, reviewed PendingApproval) (*PendingApproval, *types.TaskGrant, error) {
+	return decidePendingApproval(zspDir, id, true, by, &reviewed, &rec)
 }
 
 // DecidePendingApprovalReviewed re-checks the exact human-reviewed snapshot
 // under the same lock used to decide and mint the grant.
 // by names the person deciding, for the record.
 func DecidePendingApprovalReviewed(zspDir, id string, approve bool, by string, reviewed PendingApproval) (*PendingApproval, *types.TaskGrant, error) {
-	return decidePendingApproval(zspDir, id, approve, by, &reviewed)
+	return decidePendingApproval(zspDir, id, approve, by, &reviewed, nil)
 }
 
-func decidePendingApproval(zspDir, id string, approve bool, by string, reviewed *PendingApproval) (*PendingApproval, *types.TaskGrant, error) {
+func decidePendingApproval(zspDir, id string, approve bool, by string, reviewed *PendingApproval, rec *passkey.Record) (*PendingApproval, *types.TaskGrant, error) {
 	if zspDir == "" {
 		zspDir = ResolveZSPDir()
 	}
@@ -227,14 +243,31 @@ func decidePendingApproval(zspDir, id string, approve bool, by string, reviewed 
 		}
 		p.DecidedAt, p.DecidedBy = time.Now().UTC(), by
 		if approve {
-			g, _, sErr := SubmitTaskEnvelopeWithDelegation(zspDir, p.SessionID, p.ClientType, p.Mission, p.Goal, p.Goal,
-				p.Actions, p.Resources, "", "human_interactive_oob", p.MaxUses, time.Duration(p.TTLSeconds)*time.Second, p.RequestingSessionID)
+			var binding *types.TaskGrant
+			if rec != nil {
+				if err := recordAnswers(*rec, *p, time.Now()); err != nil {
+					return err
+				}
+				binding = &types.TaskGrant{Approval: rec}
+			} else if on, _ := passkeyMode(); on {
+				return ErrPasskeyRequired
+			}
+			g, _, sErr := submitTaskEnvelopeBound(zspDir, p.SessionID, p.ClientType, p.Mission, p.Goal, p.Goal,
+				p.Actions, p.Resources, "", "human_interactive_oob", p.MaxUses, time.Duration(p.TTLSeconds)*time.Second, binding, p.RequestingSessionID)
 			if sErr != nil {
 				return sErr
 			}
 			grant = g
 			p.Status = "approved"
 			p.GrantID = g.GrantID
+			if rec != nil {
+				if err := SaveHistory(zspDir, *rec); err != nil {
+					return err
+				}
+			}
+		} else if err := ForgetHistory(zspDir, passkey.Request{Project: p.Workspace, Agent: p.ClientType, Command: p.Command,
+			Actions: p.Actions, Resources: p.Resources}); err != nil {
+			return err
 		} else {
 			p.Status = "denied"
 		}
@@ -260,6 +293,10 @@ func ApprovalNoticeFor(p *PendingApproval, detail, agentTail string) string {
 	id, cmd := "", ""
 	if p != nil {
 		id, cmd = p.ID, p.Command
+	}
+	if p != nil && p.DecidedBy == DelegationOfflineHistory {
+		return fmt.Sprintf("APPROVED FROM AN EARLIER APPROVAL: the control plane is unreachable and you approved exactly this before (%s).\n"+
+			"AGENT: retry the same command once; the permit is single-use.", p.ID)
 	}
 	tip := ""
 	if p != nil {

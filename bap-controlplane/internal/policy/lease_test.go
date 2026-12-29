@@ -6,6 +6,20 @@ import (
 	"time"
 )
 
+func TestMaxPolicyAgeRefusesOverFourHours(t *testing.T) {
+	store := NewStore("permit(principal, action, resource);", "")
+	for _, bad := range []time.Duration{4*time.Hour + time.Second, 24 * time.Hour, time.Second, -time.Minute} {
+		if store.SetMaxPolicyAge(bad) == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+	for _, ok := range []time.Duration{0, time.Minute, 10 * time.Minute, 4 * time.Hour} {
+		if err := store.SetMaxPolicyAge(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}
+
 func TestSignedLeaseRefreshesUnchangedPolicy(t *testing.T) {
 	store := NewStore("permit(principal, action, resource);", "")
 	signer, err := LoadOrCreateSigner(t.TempDir())

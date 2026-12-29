@@ -156,7 +156,9 @@ func (e *ZSPEngine) AuthorizeTaskEnvelope(env *types.TaskAuthorizationEnvelope, 
 	// A file rule may satisfy NoAutoApprove, but only for the one sensitive file it names.
 	fromFileRule := env.AuthorizedBy.DelegationType == DelegationFileRule &&
 		allIn(allowedActions, []string{SensitiveWriteAction})
+	// Offline, a person's saved rules count for nothing; an administrator's signed exception still does.
 	remembered := (fromRule || fromFileRule) && e.rememberedRule != nil &&
+		(env.AuthorizedBy.DelegationType == DelegationProgramException || !offlinePasskey()) &&
 		allIn(allowedActions, e.rememberedRule.Actions) && allIn(allowedResources, e.rememberedRule.Resources)
 	if len(ev.NeedsApproval) > 0 && !remembered && !isOutOfBandApproved(env) {
 		return nil, fmt.Errorf("%w: %s", ErrHighRiskApprovalRequired, FormatPairs(ev.NeedsApproval))

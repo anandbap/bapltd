@@ -115,7 +115,8 @@ func BootstrapControlPlane(serverOverride string) (BootstrapResult, error) {
 
 	// Check if local policy already exists on disk (enables immediate degraded mode if offline)
 	hasLocalPolicy := false
-	if cedarPath, _, _, err := policyStore.Current(); err == nil && cedarPath != "" {
+	// An idle machine's offline window runs out; renew it before anything reads the cache.
+	if cedarPath, _, _, err := policyStore.CurrentOrRenew("", 5*time.Second); err == nil && cedarPath != "" {
 		hasLocalPolicy = true
 	}
 

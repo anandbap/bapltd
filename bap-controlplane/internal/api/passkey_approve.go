@@ -122,7 +122,7 @@ var approvePage = template.Must(template.New("approve").Funcs(template.FuncMap{"
 <tr><th>Machine</th><td>{{visible .Workstation}}</td></tr>
 <tr><th>Project</th><td>{{visible .Project}}</td></tr>
 <tr><th>Session</th><td>{{visible .Session}}</td></tr>
-<tr><th>Scope</th><td>{{.Scope}}</td></tr>
+<tr><th>Scope</th><td>{{.Scope}}{{if eq .Scope "session"}}: also allows this kind of command again until the session ends{{else if eq .Scope "remember"}}: also allows this exact command again on later days{{end}}</td></tr>
 <tr><th>Actions</th><td>{{range .Actions}}{{visible .}}<br>{{end}}</td></tr>
 <tr><th>Resources</th><td>{{range .Resources}}{{visible .}}<br>{{end}}</td></tr>
 <tr><th>Expires</th><td>{{.ExpiresAt}}</td></tr>

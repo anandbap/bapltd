@@ -53,7 +53,9 @@ func isOutOfBandApproved(env *types.TaskAuthorizationEnvelope) bool {
 		return DevOverrideActive != nil && DevOverrideActive()
 	case DelegationAutoApprove:
 		// BAP-1100: re-checked on every evaluation; never satisfies the governance gate.
-		return AutoApproveActive != nil && AutoApproveActive()
+		return AutoApproveActive != nil && AutoApproveActive() && !offlinePasskey()
+	case DelegationOfflineHistory:
+		return offlinePasskey()
 	}
 	return false
 }

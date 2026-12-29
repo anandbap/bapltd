@@ -79,7 +79,7 @@ func classifyPolicy(st policystore.PolicyState, loadErr, currentErr error, now t
 			}
 		}
 	case isErr(currentErr, policystore.ErrPolicyExpired):
-		f.State, f.Detail = "expired", "signed policy offline budget expired: commands are refused until you reconnect (`bapedge login`, then `bapedge sync`)"
+		f.State, f.Detail = "expired", "signed policy offline budget expired: commands are refused; reconnect and bapedge renews on the next command, or run `bapedge login` if your sign-in has expired"
 	case isErr(currentErr, policystore.ErrKillSwitchActive):
 		f.State, f.Detail = "kill_switch", "kill switch is active: all execution is refused"
 	case isErr(currentErr, policystore.ErrPolicyTampered):

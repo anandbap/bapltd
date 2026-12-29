@@ -176,7 +176,7 @@ func runStart(args []string) {
 	pilotRoster := fs.String("pilot-roster", os.Getenv("BAP_PILOT_ROSTER"), "Operator-assigned pilot roster JSON path (optional; invalid configured roster fails startup)")
 	durable := fs.Bool("durable", os.Getenv("BAP_DURABLE_STATE") == "1", "Commit authority and audit history before acknowledging API calls (requires persistent SQLite; mandatory in production)")
 	initializeAuthority := fs.Bool("initialize-authority", false, "Explicitly initialize a new durable authority (first start only; remove from service configuration afterward)")
-	policyMaxAge := fs.Duration("policy-max-age", 0, "Signed offline policy budget, e.g. 24h (mandatory in production; 1m to 168h)")
+	policyMaxAge := fs.Duration("policy-max-age", 10*time.Minute, "How long a machine may keep deciding without reaching the control plane (1m to 4h)")
 	transportFlag := fs.String("transport", "", "TLS key exchange: 'observe' (default) or 'require-hybrid' (TLS 1.3 with a hybrid post-quantum group; or $BAP_TRANSPORT)")
 
 	_ = fs.Parse(args)
@@ -339,14 +339,14 @@ func runStart(args []string) {
 		}
 		*policyMaxAge = parsed
 	}
+	if *policyMaxAge == 0 {
+		log.Fatal("--policy-max-age/BAP_POLICY_MAX_AGE cannot be 0: machines need a bounded offline window (1m to 4h)")
+	}
 	if !production {
 		log.Printf("[bapcontrolplane] WARNING: mode=%q is a development mode (open self-service OTC enrollment, relaxed startup checks). Never expose it to a network you do not control; use --mode prod (BAP_MODE=prod) for a pilot or hosted deployment.", *mode)
 	}
 	if production {
 		*durable = true
-		if *policyMaxAge == 0 {
-			log.Fatal("Production requires an explicit --policy-max-age/BAP_POLICY_MAX_AGE offline budget. For a local trial, start with --mode dev")
-		}
 		if err := validateProductionSigning(*secretKey, os.Getenv("BAP_POLICY_SIGNING_SEED"), os.Getenv("BAP_WORKLOAD_ISSUER_KEY")); err != nil {
 			log.Fatal(err)
 		}
