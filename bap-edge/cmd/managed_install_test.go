@@ -95,7 +95,7 @@ func TestManagedClientFiles(t *testing.T) {
 	if err != nil || !json.Valid(claude.data) {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"allowManagedHooksOnly": true`, `"onFailure": "block"`, `"matcher": "*"`, `"disableBypassPermissionsMode": "disable"`, "managed-hook --client claude"} {
+	for _, want := range []string{`"allowManagedHooksOnly": true`, `"onFailure": "block"`, `"matcher": "*"`, `"disableBypassPermissionsMode": "disable"`, `"args": [`, `"managed-hook"`, `"claude"`} {
 		if !strings.Contains(string(claude.data), want) {
 			t.Errorf("claude configuration is missing %s", want)
 		}

@@ -1213,10 +1213,12 @@ def configure_claude_code(claude_dir: str, cchook_bin: str, mcp_bin: str, bapedg
 
     hook_cmd = "interceptor.exe" if sys.platform == "win32" else "interceptor"
     if portable:
-        hook_cmd = '"' + cchook_bin.replace("\\", "/") + '"'  # a bare name would find the regular install
+        hook_cmd = cchook_bin.replace("\\", "/")  # a bare name would find the regular install
+    # args makes Claude Code start the program directly, so no shell has to parse the path.
     interceptor_hook = {
         "type": "command",
-        "command": hook_cmd
+        "command": hook_cmd,
+        "args": []
     }
 
     claude_settings["hooks"]["SessionStart"] = [
@@ -1291,7 +1293,7 @@ def configure_codex_hooks(codex_dir: str, cchook_bin: str, is_global: bool = Fal
             "timeout": timeout,
         }
         if sys.platform == "win32":
-            handler["commandWindows"] = hook_command
+            handler["commandWindows"] = f'& "{hook_command}"'  # PowerShell runs it
         return handler
 
     def without_old_bap(groups):
