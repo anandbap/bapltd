@@ -141,6 +141,12 @@ func sessionNote(zspDir string, p authz.PendingApproval, ttl time.Duration) (sco
 	if err != nil {
 		return "", "", err
 	}
+	if file, ok := authz.SessionApprovableFile(p); ok {
+		return scope, fmt.Sprintf("\n[BAP] Approving for this session will let session %s edit %s, for %d hour(s), in %s.\n"+
+			"  Later changes to that file are not asked about again: you are approving the file, not one change.\n"+
+			"  Use --once for one change.\n",
+			p.SessionID, file, int(ttl.Hours()), p.Workspace), nil
+	}
 	if tool, ok := authz.SessionApprovableTool(p); ok {
 		return scope, fmt.Sprintf("\n[BAP] Approving for this session will let session %s call %s with any arguments, for %d hour(s), in %s.\n"+
 			"  BAP checks this tool's name, not what it does: a connector that runs commands or sends messages can do so\n"+

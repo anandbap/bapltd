@@ -861,6 +861,10 @@ func handleWriteFile(args map[string]interface{}, cfg ServerConfig) CallToolResu
 		!auditAllows(cfg, "bap_write_file", pathVal, "modifying a BAP protected asset") {
 		return res
 	}
+	if res, refused := refuseSensitiveFile(absPath, workspaceRoot); refused &&
+		!auditAllows(cfg, "bap_write_file", pathVal, "changing a file that needs approval") {
+		return res
+	}
 
 	// 3. Write file
 	dir := filepath.Dir(absPath)
@@ -993,6 +997,10 @@ func handleEditFile(args map[string]interface{}, cfg ServerConfig) CallToolResul
 		!auditAllows(cfg, "bap_edit_file", pathVal, "modifying a BAP protected asset") {
 		return res
 	}
+	if res, refused := refuseSensitiveFile(absPath, workspaceRoot); refused &&
+		!auditAllows(cfg, "bap_edit_file", pathVal, "changing a file that needs approval") {
+		return res
+	}
 	data, err := os.ReadFile(absPath)
 	if err != nil {
 		return CallToolResult{
@@ -1049,6 +1057,18 @@ func auditAllows(cfg ServerConfig, tool, path, reason string) bool {
 	_ = audit.Log(&entry, cfg.AuditLogPath)
 	_, _, _ = audit.Transmit(entry, cfg.ServerURL, cfg.AuditLogPath)
 	return true
+}
+
+// refuseSensitiveFile sends a change that needs a person to the client's own edit tool, where BAP's
+// hook can ask for approval.
+func refuseSensitiveFile(path, workspaceRoot string) (CallToolResult, bool) {
+	if _, sensitive, err := authz.SensitiveFile(path, workspaceRoot, workspaceRoot); !sensitive && err == nil {
+		return CallToolResult{}, false
+	}
+	return CallToolResult{
+		Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("[BAP ZERO-TRUST] %q needs approval. Change it with your own file edit tool, where BAP can ask the developer.", path)}},
+		IsError: true,
+	}, true
 }
 
 // refuseProtectedTarget keeps the write tools away from BAP policy, hooks, state and binaries.

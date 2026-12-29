@@ -216,6 +216,9 @@ func (p *PermissionPolicy) InBoundary(res string) bool {
 	if strings.Contains(r, "..") {
 		return false // path traversal can never be proven in-boundary by prefix alone
 	}
+	if strings.HasPrefix(r, repoFileScheme) {
+		return true // names one workspace file; outside-workspace writes are refused before this
+	}
 	for _, b := range p.BoundaryPrefixes {
 		b = strings.ToLower(strings.TrimSpace(b))
 		if r == b || strings.HasPrefix(r, b+"/") {
@@ -310,6 +313,16 @@ func (p *PermissionPolicy) decide(action, resource string) PairDecision {
 		}
 	}
 	best.NoAutoApprove = noAuto
+	// Sensitive files are a floor in code: no policy file or administrator toggle lowers it.
+	switch {
+	case a == SensitiveUnknownAction:
+		best.Tier, best.RuleID, best.Reason = TierDeny, "sensitive-paths", "the list of sensitive paths cannot be verified"
+	case a == SensitiveWriteAction:
+		best.NoAutoApprove = true
+		if tierRank(best.Tier) < tierRank(TierApprove) {
+			best.Tier, best.RuleID, best.Reason = TierApprove, "sensitive-paths", "changing this file needs a person"
+		}
+	}
 	return best
 }
 

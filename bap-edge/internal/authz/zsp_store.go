@@ -618,6 +618,9 @@ func submitTaskEnvelopeBound(
 			engine.rememberedRule = matchToolRule(zspDir, sessionID, actions[0], binding.WorkspaceRoot)
 		}
 	}
+	if delegationType == DelegationFileRule && binding != nil && len(resources) == 1 {
+		engine.rememberedRule = matchFileRule(zspDir, sessionID, resources[0], binding.WorkspaceRoot)
+	}
 	if delegationType == DelegationProgramException && binding != nil &&
 		matchProgramException(promptText, binding.WorkspaceRoot, binding.Shell) != nil && exceptionLifts(pol, actions, resources, pol.Evaluate(actions, resources)) {
 		engine.rememberedRule = &RememberedRule{Actions: actions, Resources: resources}
@@ -757,7 +760,8 @@ func effectiveZSPResource(canonicalResource, workspaceRoot string, escapesWorksp
 		}
 		return effectiveResource
 	}
-	if workspaceRoot != "" && !strings.HasPrefix(effectiveResource, "system://") && !strings.HasPrefix(effectiveResource, "http") {
+	if workspaceRoot != "" && !strings.HasPrefix(effectiveResource, "system://") && !strings.HasPrefix(effectiveResource, "http") &&
+		!strings.HasPrefix(effectiveResource, repoFileScheme) {
 		// In-workspace targets (repo:local, dir://..., file://...) map cleanly to workspace://current
 		// when no escape occurred.
 		return "workspace://current"
@@ -848,6 +852,29 @@ func collectAtomicZSPNodes(nodes []*ASTNode) []*ASTNode {
 // The optional shell is the one that will run the command; it decides whether a variable in program
 // position runs.
 func ResolveZSPCommandChecks(fullCommand, executable, args, toolName, targetPath, workspaceRoot string, shell ...string) []ZSPActionCheck {
+	checks := programChecks(fullCommand, executable, args, toolName, targetPath, workspaceRoot, shell...)
+	if strings.TrimSpace(fullCommand) == "" {
+		return checks
+	}
+	// Redirects are already named by their own check; this adds the files a program's arguments change.
+	seen := map[string]bool{}
+	for _, c := range checks {
+		seen[c.CanonicalResource] = true
+	}
+	if pipe, err := ParseAST(SanitizeCommandForAnalysis(fullCommand)); err == nil && pipe != nil {
+		for _, node := range collectAtomicZSPNodes(pipe.Nodes) {
+			for _, c := range SensitiveChecks(node.Args, workspaceRoot, workspaceRoot) {
+				if !seen[c.CanonicalResource] {
+					seen[c.CanonicalResource] = true
+					checks = append(checks, c)
+				}
+			}
+		}
+	}
+	return checks
+}
+
+func programChecks(fullCommand, executable, args, toolName, targetPath, workspaceRoot string, shell ...string) []ZSPActionCheck {
 	if strings.TrimSpace(fullCommand) == "" && strings.TrimSpace(toolName) != "" {
 		act, res, esc := ResolveZSPActionAndResource(fullCommand, executable, args, toolName, targetPath, workspaceRoot)
 		return []ZSPActionCheck{{Action: act, CanonicalResource: res, EscapesWorkspace: esc}}
@@ -981,7 +1008,35 @@ var SessionOwnership func(sessionID string) error
 // VerifyOrConsumeSessionZSPChecks enforces Zero Standing Privileges across every action/resource
 // check resolved from an invocation. A single command execution burns one grant use only after
 // every sub-action passes verification.
+//
+// A lone sensitive check is a file edit (a command always carries a check for its program too), so it
+// may be permitted by the session's rule for that file.
 func VerifyOrConsumeSessionZSPChecks(
+	zspDir, sessionID, clientType string,
+	checks []ZSPActionCheck,
+	fullCommand, workspaceRoot string,
+	consume bool,
+	processAncestry []string,
+	shell ...string,
+) (*types.CryptographicAgentSVID, *types.TaskGrant, *types.AuditLineageProof, error) {
+	svid, grant, proof, err := verifyGrantChecks(zspDir, sessionID, clientType, checks, fullCommand, workspaceRoot, consume, processAncestry, shell...)
+	if err == nil || !consume || len(checks) != 1 || checks[0].Action != SensitiveWriteAction || errors.Is(err, ErrSessionNotOwned) {
+		return svid, grant, proof, err
+	}
+	if zspDir == "" {
+		zspDir = ResolveZSPDir()
+	}
+	resource := resolveZSPCheckResource(checks[0], workspaceRoot, sessionID)
+	if mintErr := mintFilePermit(zspDir, sessionID, clientType, resource, fullCommand, workspaceRoot); mintErr != nil {
+		if !errors.Is(mintErr, errNoFileRule) {
+			err = fmt.Errorf("%w: %w", err, mintErr)
+		}
+		return svid, grant, proof, err
+	}
+	return verifyGrantChecks(zspDir, sessionID, clientType, checks, fullCommand, workspaceRoot, consume, processAncestry, shell...)
+}
+
+func verifyGrantChecks(
 	zspDir, sessionID, clientType string,
 	checks []ZSPActionCheck,
 	fullCommand, workspaceRoot string,
@@ -1181,6 +1236,15 @@ func ResolveZSPActionAndResource(fullCommand, executable, args, toolName, target
 			}
 			if IsFilesystemRootTarget(targetPath) || IsFilesystemRootTarget(canon) {
 				escapes = true
+			}
+		}
+		// A sensitive file is judged by the file, whatever the tool is called. Protected files keep
+		// their own action so that they stay refused outright.
+		if targetPath != "" && !isReadTool(normTool) && !nativeProtectedTarget(ResolveCanonicalPath(targetPath, workspaceRoot)) {
+			if resource, sensitive, err := SensitiveFile(targetPath, workspaceRoot, workspaceRoot); err != nil {
+				return SensitiveUnknownAction, resource, escapes
+			} else if sensitive {
+				return SensitiveWriteAction, resource, escapes
 			}
 		}
 		switch normTool {

@@ -91,7 +91,7 @@ func TestManagedAllowSaysNothing(t *testing.T) {
 	if out := f.decide("claude", readCall(t, f)); out != "" {
 		t.Fatalf("an allowed call must leave the client's own permission flow in charge, got %q", out)
 	}
-	if len(f.calls) != 1 || !slices.Contains(f.calls[0], "--consume") || !slices.Contains(f.calls[0], "notes.txt") {
+	if len(f.calls) != 1 || !slices.Contains(f.calls[0], "--consume") || !slices.Contains(f.calls[0], filepath.Join(f.work, "notes.txt")) {
 		t.Fatalf("unexpected bapedge call: %v", f.calls)
 	}
 }
@@ -356,7 +356,8 @@ func TestManagedPatchChecksEveryFile(t *testing.T) {
 	for _, args := range f.calls {
 		targets = append(targets, args[slices.Index(args, "--target")+1])
 	}
-	if !slices.Equal(targets, []string{"a.go", "../outside.txt", "b.go"}) {
+	want := []string{filepath.Join(f.work, "a.go"), filepath.Join(f.work, "../outside.txt"), filepath.Join(f.work, "b.go")}
+	if !slices.Equal(targets, want) {
 		t.Fatalf("checked %v", targets)
 	}
 }

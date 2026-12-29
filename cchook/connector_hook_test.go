@@ -40,6 +40,9 @@ func actAsHookOrBapedge() {
 		if strings.HasPrefix(os.Args[1], "-test.") {
 			return
 		}
+		if os.Args[1] == "sensitive-path" {
+			_, _ = os.Stdout.WriteString(os.Getenv("BAP_FAKE_BAPEDGE_SENSITIVE"))
+		}
 		if os.Args[1] == "check" {
 			_ = os.WriteFile(log, []byte(strings.Join(os.Args[1:], " ")), 0o600)
 			_, _ = os.Stdout.WriteString(os.Getenv("BAP_FAKE_BAPEDGE_VERDICT"))

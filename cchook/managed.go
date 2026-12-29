@@ -516,7 +516,7 @@ func managedChecks(call managedCall) ([]managedCheck, error) {
 		}
 		checks := make([]managedCheck, 0, len(paths))
 		for _, p := range paths {
-			checks = append(checks, managedCheck{tool: "Write", target: p})
+			checks = append(checks, managedCheck{tool: "Write", target: inFolder(call.cwd, p)})
 		}
 		return checks, nil
 	}
@@ -534,7 +534,7 @@ func managedChecks(call managedCall) ([]managedCheck, error) {
 		if target == "" && (canonical == "Write" || canonical == "Edit" || canonical == "Read") {
 			return nil, errors.New("this file operation does not name its file")
 		}
-		return []managedCheck{{tool: canonical, target: target}}, nil
+		return []managedCheck{{tool: canonical, target: inFolder(call.cwd, target)}}, nil
 	}
 
 	// Everything else is put to policy under its own name, after its arguments are scanned.
@@ -542,6 +542,16 @@ func managedChecks(call managedCall) ([]managedCheck, error) {
 		return nil, fmt.Errorf("an argument names a credential file: %q", credential)
 	}
 	return []managedCheck{{tool: call.tool, target: text("url")}}, nil
+}
+
+// inFolder resolves a relative target from the folder the call was made in, which is where the client
+// writes it; bapedge would otherwise read it from the workspace root.
+func inFolder(folder, target string) string {
+	// "/x" and "\x" are rooted but not "absolute" on Windows; joining them would move them inside folder.
+	if target == "" || filepath.IsAbs(target) || filepath.VolumeName(target) != "" || strings.ContainsRune(`/\~`, rune(target[0])) {
+		return target
+	}
+	return filepath.Join(folder, target)
 }
 
 func patchTargets(patch string) []string {

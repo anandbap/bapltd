@@ -366,7 +366,8 @@ inside a skill file reach BAP's hooks, else remove `skill` from the exempt list.
 4. `bapedge version` and `status` should be read-only.
 5. `cchook` allows unrecognised non-shell tools, including connector tools that send or delete. Fixed by
    a2284c9b (2026-12-25). Left: a tool that is not `mcp__` and has a `command` argument is judged as a command.
-6. Agents can edit BAP's own policy code and CI workflows with no approval.
+6. Agents can edit BAP's own policy code and CI workflows with no approval. CI workflows: code written 2026-12-28,
+   not yet verified. Policy code: waits for the company list (Part 2 of the sensitive-paths plan).
 7. Developer report 2026-12-19: auto-approve needs the danger zone, and the machine id it asks for is not the one
    shown at registration (that is the instance id). Code written: the dropdown shows both, and `bapedge register`
    and `bapedge login` print the machine id. Developer confirmed it working.

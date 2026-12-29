@@ -508,6 +508,22 @@ do not manufacture another session to evade policy.
 | `bap serve` | `[--socket <path>] [--allowed-hash <sha256,...>]`; start the local attestation transport server, default socket `/tmp/ltd.sock`. |
 | `bap attest` | `[--socket <path>] [--timeout <seconds>]`; client for local attestation/OBO transport, default timeout 5 seconds. Distinct from control-plane binary-image verification evidence. |
 | `bap help` | Top-level usage. Aliases: `-h`, `--help`. |
+| `bap sensitive-path --target <path>` | Print `yes` or `no`: whether an agent's change to this file needs a person. Used by the Claude hook. |
+
+**Sensitive paths.** An agent's change to a CI file needs a person: `.github/workflows/`, `.github/actions/` and
+`CODEOWNERS` (also in `.github/` and `docs/`), at any depth, and any move or deletion of `.github` itself.
+
+- A file edit raises an approval request. `bap zsp approve <id>` covers later edits to that one file for the rest
+  of the session; `--once` covers one change.
+- A shell command that changes such a file is handed to the developer, or with handoff off is approved per command.
+  `bapsh` refuses one that reaches the file through a variable or a `cd`.
+- The MCP write tools refuse these files; the agent uses its own edit tool.
+- Files BAP protects (instruction files, policy, hooks) stay refused. Step-up auto-approve never covers either.
+
+Not covered: code that runs, including tests and builds that need no approval, can still change these files; a
+connector tool approved by name can write any file; Git commands that rewrite files (`checkout`, `merge`, `apply`)
+are not screened; a PowerShell folder change to a computed path is not followed; a path containing `.env` or `.aws`
+cannot be approved.
 
 ### 2.14 Agent Instance Identity (`bapedge identity`)
 

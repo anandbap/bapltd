@@ -433,6 +433,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
+	case "sensitive-path":
+		if err := cmd.RunSensitivePath(args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "policy-setting":
 		if err := cmd.RunPolicySetting(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -159,8 +159,12 @@ func SessionScope(command string) (string, error) {
 // can be none.
 func CheckSessionApprovable(zspDir string, p PendingApproval) (string, error) {
 	tool, isTool := SessionApprovableTool(p)
+	file, isFile := SessionApprovableFile(p)
 	scope, err := tool+" with any arguments", error(nil)
-	if !isTool {
+	switch {
+	case isFile:
+		scope = "edit " + file
+	case !isTool:
 		scope, err = SessionScope(p.Command)
 	}
 	if err != nil {
@@ -171,6 +175,12 @@ func CheckSessionApprovable(zspDir string, p PendingApproval) (string, error) {
 	}
 	if p.RequestingSessionID != "" && p.RequestingSessionID != p.SessionID {
 		return "", fmt.Errorf("%w for a session: the request links two sessions", ErrNotRememberable)
+	}
+	if isFile {
+		if err := fileEffectsApprovable(zspDir, p); err != nil {
+			return "", err
+		}
+		return scope, nil
 	}
 	if isTool {
 		if err := toolEffectsApprovable(zspDir, p); err != nil {
