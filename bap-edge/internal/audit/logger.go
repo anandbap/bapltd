@@ -4,6 +4,7 @@ import (
 	"bap-edge/internal/httptransport"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
+	"bap-layers"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,6 +42,9 @@ type AuditEntry struct {
 	// PolicyDecision is what policy wanted, whatever the enforcement mode then did about it:
 	// "allow", "approval_required" or "deny". The same request gets the same value in enforce and audit.
 	PolicyDecision string `json:"policy_decision,omitempty"`
+	// LayerDecision is what the policy layers decided and why. Absent when something outside the
+	// layers decided.
+	LayerDecision *layers.Record `json:"layer_decision,omitempty"`
 	// Approval is how a required approval was met: "human", "session", "remembered_rule" or "auto_approve".
 	// GrantID names the permit. Empty when nothing needed approving or nobody approved.
 	Approval string `json:"approval,omitempty"`

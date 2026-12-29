@@ -43,6 +43,7 @@ func uploadRecord(entry AuditEntry) map[string]any {
 		"allowed_actions":      entry.AllowedActions,
 		"zsp_concept":          entry.ZSPConcept,
 		"policy_decision":      entry.PolicyDecision,
+		"layer_decision":       entry.LayerDecision,
 		"approval":             entry.Approval,
 		"approval_detail":      entry.ApprovalDetail,
 

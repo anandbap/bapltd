@@ -1,0 +1,36 @@
+package cmd
+
+import (
+	"bap-edge/internal/authz"
+	"bap-layers"
+)
+
+// layerRecordFor returns what the audit record says the layers decided. It is nil when that does not
+// match what policy wanted, because then something outside the layers decided.
+func layerRecordFor(policyDecision string, d layers.Decision) *layers.Record {
+	wanted := "deny"
+	switch d.Level {
+	case layers.Allow:
+		wanted = "allow"
+	case layers.Typed, layers.Passkey:
+		wanted = "approval_required"
+	}
+	if wanted != policyDecision {
+		return nil
+	}
+	r := d.Record()
+	return &r
+}
+
+// commandLayerDecision is what the audit record of this command says the layers decided.
+func (ec *execContext) commandLayerDecision(policyDecision string) *layers.Record {
+	policy, err := authz.DefaultPermissionPolicy()
+	if err != nil {
+		return nil
+	}
+	d := authz.CommandLayerDecision(policy, ec.fullCommand, ec.executable, ec.cmdArguments, authz.GetWorkspaceRoot(), ec.sessionID, ec.shell)
+	if d.Level == layers.Unset {
+		return nil
+	}
+	return layerRecordFor(policyDecision, d)
+}
