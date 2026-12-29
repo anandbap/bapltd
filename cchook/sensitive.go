@@ -43,6 +43,8 @@ func decideStandalonePatch(sessionID, workspaceRoot string, payload HookPayload)
 		return
 	}
 	for i, target := range targets {
+		// A refusal below must not carry the previous file's decision.
+		fileHookEvidence.LayerDecision = nil
 		// A patch is written from the folder the call was made in.
 		if filepath.IsAbs(payload.Cwd) {
 			target = inFolder(payload.Cwd, target)

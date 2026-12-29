@@ -1018,6 +1018,8 @@ type ExecResponse struct {
 	Reason       string `json:"reason,omitempty"`
 	Suggestion   string `json:"suggestion,omitempty"`
 	DecisionOnly bool   `json:"decision_only,omitempty"`
+	// LayerDecision is passed through to the hook's audit record as bapedge wrote it.
+	LayerDecision json.RawMessage `json:"layer_decision,omitempty"`
 }
 
 // unwrapBrokerCommand recognizes only the exact command shape emitted by this
@@ -3278,6 +3280,7 @@ func evaluateNativeToolWithBapedge(sessionID, callerSource, toolName, targetPath
 		}
 		return false, msg, msg
 	}
+	fileHookEvidence.LayerDecision = execResp.LayerDecision
 	if execResp.Allowed {
 		return true, "", ""
 	}

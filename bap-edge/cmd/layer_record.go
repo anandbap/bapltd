@@ -28,7 +28,13 @@ func (ec *execContext) commandLayerDecision(policyDecision string) *layers.Recor
 	if err != nil {
 		return nil
 	}
-	d := authz.CommandLayerDecision(policy, ec.fullCommand, ec.executable, ec.cmdArguments, authz.GetWorkspaceRoot(), ec.sessionID, ec.shell)
+	var d layers.Decision
+	if ec.nativeTool != "" {
+		// Its record says "tool:Read x", which must not be judged as a shell command.
+		d = authz.NativeToolLayerDecision(policy, ec.nativeTool, ec.nativeTarget, authz.GetWorkspaceRoot(), ec.sessionID)
+	} else {
+		d = authz.CommandLayerDecision(policy, ec.fullCommand, ec.executable, ec.cmdArguments, authz.GetWorkspaceRoot(), ec.sessionID, ec.shell)
+	}
 	if d.Level == layers.Unset {
 		return nil
 	}

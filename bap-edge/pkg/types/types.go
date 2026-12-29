@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"bap-edge/internal/passkey"
+	"bap-layers"
 )
 
 // AttestationResponse is returned by the attestation server when verification succeeds.
@@ -66,6 +67,9 @@ type ExecResponse struct {
 	// keep retrying a refusal no automation can resolve (BAP-936).
 	Halt       bool   `json:"halt,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
+	// LayerDecision is what the policy layers decided about a native tool call. The hook that
+	// asked keeps it in its own audit record.
+	LayerDecision *layers.Record `json:"layer_decision,omitempty"`
 }
 
 // PluginState represents the observable lifecycle state of an agent plugin (BAP-806).

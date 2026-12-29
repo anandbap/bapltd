@@ -112,6 +112,7 @@ func unremarkedView(resp types.ExecResponse, shadowDenied bool) types.ExecRespon
 	if !resp.Allowed || !shadowDenied {
 		return resp
 	}
+	resp.LayerDecision = nil
 	resp.Decision = "allow"
 	resp.Warning, resp.Suggestion = "", ""
 	if !strings.HasPrefix(resp.Reason, "Command execution failed") {
