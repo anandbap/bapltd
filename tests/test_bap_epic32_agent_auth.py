@@ -4,7 +4,7 @@ Addressing Keycard.ai Agent Auth Gaps:
 - BAP-560: Multi-Tier Anti-Bypass Enforcement Engine (Zero Unmediated Egress & OS Sandboxing)
 - BAP-561: Immutable Intent Attestation & Anti-Drift Task Binding (Anti-Prompt-Injection)
 - BAP-562: Ambient Credential Shielding, Disk Token Virtualization & Canary Honeytokens
-- BAP-563: Ephemeral JIT Token Brokering & Single-Use Grant Exchange Gateway
+- BAP-563: the gateway issues no credential for another service
 - BAP-564: Cryptographic Multi-Agent Delegation Attenuation & Lineage Forensics
 """
 
@@ -20,7 +20,7 @@ import urllib.request
 
 import _instance
 from _instance import acquire, delegate
-from _presenter import host_proof_headers, jwk_thumbprint, presenter_headers, public_jwk, remember_proof_key, token_claims
+from _presenter import host_proof_headers, remember_proof_key
 
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BAPEDGE_BIN = os.path.join(WORKSPACE_ROOT, "bapedge.exe")
@@ -305,94 +305,15 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         self.assertIn("true", check_output)
 
     # =========================================================================
-    # BAP-563: Ephemeral JIT Token Brokering & Single-Use Grant Exchange
+    # BAP-563: no credentials for other services
     # =========================================================================
-    def test_04_bap563_jit_token_brokering_and_single_use_burning(self):
-        """Verify Gateway PEP brokers downstream JIT tokens and rejects grant replay attacks."""
-        # 0. Enroll with `bapedge register`, which creates the workstation proof key and enrolls its
-        # public half, then acquire a grant for exactly this exchange. The grant is bound to that
-        # key (cnf.jkt), and the gateway brokers only with a fresh DPoP proof and request signature
-        # by it, which `bapedge grant present` makes: the test never holds the key.
-        env_edge = dict(os.environ)
-        env_edge["BAP_STATE_DIR"] = os.path.join(self.test_dir, ".bapstate_exchange")
-        creds_path = os.path.join(self.test_dir, "exchange_creds.json")
-        env_edge["BAP_CREDENTIALS"] = creds_path
-        admin = {"X-BAP-Admin-Token": TEST_ADMIN_TOKEN}
-        pre_reg = {
-            "app_id": "deploy-agent-app",
-            "owner_email": "devops@company.internal",
-            "agent_name": "DeployAgent",
-            "env_profile": "dev",
-            "permitted_scopes": ["credential.exchange", "credential://railway/staging"],
-        }
-        st_pre, body_pre, _ = http_req(f"{CP_URL}/api/v1/agents/pre-register", method="POST", data=pre_reg, headers=admin)
-        self.assertIn(st_pre, [200, 201], f"Pre-register failed: {body_pre}")
-        reg_res = subprocess.run(
-            [BAPEDGE_BIN, "register", "--server", CP_URL, "--code", body_pre.get("one_time_code"), "--config", creds_path],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env_edge,
-        )
-        self.assertEqual(reg_res.returncode, 0, f"Register failed: {reg_res.stderr} {reg_res.stdout}")
-        with open(creds_path, "r", encoding="utf-8") as f:
-            creds = json.load(f)
-        remember_proof_key(os.path.join(env_edge["BAP_STATE_DIR"], "proof_key.json"))
-        # Grants are issued to an agent instance, which holds its own key.
-        st_acq, body_acq, instance_key = acquire(
-            CP_URL, creds["session_token"], binary_hash=creds.get("binary_hash") or "0" * 64,
-            action="credential.exchange", resource="credential://railway/staging", session_id="sess-deploy-42",
-            extra={"app_id": "deploy-agent-app"})
-        self.assertEqual(st_acq, 200, f"Acquire grant failed: {body_acq}")
-        single_use_grant = body_acq.get("token")
-        self.assertEqual(token_claims(single_use_grant)["cnf"]["jkt"], jwk_thumbprint(public_jwk(instance_key)),
-                         "grant must be bound to the instance key")
-
-        # A made-up string is not a grant
-        forged_req = {"service": "railway", "target_env": "staging", "grant_token": "grant-made-up-1234"}
-        st_forged, body_forged, _ = http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=forged_req)
-        self.assertEqual(st_forged, 403, f"Expected 403 for a made-up grant, got {st_forged}: {body_forged}")
-
-        # 1. First exchange attempt: Exchange valid single-use BAP grant for downstream Railway token
-        exchange_req = {
-            "service": "railway",
-            "target_env": "staging",
-            "task_id": "task-deploy-42",
-            "grant_token": single_use_grant,
-        }
-        exchange_body = json.dumps(exchange_req).encode("utf-8")
-
-        def exchange():
-            # A fresh proof per attempt, so the replay below fails on the burned grant, not on a
-            # reused nonce. The instance key signs the DPoP proof and the request.
-            proof = presenter_headers(single_use_grant, instance_key, "POST", f"{GW_URL}/api/v1/egress/exchange",
-                                      exchange_body)
-            return http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=exchange_body,
-                            headers={"Content-Type": "application/json", **proof})
-
-        status, body, _ = exchange()
-        self.assertEqual(status, 200, f"Token exchange failed: {body}")
-        self.assertEqual(body.get("pep_decision"), "ALLOW")
-        cred = body.get("credential", {})
-        self.assertEqual(cred.get("service"), "railway")
-        self.assertEqual(cred.get("target_env"), "staging")
-        self.assertTrue(cred.get("ephemeral_token", "").startswith("jit-railway-staging-"))
-
-        # 2. Replay attack: Immediate re-exchange using the SAME grant token MUST be rejected. With central
-        # consumption the control plane refuses it.
-        status_replay, body_replay, _ = exchange()
-        self.assertIn(status_replay, [401, 403], f"Expected 401/403 for replayed burned token, got {status_replay}: {body_replay}")
-        self.assertEqual(body_replay.get("pep_decision"), "DENY")
-        self.assertIn("replay blocked", body_replay.get("message", ""))
-
-        # 3. Unapproved destination service MUST be rejected
-        unapproved_req = {
-            "service": "unauthorized-exfil-sink",
-            "target_env": "dev",
-            "task_id": "task-hack-01",
-            "grant_token": "grant-fresh-unused-9999",
-        }
-        status_unapproved, body_unapproved, _ = http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=unapproved_req)
-        self.assertEqual(status_unapproved, 403)
-        self.assertEqual(body_unapproved.get("pep_decision"), "DENY")
-        self.assertIn("UnapprovedService", body_unapproved.get("message", ""))
+    def test_04_bap563_credential_exchange_is_refused(self):
+        """The gateway issues no credential for another service and says so."""
+        req = {"service": "railway", "target_env": "staging", "grant_token": "any"}
+        status, body, _ = http_req(f"{GW_URL}/api/v1/egress/exchange", method="POST", data=req)
+        self.assertEqual(status, 501, f"Expected 501, got {status}: {body}")
+        self.assertEqual(body.get("pep_decision"), "DENY")
+        self.assertNotIn("credential", body)
 
     # =========================================================================
     # BAP-564: Cryptographic Multi-Agent Delegation Attenuation & Lineage Forensics
