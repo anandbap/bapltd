@@ -633,6 +633,7 @@ func submitTaskEnvelopeBound(
 		grant.RuleID = binding.RuleID
 		grant.Shell = binding.Shell
 		grant.CommandHash, grant.WorkspaceRoot, grant.PolicyHash = binding.CommandHash, binding.WorkspaceRoot, binding.PolicyHash
+		grant.Approval = binding.Approval
 		grant.AuthoritySignature = engine.signGrant(grant)
 	}
 
@@ -1098,6 +1099,7 @@ func verifyGrantChecks(
 				return nil, fmt.Errorf("%w: permit belongs to a different session or principal", ErrZeroStandingPrivilegeViolation)
 			}
 			var checked *types.TaskGrant
+			var resolved []ZSPActionCheck
 			for _, chk := range checks {
 				res := resolveZSPCheckResource(chk, workspaceRoot, sessionID)
 				cg, checkErr := engine.CheckTaskGrant(g.GrantID, chk.Action, res)
@@ -1105,6 +1107,22 @@ func verifyGrantChecks(
 					return nil, checkErr
 				}
 				checked = cg
+				resolved = append(resolved, ZSPActionCheck{Action: chk.Action, CanonicalResource: res})
+			}
+			if on, _ := passkeyMode(); on {
+				pol, err := LoadPermissionPolicy(zspDir, pepSecret)
+				if err != nil {
+					return nil, err
+				}
+				needs := needsApprovalNow(pol, resolved, fullCommand, workspaceRoot, batchShell(shell))
+				if checked != nil && checked.DelegationType == DelegationOfflineHistory {
+					err = checkHistoryGrant(zspDir, checked, resolved, fullCommand, workspaceRoot, needs, time.Now())
+				} else {
+					err = checkGrantApproval(checked, resolved, fullCommand, needs, time.Now())
+				}
+				if err != nil {
+					return nil, err
+				}
 			}
 			if g.CommandHash != "" {
 				if g.Shell != "" && g.Shell != batchShell(shell) {
@@ -1356,6 +1374,12 @@ func RevokeSessionZSPGrants(zspDir, sessionID, grantID string) (int, error) {
 		for _, g := range grants {
 			if grantID != "" && g.GrantID != grantID {
 				continue
+			}
+			// A revoked approval must not come back while the control plane is down.
+			if g.Approval != nil {
+				if err := ForgetHistory(zspDir, g.Approval.Request); err != nil {
+					return err
+				}
 			}
 			// Also invalidate duplicate native precheck decisions for a grant
 			// already exhausted by its first callback.

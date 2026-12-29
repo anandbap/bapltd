@@ -574,7 +574,7 @@ func (s *Store) EnrolledPolicyPath() (string, error) {
 	if !s.Managed() {
 		return "", nil
 	}
-	path, _, _, err := s.Current()
+	path, _, _, err := s.CurrentOrRenew("", 5*time.Second)
 	return path, err
 }
 

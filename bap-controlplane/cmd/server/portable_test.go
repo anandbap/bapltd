@@ -40,7 +40,7 @@ func TestPortableServerStaysInItsFolder(t *testing.T) {
 	if token, url := os.Getenv("BAP_GATEWAY_TOKEN"), os.Getenv("BAP_GATEWAY_URL"); token != "sandbox-token" || url != "http://127.0.0.1:19090" {
 		t.Fatalf("gateway token %q, address %q", token, url)
 	}
-	if got := pidPath();got != "bap-controlplane.pid" {
+	if got := pidPath(); got != "bap-controlplane.pid" {
 		t.Fatalf("process file = %q", got)
 	}
 	if defaultPort != portablePort || listenHost != "127.0.0.1" {

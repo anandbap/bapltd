@@ -1,6 +1,10 @@
 package types
 
-import "time"
+import (
+	"time"
+
+	"bap-edge/internal/passkey"
+)
 
 // AttestationResponse is returned by the attestation server when verification succeeds.
 type AttestationResponse struct {
@@ -269,6 +273,9 @@ type TaskGrant struct {
 	ConsumedCmd         string    `json:"consumed_cmd,omitempty"`
 	ReceiptID           string    `json:"receipt_id,omitempty"`
 	AuthoritySignature  string    `json:"authority_signature"` // Signed by BAP Local PEP
+	// Approval is the person's passkey record, which passkey mode requires. It verifies on its own,
+	// so the local signature does not cover it.
+	Approval *passkey.Record `json:"approval,omitempty"`
 }
 
 // AuditLineageProof provides mathematical non-repudiation linking the full execution chain (BAP-918).
