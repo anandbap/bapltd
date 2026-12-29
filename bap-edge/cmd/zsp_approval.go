@@ -232,6 +232,7 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 	// In passkey mode the person approves on the control plane's page; no typed code is accepted.
 	var record *passkey.Record
 	actor := approvalActor()
+	offlineNote := ""
 	if passkeys, _ := approvalPasskeys(); approve && passkeys {
 		scope := "once"
 		if forSession {
@@ -244,6 +245,10 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 			return err
 		}
 		rec, err := obtainApproval(context.Background(), asked)
+		// Only a transport error or a 5xx: a refusal from the control plane stands.
+		if errors.Is(err, errControlPlaneDown) {
+			rec, offlineNote, err = obtainOfflineApproval(asked)
+		}
 		switch {
 		case errors.Is(err, errApprovalDenied):
 			approve, forSession, remember = false, false, false
@@ -271,6 +276,9 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 		emitApprovalLifecycle(req, "approval_approved")
 	} else {
 		emitApprovalLifecycle(req, "approval_denied")
+	}
+	if offlineNote != "" {
+		recordOfflineApproval(*req, grant.GrantID, offlineNote)
 	}
 	if approve {
 		fmt.Printf("[BAP ZERO-TRUST] Request %s APPROVED. Permit %s issued for session %s (%d uses, expires %s). Tell the agent to retry.\n",

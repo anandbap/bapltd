@@ -24,6 +24,9 @@ type approvalPage struct {
 	answer string
 	change func(*passkey.Request)
 	dir    string
+	key    passkey.Key
+	// assert answers a challenge as the person's passkey would.
+	assert func(challenge []byte) passkey.Record
 }
 
 // usePasskeyApproval switches passkey mode on against a local approval page and files one request.
@@ -43,12 +46,8 @@ func usePasskeyApproval(t *testing.T) (*approvalPage, *authz.PendingApproval) {
 	const origin = "https://cp.example.test"
 	key := passkey.Key{User: "dev@example.test", CredentialID: []byte("cred-1"), PublicKey: cose, RPID: "cp.example.test", Origin: origin}
 
-	sign := func(r passkey.Request) passkey.Record {
-		nonce := make([]byte, 32)
-		challenge, err := passkey.Challenge(r, nonce)
-		if err != nil {
-			t.Error(err)
-		}
+	page.key = key
+	page.assert = func(challenge []byte) passkey.Record {
 		client := []byte(`{"type":"webauthn.get","challenge":"` + base64.RawURLEncoding.EncodeToString(challenge) + `","origin":"` + origin + `"}`)
 		rpHash := sha256.Sum256([]byte(key.RPID))
 		authData := append(rpHash[:], 0x05, 0, 0, 0, 1)
@@ -58,7 +57,17 @@ func usePasskeyApproval(t *testing.T) (*approvalPage, *authz.PendingApproval) {
 		if err != nil {
 			t.Error(err)
 		}
-		return passkey.Record{Request: r, Nonce: nonce, CredentialID: key.CredentialID, AuthenticatorData: authData, ClientDataJSON: client, Signature: signature}
+		return passkey.Record{CredentialID: key.CredentialID, AuthenticatorData: authData, ClientDataJSON: client, Signature: signature}
+	}
+	sign := func(r passkey.Request) passkey.Record {
+		nonce := make([]byte, 32)
+		challenge, err := passkey.Challenge(r, nonce)
+		if err != nil {
+			t.Error(err)
+		}
+		rec := page.assert(challenge)
+		rec.Request, rec.Nonce = r, nonce
+		return rec
 	}
 
 	var filed passkey.Request
