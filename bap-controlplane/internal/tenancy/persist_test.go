@@ -38,7 +38,7 @@ func TestTheTreeSurvivesARestart(t *testing.T) {
 	second, db := open()
 	defer db.Close()
 	m, ok := second.Membership("asset-a")
-	if second.Realm() != realm || !ok || m.Enclave != e.ID || m.Version != 1 {
+	if second.Realm().ID != realm.ID || !ok || m.Enclave != e.ID || m.Version != 1 {
 		t.Fatalf("after a restart: realm %+v, membership %+v %v", second.Realm(), m, ok)
 	}
 	if l, ok := second.Layer(e.ID); !ok || l.Name != "payments" {
@@ -59,7 +59,7 @@ func TestEnrolKeepsWhatAnotherNodePlaced(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if first.Realm() != second.Realm() {
+	if first.Realm().ID != second.Realm().ID {
 		t.Fatalf("two realms: %+v %+v", first.Realm(), second.Realm())
 	}
 	e, err := first.AddEnclave("payments")
@@ -69,7 +69,7 @@ func TestEnrolKeepsWhatAnotherNodePlaced(t *testing.T) {
 	if err := first.AssignMachine("asset-a", e.ID); err != nil {
 		t.Fatal(err)
 	}
-	m, err := second.Enrol("asset-a")
+	m, err := second.Enrol("asset-a", "")
 	if err != nil || m.Enclave != e.ID || m.Version != 1 {
 		t.Fatalf("%+v %v", m, err)
 	}
@@ -80,11 +80,11 @@ func TestEnrolKeepsWhatAnotherNodePlaced(t *testing.T) {
 
 func TestAMachineInNoEnclaveJoinsTheDefaultOne(t *testing.T) {
 	s := New()
-	a, err := s.Enrol("asset-a")
+	a, err := s.Enrol("asset-a", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.Enrol("asset-b")
+	b, err := s.Enrol("asset-b", "")
 	if err != nil || b.Enclave != a.Enclave {
 		t.Fatalf("one default enclave: %+v %+v %v", a, b, err)
 	}
@@ -95,10 +95,10 @@ func TestAMachineInNoEnclaveJoinsTheDefaultOne(t *testing.T) {
 	if err := s.AssignMachine("asset-a", e.ID); err != nil {
 		t.Fatal(err)
 	}
-	if m, err := s.Enrol("asset-a"); err != nil || m.Enclave != e.ID {
+	if m, err := s.Enrol("asset-a", ""); err != nil || m.Enclave != e.ID {
 		t.Fatalf("an assigned machine was moved: %+v %v", m, err)
 	}
-	if _, err := s.Enrol(""); err == nil {
+	if _, err := s.Enrol("", ""); err == nil {
 		t.Fatal("a sync that names no machine must not be assigned")
 	}
 }

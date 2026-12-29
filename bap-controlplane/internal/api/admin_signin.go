@@ -174,6 +174,10 @@ func (s *Server) handleAdminCallback(w http.ResponseWriter, r *http.Request) {
 		s.finishMySignIn(w, r, email, "company")
 		return
 	}
+	if state := r.URL.Query().Get("state"); strings.HasPrefix(state, deviceStatePrefix) {
+		s.finishDeviceSignIn(w, r, state)
+		return
+	}
 	if !adminSignInOn() {
 		http.NotFound(w, r)
 		return

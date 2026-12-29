@@ -27,7 +27,8 @@ func adminPost(t *testing.T, s *Server, path string, body any) *httptest.Respons
 func enrollMachine(t *testing.T, s *Server, instanceID, assetID string) string {
 	t.Helper()
 	w := adminPost(t, s, "/api/v1/agents/pre-register", types.PreRegisterRequest{
-		AppID: "app-" + instanceID, OwnerEmail: "alice@company.internal", AgentName: "a", EnvProfile: types.ProfileDev})
+		AppID: "app-" + instanceID, OwnerEmail: "alice@company.internal", AgentName: "a", EnvProfile: types.ProfileDev,
+		Enclave: "payments"})
 	var pre types.PreRegisterResponse
 	if err := json.NewDecoder(w.Body).Decode(&pre); err != nil || pre.Code == "" {
 		t.Fatalf("pre-register: %d %v", w.Code, err)
@@ -59,7 +60,7 @@ func TestAgentInheritsMachineEnclave(t *testing.T) {
 	s, enclaveID := tenancyServer(t)
 	for _, c := range []struct{ instance, asset, enclave string }{
 		{"worker-1", "hw-1", enclaveID},
-		{"worker-2", "hw-2", ""},
+		{"worker-2", "hw-2", enclaveID}, // placed by its code
 	} {
 		agent, err := s.registry.Get(enrollMachine(t, s, c.instance, c.asset))
 		if err != nil {

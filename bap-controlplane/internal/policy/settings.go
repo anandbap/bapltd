@@ -105,6 +105,19 @@ func (s *Store) EnrolledAsset(instanceID string) (string, bool) {
 	return a, ok
 }
 
+// InstancesOf returns the enrolled workstation instances bound to an asset.
+func (s *Store) InstancesOf(assetID string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []string
+	for instance, a := range s.enrolledAssets {
+		if a == assetID {
+			out = append(out, instance)
+		}
+	}
+	return out
+}
+
 // RotateSigner swaps in a rotated signer (the old key signed the link).
 func (s *Store) RotateSigner(next *Signer) {
 	s.mu.Lock()

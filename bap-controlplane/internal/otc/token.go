@@ -15,6 +15,27 @@ type TokenEntry struct {
 	Consumed      bool
 	MaxInstances  int
 	EnrolledCount int
+	Enclave       string // the Enclave the code enrolls into; "" while there is none to choose
+}
+
+// SetEnclave records which Enclave a code enrolls into.
+func (s *Store) SetEnclave(code, enclaveID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.tokens[code]; ok {
+		e.Enclave = enclaveID
+	}
+}
+
+// Enclave returns the Enclave of a code that exists, without spending it.
+func (s *Store) Enclave(code string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.tokens[code]
+	if !ok {
+		return "", false
+	}
+	return e.Enclave, true
 }
 
 type Store struct {
