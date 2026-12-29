@@ -276,7 +276,20 @@ Not in step 4: managed workload hosts receive no layers, so they are given no En
 Tasks, each test first: **T1** `layers.Controls()` and `tenancy/edit.go`; **T2** roles and sign-in;
 **T3** layer, exception and admin-group routes; **T4** the route walk.
 
-## Steps 6 and 7 (outline)
+## Step 6: Explain
 
-6. **Explain.** `Decision.Next`; decision fields in audit events; `bapedge policy what-if`; control plane endpoint.
+Every decision names the level, control, deciding node or exception or floor, layer version and next step.
+
+Tasks, each test first:
+
+- **T1** `bap-layers`: `func (d Decision) Next() string`, worked out from `Level` and `Source`; empty for
+  `allow`. It is a method, so nothing new is signed or stored with the layers.
+- **T2** Audit events carry the decision (level, control, source, node, version, exception, next), covered
+  by a new hash version.
+- **T3** `bapedge policy what-if "<command>"`: the decision for each effect, using this machine's layers.
+- **T4** Control plane endpoint: the same answer for a node, including with a proposed change, without
+  saving it. Enclave roles may ask only about their own Enclave.
+
+## Step 7 (outline)
+
 7. **Console.** Tree, effective levels with source, exceptions, what-if, in `dashboardui/web`.
