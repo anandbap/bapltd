@@ -502,7 +502,11 @@ func runPluginAdapter(args []string) error {
 	if !ecResp.Allowed {
 		decision = "deny"
 	}
-	recordNativeDefenseDecision(sessionID, client, id, decision, ecResp.Reason)
+	recorded := decision
+	if awaitingHumanApproval(ecResp) {
+		recorded = "pending_approval" // held for a person, not refused
+	}
+	recordNativeDefenseDecision(sessionID, client, id, recorded, ecResp.Reason, toolName, hookOperation(ecResp, sessionID, toolName, command, targetFile))
 
 	// Record to dedup cache
 	if command != "" {

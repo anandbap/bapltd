@@ -4200,6 +4200,7 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 		"narrowed_count":        sum.AllowedLimited,
 		"allowed_limited_count": sum.AllowedLimited,
 		"unclassified_count":    sum.Unclassified,
+		"pending_count":         sum.Pending,
 		"zsp_concepts":          sum.Concepts,
 	}
 	if strings.EqualFold(r.URL.Query().Get("format"), "calls") {

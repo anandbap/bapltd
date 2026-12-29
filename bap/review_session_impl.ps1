@@ -233,7 +233,7 @@ function Build-CallsReport {
 
         $callObj = [PSCustomObject]@{
             timestamp          = [string]$e.timestamp
-            decision           = if ($isNarrowed -and $isAllow) { "ALLOWED-LIMITED" } elseif ($isDeny) { "BLOCKED" } elseif ($e.outcome -eq 'failed') { 'FAILED' } elseif ($e.outcome -eq 'unclassified') { 'UNCLASSIFIED' } else { "ALLOWED" }
+            decision           = if ($isNarrowed -and $isAllow) { "ALLOWED-LIMITED" } elseif ($isDeny) { "BLOCKED" } elseif ($e.outcome -eq 'failed') { 'FAILED' } elseif ($e.outcome -eq 'unclassified') { 'UNCLASSIFIED' } elseif ($e.outcome -eq 'pending') { 'PENDING' } else { "ALLOWED" }
             outcome            = $e.outcome
             policy_decision    = [string]$e.policy_decision
             raw_decision       = [string]$e.decision
@@ -345,6 +345,7 @@ function Summarize-Session {
     $callsReport.summary | Add-Member -NotePropertyName raw_events -NotePropertyValue $rawActionCount
     $callsReport.summary | Add-Member -NotePropertyName failed_count -NotePropertyValue @($Events | Where-Object outcome -eq 'failed').Count
     $callsReport.summary | Add-Member -NotePropertyName unclassified_count -NotePropertyValue @($Events | Where-Object outcome -eq 'unclassified').Count
+    $callsReport.summary | Add-Member -NotePropertyName pending_count -NotePropertyValue @($Events | Where-Object outcome -eq 'pending').Count
     $callsReport.summary | Add-Member -NotePropertyName denied_but_allowed_count -NotePropertyValue @($Events | Where-Object { $_.policy_decision -eq 'deny' -and $_.outcome -ne 'blocked' }).Count
 
     $statusText = if ($callsReport.summary.failed_count -gt 0 -or $callsReport.summary.unclassified_count -gt 0) {
@@ -448,6 +449,7 @@ function Show-SessionDetail {
     Write-Host ("    * Blocked Security Actions   : {0}" -f $Summary.Denied) -ForegroundColor (Iif ($Summary.Denied -gt 0) "Red" "Gray")
     Write-Host ("    * Scope Attenuated (Limited) : {0}" -f $Summary.Narrowed) -ForegroundColor (Iif ($Summary.Narrowed -gt 0) "DarkYellow" "Gray")
     Write-Host ("    * Failed / Unclassified     : {0} / {1}" -f $Summary.CallsReport.summary.failed_count, $Summary.CallsReport.summary.unclassified_count)
+    Write-Host ("    * Waiting for a person      : {0}" -f $Summary.CallsReport.summary.pending_count)
     if ($Summary.LatencySamples -gt 0) {
         Write-Host ("    * Average Recorded Latency   : {0} ms ({1} samples)" -f $Summary.AvgLatency, $Summary.LatencySamples) -ForegroundColor Cyan
         Write-Host ("    * Peak Recorded Latency      : {0} ms (Min: {1} ms)" -f $Summary.MaxLatency, $Summary.MinLatency) -ForegroundColor Gray
@@ -486,7 +488,7 @@ function Show-SessionDetail {
         $timeStr = Format-TimeOnly $e.timestamp
         $dec = [string]$e.decision
         $isNarrowed = ($e.narrowing_applied -eq $true)
-        $decUpper = if ($e.outcome -eq 'failed') { 'FAILED' } elseif ($e.outcome -eq 'unclassified') { 'UNCLASSIFIED' } elseif ($isNarrowed) { 'ALLOWED-LIMITED' } elseif ($e.outcome -eq 'allowed') { 'ALLOW' } else { 'BLOCK' }
+        $decUpper = if ($e.outcome -eq 'failed') { 'FAILED' } elseif ($e.outcome -eq 'unclassified') { 'UNCLASSIFIED' } elseif ($isNarrowed) { 'ALLOWED-LIMITED' } elseif ($e.outcome -eq 'pending') { 'PENDING' } elseif ($e.outcome -eq 'allowed') { 'ALLOW' } else { 'BLOCK' }
         $layer = if ($e.reporting_layer) { [string]$e.reporting_layer } else { "hook" }
         $tool = if ($e.executable) { [string]$e.executable } else { "-" }
         
@@ -496,7 +498,7 @@ function Show-SessionDetail {
         $reason = if ($e.narrowing_reason) { [string]$e.narrowing_reason } elseif ($e.reason) { [string]$e.reason } else { "Policy evaluated" }
         $reasonShort = if ($reason.Length -gt 45) { $reason.Substring(0, 42) + "..." } else { $reason }
 
-        $rowColor = if ($decUpper -eq "ALLOWED-LIMITED") { "DarkYellow" } elseif ($decUpper -eq "ALLOW") { "Green" } else { "Red" }
+        $rowColor = if ($decUpper -in @("ALLOWED-LIMITED", "PENDING")) { "DarkYellow" } elseif ($decUpper -eq "ALLOW") { "Green" } else { "Red" }
         Write-Host ("  {0,-3} {1,-12} " -f ($i + 1), $timeStr) -NoNewline -ForegroundColor Gray
         $policy = if ($e.policy_decision) { ([string]$e.policy_decision).ToUpperInvariant() } else { '-' }
         Write-Host ("{0,-7} " -f $policy) -NoNewline -ForegroundColor (Iif ($policy -eq 'DENY') 'Red' 'Gray')
