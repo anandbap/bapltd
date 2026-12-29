@@ -36,15 +36,18 @@ const (
 	adminStateCookie   = "bap_admin_signin"
 	adminSessionTime   = time.Hour
 	adminAuditedHeader = "X-Bap-Admin-Audited"
-	roleAdmin          = "admin"
-	roleViewer         = "viewer"
+	roleAdmin          = "realm-admin"
+	roleViewer         = "realm-viewer"
+	roleEnclave        = "enclave" // a session with no Realm role; its groups say which Enclaves
 	adminStatePrefix   = "admin."
 )
 
 type adminSession struct {
 	Email string `json:"e"`
 	Role  string `json:"r"`
-	Exp   int64  `json:"x"`
+	// Groups are the ones an Enclave maps to a role. What they allow is looked up on each request.
+	Groups []string `json:"g,omitempty"`
+	Exp    int64    `json:"x"`
 }
 
 func envList(name string) []string {
@@ -57,8 +60,8 @@ func envList(name string) []string {
 	return out
 }
 
-func adminSignInOn() bool {
-	return len(envList("BAP_ADMIN_GROUPS"))+len(envList("BAP_VIEWER_GROUPS"))+len(envList("BAP_ADMIN_EMAILS")) > 0
+func (s *Server) adminSignInOn() bool {
+	return len(envList("BAP_ADMIN_GROUPS"))+len(envList("BAP_VIEWER_GROUPS"))+len(envList("BAP_ADMIN_EMAILS")) > 0 || s.enclavesHaveAdministrators()
 }
 
 func (s *Server) registerAdminSignIn() {
@@ -75,7 +78,7 @@ func (s *Server) adminCookie(w http.ResponseWriter, r *http.Request, name, value
 
 func (s *Server) handleAdminSignIn(w http.ResponseWriter, r *http.Request) {
 	providers := s.signInProviders()
-	if !adminSignInOn() || len(providers) == 0 {
+	if !s.adminSignInOn() || len(providers) == 0 {
 		http.NotFound(w, r)
 		return
 	}
@@ -109,7 +112,7 @@ var adminChoicePage = template.Must(template.New("admin").Parse(`<!DOCTYPE html>
 func (s *Server) adminSignInState(r *http.Request) bool {
 	state := r.URL.Query().Get("state")
 	c, err := r.Cookie(adminStateCookie)
-	return err == nil && adminSignInOn() && strings.HasPrefix(state, adminStatePrefix) && subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) == 1 &&
+	return err == nil && s.adminSignInOn() && strings.HasPrefix(state, adminStatePrefix) && subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) == 1 &&
 		signedStateValid(s.mcpKey("admin-signin"), strings.TrimPrefix(state, adminStatePrefix), 10*time.Minute)
 }
 
@@ -132,12 +135,16 @@ func (s *Server) finishAdminSignIn(w http.ResponseWriter, r *http.Request, email
 	case in("BAP_VIEWER_GROUPS"):
 		role = roleViewer
 	}
+	mapped := s.enclaveGroups(groups)
+	if role == "" && len(mapped) > 0 {
+		role = roleEnclave
+	}
 	if role == "" || email == "" || (s.sessionStore != nil && s.sessionStore.IsUserRevoked(email)) {
 		writeError(w, http.StatusForbidden, "This account is not an administrator or viewer")
 		return
 	}
 	log.Printf("[bapcontrolplane] %s signed in as %s with %s", email, role, provider)
-	s.adminCookie(w, r, adminSessionCookie, s.seal("admin-session", adminSession{Email: email, Role: role, Exp: time.Now().Add(adminSessionTime).Unix()}),
+	s.adminCookie(w, r, adminSessionCookie, s.seal("admin-session", adminSession{Email: email, Role: role, Groups: mapped, Exp: time.Now().Add(adminSessionTime).Unix()}),
 		http.SameSiteStrictMode, int(adminSessionTime.Seconds()))
 	s.adminCookie(w, r, adminStateCookie, "", http.SameSiteLaxMode, -1)
 	http.Redirect(w, r, "/", http.StatusFound)
@@ -178,7 +185,7 @@ func (s *Server) handleAdminCallback(w http.ResponseWriter, r *http.Request) {
 		s.finishDeviceSignIn(w, r, state)
 		return
 	}
-	if !adminSignInOn() {
+	if !s.adminSignInOn() {
 		http.NotFound(w, r)
 		return
 	}
@@ -201,7 +208,7 @@ func (s *Server) handleAdminCallback(w http.ResponseWriter, r *http.Request) {
 func (s *Server) signedIn(r *http.Request) (adminSession, bool) {
 	var who adminSession
 	c, err := r.Cookie(adminSessionCookie)
-	if err != nil || !adminSignInOn() || !s.open("admin-session", c.Value, &who) || time.Now().Unix() > who.Exp ||
+	if err != nil || !s.adminSignInOn() || !s.open("admin-session", c.Value, &who) || time.Now().Unix() > who.Exp ||
 		(s.sessionStore != nil && s.sessionStore.IsUserRevoked(who.Email)) {
 		return adminSession{}, false
 	}
@@ -239,7 +246,25 @@ func (s *Server) handleAdminMe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "Not signed in")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"email": who.Email, "role": who.Role})
+	nodes, err := s.tenancy.Enclaves()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	role, enclaves := who.Role, []map[string]string{}
+	for _, n := range nodes {
+		if held := enclaveRole(n, who.Groups); held != "" {
+			enclaves = append(enclaves, map[string]string{"id": n.ID, "name": n.Name, "role": held})
+			if role == roleEnclave || held == enclaveAdmin && role == enclaveViewer {
+				role = held
+			}
+		}
+	}
+	if role == roleEnclave {
+		writeError(w, http.StatusUnauthorized, "Not signed in")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"email": who.Email, "role": role, "enclaves": enclaves})
 }
 
 func (s *Server) handleAdminSignOut(w http.ResponseWriter, r *http.Request) {

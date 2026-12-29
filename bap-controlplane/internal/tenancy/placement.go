@@ -28,7 +28,7 @@ func (s *Store) enclaves() []Node {
 	var out []Node
 	for _, n := range s.nodes {
 		if n.Kind == layers.KindEnclave {
-			n.Groups = slices.Clone(n.Groups)
+			n.Groups, n.AdminGroups, n.ViewerGroups = slices.Clone(n.Groups), slices.Clone(n.AdminGroups), slices.Clone(n.ViewerGroups)
 			out = append(out, n)
 		}
 	}
@@ -103,12 +103,7 @@ func (s *Store) EnclaveForGroups(groups []string) (string, error) {
 
 // SetGroups replaces the identity-provider groups mapped to an Enclave. A group maps to one Enclave.
 func (s *Store) SetGroups(enclaveID string, groups []string) error {
-	var clean []string
-	for _, g := range groups {
-		if g = strings.TrimSpace(g); g != "" && !slices.Contains(clean, g) {
-			clean = append(clean, g)
-		}
-	}
+	clean := cleanGroups(groups)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.refresh(); err != nil {

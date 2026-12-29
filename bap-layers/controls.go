@@ -1,6 +1,9 @@
 package layers
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // Controls are what a level is set on. The ids are part of the signed format: keep them stable.
 const (
@@ -34,6 +37,9 @@ var FloorControls = []string{FloorCredentials, FloorPolicyFiles}
 
 // SwitchControls turn a protection off, so they are only allow or deny.
 var SwitchControls = []string{ControlHooksDisabled, ControlAuditMode, ControlDevOverride, ControlInsecureTLS, ControlAutoApprove}
+
+// Controls returns every control a level can be set on.
+func Controls() []string { return slices.Sorted(maps.Keys(Baseline("").Rules)) }
 
 // IsFloor reports whether a control is fixed.
 func IsFloor(id string) bool { return slices.Contains(FloorControls, id) }

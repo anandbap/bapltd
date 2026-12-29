@@ -179,7 +179,7 @@ func TestAnAdministratorNamedByAddressSignsInWithGitHub(t *testing.T) {
 	if code != 302 || cookie == nil {
 		t.Fatalf("named administrator: %d", code)
 	}
-	if w := serve(s, "GET", "/admin/me", nil, cookie); !strings.Contains(w.Body.String(), `"admin"`) {
+	if w := serve(s, "GET", "/admin/me", nil, cookie); !strings.Contains(w.Body.String(), `"realm-admin"`) {
 		t.Fatalf("role: %d %s", w.Code, w.Body)
 	}
 }

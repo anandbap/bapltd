@@ -259,8 +259,22 @@ Tasks, each test first:
 
 Not in step 4: managed workload hosts receive no layers, so they are given no Enclave.
 
-## Steps 5 to 7 (outline)
+## Step 5: Realm and Enclave admin roles
 
-5. **Roles.** Scoped admin sessions; deny-by-default route table; a test that walks every admin route.
+- Roles: `realm-admin` (`BAP_ADMIN_GROUPS`, `BAP_ADMIN_EMAILS`, or the admin token), `realm-viewer`
+  (`BAP_VIEWER_GROUPS`), `enclave-admin` and `enclave-viewer` (groups a Realm admin maps to the Enclave).
+  Enclave access is worked out on each request, so unmapping a group ends it at once.
+- Every admin route already requires a Realm role. The Enclave-scoped ones are `GET /api/v1/tenancy`,
+  `GET|POST /api/v1/tenancy/layer` and `/admin/me`. A test walks every registered route.
+- Changes are patches: a control set to null is inherited (Enclave) or no longer permitted (Realm). An
+  Enclave write is checked against the Realm's limits and refused naming the control.
+- Exceptions: Realm admin only, with target, reason and expiry; revocable.
+- `cedar_forbid` cannot be written: machines do not evaluate layer Cedar yet.
+
+Tasks, each test first: **T1** `layers.Controls()` and `tenancy/edit.go`; **T2** roles and sign-in;
+**T3** layer, exception and admin-group routes; **T4** the route walk.
+
+## Steps 6 and 7 (outline)
+
 6. **Explain.** `Decision.Next`; decision fields in audit events; `bapedge policy what-if`; control plane endpoint.
 7. **Console.** Tree, effective levels with source, exceptions, what-if, in `dashboardui/web`.
