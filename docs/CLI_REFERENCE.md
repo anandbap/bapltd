@@ -163,8 +163,9 @@ the signed control plane toggles. Since 2026-12-06 `policy test` also ends with 
 `AUTO-PERMIT` (the broker issues a single-use permit by itself), `NEEDS-APPROVAL` (a human decides) or `DENIED`,
 with the reason, and it accepts `--shell <bash|sh|zsh|cmd|powershell|pwsh>` because quoting rules differ. It
 uses the same checks as the broker and has no side effects: nothing is run, minted or consumed. The agent hook
-admits `bapedge policy show` and `bapedge policy test` (read-only) and still refuses `set`, `preset`, `reset`
-and `suggest`. `bapedge zsp authorize` is a human command: inside an agent session it refuses and tells the
+admits `bapedge policy show`, `bapedge policy test` and `bapedge policy what-if` (read-only) and still refuses
+`set`, `preset`, `reset` and `suggest`. `bapedge policy what-if "<command>"` gives the same verdict and, for
+each effect, the level, control, deciding layer and its version, any exception, and what a person can do next. `bapedge zsp authorize` is a human command: inside an agent session it refuses and tells the
 agent to run its command normally. See [Grants and permits](GRANTS_AND_PERMITS.md) for the vocabulary.
 
 Broker defaults: timeout 30 minutes (or `BAP_EXEC_TIMEOUT_SEC`), bounded to 24 hours;

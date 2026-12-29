@@ -74,6 +74,42 @@ func TestPolicyTestExplainsAShellChain(t *testing.T) {
 	}
 }
 
+func TestPolicyWhatIfSaysWhatDecidesEachEffect(t *testing.T) {
+	underBaseline(t, nil)
+	out := captureStdout(t, func() {
+		if err := RunPolicy([]string{"what-if", "--json", "--shell", "bash", "git checkout main && git push origin main"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var got struct {
+		Outcome string
+		Rows    []struct{ Action, Level, Control, Source, Next string }
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	pushed := false
+	for _, r := range got.Rows {
+		if r.Control == "git-push" {
+			pushed = r.Level == "typed" && r.Source == "realm" && r.Next != ""
+		}
+	}
+	if got.Outcome != "needs-approval" || !pushed {
+		t.Fatalf("%s", out)
+	}
+
+	text := captureStdout(t, func() {
+		if err := RunPolicy([]string{"what-if", "git push origin main"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, want := range []string{"git-push", "typed", "realm", "a person can approve it"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q:\n%s", want, text)
+		}
+	}
+}
+
 func captureStdout(t *testing.T, fn func()) string {
 	t.Helper()
 	old := os.Stdout
