@@ -379,7 +379,32 @@
     if (b.getAttribute('data-perm-reset')) return savePermission({permission_reset: true}, 'Reset every switch to its default for the whole fleet?');
     return Promise.resolve();
   }
-  function changeDraft() { validated = simulated = ''; showMessage('policyResult', 'Draft changed. Validate and simulate again before deployment.'); controls(); }
+  function clearReplay() { $('policyReplay').innerHTML = ''; }
+  function renderReplay(r) {
+    var warn = [];
+    if ((r.unreplayable || []).length) warn.push('History does not hold ' + r.unreplayable.join(', ') + ', so these numbers are not reliable for this rule.');
+    if (r.permits_changed) warn.push('This draft changes permit rules. Only the effect of forbid rules is replayed.');
+    if (r.truncated) warn.push('Only the newest ' + r.events_read + ' records were read.');
+    if (r.workstations_behind) warn.push(r.workstations_behind + ' workstation(s) may have records that are not here yet. Request a sync, then simulate again.');
+    var html = warn.map(function (w) { return '<p style="border-left:3px solid #bf8700;padding-left:8px">' + esc(w) + '</p>'; }).join('');
+    if (!r.newly_denied && !r.newly_allowed) {
+      var none = r.permits_changed || (r.unreplayable || []).length ? 'No change found from the rules that could be replayed' : 'No recorded command changes';
+      $('policyReplay').innerHTML = html + '<p>' + none + ' (' + esc(r.commands_replayed) + ' replayed).</p>';
+      return;
+    }
+    function figure(label, n) { return '<div><small>' + label + '</small><div style="font-size:24px">' + esc(n) + '</div></div>'; }
+    var days = r.days || [], peak = Math.max.apply(null, days.map(function (d) { return d.runs; }).concat(1));
+    html += '<div style="display:flex;gap:32px;flex-wrap:wrap">' + figure('People affected', r.people) + figure('Runs newly denied', r.newly_denied) + figure('Runs newly allowed', r.newly_allowed) + '</div>' +
+      '<div role="img" aria-label="Affected runs per day, ' + esc(peak) + ' at most" style="display:flex;align-items:flex-end;gap:2px;height:56px;margin:8px 0">' +
+      days.map(function (d) { return '<div title="' + esc(d.day + ': ' + d.runs) + '" style="flex:1;background:#0969da;height:' + Math.round(100 * d.runs / peak) + '%"></div>'; }).join('') + '</div>' +
+      '<small>Affected runs per day, ' + esc(peak) + ' at most</small>' +
+      '<table class="hist"><thead><tr><th>Who</th><th>Runs</th><th>Usual command</th><th>Change</th></tr></thead><tbody>' +
+      (r.rows || []).map(function (row) {
+        return '<tr><td>' + esc(row.who) + '</td><td>' + esc(row.runs) + '</td><td class="mono">' + esc(row.command) + '</td><td>' + (row.change === 'denied' ? 'Newly denied' : 'Newly allowed') + '</td></tr>';
+      }).join('') + '</tbody></table>' + (r.more_rows ? '<small>' + esc(r.more_rows) + ' more rows not shown.</small>' : '');
+    $('policyReplay').innerHTML = html;
+  }
+  function changeDraft() { validated = simulated = ''; clearReplay(); showMessage('policyResult', 'Draft changed. Validate and simulate again before deployment.'); controls(); }
   function renderRecommendations() {
     $('recommendationList').innerHTML = recommendations.map(function (r) {
       var id = String(r.id || ''), pending = r.status === 'pending', approved = r.status === 'approved';
@@ -486,7 +511,7 @@
     var run = epoch;
     return deps.getJSON('/api/v1/policies/cedar/current').then(function (data) {
       if (run !== epoch || !authorized()) return;
-      bundle = data; validated = simulated = '';
+      bundle = data; validated = simulated = ''; clearReplay();
       $('policyDraft').value = data.policy_cedar || '';
       $('policySchema').value = data.schema_json || '';
       showMessage('policyVersion', 'Version ' + data.version + ' · ' + (data.digest || '') + ' · Fleet freeze: ' + (data.kill_switch ? 'active' : 'off'));
@@ -506,17 +531,20 @@
   }
   function simulatePolicy() {
     if (!authorized() || busy) return Promise.resolve();
-    var run = epoch, key = draftKey(), scenarios, scenarioText = $('policyScenarios').value;
+    var run = epoch, key = draftKey(), scenarios, scenarioText = $('policyScenarios').value, since = $('policySince').value;
     simulated = '';
+    clearReplay();
     if (validated !== key) { showMessage('policyResult', 'Validate this draft before simulation.'); controls(); return Promise.resolve(); }
     try { scenarios = JSON.parse($('policyScenarios').value || '[]'); if (!Array.isArray(scenarios)) throw new Error('Expected an array.'); }
     catch (err) { showMessage('policyResult', 'Invalid scenario JSON: ' + err.message); controls(); return Promise.resolve(); }
     busy = true; controls();
-    return post('/api/v1/policies/cedar/simulate', {draft_policy:$('policyDraft').value, scenarios:scenarios, include_historical_audit:true, max_historical:50}).then(function (data) {
-      if (run !== epoch || key !== draftKey() || scenarioText !== $('policyScenarios').value || !authorized()) return;
-      if (!data.draft_policy_valid || !data.total_evaluated) throw new Error('No successful simulation. Add scenarios if the audit history is empty.');
+    return post('/api/v1/policies/cedar/simulate', {draft_policy:$('policyDraft').value, scenarios:scenarios, since:since || '30d'}).then(function (data) {
+      if (run !== epoch || key !== draftKey() || scenarioText !== $('policyScenarios').value || since !== $('policySince').value || !authorized()) return;
+      if (!data.draft_policy_valid || !(data.total_evaluated || (data.replay && data.replay.commands_replayed))) throw new Error('No successful simulation. Add scenarios if there are no recorded commands.');
       simulated = key;
-      showMessage('policyResult', data.total_evaluated + ' scenarios evaluated · ' + data.denied_to_allowed + ' newly allowed · ' + data.allowed_to_denied + ' newly denied.\n' +
+      if (data.replay) renderReplay(data.replay);
+      showMessage('policyResult', !data.total_evaluated ? 'Simulation complete. Recorded commands are below.' :
+        'Your scenarios: ' + data.total_evaluated + ' evaluated · ' + data.denied_to_allowed + ' newly allowed · ' + data.allowed_to_denied + ' newly denied.\n' +
         (data.diff_items || []).filter(function (r) { return r.diff_type !== 'UNCHANGED'; }).map(function (r) { return r.current_decision + ' → ' + r.draft_decision + ': ' + r.command; }).join('\n'));
     }).catch(function (err) { if (run === epoch) showMessage('policyResult', 'Simulation failed: ' + err.message); })
       .finally(function () { if (run === epoch) { busy = false; controls(); } });
@@ -530,7 +558,7 @@
     return post('/api/v1/policies/cedar/deploy', {policy_cedar:$('policyDraft').value, schema_json:$('policySchema').value,
       kill_switch:bundle.kill_switch, expected_version:bundle.version, reason:$('policyReason').value.trim()}).then(function (data) {
       if (run !== epoch || !authorized()) return;
-      bundle = data; validated = simulated = '';
+      bundle = data; validated = simulated = ''; clearReplay();
       showMessage('policyVersion', 'Version ' + data.version + ' · ' + data.digest);
       showMessage('policyResult', 'Policy version ' + data.version + ' deployed. Edge rollout completes through policy sync.');
     }).catch(function (err) { if (run === epoch) showMessage('policyResult', 'Deployment not confirmed: ' + err.message); })
@@ -549,7 +577,7 @@
     recommendations = []; recDeciding.clear(); recLoad++;
     $('recommendationList').innerHTML = ''; $('recommendationNote').value = ''; showMessage('recommendationsStatus', 'No recommendations loaded.');
     ['policyDraft','policySchema','policyReason','approvalReviewer'].forEach(function (id) { $(id).value = ''; });
-    $('approvalList').innerHTML = ''; showMessage('policyVersion', 'Current policy not loaded.'); showMessage('policyResult', '');
+    $('approvalList').innerHTML = ''; showMessage('policyVersion', 'Current policy not loaded.'); showMessage('policyResult', ''); clearReplay();
     showMessage('approvalsStatus', 'No requests loaded.'); controls();
     if (visible && authorized()) { loadPolicy(); loadRequests(); loadRecommendations(); loadPromptMode(); }
   }
@@ -590,6 +618,7 @@
       $('policyDeploy').addEventListener('click', deployPolicy);
       ['policyDraft','policySchema'].forEach(function (id) { $(id).addEventListener('input', changeDraft); });
       $('policyScenarios').addEventListener('input', function () { simulated = ''; controls(); });
+      $('policySince').addEventListener('change', function () { simulated = ''; clearReplay(); controls(); });
       $('policyReason').addEventListener('input', controls);
       $('approvalList').addEventListener('click', function (event) {
         var button = event.target.closest('[data-approval-decision]');

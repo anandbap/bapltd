@@ -665,10 +665,12 @@
             <button class="btn" id="policyReload">Reload current policy</button>
             <label style="display:block;margin-top:16px">Policy draft<textarea id="policyDraft" rows="16" spellcheck="false" style="display:block;width:100%;font-family:var(--mono);padding:12px"></textarea></label>
             <details><summary>Policy schema</summary><label>Schema JSON<textarea id="policySchema" rows="8" spellcheck="false" style="display:block;width:100%;font-family:var(--mono)"></textarea></label></details>
-            <details><summary>Additional simulation scenarios</summary><p>Optional JSON array of scenarios with id, executable, full_command, args and escapes_workspace. Recent audit records are included automatically.</p><label>Scenarios<textarea id="policyScenarios" rows="5" spellcheck="false" style="display:block;width:100%;font-family:var(--mono)">[]</textarea></label></details>
+            <details><summary>Additional simulation scenarios</summary><p>Optional JSON array of scenarios with id, executable, full_command, args and escapes_workspace. Recorded commands are replayed separately, over the history window below.</p><label>Scenarios<textarea id="policyScenarios" rows="5" spellcheck="false" style="display:block;width:100%;font-family:var(--mono)">[]</textarea></label></details>
             <p>Simulation evaluates Cedar rules against recorded commands. It does not verify operating-system sandbox containment.</p>
+            <label>History to replay <select id="policySince"><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="90d">Last 90 days</option></select></label>
             <div class="btns"><button class="btn" id="policyValidate">Validate draft</button><button class="btn" id="policySimulate">Simulate impact</button></div>
             <pre id="policyResult" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+            <div id="policyReplay" aria-live="polite" style="overflow-wrap:anywhere"></div>
             <label>Change reason <input id="policyReason" placeholder="Explain why this policy should change" style="width:100%"></label>
             <p>Deployment requires a validated draft and a simulation of that same draft. The fleet freeze state is preserved.</p>
             <button class="btn" id="policyDeploy" disabled>Deploy reviewed policy</button>
