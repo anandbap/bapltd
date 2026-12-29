@@ -292,6 +292,9 @@ Tasks, each test first:
   classifier is on the machine. Proposed exceptions are not covered. Enclave roles may ask only about
   their own Enclave.
 
-## Step 7 (outline)
+## Step 7: Console
 
-7. **Console.** Tree, effective levels with source, exceptions, what-if, in `dashboardui/web`.
+7. **Console.** A "Policy layers" view in `dashboardui/web` (`layers.js`): tree, effective levels with source,
+   exceptions, what-if. It reads only; layers are still edited through the API. What-if changes one control
+   level; kill switch changes are API only. An Enclave role sees this view and no other. The dashboard now
+   refuses remote `/api/v1/tenancy` requests when remote admin is off.
