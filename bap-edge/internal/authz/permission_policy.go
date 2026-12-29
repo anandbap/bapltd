@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bap-edge/internal/passkey"
 )
 
 // BAP-925 / BAP-924: data-driven permission policy.
@@ -470,6 +472,13 @@ func LoadPermissionPolicy(zspDir, pepSecret string) (*PermissionPolicy, error) {
 	if !hmac.Equal([]byte(strings.TrimSpace(string(sigData))), []byte(want)) {
 		return nil, ErrPolicySignature
 	}
+	if on, _ := passkeyMode(); on {
+		var rec passkey.Record
+		raw, err := os.ReadFile(overridePath + ".approval")
+		if err != nil || json.Unmarshal(raw, &rec) != nil || !StatementApproved(&rec, PolicyStatement(data)) {
+			return nil, fmt.Errorf("%w: no passkey approval for the installed policy", ErrPolicySignature)
+		}
+	}
 	return withControlPlaneToggles(ParsePermissionPolicy(data))
 }
 
@@ -483,6 +492,32 @@ func SignPermissionPolicyFile(zspDir, pepSecret, srcPath string) error {
 	if err != nil {
 		return err
 	}
+	if on, _ := passkeyMode(); on {
+		return ErrPasskeyRequired
+	}
+	return installPolicy(zspDir, pepSecret, data)
+}
+
+// InstallApprovedPermissionPolicy installs data with the passkey record a person signed for it.
+func InstallApprovedPermissionPolicy(zspDir string, data []byte, approval passkey.Record) error {
+	if !StatementApproved(&approval, PolicyStatement(data)) {
+		return ErrPasskeyRequired
+	}
+	secret, err := loadOrCreatePEPSecret(zspDir)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(approval)
+	if err != nil {
+		return err
+	}
+	if err := installPolicy(zspDir, secret, data); err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(zspDir, permissionPolicyOverrideName)+".approval", raw, 0600)
+}
+
+func installPolicy(zspDir, pepSecret string, data []byte) error {
 	if _, err := ParsePermissionPolicy(data); err != nil {
 		return err
 	}

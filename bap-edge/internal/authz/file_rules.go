@@ -64,7 +64,7 @@ func matchFileRule(zspDir, sessionID, resource, workspace string) *RememberedRul
 		if r.Session != sessionID || !IsSessionRuleID(r.ID) || r.Command != "" || r.Workspace != ws ||
 			len(r.Actions) != 1 || r.Actions[0] != SensitiveWriteAction ||
 			len(r.Resources) != 1 || r.Resources[0] != resource ||
-			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL {
+			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL || !ruleApproved(r) {
 			continue
 		}
 		rule := r

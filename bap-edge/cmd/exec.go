@@ -198,7 +198,8 @@ func getSessionApprovalsPath(sessionID string) string {
 }
 
 func isSessionTrustGranted(sessionID, fullCommand, executable string) bool {
-	if sessionID == "" {
+	// This file is unsigned, so in passkey mode it is neither read nor written.
+	if passkeys, _ := approvalPasskeys(); passkeys || sessionID == "" {
 		return false
 	}
 	path := getSessionApprovalsPath(sessionID)
@@ -222,6 +223,9 @@ func isSessionTrustGranted(sessionID, fullCommand, executable string) bool {
 }
 
 func recordSessionTrust(sessionID, fullCommand, executable, approvalType string) {
+	if passkeys, _ := approvalPasskeys(); passkeys {
+		return
+	}
 	if sessionID == "" {
 		sessionID = "default"
 	}
@@ -343,6 +347,11 @@ func promptHumanStepUpApproval(ec *execContext, fullCommand, executable, reason 
 	}
 	if envDecision == "deny" || envDecision == "block" || envDecision == "d" {
 		return "denied"
+	}
+
+	// In passkey mode a keystroke approves nothing: the request already raised is answered with a passkey.
+	if passkeys, _ := approvalPasskeys(); passkeys {
+		return "non_interactive_deny"
 	}
 
 	// 4. Interactive Terminal Check:

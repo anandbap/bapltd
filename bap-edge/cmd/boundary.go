@@ -52,7 +52,7 @@ func loadProfile() (capability.Profile, string, error) {
 	ws := currentWorkspace()
 	path := profilePath(ws)
 	p, err := capability.Load(path, ws)
-	return p, path, err
+	return approvedBoundary(p), path, err
 }
 
 // RunEgress implements `bap egress allow|list|serve`.
@@ -75,6 +75,9 @@ func RunEgress(args []string) error {
 		}
 		return nil
 	case "allow":
+		if err := refuseAgentContext("allowing egress is a human-operator action and cannot run inside an agent session"); err != nil {
+			return err
+		}
 		fs := flag.NewFlagSet("egress allow", flag.ContinueOnError)
 		months := fs.Int("months", 1, "How long the host is allowed: 1, 3, 6, 9 or 12")
 		// The flag may come before or after the host.
@@ -96,11 +99,11 @@ func RunEgress(args []string) error {
 		if err != nil {
 			return fmt.Errorf("refused: %w", err)
 		}
+		if err := allowEgress(next, path, host); err != nil {
+			return err
+		}
 		if err := recordBoundaryApproval("egress", host, p.Workspace, "bap-egress-allow"); err != nil {
 			return fmt.Errorf("record approval: %w", err)
-		}
-		if err := next.Save(path); err != nil {
-			return err
 		}
 		fmt.Printf("Allowed egress to %s for %s, for %d month(s)\n", host, p.Workspace, *months)
 		return nil
@@ -158,15 +161,18 @@ func RunLearn(args []string) error {
 	if len(args) >= 2 && args[0] == "apply" {
 		for _, pr := range props {
 			if strings.EqualFold(pr.Value, args[1]) {
+				if err := refuseAgentContext("applying a proposal is a human-operator action and cannot run inside an agent session"); err != nil {
+					return err
+				}
 				next, err := learn.Apply(pr, p)
 				if err != nil {
 					return fmt.Errorf("refused: %w", err)
 				}
+				if err := allowEgress(next, path, pr.Value); err != nil {
+					return err
+				}
 				if err := recordBoundaryApproval("policy", pr.Value, p.Workspace, "bap-learn"); err != nil {
 					return fmt.Errorf("record proposal decision: %w", err)
-				}
-				if err := next.Save(path); err != nil {
-					return err
 				}
 				fmt.Printf("Applied: allow egress to %s (would have unblocked %d past attempt(s)).\n", pr.Value, pr.Replay.WouldAllow)
 				return nil

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"bap-edge/internal/passkey"
 	"bap-edge/pkg/types"
 )
 
@@ -60,9 +61,11 @@ type RememberedRule struct {
 	CreatedBy string            `json:"created_by"`
 	RequestID string            `json:"request_id"`
 	// Session and Scope are set only on approve-for-this-session rules (see approval_session.go).
-	Session   string `json:"session,omitempty"`
-	Scope     string `json:"scope,omitempty"`
-	Signature string `json:"signature"`
+	Session string `json:"session,omitempty"`
+	Scope   string `json:"scope,omitempty"`
+	// Approval is the passkey record the rule was made from, which passkey mode requires.
+	Approval  *passkey.Record `json:"approval,omitempty"`
+	Signature string          `json:"signature"`
 }
 
 func rulesDir(zspDir string) string { return filepath.Join(zspDir, "remembered") }
@@ -257,10 +260,13 @@ func RememberApproved(zspDir string, p PendingApproval, ttl time.Duration, by st
 		ID: "rule-" + hex.EncodeToString(b), Command: strings.TrimSpace(p.Command), Workspace: canonicalBatchWorkspace(p.Workspace),
 		Shell:   batchShell([]string{p.Shell}),
 		Actions: uniqueSorted(p.Actions), Resources: uniqueSorted(p.Resources), Files: files,
-		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID,
+		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID, Approval: p.Approval,
 	}
 	if len(rule.Files) == 0 {
 		rule.Files = nil
+	}
+	if !ruleApproved(rule) {
+		return nil, fmt.Errorf("%w: the request was not approved with a passkey for this", ErrPasskeyRequired)
 	}
 	rule.Signature = ruleSignature(secret, rule)
 	data, err := json.MarshalIndent(rule, "", "  ")
@@ -276,7 +282,8 @@ func RememberApproved(zspDir string, p PendingApproval, ttl time.Duration, by st
 	return &rule, nil
 }
 
-// ListRememberedRules returns the correctly signed rules, expired ones included, newest first.
+// ListRememberedRules returns the correctly signed rules, expired ones included, newest first. Being
+// listed permits nothing: whatever matches a rule also checks ruleApproved.
 func ListRememberedRules(zspDir string) ([]RememberedRule, error) {
 	if zspDir == "" {
 		zspDir = ResolveZSPDir()
@@ -325,7 +332,7 @@ func MatchRememberedRule(zspDir, command, workspace string, shell ...string) *Re
 	}
 	ws := canonicalBatchWorkspace(workspace)
 	for _, r := range rules {
-		if r.Session != "" || r.Command != command || r.Workspace != ws || r.Shell != batchShell(shell) || !time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxRememberTTL {
+		if r.Session != "" || r.Command != command || r.Workspace != ws || r.Shell != batchShell(shell) || !time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxRememberTTL || !ruleApproved(r) {
 			continue
 		}
 		files, err := PinnedFiles(command, workspace)

@@ -32,6 +32,10 @@ func mcpDevOverrideActive() bool {
 	if !version.DevOverridesAllowed() {
 		return false
 	}
+	// In passkey mode an environment variable opens nothing.
+	if passkeys, _ := approvalPasskeys(); passkeys {
+		return false
+	}
 	raw := strings.TrimSpace(os.Getenv("BAP_DEV_OVERRIDE"))
 	if raw == "" {
 		raw = strings.TrimSpace(os.Getenv("BAP_DEV_MODE"))

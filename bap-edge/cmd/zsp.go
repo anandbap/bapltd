@@ -14,6 +14,7 @@ import (
 	"bap-edge/internal/audit"
 	"bap-edge/internal/authz"
 	"bap-edge/internal/config"
+	"bap-edge/internal/passkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 )
@@ -485,10 +486,23 @@ func RunZSP(args []string) error {
 			return fmt.Errorf("--max-uses must be at least 1")
 		}
 		delegationType := "human_interactive_prompt"
-		if *oobApproveFlag {
-			// BAP-926: the flag alone proves nothing. A human must answer a fresh one-time challenge on a real terminal.
+		var approvalRecord *passkey.Record
+		// confirm asks the person: a passkey in passkey mode, the typed code otherwise.
+		confirm := func() error {
+			if passkeys, _ := approvalPasskeys(); passkeys {
+				rec, err := confirmByPasskey(sessionID, actions, resources, "", *ttlFlag)
+				approvalRecord = rec
+				return err
+			}
 			if !humanApprovalChallenge(sessionID, actions, resources, *goalFlag) {
 				return fmt.Errorf("%w: interactive human approval challenge failed or no terminal is attached", authz.ErrHighRiskApprovalRequired)
+			}
+			return nil
+		}
+		if *oobApproveFlag {
+			// BAP-926: the flag alone proves nothing. A human must answer on a real terminal or with their passkey.
+			if err := confirm(); err != nil {
+				return err
 			}
 			delegationType = "human_interactive_oob"
 		}
@@ -506,39 +520,19 @@ func RunZSP(args []string) error {
 			}
 		}
 		var pendingReq *authz.PendingApproval
-		grant, _, err := authz.SubmitTaskEnvelopeWithDelegation(
-			authz.ResolveZSPDir(),
-			sessionID,
-			clientType,
-			*missionFlag,
-			*goalFlag,
-			*promptFlag,
-			actions,
-			resources,
-			*authByFlag,
-			delegationType,
-			maxUses,
-			*ttlFlag,
-			requestingSessionID,
-		)
+		submit := func(delegation string) (*types.TaskGrant, *types.TaskAuthorizationEnvelope, error) {
+			if approvalRecord != nil && delegation == "human_interactive_oob" {
+				return authz.SubmitTaskEnvelopeWithRecord(authz.ResolveZSPDir(), sessionID, clientType, *missionFlag, *goalFlag,
+					*promptFlag, actions, resources, *authByFlag, *approvalRecord, maxUses, *ttlFlag, requestingSessionID)
+			}
+			return authz.SubmitTaskEnvelopeWithDelegation(authz.ResolveZSPDir(), sessionID, clientType, *missionFlag, *goalFlag,
+				*promptFlag, actions, resources, *authByFlag, delegation, maxUses, *ttlFlag, requestingSessionID)
+		}
+		grant, _, err := submit(delegationType)
 		if err != nil && errors.Is(err, authz.ErrHighRiskApprovalRequired) && isTerminal(os.Stdin) {
 			fmt.Fprintf(os.Stderr, "\n[BAP HITL ESCALATION] %v\n", err)
-			if humanApprovalChallenge(sessionID, actions, resources, *goalFlag) {
-				grant, _, err = authz.SubmitTaskEnvelopeWithDelegation(
-					authz.ResolveZSPDir(),
-					sessionID,
-					clientType,
-					*missionFlag,
-					*goalFlag,
-					*promptFlag,
-					actions,
-					resources,
-					*authByFlag,
-					"human_interactive_oob",
-					maxUses,
-					*ttlFlag,
-					requestingSessionID,
-				)
+			if confirm() == nil {
+				grant, _, err = submit("human_interactive_oob")
 			}
 		}
 		// A human already approved an earlier request and its grant is still live and covers this ask:
@@ -655,8 +649,8 @@ func RunZSP(args []string) error {
 
 	case "policy-sign":
 		// BAP-925: install an administrator permission-policy override, HMAC-signed with the PEP secret.
-		if strings.TrimSpace(os.Getenv("BAP_IN_BROKER")) != "" {
-			return fmt.Errorf("%w: policy-sign is a human-operator action and cannot run inside an agent session", authz.ErrHighRiskApprovalRequired)
+		if err := refuseAgentContext("policy-sign is a human-operator action and cannot run inside an agent session"); err != nil {
+			return err
 		}
 		fs := flag.NewFlagSet("zsp policy-sign", flag.ContinueOnError)
 		fileFlag := fs.String("file", "", "Permission policy JSON to validate, sign and install")
@@ -666,7 +660,23 @@ func RunZSP(args []string) error {
 		if strings.TrimSpace(*fileFlag) == "" {
 			return fmt.Errorf("--file is required")
 		}
-		if err := authz.InstallSignedPermissionPolicy(authz.ResolveZSPDir(), *fileFlag); err != nil {
+		if passkeys, _ := approvalPasskeys(); passkeys {
+			// What is signed and what is installed are the same bytes.
+			data, err := os.ReadFile(*fileFlag)
+			if err != nil {
+				return err
+			}
+			if _, err := authz.ParsePermissionPolicy(data); err != nil {
+				return err
+			}
+			rec, err := confirmStatement("policy:install", "workstation", authz.PolicyStatement(data))
+			if err != nil {
+				return err
+			}
+			if err := authz.InstallApprovedPermissionPolicy(authz.ResolveZSPDir(), data, *rec); err != nil {
+				return err
+			}
+		} else if err := authz.InstallSignedPermissionPolicy(authz.ResolveZSPDir(), *fileFlag); err != nil {
 			return err
 		}
 		fmt.Printf("[BAP ZERO-TRUST] Permission policy validated, signed and installed in %s\n", authz.ResolveZSPDir())

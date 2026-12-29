@@ -58,8 +58,22 @@ approvals are decided on the control plane with an administrator credential or O
 passkeys for gateway write approvals out of scope. Policy exceptions an administrator signs reach the
 machine in the signed bundle and need no passkey here.
 
+## How passkey mode reads what was saved
+
+A rule, auto-approve window, developer override, trusted folder, allowed host or installed policy
+keeps the signed record. Each use verifies it and compares it with what is saved, so one that was
+written by hand, or made before passkey mode, is ignored.
+
+Also in passkey mode:
+
+- `BAP_DEV_OVERRIDE`, `BAP_DEV_MODE` and `dev_override` in `bap-config.json` do nothing.
+- Writable folders saved in a boundary profile (`extra_write`) are ignored: no command approves them.
+- Rules, trust, hosts and policies approved before the switch must be approved again.
+
 ## Not covered by any of the above
 
+- The record does not sign a rule's shell or the script contents it pins, or a session trust's
+  session.
 - Test builds tagged `headlessstepup` let `BAP_STEPUP_DECISION` answer for a person. Released builds
   do not.
 - A passkey record can be copied into another permit on the same machine until it expires, by someone

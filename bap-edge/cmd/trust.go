@@ -67,12 +67,19 @@ func RunTrust(args []string) error {
 	}
 
 	workspaceRoot := authz.GetWorkspaceRoot()
-	err = authz.GrantPermissionFor(workspaceRoot, *sessionIDFlag, absPath, scope, actionsList, *monthsFlag)
+	perm, err := authz.PlanPermission(workspaceRoot, *sessionIDFlag, absPath, scope, actionsList, *monthsFlag)
 	if err != nil {
 		return fmt.Errorf("failed to grant permission: %w", err)
 	}
+	if perm.Approval, err = confirmStatement("trust:grant", perm.Path, authz.PermissionStatement(perm, scope, workspaceRoot)); err != nil {
+		return fmt.Errorf("failed to grant permission: %w", err)
+	}
+	if err := authz.SavePermission(workspaceRoot, perm); err != nil {
+		return fmt.Errorf("failed to grant permission: %w", err)
+	}
 	if scope == "session" && *sessionIDFlag != "default" && *sessionIDFlag != "" {
-		_ = authz.GrantPermission(workspaceRoot, "default", absPath, scope, actionsList)
+		perm.SessionID = "default"
+		_ = authz.SavePermission(workspaceRoot, perm)
 	}
 
 	if *jsonFlag {
