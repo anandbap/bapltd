@@ -177,7 +177,7 @@ func TestApproveStillRefusedInAgentContext(t *testing.T) {
 func TestNoEnrolledKeySaysWhereToEnroll(t *testing.T) {
 	_, p := usePasskeyApproval(t)
 	authz.ApprovalPolicy = func() (string, []passkey.Key) { return "passkey", nil }
-	if err := decide(p.ID); err == nil || !strings.Contains(err.Error(), "/my/passkeys") {
+	if err := decide(p.ID); err == nil || !strings.Contains(err.Error(), "bapedge passkey enroll") {
 		t.Fatal(err)
 	}
 }

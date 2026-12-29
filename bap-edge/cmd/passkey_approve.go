@@ -125,7 +125,7 @@ func obtainApproval(ctx context.Context, req passkey.Request) (passkey.Record, e
 	_, keys := approvalPasskeys()
 	server := approvalServerURL()
 	if len(keys) == 0 {
-		return none, fmt.Errorf("you have no passkey this machine knows of: add one at %s/my/passkeys, run `bapedge sync`, then approve again", server)
+		return none, fmt.Errorf("you have no passkey this machine knows of: run `bapedge passkey enroll`, have it confirmed at %s/agents, run `bapedge sync`, then approve again", server)
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

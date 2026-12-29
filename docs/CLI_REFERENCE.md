@@ -574,6 +574,12 @@ Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes
 |---|---|---|
 | `bapedge mysessions` | | Opens a one-time link, good for one minute, to a read-only page of this machine's sessions: actions and outcomes, never prompts or replies. Needs `bapedge identity serve` running; it does not start it. It proves the machine, not the person. |
 
+#### `bapedge passkey`
+
+| Command | Arguments / Flags | Description |
+|---|---|---|
+| `bapedge passkey enroll` | | Opens a one-time page, good for one minute, to add your approval passkey, using the workstation credential. The first passkey added this way approves nothing until an administrator confirms its code under Passkeys on the `/agents` page; then run `bapedge sync`. |
+
 #### `bapedge heal`
 
 Repairs what BAP itself left broken. Other components print `HEAL-nnn: <problem>` and tell you to run it.

@@ -68,6 +68,7 @@ Identity & Central Control Plane:
   config       View or update central control plane and gateway host URLs
   policy-setting Print an effective control-plane-managed setting (prompt-capture)
   history      Show what happened in agent sessions: what BAP allowed, held and blocked, with suggestions
+  passkey      Add your approval passkey: bapedge passkey enroll
   mysessions   Open this machine's sessions in the browser (needs the identity service)
   verify-log   Verify cryptographic integrity and anti-tamper hash-chain of local audit log
   version      Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
@@ -451,6 +452,11 @@ func main() {
 	case "session-end":
 		if err := cmd.RunSessionEnd(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error ending session: %v\n", err)
+			os.Exit(1)
+		}
+	case "passkey":
+		if err := cmd.RunPasskey(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 	case "mysessions":

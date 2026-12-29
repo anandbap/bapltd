@@ -50,6 +50,11 @@ type Credential struct {
 	SignCount      uint32     `json:"sign_count"`
 	BackupEligible bool       `json:"backup_eligible"`
 	BackedUp       bool       `json:"backed_up"`
+	// AwaitingAdmin holds back a passkey that only a workstation vouched for: a program on that
+	// machine could have made it. It approves nothing until an administrator confirms it.
+	AwaitingAdmin bool   `json:"awaiting_admin,omitempty"`
+	Workstation   string `json:"workstation,omitempty"` // where the enrollment link came from
+	ConfirmedBy   string `json:"confirmed_by,omitempty"`
 }
 
 // PendingRequest is one approval request and its outcome.
@@ -106,20 +111,41 @@ func (s *Store) Add(c Credential) error {
 	if _, ok := s.credentials[name]; ok {
 		return ErrDuplicate
 	}
-	if len(s.keysLocked(c.User)) >= maxKeysPerUser {
+	held := 0 // waiting ones count too
+	for _, other := range s.credentials {
+		if other.RevokedAt == nil && strings.EqualFold(other.User, c.User) {
+			held++
+		}
+	}
+	if held >= maxKeysPerUser {
 		return ErrTooMany
 	}
 	stored := copyCredential(&c)
 	stored.CreatedAt = s.now()
-	stored.RevokedAt, stored.LastUsedAt, stored.RevokedBy = nil, nil, ""
+	stored.RevokedAt, stored.LastUsedAt, stored.RevokedBy, stored.ConfirmedBy = nil, nil, "", ""
 	s.credentials[name] = &stored
+	return nil
+}
+
+// Confirm lets a waiting passkey approve.
+func (s *Store) Confirm(credentialID []byte, by string) error {
+	if strings.TrimSpace(by) == "" {
+		return ErrDeciderMissing
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.credentials[credentialName(credentialID)]
+	if !ok || c.RevokedAt != nil || !c.AwaitingAdmin {
+		return ErrNotFound
+	}
+	c.AwaitingAdmin, c.ConfirmedBy = false, by
 	return nil
 }
 
 func (s *Store) keysLocked(user string) []Key {
 	var out []Key
 	for _, c := range s.credentials {
-		if c.RevokedAt == nil && strings.EqualFold(c.User, user) {
+		if c.RevokedAt == nil && !c.AwaitingAdmin && strings.EqualFold(c.User, user) {
 			out = append(out, copyCredential(c).Key)
 		}
 	}
@@ -127,7 +153,7 @@ func (s *Store) keysLocked(user string) []Key {
 	return out
 }
 
-// KeysFor returns a person's passkeys that are not revoked.
+// KeysFor returns a person's passkeys that can approve: neither revoked nor waiting.
 func (s *Store) KeysFor(user string) []Key {
 	s.mu.Lock()
 	defer s.mu.Unlock()

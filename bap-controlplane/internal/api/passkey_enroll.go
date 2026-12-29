@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +69,17 @@ func (s *Server) registerPasskeyRoutes() {
 	s.mux.HandleFunc("/api/v1/admin/passkeys", s.requireAdminAuth(s.handleAdminPasskeys))
 	s.mux.HandleFunc("/api/v1/admin/passkeys/revoke", s.requireAdminAuth(s.handleAdminPasskeyRevoke))
 	s.mux.HandleFunc("/api/v1/admin/passkeys/reset", s.requireAdminAuth(s.handleAdminPasskeyReset))
+	s.mux.HandleFunc("/api/v1/admin/passkeys/confirm", s.requireAdminAuth(s.handleAdminPasskeyConfirm))
+	s.mux.HandleFunc(passkeyLinkPath, s.handlePasskeyLink)
+	s.mux.HandleFunc(passkeyEnrollPage, s.handlePasskeyEnrollLink)
+}
+
+// passkeyFingerprint is the short code a person and the administrator compare, so that the passkey
+// confirmed is the one the person made and not one a program added beside it.
+func passkeyFingerprint(credentialID []byte) string {
+	sum := sha256.Sum256(credentialID)
+	code := strings.ToUpper(hex.EncodeToString(sum[:4]))
+	return code[:4] + "-" + code[4:]
 }
 
 // passkeyRP is the site passkeys are bound to, taken from the address the control plane is known
@@ -106,6 +118,11 @@ func (s *Server) personSignedIn(r *http.Request) (string, bool) {
 
 // personPost admits a signed-in person's POST from this site's own page.
 func (s *Server) personPost(w http.ResponseWriter, r *http.Request) (email, rpID, origin string, ok bool) {
+	return s.pagePost(w, r, s.personSignedIn)
+}
+
+// pagePost is personPost with a say in who counts.
+func (s *Server) pagePost(w http.ResponseWriter, r *http.Request, who func(*http.Request) (string, bool)) (email, rpID, origin string, ok bool) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
@@ -115,7 +132,7 @@ func (s *Server) personPost(w http.ResponseWriter, r *http.Request) (email, rpID
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	email, signedIn := s.personSignedIn(r)
+	email, signedIn := who(r)
 	if !signedIn {
 		writeError(w, http.StatusUnauthorized, "Sign in first")
 		return
@@ -147,8 +164,18 @@ func credentialIDs(keys []passkey.Key) []string {
 	return out
 }
 
+// enrollPost admits whoever may add a passkey, and says which workstation vouched, if one did.
+func (s *Server) enrollPost(w http.ResponseWriter, r *http.Request) (email, rpID, origin, workstation string, ok bool) {
+	email, rpID, origin, ok = s.pagePost(w, r, func(r *http.Request) (string, bool) {
+		who, from, ok := s.enroller(r)
+		workstation = from
+		return who, ok
+	})
+	return
+}
+
 func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
-	email, rpID, _, ok := s.personPost(w, r)
+	email, rpID, _, _, ok := s.enrollPost(w, r)
 	if !ok {
 		return
 	}
@@ -177,7 +204,7 @@ func addKeyChallenge(challenge, attestation []byte) []byte {
 }
 
 func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
-	email, rpID, origin, ok := s.personPost(w, r)
+	email, rpID, origin, workstation, ok := s.enrollPost(w, r)
 	if !ok {
 		return
 	}
@@ -210,7 +237,10 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	// A sign-in alone adds the first passkey. After that, one of the person's passkeys must agree.
-	if keys := s.passkeys.KeysFor(email); len(keys) > 0 {
+	// A workstation alone adds it too, but it waits for an administrator.
+	keys := s.passkeys.KeysFor(email)
+	waiting := workstation != "" && len(keys) == 0
+	if len(keys) > 0 {
 		if err := checkExisting(req.Existing, keys, addKeyChallenge(state.Challenge, attested)); err != nil {
 			s.auditPasskey(email, "passkey.enroll", "add a passkey", "DENY", err.Error())
 			writeError(w, http.StatusForbidden, "Confirm with a passkey you already have, or ask an administrator to reset yours")
@@ -222,14 +252,20 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		SignCount:      made.SignCount,
 		BackupEligible: made.BackupEligible,
 		BackedUp:       made.BackedUp,
+		AwaitingAdmin:  waiting,
+		Workstation:    workstation,
 	})
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
+	status := "enrolled"
+	if waiting {
+		status = "waiting"
+	}
 	s.auditPasskey(email, "passkey.enroll", "enrolled passkey "+base64.RawURLEncoding.EncodeToString(made.CredentialID), "ALLOW",
-		fmt.Sprintf("backup_eligible=%t backed_up=%t", made.BackupEligible, made.BackedUp))
-	writeJSON(w, http.StatusOK, map[string]any{"status": "enrolled"})
+		fmt.Sprintf("status=%s workstation=%q backup_eligible=%t backed_up=%t", status, workstation, made.BackupEligible, made.BackedUp))
+	writeJSON(w, http.StatusOK, map[string]any{"status": status, "fingerprint": passkeyFingerprint(made.CredentialID)})
 }
 
 func checkExisting(answer *browserAssertion, keys []passkey.Key, challenge []byte) error {
@@ -262,7 +298,32 @@ func (s *Server) handleAdminPasskeys(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"passkeys": s.passkeys.List()})
+	type listed struct {
+		passkey.Credential
+		Fingerprint string `json:"fingerprint"`
+	}
+	out := []listed{}
+	for _, c := range s.passkeys.List() {
+		out = append(out, listed{c, passkeyFingerprint(c.CredentialID)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"passkeys": out})
+}
+
+func (s *Server) handleAdminPasskeyConfirm(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CredentialID []byte `json:"credential_id"`
+	}
+	if r.Method != http.MethodPost || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&req) != nil || len(req.CredentialID) == 0 {
+		writeError(w, http.StatusBadRequest, "POST a credential_id")
+		return
+	}
+	by := s.adminName(r)
+	if err := s.passkeys.Confirm(req.CredentialID, by); err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.auditPasskey(by, "passkey.confirm", "confirmed passkey "+base64.RawURLEncoding.EncodeToString(req.CredentialID), "UPDATED", "Passkey confirmed by an administrator")
+	writeJSON(w, http.StatusOK, map[string]any{"status": "confirmed"})
 }
 
 func (s *Server) handleAdminPasskeyRevoke(w http.ResponseWriter, r *http.Request) {
@@ -304,11 +365,12 @@ var myPasskeysPage = template.Must(template.New("passkeys").Parse(`<!DOCTYPE htm
 <style>` + pageStyle + `</style></head><body>
 <h1>My passkeys</h1>
 {{if .Problem}}<p>{{.Problem}}</p>
-{{else if not .Email}}<p>Sign in to add a passkey.</p><ul>{{range .Providers}}<li><a href="/my/signin?provider={{.}}&amp;next=/my/passkeys">Sign in with {{.}}</a></li>{{end}}</ul>
-{{else}}<p>Signed in as {{.Email}}.</p>
-<table><tr><th>Added</th><th>Last used</th><th>Synced</th></tr>
-{{range .Keys}}<tr><td>{{.CreatedAt.Format "2006-01-02 15:04 MST"}}</td><td>{{with .LastUsedAt}}{{.Format "2006-01-02 15:04 MST"}}{{else}}never{{end}}</td><td>{{if .BackedUp}}yes{{else}}no{{end}}</td></tr>
-{{else}}<tr><td colspan="3">No passkeys yet.</td></tr>{{end}}</table>
+{{else if not .Email}}<p>To add a passkey, run <code>bapedge passkey enroll</code> on your workstation{{if .Providers}}, or sign in{{end}}.</p><ul>{{range .Providers}}<li><a href="/my/signin?provider={{.}}&amp;next=/my/passkeys">Sign in with {{.}}</a></li>{{end}}</ul>
+{{else}}<p>Passkeys of {{.Email}}.</p>
+<table><tr><th>Code</th><th>Status</th><th>Added</th><th>Last used</th><th>Synced</th></tr>
+{{range .Keys}}<tr><td><code>{{.Fingerprint}}</code></td><td>{{if .AwaitingAdmin}}waiting for an administrator{{else}}active{{end}}</td><td>{{.CreatedAt.Format "2006-01-02 15:04 MST"}}</td><td>{{with .LastUsedAt}}{{.Format "2006-01-02 15:04 MST"}}{{else}}never{{end}}</td><td>{{if .BackedUp}}yes{{else}}no{{end}}</td></tr>
+{{else}}<tr><td colspan="5">No passkeys yet.</td></tr>{{end}}</table>
+<p>A passkey that is waiting is confirmed under Passkeys on the <a href="/agents#passkeys">Roles &amp; approvals</a> page. Check that the code matches.</p>
 <p><button id="enroll">Add a passkey</button></p><p id="status" role="status"></p>
 <script src="/passkey.js"></script>{{end}}
 </body></html>`))
@@ -321,12 +383,16 @@ func (s *Server) handleMyPasskeys(w http.ResponseWriter, r *http.Request) {
 	data := map[string]any{"Providers": s.signInProviders()}
 	if _, _, err := s.passkeyRP(); err != nil {
 		data["Problem"] = err.Error()
-	} else if email, ok := s.personSignedIn(r); ok {
+	} else if email, _, ok := s.enroller(r); ok {
 		data["Email"] = email
-		var mine []passkey.Credential
+		type row struct {
+			passkey.Credential
+			Fingerprint string
+		}
+		var mine []row
 		for _, c := range s.passkeys.List() {
 			if c.RevokedAt == nil && strings.EqualFold(c.User, email) {
-				mine = append(mine, c)
+				mine = append(mine, row{c, passkeyFingerprint(c.CredentialID)})
 			}
 		}
 		data["Keys"] = mine

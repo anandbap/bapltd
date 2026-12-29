@@ -54,6 +54,8 @@ async function refresh() {
   try {
     const next = await api("/api/v1/admin/agents/overview");
     next.access = (await api("/api/v1/access-requests")).requests;
+    next.passkeys = (await api("/api/v1/admin/passkeys")).passkeys;
+    next.approval_mode = (await api("/api/v1/admin/policy/settings")).approval_mode || "typed_code";
     if (unreachable) { unreachable = false; showError(""); }
     const text = JSON.stringify(next);
     if (text !== last) { state = next; render(); last = text; }
@@ -271,10 +273,22 @@ const roleDetails = r => [["Role", r.name], ["May be asked for by", who(r)], ["O
 const ruleDetails = r => [["Role", r.agent_type], ["Action", el("code", "", r.action)], ["Resource", el("code", "", r.resource)],
   ["Until", day(r.until)], ["Status", lasting(r)]];
 
+const passkeyState = k => k.revoked_at ? "revoked" : k.awaiting_admin ? "waiting" : "active";
+const passkeyActions = k => {
+  const send = (what, question) => async () => {
+    if (confirm(question)) await api("/api/v1/admin/passkeys/" + what, {credential_id: k.credential_id});
+  };
+  if (passkeyState(k) === "revoked") return [];
+  if (passkeyState(k) === "active") return [button("Revoke", "danger", send("revoke", "Revoke passkey " + k.fingerprint + " of " + k.user + "?"))];
+  return [button("Confirm", "primary", send("confirm", "Only confirm if " + k.user + " sees the code " + k.fingerprint + " on their own screen. Confirm it?")),
+    button("Reject", "danger", send("revoke", "Reject passkey " + k.fingerprint + " of " + k.user + "?"))];
+};
+
 /* ---- the views: each is columns over rows; a tab may replace any part of its view ---- */
 const col = (head, sort, cell) => ({head, sort, cell: cell || sort});
 const only = test => rows => () => rows().filter(test);
 const requests = () => state.requests, access = () => state.access, agents = () => state.agents, calls = () => state.calls;
+const passkeys = () => state.passkeys;
 
 const VIEWS = {
   attention: {
@@ -380,6 +394,20 @@ const VIEWS = {
     tabs: [{id: "all", label: "All", rows: calls}, {id: "refused", label: "Refused", rows: only(c => !c.allowed)(calls)},
       {id: "allowed", label: "Allowed", rows: only(c => c.allowed)(calls)}],
   },
+  passkeys: {
+    title: "Passkeys", hint: "Who can approve with a passkey. One added from a laptop waits here until you confirm its code with its owner.",
+    key: k => k.credential_id, empty: "No passkeys. A person adds one with `bapedge passkey enroll`.", name: k => k.user,
+    cols: [col("Person", k => k.user), col("Code", k => k.fingerprint, k => el("code", "", k.fingerprint)),
+      col("Status", passkeyState, k => pill(passkeyState(k), {active: "ok", waiting: "warn", revoked: "no"}[passkeyState(k)])),
+      col("Added", k => k.created_at, k => time(k.created_at))],
+    sort: {col: 3, dir: -1}, actions: passkeyActions,
+    text: k => [k.user, k.fingerprint, passkeyState(k)].join(" "),
+    details: k => [["Person", k.user], ["Code", k.fingerprint], ["Status", passkeyState(k)], ["Added", time(k.created_at)],
+      ["Added from", k.workstation ? hostName(k.workstation) : "a sign-in"], ["Confirmed by", k.confirmed_by || ""], ["Revoked by", k.revoked_by || ""]],
+    tabs: [{id: "waiting", label: "Needs decision", rows: only(k => passkeyState(k) === "waiting")(passkeys)},
+      {id: "active", label: "Active", rows: only(k => passkeyState(k) === "active")(passkeys)},
+      {id: "all", label: "All", rows: passkeys}],
+  },
   enroll: {title: "Enroll a laptop", hint: "A one-time code for someone who cannot use company sign-in."},
   settings: {title: "Settings", hint: "Who may enroll and ask."},
 };
@@ -393,7 +421,8 @@ let shown = [];
 
 function counts() {
   return {attention: attention().length, programs: state.requests.filter(q => q.status === "pending").length,
-    agents: state.agents.filter(a => a.status === "active").length, access: state.access.filter(waiting).length};
+    agents: state.agents.filter(a => a.status === "active").length, access: state.access.filter(waiting).length,
+    passkeys: state.passkeys.filter(k => passkeyState(k) === "waiting").length};
 }
 
 // The same menu, in the same order, as the dashboard's: its pages are links, this page's are buttons.
@@ -561,6 +590,7 @@ function render() {
   $("mode").textContent = state.enforce ? "Blocking anything no rule allows" : "Watch mode: nothing is blocked";
   $("mode").className = "badge " + (state.enforce ? "enforce" : "watch");
   $("toggle").textContent = state.enforce ? "Switch to watch mode" : "Start blocking";
+  $("approvalmode").value = state.approval_mode;
   $("who").replaceChildren(signin().email ? document.createTextNode("Signed in as " + signin().email)
     : signin().on ? signInLink("Sign in with your identity provider") : "");
   if (!typing) {
@@ -596,6 +626,13 @@ const saveTrust = enforce => act(async () => {
   typing = false;
 });
 $("nets").oninput = $("proxies").oninput = () => { typing = true; };
+$("approvalmode").onchange = () => {
+  const mode = $("approvalmode").value;
+  const question = mode === "passkey" ? "Require a passkey for every approval, on every machine? A person without one cannot approve."
+    : "Go back to typed codes for every machine?";
+  if (!confirm(question)) { $("approvalmode").value = state.approval_mode; return; }
+  act(() => api("/api/v1/admin/policy/settings", {approval_mode: mode}));
+};
 $("neton").onchange = () => saveTrust($("neton").checked);
 $("netform").onsubmit = e => { e.preventDefault(); saveTrust($("neton").checked); };
 
