@@ -300,5 +300,5 @@ func (s *Server) signInState(r *http.Request) map[string]any {
 	if who, ok := s.signedIn(r); ok && who.Role == roleAdmin {
 		email = who.Email
 	}
-	return map[string]any{"on": adminSignInOn() && len(s.signInProviders()) > 0, "email": email}
+	return map[string]any{"on": s.adminSignInOn() && len(s.signInProviders()) > 0, "email": email}
 }

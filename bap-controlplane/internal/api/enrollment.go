@@ -11,6 +11,7 @@ import (
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/policy"
+	"bap-controlplane/internal/tenancy"
 )
 
 // enrollingAsset is the asset id a registration will be bound to.
@@ -49,15 +50,19 @@ func (s *Server) finishDeviceSignIn(w http.ResponseWriter, r *http.Request, stat
 	http.Redirect(w, r, "/device/success?"+url.Values{"user_email": {session.UserEmail}, "provider": {session.Provider}}.Encode(), http.StatusSeeOther)
 }
 
-// The routes a Realm administrator places machines with.
+// The tenancy routes. The first two are Enclave-scoped: every other admin route needs a Realm role.
 func (s *Server) registerTenancyRoutes() {
-	s.mux.HandleFunc("/api/v1/tenancy", s.requireAdminAuth(s.handleTenancy))
+	s.mux.HandleFunc("/api/v1/tenancy", s.requireTenancyRole(s.handleTenancy))
+	s.mux.HandleFunc("/api/v1/tenancy/layer", s.requireTenancyRole(s.handleLayer))
+	s.mux.HandleFunc("/api/v1/tenancy/exceptions", s.requireAdminAuth(s.handleAddException))
+	s.mux.HandleFunc("/api/v1/tenancy/exceptions/revoke", s.requireAdminAuth(s.handleRevokeException))
+	s.mux.HandleFunc("/api/v1/tenancy/enclaves/admins", s.requireAdminAuth(s.handleEnclaveRoles))
 	s.mux.HandleFunc("/api/v1/tenancy/enclaves", s.requireAdminAuth(s.handleAddEnclave))
 	s.mux.HandleFunc("/api/v1/tenancy/enclaves/groups", s.requireAdminAuth(s.handleEnclaveGroups))
 	s.mux.HandleFunc("/api/v1/tenancy/machines", s.requireAdminAuth(s.handleMoveMachine))
 }
 
-func (s *Server) handleTenancy(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleTenancy(w http.ResponseWriter, r *http.Request, c tenancyCaller) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
@@ -67,6 +72,7 @@ func (s *Server) handleTenancy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	enclaves = slices.DeleteFunc(enclaves, func(n tenancy.Node) bool { return !c.reads(n) })
 	writeJSON(w, http.StatusOK, map[string]any{"realm": s.tenancy.Realm(), "enclaves": enclaves})
 }
 
@@ -83,10 +89,10 @@ func tenancyRequest(w http.ResponseWriter, r *http.Request, out any) bool {
 	return true
 }
 
-func (s *Server) recordTenancyChange(what string) {
+func (s *Server) recordTenancyChange(r *http.Request, what string) {
 	if s.auditStore != nil {
 		_, _ = s.auditStore.Ingest([]audit.Event{{
-			Source: "controlplane-admin", Executable: "TENANCY", FullCommand: what, Decision: "allowed",
+			Source: "controlplane-admin", Executable: "TENANCY", FullCommand: what, Decision: "allowed", UserEmail: s.adminName(r),
 			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
 		}})
 	}
@@ -122,7 +128,7 @@ func (s *Server) handleAddEnclave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.recordTenancyChange(fmt.Sprintf("add enclave %q groups %q", node.Name, req.Groups))
+	s.recordTenancyChange(r, fmt.Sprintf("add enclave %q groups %q", node.Name, req.Groups))
 	writeJSON(w, http.StatusCreated, map[string]any{"id": node.ID, "name": node.Name, "groups": req.Groups})
 }
 
@@ -142,7 +148,7 @@ func (s *Server) handleEnclaveGroups(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.recordTenancyChange(fmt.Sprintf("enclave %q groups %q", req.Enclave, req.Groups))
+	s.recordTenancyChange(r, fmt.Sprintf("enclave %q groups %q", req.Enclave, req.Groups))
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "groups": req.Groups})
 }
 
@@ -170,7 +176,7 @@ func (s *Server) handleMoveMachine(w http.ResponseWriter, r *http.Request) {
 	for _, instance := range s.policyStore.InstancesOf(req.Asset) {
 		s.registry.SetTenancy(instance, s.tenancy.Realm().ID, id)
 	}
-	s.recordTenancyChange(fmt.Sprintf("move machine %q to enclave %q", req.Asset, req.Enclave))
+	s.recordTenancyChange(r, fmt.Sprintf("move machine %q to enclave %q", req.Asset, req.Enclave))
 	m, _ := s.tenancy.Membership(req.Asset)
 	writeJSON(w, http.StatusOK, m)
 }

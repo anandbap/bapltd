@@ -3232,7 +3232,8 @@
   function unlockSignedIn() {
     fetch('/admin/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
       if (!me) { updateAdminUI(false); return; }
-      S.viewer = me.role !== 'admin';
+      // Enclave roles have no dashboard views yet; the server refuses them the Realm's data.
+      S.viewer = me.role !== 'realm-admin';
       S.signedIn = !S.viewer;
       $('who').textContent = me.email ? 'Signed in as ' + me.email : '';
       updateAdminUI(S.signedIn);

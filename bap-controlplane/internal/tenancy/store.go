@@ -27,6 +27,9 @@ type Node struct {
 	Name   string `json:"name,omitempty"`
 	// Groups are the identity-provider groups whose members enroll into this Enclave.
 	Groups []string `json:"groups,omitempty"`
+	// AdminGroups and ViewerGroups are the groups whose members administer or view this Enclave.
+	AdminGroups  []string `json:"admin_groups,omitempty"`
+	ViewerGroups []string `json:"viewer_groups,omitempty"`
 }
 
 // Membership is which Enclave a machine belongs to. Version rises with every move, so an old record
