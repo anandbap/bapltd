@@ -79,6 +79,8 @@ type execContext struct {
 	zspApprovalDetail   string // which rule or window, and who made it; empty for a per-request decision
 	manualRunRequired   bool
 	sandboxProfile      string // what was applied to the command that ran; empty if none ran
+	nativeTool          string // set for a tool call that is not a shell command
+	nativeTarget        string
 }
 
 type sessionRiskState struct {
@@ -966,6 +968,9 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		CallerHash:          ec.callerHash,
 	}
 	entry.LayerDecision = ec.commandLayerDecision(entry.PolicyDecision)
+	if ec.nativeTool != "" {
+		resp.LayerDecision = entry.LayerDecision
+	}
 	if ec.authorizerMS != nil {
 		entry.PolicyEvalMs = *ec.authorizerMS
 	}
@@ -1404,6 +1409,7 @@ func RunExec(args []string) {
 			ec.fullCommand = fmt.Sprintf("tool:%s %s", *toolNameFlag, *targetFlag)
 			ec.executable = strings.ToLower(*toolNameFlag)
 			ec.cmdArguments = *targetFlag
+			ec.nativeTool, ec.nativeTarget = *toolNameFlag, *targetFlag
 			action, res, escapes := authz.ResolveZSPActionAndResource("", "", "", *toolNameFlag, *targetFlag, wsRoot)
 
 			if *argumentCommand != "" && authz.IsConnectorTool(*toolNameFlag) {
