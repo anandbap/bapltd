@@ -31,18 +31,39 @@ func liveWindow() (bool, time.Time, string) { return authz.AutoApproveStatus(aut
 
 func rfc(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
-// approvalDetailFor names the rule or window that let a grant through without a fresh human decision,
-// and who made that earlier decision. A manual per-request approval has no detail here: its actor and
-// time are in the approval_approved event for the request. Empty when nothing was approved by rule.
+// approvalLookup finds the approved request that issued a grant, replaceable in tests.
+type approvalLookup func(grantID string) (authz.PendingApproval, bool)
+
+func liveApprovalLookup(grantID string) (authz.PendingApproval, bool) {
+	list, err := authz.ListPendingApprovals(authz.ResolveZSPDir())
+	if err != nil || grantID == "" {
+		return authz.PendingApproval{}, false
+	}
+	for _, p := range list {
+		if p.Status == "approved" && p.GrantID == grantID {
+			return p, true
+		}
+	}
+	return authz.PendingApproval{}, false
+}
+
+// approvalDetailFor says who let a grant through: the request and person for a one-time approval, or the
+// rule or window and who made that earlier decision. Empty when policy allowed it by itself, or when a
+// person's grant has no request behind it.
 //
+//	one-time-approval request=req-1 approved_by=anand decided=...
 //	session-pattern rule=session-ab12 scope="go test in bap-edge" approved_by=anand created=... expires=... request=req-1
 //	remembered-rule rule=... approved_by=... created=... expires=... request=...
 //	auto-approve-window opened_by=anand until=...
-func approvalDetailFor(g *types.TaskGrant, rules ruleLookup, window windowLookup) string {
+func approvalDetailFor(g *types.TaskGrant, rules ruleLookup, window windowLookup, approvals approvalLookup) string {
 	if g == nil {
 		return ""
 	}
 	switch approvalSourceFor(g) {
+	case "human":
+		if p, ok := approvals(g.GrantID); ok {
+			return fmt.Sprintf("one-time-approval request=%s approved_by=%s decided=%s", p.ID, cleanApprover(p.DecidedBy), rfc(p.DecidedAt))
+		}
 	case "session":
 		if r, ok := rules(g.RuleID); ok {
 			return fmt.Sprintf("session-pattern rule=%s scope=%q approved_by=%s created=%s expires=%s request=%s",

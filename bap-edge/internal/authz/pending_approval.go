@@ -48,7 +48,8 @@ type PendingApproval struct {
 	CreatedAt           time.Time `json:"created_at"`
 	ExpiresAt           time.Time `json:"expires_at"`
 	DecidedAt           time.Time `json:"decided_at,omitempty"`
-	GrantID             string    `json:"grant_id,omitempty"`
+	DecidedBy           string    `json:"decided_by,omitempty"`
+	GrantID            string    `json:"grant_id,omitempty"`
 	Command             string    `json:"command,omitempty"` // the shell command, empty for other requests
 	Workspace           string    `json:"workspace,omitempty"`
 	Shell               string    `json:"shell,omitempty"`
@@ -193,16 +194,17 @@ func (p *PendingApproval) CheckReviewed(reviewed PendingApproval) error {
 // out-of-band delegation) or denies a pending request. Callers must have already verified a human is
 // present (terminal one-time code); this function does not and must never be reachable by an agent.
 func DecidePendingApproval(zspDir, id string, approve bool) (*PendingApproval, *types.TaskGrant, error) {
-	return decidePendingApproval(zspDir, id, approve, nil)
+	return decidePendingApproval(zspDir, id, approve, "", nil)
 }
 
 // DecidePendingApprovalReviewed re-checks the exact human-reviewed snapshot
 // under the same lock used to decide and mint the grant.
-func DecidePendingApprovalReviewed(zspDir, id string, approve bool, reviewed PendingApproval) (*PendingApproval, *types.TaskGrant, error) {
-	return decidePendingApproval(zspDir, id, approve, &reviewed)
+// by names the person deciding, for the record.
+func DecidePendingApprovalReviewed(zspDir, id string, approve bool, by string, reviewed PendingApproval) (*PendingApproval, *types.TaskGrant, error) {
+	return decidePendingApproval(zspDir, id, approve, by, &reviewed)
 }
 
-func decidePendingApproval(zspDir, id string, approve bool, reviewed *PendingApproval) (*PendingApproval, *types.TaskGrant, error) {
+func decidePendingApproval(zspDir, id string, approve bool, by string, reviewed *PendingApproval) (*PendingApproval, *types.TaskGrant, error) {
 	if zspDir == "" {
 		zspDir = ResolveZSPDir()
 	}
@@ -223,7 +225,7 @@ func decidePendingApproval(zspDir, id string, approve bool, reviewed *PendingApp
 				return err
 			}
 		}
-		p.DecidedAt = time.Now().UTC()
+		p.DecidedAt, p.DecidedBy = time.Now().UTC(), by
 		if approve {
 			g, _, sErr := SubmitTaskEnvelopeWithDelegation(zspDir, p.SessionID, p.ClientType, p.Mission, p.Goal, p.Goal,
 				p.Actions, p.Resources, "", "human_interactive_oob", p.MaxUses, time.Duration(p.TTLSeconds)*time.Second, p.RequestingSessionID)

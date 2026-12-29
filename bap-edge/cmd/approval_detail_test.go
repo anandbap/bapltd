@@ -37,7 +37,7 @@ func TestApprovalDetailNamesTheRuleAndWhoMadeIt(t *testing.T) {
 			[]string{"auto-approve-window", "no longer open"}},
 	}
 	for _, c := range cases {
-		got := approvalDetailFor(c.grant, rules, c.window)
+		got := approvalDetailFor(c.grant, rules, c.window, noApproval)
 		for _, w := range c.want {
 			if !strings.Contains(got, w) {
 				t.Errorf("%s: detail %q is missing %q", c.name, got, w)
@@ -50,8 +50,30 @@ func TestApprovalDetailIsEmptyWhenNobodyApprovedByRule(t *testing.T) {
 	none := func(string) (authz.RememberedRule, bool) { return authz.RememberedRule{}, false }
 	shut := func() (bool, time.Time, string) { return false, time.Time{}, "" }
 	for _, g := range []*types.TaskGrant{nil, {}, {DelegationType: "human_interactive_oob"}} {
-		if got := approvalDetailFor(g, none, shut); got != "" {
+		if got := approvalDetailFor(g, none, shut, noApproval); got != "" {
 			t.Errorf("grant %+v: want no detail, got %q", g, got)
 		}
+	}
+}
+
+func noApproval(string) (authz.PendingApproval, bool) { return authz.PendingApproval{}, false }
+
+func TestOneTimeApprovalNamesTheRequestAndApprover(t *testing.T) {
+	at := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	approvals := func(id string) (authz.PendingApproval, bool) {
+		if id != "grant-1" {
+			return authz.PendingApproval{}, false
+		}
+		return authz.PendingApproval{ID: "req-9", DecidedBy: "anand", DecidedAt: at}, true
+	}
+	rules := func(string) (authz.RememberedRule, bool) { return authz.RememberedRule{}, false }
+	window := func() (bool, time.Time, string) { return false, time.Time{}, "" }
+
+	got := approvalDetailFor(&types.TaskGrant{GrantID: "grant-1", DelegationType: "human_interactive_oob"}, rules, window, approvals)
+	if want := "one-time-approval request=req-9 approved_by=anand decided=2026-12-28T10:00:00Z"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if other := approvalDetailFor(&types.TaskGrant{GrantID: "grant-2", DelegationType: "human_interactive_oob"}, rules, window, approvals); other != "" {
+		t.Fatalf("no request, no detail: %q", other)
 	}
 }
