@@ -509,6 +509,7 @@
         <a href="/agents#settings">Settings</a>
       </div>
       <div class="navgroup"><span>Administration</span>
+        <button id="navLayers" role="tab" aria-selected="false" type="button" title="Realm and Enclave levels, exceptions and what-if">Policy layers</button>
         <button id="navAdmin" role="tab" aria-selected="false" type="button">Policies &amp; approvals</button>
         <button id="navOBO" role="tab" aria-selected="false" type="button" title="STS &amp; On-Behalf-Of Delegation Tokens">STS &amp; OBO tokens <span class="badge-count" id="navOboCount">0</span></button>
       </div>
@@ -651,6 +652,39 @@
             <p>Deployment requires a validated draft and a simulation of that same draft. The fleet freeze state is preserved.</p>
             <button class="btn" id="policyDeploy" disabled>Deploy reviewed policy</button>
           </section>
+        </div>
+      </section>
+    </div>
+    <div id="viewLayers" role="tabpanel" aria-labelledby="navLayers" hidden>
+      <section class="panel">
+        <h1>Policy layers</h1>
+        <p class="cov-note">The level each control has for the Realm and each Enclave, who set it, and what a change would do. Nothing on this page saves.</p>
+        <div id="layLocked"><p>Sign in and use Live mode to see the policy layers.</p><button class="btn" id="layUnlock" type="button">Sign in as admin</button></div>
+        <div id="layWorkspace" hidden>
+          <p id="layStatus" role="status" aria-live="polite"></p>
+          <div style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start">
+            <nav aria-label="Realm and Enclaves" style="flex:0 0 200px">
+              <ul id="layTree" style="padding:0;margin:0"></ul>
+              <button class="btn" id="layRefresh" type="button">Refresh</button>
+            </nav>
+            <div style="flex:1 1 520px;min-width:0">
+              <h2 id="layHeading">Effective levels</h2>
+              <p><label>Machine <input id="layMachine" placeholder="asset id (optional)"></label>
+                <button class="btn" id="layMachineApply" type="button">Apply</button></p>
+              <div class="reg-table-wrap" id="layLevels"></div>
+              <h2>Exceptions</h2>
+              <div class="reg-table-wrap" id="layExceptions"></div>
+              <h2>What if</h2>
+              <form id="layWhatIf" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+                <label>Control <select id="layControl"></select></label>
+                <label>Change <select id="layTarget"></select></label>
+                <label>To <select id="layLevel"></select></label>
+                <button class="btn" type="submit">Try it</button>
+              </form>
+              <p id="layWhatIfStatus" role="status" aria-live="polite"></p>
+              <div class="reg-table-wrap" id="layProposed"></div>
+            </div>
+          </div>
         </div>
       </section>
     </div>
@@ -1065,6 +1099,7 @@
 
 <script src="/dashboard/discovery.js"></script>
 <script src="/dashboard/admin.js"></script>
+<script src="/dashboard/layers.js"></script>
 <script>
 (function () {
   'use strict';
@@ -1161,17 +1196,20 @@
   function applyRole() {
     var demo = S.mode === 'demo';
     var admin = !!S.adminActive, signedIn = admin || !!S.viewer;
-    var allowed = { Activity: signedIn || demo, Workstations: signedIn && !demo, Discovery: signedIn && !demo, Events: signedIn && !demo, OBO: admin && !demo, Admin: admin && !demo };
+    // An Enclave role has one page: the server refuses it the Realm's data.
+    var enclaveOnly = !!S.enclaveOnly && !demo, realm = signedIn && !enclaveOnly;
+    var allowed = { Activity: realm || demo, Workstations: realm && !demo, Discovery: realm && !demo, Events: realm && !demo, Layers: signedIn && !demo, OBO: admin && !demo, Admin: admin && !demo };
     var leave = false;
     Object.keys(allowed).forEach(function (name) {
       $('nav' + name).hidden = !allowed[name];
       if (!allowed[name] && name !== 'Activity' && !$('view' + name).hidden) leave = true;
     });
     $('agentsLink').hidden = $('policiesLink').hidden = !allowed.Admin;
-    $('mainViews').hidden = !allowed.Activity;
-    $('signInGate').hidden = allowed.Activity;
+    $('mainViews').hidden = !(allowed.Activity || allowed.Layers);
+    $('signInGate').hidden = allowed.Activity || allowed.Layers;
     if (!allowed.Activity) $('startDemo').hidden = true;
-    if (leave) switchView('activity');
+    if (enclaveOnly) { if ($('viewLayers').hidden) switchView('layers'); }
+    else if (leave) switchView('activity');
   }
 
   function updateAdminUI(active) {
@@ -1190,6 +1228,7 @@
     if (stLink) stLink.hidden = !active;
     document.querySelectorAll('[data-admin-control]').forEach(function (el) { el.hidden = !active; });
     if (window.BAPAdmin) window.BAPAdmin.authChanged();
+    if (window.BAPLayers) window.BAPLayers.authChanged();
   }
 
   function openAdminPopover() {
@@ -2865,6 +2904,7 @@
   function setMode() {
     if (window.BAPDiscovery) window.BAPDiscovery.authChanged();
     if (window.BAPAdmin) window.BAPAdmin.authChanged();
+    if (window.BAPLayers) window.BAPLayers.authChanged();
     $('modeLive').setAttribute('aria-pressed', S.mode === 'live');
     $('modeDemo').setAttribute('aria-pressed', S.mode === 'demo');
     $('ribbon').hidden = S.mode !== 'demo';
@@ -2878,8 +2918,8 @@
   }
   /* ---------- primary view navigation & tabs ---------- */
   function switchView(target) {
-    var isWs = target === 'workstations', isDiscovery = target === 'discovery', isObo = target === 'obo', isAdmin = target === 'admin', isEvents = target === 'events';
-    [['Activity',!isWs&&!isDiscovery&&!isObo&&!isAdmin&&!isEvents],['Workstations',isWs],['Discovery',isDiscovery],['OBO',isObo],['Admin',isAdmin],['Events',isEvents]].forEach(function (entry) {
+    var isWs = target === 'workstations', isDiscovery = target === 'discovery', isObo = target === 'obo', isAdmin = target === 'admin', isEvents = target === 'events', isLayers = target === 'layers';
+    [['Layers',isLayers],['Activity',!isWs&&!isDiscovery&&!isObo&&!isAdmin&&!isEvents&&!isLayers],['Workstations',isWs],['Discovery',isDiscovery],['OBO',isObo],['Admin',isAdmin],['Events',isEvents]].forEach(function (entry) {
       var navBtn = $('nav'+entry[0]), viewDiv = $('view'+entry[0]);
       if (navBtn) navBtn.setAttribute('aria-selected', String(entry[1]));
       if (viewDiv) viewDiv.hidden = !entry[1];
@@ -2889,7 +2929,9 @@
     if (isObo) renderOBOExchanges();
     if (window.BAPDiscovery) { if (isDiscovery) window.BAPDiscovery.show(); else window.BAPDiscovery.hide(); }
     if (window.BAPAdmin) { if (isAdmin) window.BAPAdmin.show(); else window.BAPAdmin.hide(); window.BAPAdmin.events(isEvents); }
+    if (window.BAPLayers) { if (isLayers) window.BAPLayers.show(); else window.BAPLayers.hide(); }
   }
+  $('navLayers').addEventListener('click', function () {switchView('layers');});
   $('navEvents').addEventListener('click', function () {switchView('events');});
   $('navActivity').addEventListener('click', function () {switchView('activity');});
   $('navWorkstations').addEventListener('click', function () {switchView('workstations');});
@@ -3232,7 +3274,7 @@
   function unlockSignedIn() {
     fetch('/admin/me').then(function (r) { return r.ok ? r.json() : null; }).then(function (me) {
       if (!me) { updateAdminUI(false); return; }
-      // Enclave roles have no dashboard views yet; the server refuses them the Realm's data.
+      S.enclaveOnly = String(me.role).indexOf('enclave-') === 0;
       S.viewer = me.role !== 'realm-admin';
       S.signedIn = !S.viewer;
       $('who').textContent = me.email ? 'Signed in as ' + me.email : '';
@@ -3286,7 +3328,10 @@
   $('sessId').value = S.sessId;
   window.BAPDiscovery.init({getJSON:getJSON,apiFetch:apiFetch,isAdmin:function(){return isVerifiedAdmin();},hasAdminToken:function(){return isVerifiedAdmin();},isLive:function(){return S.mode==='live';},requireAdminLogin:openAdminPopover});
   window.BAPAdmin.init({getJSON:getJSON,apiFetch:apiFetch,isAdmin:isVerifiedAdmin,isLive:function(){return S.mode==='live';},requireAdminLogin:openAdminPopover,onDecision:function(){loadLive(true);}});
-  if (location.hash === '#admin' || location.hash === '#policies') {
+  window.BAPLayers.init({getJSON:getJSON,apiFetch:apiFetch,isSignedIn:function(){return S.adminActive||!!S.viewer;},enclaveOnly:function(){return !!S.enclaveOnly;},isLive:function(){return S.mode==='live';},requireAdminLogin:openAdminPopover});
+  if (location.hash === '#layers') {
+    switchView('layers');
+  } else if (location.hash === '#admin' || location.hash === '#policies') {
     switchView('admin');
   } else if (location.hash === '#events') {
     switchView('events');

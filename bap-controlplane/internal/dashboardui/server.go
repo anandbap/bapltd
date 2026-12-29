@@ -166,7 +166,8 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 }
 
 func isAdminPath(path string) bool {
-	return strings.HasPrefix(path, "/api/v1/control/") ||
+	return path == "/api/v1/tenancy" || strings.HasPrefix(path, "/api/v1/tenancy/") ||
+		strings.HasPrefix(path, "/api/v1/control/") ||
 		strings.HasPrefix(path, "/api/v1/admin/") ||
 		path == "/api/v1/sessions/reset" ||
 		path == "/api/v1/sessions/revoke" ||
