@@ -287,8 +287,10 @@ Tasks, each test first:
 - **T2** Audit events carry the decision (level, control, source, node, version, exception, next), covered
   by a new hash version.
 - **T3** `bapedge policy what-if "<command>"`: the decision for each effect, using this machine's layers.
-- **T4** Control plane endpoint: the same answer for a node, including with a proposed change, without
-  saving it. Enclave roles may ask only about their own Enclave.
+- **T4** `POST /api/v1/tenancy/what-if`: the decision per control for a node (and optionally a machine),
+  including with a proposed layer change, without saving it. It takes controls, not a command: the
+  classifier is on the machine. Proposed exceptions are not covered. Enclave roles may ask only about
+  their own Enclave.
 
 ## Step 7 (outline)
 

@@ -177,18 +177,14 @@ func (s *Server) editLayer(w http.ResponseWriter, r *http.Request, c tenancyCall
 		return
 	}
 
+	if err := checkEditShape(n, req.Rules, req.EnclaveEdit); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	var err error
 	if n.Kind == layers.KindRealm {
-		if req.Set != nil || req.KillSwitch != nil || req.SensitivePaths != nil {
-			writeError(w, http.StatusBadRequest, "The Realm layer takes rules; its kill switch and sensitive paths are fleet settings")
-			return
-		}
 		err = s.tenancy.EditRealm(req.Rules)
 	} else {
-		if req.Rules != nil {
-			writeError(w, http.StatusBadRequest, "An Enclave sets levels, not rules")
-			return
-		}
 		req.TightenOnly = c.realm != roleAdmin
 		err = s.tenancy.EditEnclave(n.ID, req.EnclaveEdit)
 	}
