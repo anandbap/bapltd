@@ -50,10 +50,11 @@ func (s *Server) finishDeviceSignIn(w http.ResponseWriter, r *http.Request, stat
 	http.Redirect(w, r, "/device/success?"+url.Values{"user_email": {session.UserEmail}, "provider": {session.Provider}}.Encode(), http.StatusSeeOther)
 }
 
-// The tenancy routes. The first two are Enclave-scoped: every other admin route needs a Realm role.
+// The tenancy routes. The first three are Enclave-scoped: every other admin route needs a Realm role.
 func (s *Server) registerTenancyRoutes() {
 	s.mux.HandleFunc("/api/v1/tenancy", s.requireTenancyRole(s.handleTenancy))
 	s.mux.HandleFunc("/api/v1/tenancy/layer", s.requireTenancyRole(s.handleLayer))
+	s.mux.HandleFunc("/api/v1/tenancy/what-if", s.requireTenancyRole(s.handleWhatIf))
 	s.mux.HandleFunc("/api/v1/tenancy/exceptions", s.requireAdminAuth(s.handleAddException))
 	s.mux.HandleFunc("/api/v1/tenancy/exceptions/revoke", s.requireAdminAuth(s.handleRevokeException))
 	s.mux.HandleFunc("/api/v1/tenancy/enclaves/admins", s.requireAdminAuth(s.handleEnclaveRoles))

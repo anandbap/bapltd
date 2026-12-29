@@ -6,6 +6,22 @@ import (
 	"bap-layers"
 )
 
+// WithFleetSettings returns the Realm layer as machines receive it.
+func (s *Store) WithFleetSettings(realm layers.Layer) layers.Layer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.withFleetSettings(realm)
+}
+
+func (s *Store) withFleetSettings(realm layers.Layer) layers.Layer {
+	realm.KillSwitch = s.bundle.KillSwitch
+	realm.SensitivePaths = s.bundle.SensitivePaths
+	realm.PromptCapture = s.bundle.PromptCapture
+	// Either side changing raises the version a machine holds the realm layer to.
+	realm.Version += s.bundle.Version
+	return realm
+}
+
 // SealLayers signs what governs one machine: its chain of layers, realm first, and its membership, nil
 // when it is in no Enclave. The fleet kill switch, sensitive paths and prompt capture travel in the Realm
 // layer. It returns nil without a signing key.
@@ -21,12 +37,7 @@ func (s *Store) SealLayers(chain []layers.Layer, member *layers.Membership) (*la
 	}
 	expires := time.Now().UTC().Add(age)
 
-	realm := chain[0]
-	realm.KillSwitch = s.bundle.KillSwitch
-	realm.SensitivePaths = s.bundle.SensitivePaths
-	realm.PromptCapture = s.bundle.PromptCapture
-	// Either side changing raises the version a machine holds the realm layer to.
-	realm.Version += s.bundle.Version
+	realm := s.withFleetSettings(chain[0])
 
 	out := &layers.Bundle{}
 	for _, l := range append([]layers.Layer{realm}, chain[1:]...) {

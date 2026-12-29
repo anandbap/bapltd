@@ -267,7 +267,7 @@ func routes(t *testing.T) []string {
 
 // An Enclave session is worth no more than no session anywhere but on the Enclave-scoped routes.
 func TestEveryOtherRouteNeedsARealmRole(t *testing.T) {
-	scoped := []string{"/admin/me", "/api/v1/tenancy", "/api/v1/tenancy/layer"}
+	scoped := []string{"/admin/me", "/api/v1/tenancy", "/api/v1/tenancy/layer", "/api/v1/tenancy/what-if"}
 	anonymous, _, _ := rolesServer(t)
 	signedIn, _, _ := rolesServer(t)
 	all := routes(t)

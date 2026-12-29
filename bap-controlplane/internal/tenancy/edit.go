@@ -45,28 +45,38 @@ func knownControl(control string) error {
 
 // change applies edit to a copy of a node's layer and keeps it, one version on, if edit accepts it.
 func (s *Store) change(nodeID string, edit func(*layers.Layer) error) error {
+	_, err := s.apply(nodeID, true, edit)
+	return err
+}
+
+// apply returns the node's layer as edit would leave it, and keeps it only when save is set.
+func (s *Store) apply(nodeID string, save bool, edit func(*layers.Layer) error) (layers.Layer, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	none := layers.Layer{}
 	if err := s.refresh(); err != nil {
-		return err
+		return none, err
 	}
 	l, ok := s.layers[nodeID]
 	if !ok {
-		return fmt.Errorf("%w: unknown node %q", ErrTenancy, nodeID)
+		return none, fmt.Errorf("%w: unknown node %q", ErrTenancy, nodeID)
 	}
 	l.Rules, l.Set, l.Exceptions = maps.Clone(l.Rules), maps.Clone(l.Set), slices.Clone(l.Exceptions)
 	if err := edit(&l); err != nil {
-		return err
+		return none, err
 	}
 	if err := l.Check(); err != nil {
-		return fmt.Errorf("%w: %v", ErrTenancy, err)
+		return none, fmt.Errorf("%w: %v", ErrTenancy, err)
 	}
 	l.Version++
+	if !save {
+		return l, nil
+	}
 	if err := s.save(s.rowKey(nodeID), storedNode{s.nodes[nodeID], l}); err != nil {
-		return err
+		return none, err
 	}
 	s.layers[nodeID] = l
-	return nil
+	return l, nil
 }
 
 func (s *Store) rowKey(nodeID string) string {
@@ -78,12 +88,22 @@ func (s *Store) rowKey(nodeID string) string {
 
 // EditRealm changes the named rules; a nil rule is removed, so the control is no longer permitted.
 func (s *Store) EditRealm(rules map[string]*layers.RealmRule) error {
+	_, err := s.editRealm(rules, true)
+	return err
+}
+
+// PreviewRealm returns the Realm's layer as EditRealm would leave it, or its refusal. Nothing is saved.
+func (s *Store) PreviewRealm(rules map[string]*layers.RealmRule) (layers.Layer, error) {
+	return s.editRealm(rules, false)
+}
+
+func (s *Store) editRealm(rules map[string]*layers.RealmRule, save bool) (layers.Layer, error) {
 	for control := range rules {
 		if err := knownControl(control); err != nil {
-			return err
+			return layers.Layer{}, err
 		}
 	}
-	return s.change(s.Realm().ID, func(l *layers.Layer) error {
+	return s.apply(s.Realm().ID, save, func(l *layers.Layer) error {
 		if l.Rules == nil {
 			l.Rules = map[string]layers.RealmRule{}
 		}
@@ -101,20 +121,32 @@ func (s *Store) EditRealm(rules map[string]*layers.RealmRule) error {
 // EditEnclave changes an Enclave's layer within the Realm's limits. Only what the edit sets is checked,
 // so that an entry the Realm has since overtaken does not block the rest.
 func (s *Store) EditEnclave(enclaveID string, edit EnclaveEdit) error {
+	_, err := s.editEnclave(enclaveID, edit, true)
+	return err
+}
+
+// PreviewEnclave returns an Enclave's layer as EditEnclave would leave it, or its refusal. Nothing is
+// saved.
+func (s *Store) PreviewEnclave(enclaveID string, edit EnclaveEdit) (layers.Layer, error) {
+	return s.editEnclave(enclaveID, edit, false)
+}
+
+func (s *Store) editEnclave(enclaveID string, edit EnclaveEdit, save bool) (layers.Layer, error) {
+	none := layers.Layer{}
 	realm, _ := s.Layer(s.Realm().ID)
 	probe := layers.Layer{Node: enclaveID, Kind: layers.KindEnclave, Parent: realm.Node, Set: map[string]layers.Level{}}
 	for control, level := range edit.Set {
 		if err := knownControl(control); err != nil {
-			return err
+			return none, err
 		}
 		if level != nil {
 			probe.Set[control] = *level
 		}
 	}
 	if err := layers.ValidateEnclave(realm, probe); err != nil {
-		return fmt.Errorf("%w: %v", ErrTenancy, err)
+		return none, fmt.Errorf("%w: %v", ErrTenancy, err)
 	}
-	return s.change(enclaveID, func(l *layers.Layer) error {
+	return s.apply(enclaveID, save, func(l *layers.Layer) error {
 		if l.Kind != layers.KindEnclave {
 			return fmt.Errorf("%w: %q is not an enclave", ErrTenancy, enclaveID)
 		}
