@@ -923,6 +923,10 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		uPrompt = os.Getenv("BAP_USER_PROMPT")
 	}
 	decomp := authz.RecordedAction(ec.executable, ec.fullCommand, ec.cmdArguments, authz.GetWorkspaceRoot())
+	if ec.nativeTool != "" {
+		// Recorded as it was judged, not as a program named after the tool.
+		decomp.CanonicalAction, decomp.CanonicalResource, _ = authz.ResolveZSPActionAndResource("", "", "", ec.nativeTool, ec.nativeTarget, authz.GetWorkspaceRoot())
+	}
 	if resp.CanonicalAction == "" {
 		resp.CanonicalAction = decomp.CanonicalAction
 	}

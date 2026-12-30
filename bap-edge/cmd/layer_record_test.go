@@ -38,10 +38,11 @@ func TestNativeToolCallRecordsTheLayerDecision(t *testing.T) {
 	for _, c := range []struct {
 		tool, target, control string
 		allowed               bool
+		action                string
 	}{
-		{"Read", "notes.txt", layers.ControlInspect, true},
-		{"Write", "notes.txt", layers.ControlWorkspaceEdit, true},
-		{"WebFetch", "https://example.com/page", layers.ControlNetworkEgress, false},
+		{"Read", "notes.txt", layers.ControlInspect, true, "fs:read"},
+		{"Write", "notes.txt", layers.ControlWorkspaceEdit, true, "fs:file:write"},
+		{"WebFetch", "https://example.com/page", layers.ControlNetworkEgress, false, "http:get"},
 	} {
 		t.Run(c.tool, func(t *testing.T) {
 			f := newRetryFixture(t)
@@ -56,7 +57,12 @@ func TestNativeToolCallRecordsTheLayerDecision(t *testing.T) {
 			if err != nil || len(entries) == 0 {
 				t.Fatalf("no audit record: %v", err)
 			}
-			d := entries[len(entries)-1].LayerDecision
+			// The record names the action the call was judged as, not a program called after the tool.
+			e := entries[len(entries)-1]
+			if e.CanonicalAction != c.action || !strings.HasSuffix(e.CanonicalResource, c.target) || resp.CanonicalAction != c.action {
+				t.Errorf("action %q on %q (response %q), want %q", e.CanonicalAction, e.CanonicalResource, resp.CanonicalAction, c.action)
+			}
+			d := e.LayerDecision
 			if d == nil || d.Control != c.control || d.Source == "" {
 				t.Fatalf("decision = %+v (allowed=%v reason=%q)", d, resp.Allowed, resp.Reason)
 			}
