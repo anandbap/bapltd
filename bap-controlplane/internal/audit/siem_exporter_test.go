@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func TestFormatCEFAndSyslog(t *testing.T) {
+func TestFormatCEF(t *testing.T) {
 	evt := SIEMEvent{
 		EventID:   "evt-101",
 		Timestamp: time.Now().UTC(),
@@ -30,14 +30,6 @@ func TestFormatCEFAndSyslog(t *testing.T) {
 	}
 	if !strings.Contains(cef, "act=read_file") || !strings.Contains(cef, "res=.bap_canary_token") || !strings.Contains(cef, "outcome=DENY") {
 		t.Fatalf("missing required CEF fields: %s", cef)
-	}
-
-	syslog := FormatSyslogRFC5424(evt, "controlplane.corp.internal")
-	if !strings.HasPrefix(syslog, "<131>1 ") { // priority 131 for CRITICAL
-		t.Fatalf("unexpected Syslog priority: %s", syslog)
-	}
-	if !strings.Contains(syslog, "bap@7712") || !strings.Contains(syslog, "agent_id=\"agent-finance-01\"") {
-		t.Fatalf("missing structured Syslog data: %s", syslog)
 	}
 }
 

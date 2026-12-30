@@ -119,7 +119,8 @@ type Server struct {
 	activitySubs     map[chan *types.AgentActivityEvent]struct{}
 	categoriesMu     sync.RWMutex
 	customCategories []types.WorkCategoryMeta
-	feed             *nodeFeed // shared mode only
+	feed             *nodeFeed    // shared mode only
+	siem             siemDelivery // nil without a SIEM
 	minEdgeVersion   string
 	saasTokenMgr     *authz.SaaSTokenManager
 	intentMgr        *intent.IntentManager

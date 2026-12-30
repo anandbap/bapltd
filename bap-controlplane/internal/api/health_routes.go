@@ -17,6 +17,7 @@ const (
 	healthFailing      = "failing"
 	healthNotReported  = "not_reported"
 	healthNotConnected = "not_connected"
+	healthUnconfirmed  = "unconfirmed" // done, but nothing confirms it
 )
 
 type healthCheck struct {
@@ -33,6 +34,7 @@ func (s *Server) handleOperationalHealth(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	events := s.auditStore.TotalCount()
+	delivery, outside := s.siemChecks(r.Context(), events)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version": version.Version,
 		"events":  events,
@@ -42,8 +44,8 @@ func (s *Server) handleOperationalHealth(w http.ResponseWriter, r *http.Request)
 			s.workstationCheck(time.Now().UTC()),
 			s.gatewayCheck(),
 			s.gatewayRefusalCheck(),
-			{"siem", "SIEM delivery", healthNotConnected, "No SIEM receives these events."},
-			{"outside_copy", "Outside copy of the log", healthNotConnected, "Nothing outside BAP holds the head of the log."},
+			delivery,
+			outside,
 		},
 	})
 }

@@ -28,6 +28,7 @@ import (
 	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/registry"
 	"bap-controlplane/internal/session"
+	"bap-controlplane/internal/siem"
 	"bap-controlplane/internal/tlsutil"
 	"bap-controlplane/pkg/types"
 	"bap-controlplane/pkg/version"
@@ -558,6 +559,23 @@ func runStart(args []string) {
 		}
 	}
 	unlockStartup()
+	siemConfig, err := siem.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if siemConfig != nil {
+		if !*durable {
+			log.Fatal("BAP_SIEM_URL needs durable storage (-durable): delivery resumes from the stored log after a restart")
+		}
+		sharedURL := ""
+		if shared {
+			sharedURL = resolvedDB
+		}
+		if err := startSIEM(server, sessionStore.PersistenceDB(), sharedURL, *siemConfig); err != nil {
+			log.Fatalf("SIEM delivery unavailable: %v", err)
+		}
+		log.Print("[bapcontrolplane] SIEM delivery is on")
+	}
 	server.SetPolicyKeyDir(signerDir)
 	if *pilotRoster != "" {
 		f, err := os.Open(*pilotRoster)

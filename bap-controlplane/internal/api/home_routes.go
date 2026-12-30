@@ -29,6 +29,17 @@ type homeFacts struct {
 	freshScans, openFindings                 *int
 	enforced, chainIntact                    bool
 	grantMinutes                             int
+	siem                                     string // the health state of SIEM delivery; empty is not connected
+}
+
+// siemMissing is what step 6 says for each state of SIEM delivery. A confirmed, current one says nothing.
+var siemMissing = map[string]string{
+	"":                 "SIEM is not connected.",
+	healthNotConnected: "SIEM is not connected.",
+	healthFailing:      "SIEM delivery is failing.",
+	healthWarning:      "SIEM delivery is behind.",
+	healthUnconfirmed:  "The SIEM does not confirm what it receives.",
+	healthNotReported:  "No delivery to the SIEM has been seen yet.",
 }
 
 func count(label string, n int) HomeCount { return HomeCount{Label: label, N: &n} }
@@ -45,8 +56,10 @@ func homeSteps(f homeFacts) []HomeStep {
 			count("recent calls refused", f.refused), count("recent calls run in audit mode", f.auditOnly)}},
 		{Title: "A grant follows", Counts: []HomeCount{count("recent grants issued", f.grants)},
 			Missing: []string{fmt.Sprintf("An unused grant lasts %d minutes.", f.grantMinutes)}},
-		{Title: "Every call is checked and every action is logged", Counts: []HomeCount{count("recent calls recorded", f.calls)},
-			Missing: []string{"SIEM is not connected."}},
+		{Title: "Every call is checked and every action is logged", Counts: []HomeCount{count("recent calls recorded", f.calls)}},
+	}
+	if missing := siemMissing[f.siem]; missing != "" {
+		steps[5].Missing = []string{missing}
 	}
 	if f.discovery {
 		steps[0].Counts = append(steps[0].Counts, HomeCount{Label: "machines with a fresh scan", N: f.freshScans},
@@ -84,6 +97,8 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	ok, err := s.auditStore.VerifyChain()
 	f.chainIntact = ok && err == nil
+	delivery, _ := s.siemChecks(r.Context(), s.auditStore.TotalCount())
+	f.siem = delivery.State
 
 	var expected []string
 	seen := map[string]bool{}

@@ -11,7 +11,7 @@ assert.ok(html.includes('Not reported'), 'an unknown state is not reported');
 assert.ok(health(check('constructor'), false).includes('Not reported'));
 
 for (const [state, word] of [['ok', 'OK'], ['warning', 'Warning'], ['failing', 'Failing'],
-  ['not_reported', 'Not reported'], ['not_connected', 'Not connected']]) {
+  ['not_reported', 'Not reported'], ['not_connected', 'Not connected'], ['unconfirmed', 'Not confirmed']]) {
   assert.ok(health(check(state), false).includes('<td>' + word + '</td>'), word);
 }
 assert.ok(health({}, false).includes('not reported'));

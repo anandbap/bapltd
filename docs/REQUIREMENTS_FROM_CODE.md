@@ -386,7 +386,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - The same logical action is logged by several layers, so counts collapse them into one call with one outcome (`calls_summary.go`, `session/coverage.go` arbitration: highest-precedence layer is primary, others corroborate). Coverage shows a layer as observed or silent, never as compliant.
 - Activity API (`/api/activity/*` and identical `/api/v1/activity/*`): live, summary, intents, business-units, topology, stream (SSE), ingest, deviation, categories, lineage.
 - Two-way audit sync: `/api/v1/audit/sync/{hello,result}` and `/api/v1/admin/sync/{request,status}`; a directive can only ask a machine to upload what it already holds.
-- Export: the hash-chained log as JSON lines or CEF (`/api/v1/audit/export`), checked offline with `bap-verify-audit`. No delivery to a SIEM.
+- Export: the hash-chained log as JSON lines or CEF (`/api/v1/audit/export`), checked offline with `bap-verify-audit`. Delivery to one SIEM (Splunk HEC or syslog over TLS), without command text or prompts.
 - Privacy: telemetry is metadata only by default; redacted content needs operator opt-in (`BAP_TELEMETRY_CONTENT`); prompt capture is controlled only by the admin policy setting.
 - **Durability:** with `--durable`, the whole authority state is checkpointed with new ledger links in one SQLite transaction before the response is released (group commit). Single replica only; a generation compare fences a second writer. The checkpoint excludes signing material.
 

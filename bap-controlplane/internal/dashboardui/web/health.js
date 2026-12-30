@@ -9,7 +9,7 @@
     });
   }
 
-  var words = { ok: 'OK', warning: 'Warning', failing: 'Failing', not_reported: 'Not reported', not_connected: 'Not connected' };
+  var words = { ok: 'OK', warning: 'Warning', failing: 'Failing', not_reported: 'Not reported', not_connected: 'Not connected', unconfirmed: 'Not confirmed' };
 
   function health(data, admin) {
     var list = data.checks;

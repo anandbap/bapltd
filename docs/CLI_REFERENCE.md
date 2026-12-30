@@ -733,6 +733,30 @@ Invoke-RestMethod -Method Post -Uri "$cp/api/v1/auth/stream-ticket" -Headers @{ 
   verified email. In `--mode dev` the placeholder identities (`developer@gmail.com` / `developer@github.com`) still work.
 * **Dashboard token.** `start_inspector.bat` no longer puts the admin token in the URL; paste it at the dashboard's admin login prompt.
 
+### 3.4 SIEM delivery
+
+The control plane sends its audit log to one SIEM. Settings are environment variables. It needs durable
+storage (`-durable`) and refuses to start with a SIEM and without it.
+
+| Variable | Meaning |
+|---|---|
+| `BAP_SIEM_URL` | `https://host:8088` for a Splunk HTTP Event Collector, `syslog+tls://host:6514` for syslog (CEF). `http://` only for this machine. |
+| `BAP_SIEM_TOKEN` | The collector token. Required for HTTPS, refused for syslog. |
+| `BAP_SIEM_CA_FILE` | Optional PEM file with the receiver's certificate authority. |
+
+* **Acknowledgment.** A collector with indexer acknowledgment reports *indexed*, one without it *accepted*.
+  Syslog confirms nothing, and data can be lost when a connection drops: health shows **Not confirmed**.
+* **Restart and outage.** The stored log is the buffer. A batch is sent again until it is taken, and none
+  is skipped. A new URL receives the log from its first event.
+* **Duplicates.** A batch can arrive twice. Each record carries `event_id`, `sequence` and `event_hash`;
+  deduplicate on `event_id` in the SIEM.
+* **Not sent:** command text, arguments, prompts, replies, error text, intent and free-text reasons.
+  Sent: who (including email), agent, session, program, action, decision, grant and policy version.
+* **Resources** are sent only for events the control plane or a gateway wrote, without query or user info.
+  A secret inside a URL path is not detected. Workstation events carry no resource, because a workstation
+  builds it from command arguments.
+* **Failures** show in Settings > Health, on each call, on Home and in the server log. They never block a request.
+
 ---
 
 ## 4. `bapdashboard` CLI Reference

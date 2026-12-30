@@ -49,7 +49,7 @@ type CallDetail struct {
 	Evidence struct {
 		LogChain    string   `json:"log_chain"`    // "intact" | "broken"
 		ResourceLog string   `json:"resource_log"` // "not checked"
-		SIEM        string   `json:"siem"`         // "not connected"
+		SIEM        string   `json:"siem"`         // see siemForCall
 		Revoke      []string `json:"revoke"`       // "grant", "instance": only what is still live
 	} `json:"evidence"`
 	Events []audit.Event `json:"events"`
@@ -129,7 +129,9 @@ func (s *Server) handleCallDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "No such call")
 		return
 	}
-	s.writeTelemetry(w, r, s.callDetail(calls[i], events))
+	detail := s.callDetail(calls[i], events)
+	detail.Evidence.SIEM = s.siemForCall(r.Context(), calls[i].EventIDs)
+	s.writeTelemetry(w, r, detail)
 }
 
 func (s *Server) callDetail(c CallView, all []audit.Event) CallDetail {

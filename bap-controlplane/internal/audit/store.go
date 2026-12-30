@@ -292,6 +292,15 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 			ev.Timestamp = parsed.UTC().Format(time.RFC3339Nano)
 		}
 
+		// Hash what will be stored. JSON replaces invalid UTF-8, such as a character cut in half, and
+		// an event hashed with the invalid bytes would no longer verify once it is read back.
+		if raw, err := json.Marshal(ev); err == nil {
+			var stored Event
+			if json.Unmarshal(raw, &stored) == nil {
+				ev = stored
+			}
+		}
+
 		if s.isSeenLocked(ev.EventID) {
 			continue // skip duplicate
 		}

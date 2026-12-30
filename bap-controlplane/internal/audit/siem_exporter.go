@@ -49,6 +49,9 @@ var (
 	cefExtension = strings.NewReplacer(`\`, `\\`, `=`, `\=`, "\r", `\r`, "\n", `\n`)
 )
 
+// CEFValue escapes the value of a CEF extension added to a formatted event.
+func CEFValue(value string) string { return cefExtension.Replace(value) }
+
 // FormatCEF converts a SIEMEvent into ArcSight Common Event Format (CEF:0).
 func FormatCEF(evt SIEMEvent) string {
 	sevInt := 1
@@ -67,30 +70,4 @@ func FormatCEF(evt SIEMEvent) string {
 		cefHeader.Replace(evt.EventType), cefHeader.Replace(evt.EventType), sevInt,
 		e(evt.Principal), e(evt.AgentID), e(evt.SessionID), e(evt.TaskID), e(evt.TraceID),
 		e(evt.Action), e(evt.Resource), e(evt.Decision), e(evt.EventID), evt.Timestamp.UnixMilli(), e(evt.Reason))
-}
-
-// FormatSyslogRFC5424 formats the security event into standard RFC 5424 Syslog wire format.
-func FormatSyslogRFC5424(evt SIEMEvent, hostname string) string {
-	if hostname == "" {
-		hostname = "bap-controlplane"
-	}
-	pri := 134 // Facility local0 (16*8) + Severity Info (6) = 134
-	if evt.Severity == "CRITICAL" || evt.Severity == "HIGH" {
-		pri = 131 // local0 + Error (3) = 131
-	}
-
-	ts := evt.Timestamp.Format(time.RFC3339)
-	return fmt.Sprintf("<%d>1 %s %s bap-controlplane - %s [bap@7712 session_id=\"%s\" agent_id=\"%s\" task_id=\"%s\" decision=\"%s\" policy_ver=\"%s\"] %s: %s",
-		pri,
-		ts,
-		hostname,
-		evt.EventType,
-		evt.SessionID,
-		evt.AgentID,
-		evt.TaskID,
-		evt.Decision,
-		evt.PolicyVer,
-		evt.Action,
-		evt.Reason,
-	)
 }

@@ -77,7 +77,7 @@ The owner approved the plan with what the "Plan does" column says.
   - `type siem.Record` with JSON tags, all `omitempty` except the first three: `sequence, event_id, event_hash, time, source, reporting_layer, evidence_grade, executable, action, resource, decision, policy_decision, approval, agent_id, instance_id, session_id, user_id, user_email, spiffe_id, grant_id, policy_version, exit_code` (`ExitCode int`).
   - `func siem.NewRecord(sequence int, ev audit.Event) Record`
 
-`action` is `CanonicalAction`, `resource` is `CanonicalResource`. Nothing falls back to `FullCommand`. A resource loses user info, query and fragment; if it cannot be parsed it is `[unrecordable resource]`. `executable` is cut at the first `?`. Every string is cut at 512 bytes plus `[truncated]`.
+`action` is `CanonicalAction`, `resource` is `CanonicalResource`, and only for events the control plane or a gateway wrote (changed after review: a workstation builds resources from command arguments, which can hold secrets). Nothing falls back to `FullCommand`. A resource loses user info, query and fragment; if it cannot be parsed it is `[unrecordable resource]`. `executable` is cut at the first `?`. Every string is cut at 512 bytes plus `[truncated]`.
 
 - [ ] **Step 1: Write the tests**
   - `TestRecordCarriesNoSensitiveContent`: an event with `SECRET` inside `FullCommand`, `Arguments`, `UserPrompt`, `AgentResponse`, `ErrorMessage`, `Reason`, `ApprovalDetail`, `PrimaryIntent`, `SecondaryIntents`, `LineageTree`, `ProcessTree`, `CallerBinary`, `CanonicalResource: "https://u:SECRET@h/a?k=SECRET#SECRET"` and `Executable: "GET /a?k=SECRET"` → `json.Marshal(NewRecord(1, ev))` does not contain `SECRET`.
