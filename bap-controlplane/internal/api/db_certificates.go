@@ -112,7 +112,7 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	refuse := func(reason string) {
-		s.auditDatabaseCertificate("DENY", inst.ID, reason)
+		s.auditDatabaseCertificate("DENY", inst.ID, req.Resource, reason)
 		writeError(w, http.StatusForbidden, reason)
 	}
 	owner := agent.UserEmail
@@ -138,7 +138,7 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 	if layer, reason := s.permissionRefusal(permissionQuery{inst: inst, action: dbcert.Action, resource: req.Resource,
 		scopes: agent.PermittedScopes, skipKillSwitch: true,
 		notEnforced: "grant rules: database certificates are issued only while grant rules are enforced"}); layer != "" {
-		s.auditDatabaseCertificate("DENY", inst.ID, withLayer(layer, reason))
+		s.auditDatabaseCertificate("DENY", inst.ID, req.Resource, withLayer(layer, reason))
 		if layer == layerScopes {
 			reason = "Host scopes: " + reason
 		}
@@ -166,7 +166,7 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.auditAccessGrant(use, inst.ID, issued.Serial)
-	s.auditDatabaseCertificate("ALLOW", inst.ID, fmt.Sprintf("database certificate %s for %s, expires %s",
+	s.auditDatabaseCertificate("ALLOW", inst.ID, req.Resource, fmt.Sprintf("database certificate %s for %s, expires %s",
 		issued.Serial, req.Resource, issued.ExpiresAt.Format(time.RFC3339)))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"certificate": string(issued.CertificatePEM), "serial": issued.Serial, "expires_at": issued.ExpiresAt,
@@ -174,12 +174,14 @@ func (s *Server) handleDatabaseCertificate(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (s *Server) auditDatabaseCertificate(decision, instanceID, reason string) {
+// The resource is recorded as its own field, so the databases that were reached can be listed.
+func (s *Server) auditDatabaseCertificate(decision, instanceID, resource, reason string) {
 	if s.auditStore == nil {
 		return
 	}
 	_, _ = s.auditStore.Ingest([]audit.Event{{
 		Source: "controlplane-grants", Executable: "DB_CERTIFICATE", FullCommand: "db-certificate " + instanceID,
 		Decision: decision, Reason: reason, Timestamp: time.Now().UTC().Format(time.RFC3339),
+		InstanceID: instanceID, CanonicalAction: dbcert.Action, CanonicalResource: bounded(resource),
 	}})
 }

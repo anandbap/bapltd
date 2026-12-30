@@ -12,9 +12,12 @@ for (const [role, want] of [['realm-admin', 'admin'], ['realm-viewer', 'viewer']
 assert.equal(nav.role(null), '');
 assert.equal(nav.role({ role: 'something-new' }), '');
 
-const viewer = ['home', 'assurance', 'activity', 'activity/sessions', 'activity/review', 'agents/machines', 'policies/layers'];
+const viewer = ['home', 'assurance', 'activity', 'activity/sessions', 'activity/review', 'agents/machines',
+  'resources/apis', 'resources/databases', 'resources/credentials', 'access/grants', 'access/delegation', 'policies/layers'];
 const admin = ['home', 'assurance', 'activity', 'activity/sessions', 'activity/review', 'activity/events',
-  'agents/programs', 'agents/instances', 'agents/machines', 'agents/discovery', 'access', 'access/approvals', 'access/tokens',
+  'agents/programs', 'agents/instances', 'agents/machines', 'agents/discovery',
+  'resources/apis', 'resources/databases', 'resources/mcp', 'resources/credentials',
+  'access/grants', 'access/delegation', 'access', 'access/approvals', 'access/tokens',
   'policies/roles', 'policies/rules', 'policies/cedar', 'policies/layers',
   'settings/enrollment', 'settings/passkeys', 'settings/network', 'settings/platform'];
 assert.deepEqual(nav.pages('admin').map(p => p.hash), admin);

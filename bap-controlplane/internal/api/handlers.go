@@ -151,6 +151,9 @@ type Server struct {
 	callReadCap int
 	// requirements is the list the assurance page reports on.
 	requirements []assurance.Requirement
+	// gatewayReports is what each gateway last said it protects.
+	gatewayMu      sync.Mutex
+	gatewayReports map[string]storedResources
 }
 
 type deviceAuthSession struct {
@@ -419,6 +422,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/cloud/.well-known/openid-configuration", s.handleCloudDiscovery)
 	s.mux.HandleFunc("/cloud/jwks", s.handleCloudJWKS)
 	s.mux.HandleFunc("/api/v1/cloud/token", s.handleCloudToken)
+	s.mux.HandleFunc("/api/v1/gateway/resources", s.handleGatewayResources)
+	s.mux.HandleFunc("/api/v1/resources", s.requireAdminViewer(s.handleResources))
+	s.mux.HandleFunc("/api/v1/access/grants", s.requireAdminViewer(s.handleGrantLives))
 	s.registerOAuthRoutes()
 	s.registerAdminSignIn()
 	s.registerMyHistory()

@@ -386,6 +386,8 @@ func runStart(args []string) {
 		}
 		mux.HandleFunc(cfg.BackendPrefix, protected)
 	}
+	var protectedAPIs *apiTable
+	var protectedBuckets *awsTable
 	if *apisFile != "" {
 		if cfg.BackendURL != "" {
 			log.Fatal("[bap-gateway] use --apis or --backend-url, not both")
@@ -395,6 +397,7 @@ func runStart(args []string) {
 			log.Fatalf("[bap-gateway] %v", err)
 		}
 		apis.mount(mux, cfg)
+		protectedAPIs = apis
 		log.Printf("[bap-gateway] Protected APIs           : %d operations from %s", len(apis.routes), *apisFile)
 	}
 
@@ -407,6 +410,7 @@ func runStart(args []string) {
 			log.Fatal("[bap-gateway] --aws needs BAP_GATEWAY_TOKEN")
 		}
 		table.mount(mux, cfg, newAWSCreds(cfg))
+		protectedBuckets = table
 		log.Printf("[bap-gateway] AWS S3 (read only)         : %d buckets from %s", len(table.buckets), *awsFile)
 	}
 
@@ -422,6 +426,15 @@ func runStart(args []string) {
 	if ghToken != "" {
 		log.Printf("[bap-gateway] GitHub egress              : forwarding granted requests to api.github.com")
 	}
+	// What the report calls this gateway: its resource identifier, when it has one.
+	reportAs := cfg.Audience
+	if reportAs == "" {
+		reportAs = cfg.PublicURL
+	}
+	if reportAs == "" {
+		reportAs = fmt.Sprintf("gateway on port %d", cfg.Port)
+	}
+	go reportResources(context.Background(), cfg, resourceReport(reportAs, protectedAPIs, protectedBuckets, ghToken != ""), reportEvery)
 	egressNext := egressHandler(ghToken, "", nil)
 	mux.HandleFunc("/api/v1/egress/proxy", pepEgressGuard(cfg, egressNext))
 	mux.HandleFunc("/api/v1/egress", pepEgressGuard(cfg, egressNext))

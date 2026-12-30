@@ -191,7 +191,7 @@
 
   function revoke(button) {
     var grant = button.dataset.revoke === 'grant';
-    var stops = grant ? 'This stops this grant.' : 'This stops this running agent and every agent it started.';
+    var stops = grant ? 'This stops this grant and every grant delegated from it.' :'This stops this running agent and every agent it started.';
     if (!root.confirm(stops + ' Continue?')) return;
     var target = button.dataset.target;
     post(grant ? '/api/v1/grants/revoke' : '/api/v1/instances/revoke', grant ? { grant_id: target } : { instance_id: target })
@@ -282,7 +282,7 @@
   shell.start = function () {
     register('assurance', { show: loadAssurance });
     register('activity', { show: loadCalls });
-    ['BapSessions', 'BapMachines', 'BapTokens', 'BapHome'].forEach(function (name) { if (root[name]) root[name].mount(shell); });
+    ['BapSessions', 'BapMachines', 'BapTokens', 'BapHome', 'BapResources', 'BapGrants'].forEach(function (name) { if (root[name]) root[name].mount(shell); });
     hostShared();
 
     $('list').addEventListener('click', function (e) {

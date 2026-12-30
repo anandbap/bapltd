@@ -48,6 +48,8 @@ type apiRoute struct {
 
 type apiTable struct {
 	routes []apiRoute
+	// configs is what was loaded, for the report to the control plane.
+	configs []apiConfig
 }
 
 // Paths the gateway serves itself. A configured pattern may not reach into them.
@@ -69,7 +71,7 @@ func loadAPIs(file string, getenv func(string) string) (*apiTable, error) {
 	if len(doc.APIs) == 0 {
 		return nil, fmt.Errorf("apis: %s defines no APIs", file)
 	}
-	t := &apiTable{}
+	t := &apiTable{configs: doc.APIs}
 	for _, a := range doc.APIs {
 		if a.Name == "" || len(a.Actions) == 0 {
 			return nil, fmt.Errorf("apis: every API needs a name and at least one action")
