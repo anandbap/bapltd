@@ -35,13 +35,23 @@
   dt { color: var(--ink-2); font-weight: 600; }
   dd { margin: 0; overflow-wrap: anywhere; }
   pre { white-space: pre-wrap; background: var(--bg); padding: 10px; border-radius: 8px; }
+  nav { display: flex; gap: 12px; }
+  nav a[aria-current] { color: var(--ink); font-weight: 700; }
+  .requirement { background: var(--surface); border-bottom: 1px solid var(--line); padding: 10px 14px; }
+  .requirement ul { list-style: none; padding-left: 8px; }
+  .requirement li { margin: 10px 0; overflow-wrap: anywhere; }
+  .facts { color: var(--ink-2); font-size: 13px; }
   @media (max-width: 760px) { .call { grid-template-columns: 1fr; gap: 2px; } dl { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>Activity</h1>
+    <h1 id="heading">Activity</h1>
+    <nav>
+      <a href="#assurance" id="navAssurance">Security Assurance</a>
+      <a href="#activity" id="navActivity">Activity</a>
+    </nav>
     <a href="/dashboard/">Back to v3</a>
     <a href="/admin/signin" id="providerSignIn" hidden>Sign in with your identity provider</a>
   </header>
@@ -49,6 +59,9 @@
     <input type="password" id="token" placeholder="Admin token" autocomplete="off" aria-label="Admin token">
     <button type="submit">Sign in</button>
   </form>
+  <div class="notice" id="notice" hidden></div>
+  <div id="assurance" hidden></div>
+  <div id="activity">
   <form id="filters">
     <select name="outcome" aria-label="Outcome">
       <option value="">Any outcome</option><option value="allowed">Allowed</option><option value="refused">Refused</option>
@@ -61,11 +74,12 @@
     <input name="session" placeholder="Session" aria-label="Session">
     <button type="submit">Filter</button>
   </form>
-  <div class="notice" id="notice" hidden></div>
   <div id="list"></div>
+  </div>
 </div>
 <dialog id="detail"><button type="button" id="close">Close</button><div id="panel"></div></dialog>
 <script src="/dashboard/calls.js"></script>
+<script src="/dashboard/assurance.js"></script>
 <script>
 (function () {
   'use strict';
@@ -97,6 +111,38 @@
 
   function say(text) { $('notice').textContent = text; $('notice').hidden = !text; }
 
+  // unread says why a view could not be read, and offers sign-in when that is the reason.
+  function unread(err, what) {
+    var signedOut = err.status === 401 || err.status === 403;
+    $('signin').hidden = !signedOut;
+    say(signedOut ? 'Sign in to see ' + what.toLowerCase() + '.' : what + ' could not be read: ' + err.message);
+  }
+
+  // The view follows the address: #assurance, or else Activity.
+  function show() {
+    var assurance = location.hash === '#assurance';
+    var title = assurance ? 'Security Assurance' : 'Activity';
+    $('heading').textContent = title;
+    document.title = 'BAP Console v4 - ' + title;
+    $('assurance').hidden = !assurance;
+    $('activity').hidden = assurance;
+    $('navAssurance').toggleAttribute('aria-current', assurance);
+    $('navActivity').toggleAttribute('aria-current', !assurance);
+    say('');
+    return assurance ? loadAssurance() : load();
+  }
+
+  function loadAssurance() {
+    return api('/api/v1/assurance').then(function (report) {
+      $('signin').hidden = true;
+      say('');
+      $('assurance').innerHTML = BapAssurance.page(report);
+    }).catch(function (err) {
+      $('assurance').innerHTML = '';
+      unread(err, 'Security Assurance');
+    });
+  }
+
   function load() {
     var params = new URLSearchParams();
     new FormData($('filters')).forEach(function (value, key) { if (value) params.set(key, value); });
@@ -106,9 +152,7 @@
       $('list').innerHTML = data.calls.map(BapCalls.row).join('') || '<p>No calls match.</p>';
     }).catch(function (err) {
       $('list').innerHTML = '';
-      var signedOut = err.status === 401 || err.status === 403;
-      $('signin').hidden = !signedOut;
-      say(signedOut ? 'Sign in to see activity.' : 'Activity could not be read: ' + err.message);
+      unread(err, 'Activity');
     });
   }
 
@@ -137,7 +181,7 @@
     if (!window.confirm(stops + ' Continue?')) return;
     var target = button.dataset.target;
     api(grant ? '/api/v1/grants/revoke' : '/api/v1/instances/revoke', grant ? { grant_id: target } : { instance_id: target })
-      .then(function () { open($('panel').dataset.call); load(); })
+      .then(function () { open($('panel').dataset.call); show(); })
       .catch(function (err) { window.alert('Not revoked: ' + err.message); });
   }
 
@@ -145,6 +189,11 @@
     var row = e.target.closest('[data-call]');
     if (row) open(row.dataset.call);
   });
+  $('assurance').addEventListener('click', function (e) {
+    var button = e.target.closest('[data-call]');
+    if (button) open(button.dataset.call);
+  });
+  window.addEventListener('hashchange', show);
   $('panel').addEventListener('click', function (e) {
     var button = e.target.closest('button');
     if (!button) return;
@@ -158,10 +207,10 @@
     token = $('token').value.trim();
     $('token').value = '';
     keep();
-    load();
+    show();
   });
   fetch('/dashboard-config').then(function (r) { return r.json(); }).then(function (c) { $('providerSignIn').hidden = !c.admin_signin; }).catch(function () {});
-  load();
+  show();
 })();
 </script>
 </body>

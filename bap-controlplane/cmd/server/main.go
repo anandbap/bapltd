@@ -574,6 +574,9 @@ func runStart(args []string) {
 	if err := server.SetTelemetrySecurity(os.Getenv("BAP_TELEMETRY_TOKEN")); err != nil {
 		log.Fatal(err)
 	}
+	if err := server.SetRequirements(os.Getenv("BAP_REQUIREMENTS_FILE")); err != nil {
+		log.Fatal(err)
+	}
 	server.SetAdminSecurity(*adminToken, *allowRemoteAdmin)
 	server.SetDemoMode(*demoMode)
 	server.SetEnvironmentMode(*mode)

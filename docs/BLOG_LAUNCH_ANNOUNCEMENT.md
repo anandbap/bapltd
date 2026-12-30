@@ -57,7 +57,7 @@ How to read the status column:
 | Workstation enrollment by device flow / OIDC sign-in | Delivered, limited | Not yet qualified against a customer's corporate IdP |
 | Workstation proof key, host proof of possession | Delivered | |
 | Per-instance Ed25519 key for each running agent | Delivered, limited | `bapedge identity run`. Assurance level `process`. Measured on Windows; the Linux implementation is not yet accepted on a real host. For single-user workstations; not yet qualified for shared or multi-user hosts. Same-user processes are not isolated from each other |
-| Subagent identity, registered with a proof from the parent | Delivered | Up to 8 levels deep. A child is never more trusted than its parent |
+| Subagent identity, registered with a proof from the parent | Delivered | Up to 3 levels deep. A child is never more trusted than its parent |
 | Delegation chain in grants (RFC 8693 `act`) | Delivered | |
 | Assurance levels, with a per-gateway minimum | Delivered, limited | `--min-assurance`. `isolated` and `attested` are defined but no provider qualifies for them yet |
 | SPIFFE-format instance identity, single trust domain | Delivered, limited | Minted by the control plane and bound to the instance key; carried in grants and as the URI SAN of database login certificates. No standard SVIDs, no published trust bundle, no SPIRE |

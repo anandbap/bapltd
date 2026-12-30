@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"bap-controlplane/internal/access"
+	"bap-controlplane/internal/assurance"
 	"bap-controlplane/internal/attestation"
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
@@ -148,6 +149,8 @@ type Server struct {
 	tenancy *tenancy.Store
 	// callReadCap overrides how many events the call views read; 0 means defaultCallReadCap.
 	callReadCap int
+	// requirements is the list the assurance page reports on.
+	requirements []assurance.Requirement
 }
 
 type deviceAuthSession struct {
@@ -246,6 +249,9 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		tenancy:     tenancy.New(),
 	}
 	auditStore.Stamp = s.stampTenancy
+	if err := s.SetRequirements(""); err != nil {
+		log.Printf("[WARN] the assurance page has no requirements: %v", err) // embedded and tested
+	}
 	// Agent instances outlive a restart: without this a redeploy would orphan every running agent.
 	if err := s.instances.Persist(sessStore.PersistenceDB()); err != nil {
 		log.Printf("[WARN] agent instance registry is in memory only: %v", err)
@@ -463,6 +469,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/audit/events", s.requireAdminViewer(s.handleListAuditEvents))
 	s.mux.HandleFunc("/api/v1/calls", s.requireAdminViewer(s.handleCalls))
 	s.mux.HandleFunc("/api/v1/calls/", s.requireAdminViewer(s.handleCallDetail))
+	s.mux.HandleFunc("/api/v1/assurance", s.requireAdminViewer(s.handleAssurance))
+	s.mux.HandleFunc("/api/v1/assurance/runs", s.requireAdminAuth(s.handleAssuranceRuns))
 	s.mux.HandleFunc("/api/v1/sessions/start", s.requireSessionIdentity(s.handleSessionStart))
 	s.mux.HandleFunc("/api/v1/sessions/resume", s.handleSessionResume)
 	s.mux.HandleFunc("/api/v1/sessions/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))

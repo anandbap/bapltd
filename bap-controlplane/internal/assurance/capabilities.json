@@ -1,0 +1,14 @@
+{
+  "agent-identity": "partly",
+  "grants": "partly",
+  "key-bound-grants": "partly",
+  "gateway": "partly",
+  "approval": "partly",
+  "revocation": "partly",
+  "grant-id-forwarding": "partly",
+  "credential-injection": "partly",
+  "one-policy": "partly",
+  "llm-gateway": "no",
+  "delegation": "yes",
+  "rag-user-access": "no"
+}

@@ -344,6 +344,9 @@ func (s *Server) handleRevokeInstance(w http.ResponseWriter, r *http.Request) {
 	for _, g := range grants {
 		revokedGrants = append(revokedGrants, s.minter.RevokeGrant(g, reason)...)
 	}
+	if len(revokedGrants) > 0 {
+		s.recordRevocation(r, revokedGrants, reason)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance_id": req.InstanceID, "revoked_instances": revoked, "revoked_grants": revokedGrants, "status": "revoked",
 	})

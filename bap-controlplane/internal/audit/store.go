@@ -566,10 +566,14 @@ func (e Event) IsGrantRecord() bool {
 	return e.Source == GrantSource && e.Executable == GrantExecutable
 }
 
-// coveredByV9 names the events a call is built from on the control plane's or a gateway's word.
+// AssuranceSource marks the control plane's record of a verification run.
+const AssuranceSource = "controlplane-assurance"
+
+// coveredByV9 names the events a call is built from on the control plane's or a gateway's word, and
+// the verification runs the assurance page reads.
 func (e Event) coveredByV9() bool {
 	switch e.Source {
-	case "grant_consume", "resource_authorization", "bap-gateway-pep":
+	case "grant_consume", "resource_authorization", "bap-gateway-pep", AssuranceSource:
 		return true
 	}
 	return e.IsGrantRecord() || e.IsGrantRevocation()

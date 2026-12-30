@@ -1,0 +1,67 @@
+[
+  {"id": "R1", "title": "Own identity per agent", "capability": "agent-identity", "checks": [
+    {"id": "agent-distinct-identity", "title": "Two agents get two identities, and each grant names its own", "expect": "grant_issued"},
+    {"id": "hook-session-identity", "title": "Hook-only sessions have a verified instance", "gap": "Hook-only sessions have no verified instance."},
+    {"id": "identity-process-binding", "title": "Each key is tied to one process tree", "gap": "This script does not use the identity service."}
+  ]},
+  {"id": "R2", "title": "No standing access", "capability": "grants", "checks": [
+    {"id": "no-grant-without-rule", "title": "No grant without a rule that allows it", "expect": "grant_refused"},
+    {"id": "grant-single-use", "title": "A grant works once", "expect": "use_refused"},
+    {"id": "grant-task-binding", "title": "Access is tied to a task or schedule", "gap": "Grants are not tied to a task or schedule."}
+  ]},
+  {"id": "R3", "title": "Short-lived credentials", "capability": "grants", "checks": [
+    {"id": "grant-expires-within-5m", "title": "A grant expires within 5 minutes", "expect": "grant_short"},
+    {"id": "host-credential-lifetime", "title": "The workstation credential is short-lived", "gap": "The workstation credential lasts a year."}
+  ]},
+  {"id": "R4", "title": "Stolen tokens are useless", "capability": "key-bound-grants", "checks": [
+    {"id": "copied-grant-refused", "title": "A copied grant without the key is refused", "expect": "report"},
+    {"id": "replayed-grant-refused", "title": "A replayed grant is refused", "expect": "use_refused"},
+    {"id": "agent-key-isolation", "title": "Other processes cannot read an agent's key", "gap": "The same OS user can reach the key."}
+  ]},
+  {"id": "R5", "title": "Decided per record, on every call, from live facts", "capability": "gateway", "checks": [
+    {"id": "grant-for-one-record", "title": "A grant for one record does not reach another", "expect": "use_refused"},
+    {"id": "live-facts", "title": "The decision uses live facts about the record", "gap": "Request bodies and backend data are not judged."}
+  ]},
+  {"id": "R6", "title": "A person approves the exact action, once", "capability": "approval", "checks": [
+    {"id": "api-call-approval", "title": "An API call can require approval", "gap": "API calls have no approval step."},
+    {"id": "command-approval-once", "title": "An approved command runs once", "gap": "Passkey approval of commands is not run by this script."}
+  ]},
+  {"id": "R7", "title": "No bypass", "capability": "gateway", "checks": [
+    {"id": "direct-call-refused", "title": "The test API refuses a direct call", "expect": "report"},
+    {"id": "no-grant-refused", "title": "The gateway refuses a call with no grant", "expect": "report"},
+    {"id": "real-resource-paths", "title": "Your resources cannot be reached directly", "gap": "Direct paths to your own resources are not tested."}
+  ]},
+  {"id": "R8", "title": "Fast revocation, measured", "capability": "revocation", "checks": [
+    {"id": "revoke-stops-issued-grant", "title": "Revoking an agent stops a grant it already holds", "expect": "revoked_then_refused"},
+    {"id": "revoke-stops-new-grants", "title": "A revoked agent gets no new grant", "expect": "grant_refused"},
+    {"id": "revoke-stops-subagents", "title": "Revoking an agent stops its subagents", "expect": "revoked_then_refused"},
+    {"id": "open-session-cutoff", "title": "Open sessions are cut", "gap": "Open database and streaming sessions are not measured."},
+    {"id": "offline-gateway-delay", "title": "An offline gateway learns of revocation at once", "gap": "A gateway without central consumption learns of revocation up to 30 seconds late."}
+  ]},
+  {"id": "R9", "title": "One ID in both logs", "capability": "grant-id-forwarding", "checks": [
+    {"id": "resource-receives-grant-id", "title": "The resource receives the grant ID", "expect": "grant_used"},
+    {"id": "forged-grant-header-replaced", "title": "A grant ID the agent made up is replaced", "expect": "grant_used"},
+    {"id": "resource-logging", "title": "Your resources log the grant ID", "gap": "Your resources must log the ID themselves."}
+  ]},
+  {"id": "R10", "title": "No stored secrets in agents", "capability": "credential-injection", "checks": [
+    {"id": "call-without-api-secret", "title": "The agent calls the API without holding its secret", "expect": "grant_used"},
+    {"id": "other-secrets", "title": "No other secret is within the agent's reach", "gap": "Other secrets on the machine and the model key are not covered."}
+  ]},
+  {"id": "R11", "title": "Same controls on every runtime", "capability": "one-policy", "checks": [
+    {"id": "one-policy-all-runtimes", "title": "One policy decides on every runtime", "gap": "Rules, Cedar and permission policy are separate."}
+  ]},
+  {"id": "R12", "title": "LLM gateway accepts the agent token", "capability": "llm-gateway", "checks": [
+    {"id": "llm-gateway-agent-token", "title": "The model gateway accepts the agent's token", "gap": "Only a stand-in model gateway exists."}
+  ]},
+  {"id": "R13", "title": "Delegation narrows, at most 3 hops", "capability": "delegation", "checks": [
+    {"id": "three-hops-allowed", "title": "Three delegations work", "expect": "delegated_used"},
+    {"id": "fourth-hop-refused", "title": "A fourth delegation is refused", "expect": "report"},
+    {"id": "child-cannot-widen-action", "title": "A subagent cannot widen the action", "expect": "grant_refused"},
+    {"id": "child-cannot-widen-resource", "title": "A subagent cannot widen the resource", "expect": "grant_refused"},
+    {"id": "child-expiry-not-later", "title": "A subagent's grant does not outlive its parent's", "expect": "expiry_narrowed"},
+    {"id": "child-shares-use-budget", "title": "A subagent's use counts against its parent", "expect": "use_refused"}
+  ]},
+  {"id": "R14", "title": "Retrieval respects the user's access", "capability": "rag-user-access", "checks": [
+    {"id": "rag-user-access", "title": "Retrieval returns only what the user may read", "gap": "The person is not passed to retrieval."}
+  ]}
+]

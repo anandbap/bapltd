@@ -31,8 +31,8 @@ const (
 	AssuranceAttested = "attested" // a hardware or platform attestation backs the key (not yet qualified)
 )
 
-// MaxDepth bounds how deep subagents may nest.
-const MaxDepth = 8
+// MaxDepth bounds how deep subagents may nest: authority is delegated at most three times.
+const MaxDepth = 3
 
 var rank = map[string]int{AssuranceLabel: 0, AssuranceProcess: 1, AssuranceIsolated: 2, AssuranceAttested: 3}
 

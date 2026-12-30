@@ -118,6 +118,7 @@ jobs:
           node tests/test_v3_discovery.cjs
           node tests/test_activity_metrics.cjs
           node tests/test_v3_admin.cjs
+          node tests/test_console_assurance.cjs
 
   # Agent identity on Linux, against real processes, and the protected-API demo with a scripted agent.
   test-linux-identity:
