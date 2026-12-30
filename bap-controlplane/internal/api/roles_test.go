@@ -228,7 +228,8 @@ func TestEnclaveAdministratorsSignInByGroup(t *testing.T) {
 func routes(t *testing.T) []string {
 	t.Helper()
 	named := map[string]string{"authorityStatsPath": authorityStatsPath, "envoyCheckPath": envoyCheckPath,
-		"passkeyRequestsPath": passkeyRequestsPath, "passkeyLinkPath": passkeyLinkPath, "passkeyEnrollPage": passkeyEnrollPage}
+		"passkeyRequestsPath": passkeyRequestsPath, "passkeyLinkPath": passkeyLinkPath, "passkeyEnrollPage": passkeyEnrollPage,
+		"auditExportPath": auditExportPath}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

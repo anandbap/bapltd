@@ -37,7 +37,6 @@ import (
 	"bap-controlplane/internal/hitl"
 	"bap-controlplane/internal/instances"
 	"bap-controlplane/internal/intent"
-	"bap-controlplane/internal/notary"
 	"bap-controlplane/internal/otc"
 	"bap-controlplane/internal/passkey"
 	"bap-controlplane/internal/pilot"
@@ -89,7 +88,6 @@ type Server struct {
 	events              eventLog
 	sessionStore        *session.Store
 	govStore            *governance.Store
-	notaryStore         *notary.Store
 	ebpfProbe           *sandbox.EBPFProbe
 	scanner             *discovery.Scanner
 	inventory           *discovery.Inventory
@@ -126,7 +124,6 @@ type Server struct {
 	saasTokenMgr     *authz.SaaSTokenManager
 	intentMgr        *intent.IntentManager
 	escalationMgr    *hitl.EscalationManager
-	siemExporter     *audit.SIEMExporter
 	recoveryMu       sync.Mutex
 	recoveryRestores map[string]bool
 	chainMu          sync.Mutex
@@ -200,7 +197,6 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		sessStore = session.NewStore()
 	}
 	govStore := governance.NewStore(policyStore, auditStore)
-	notaryStore := notary.NewStore(os.Getenv("BAP_NOTARY_SIGNING_KEY"), "", auditStore)
 	ebpfProbe := sandbox.NewEBPFProbe()
 	scanner := discovery.NewScanner()
 	inventory, inventoryErr := discovery.NewInventory(sessStore.PersistenceDB())
@@ -219,7 +215,6 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		auditSync:       syncstate.New(),
 		sessionStore:    sessStore,
 		govStore:        govStore,
-		notaryStore:     notaryStore,
 		ebpfProbe:       ebpfProbe,
 		scanner:         scanner,
 		inventory:       inventory,
@@ -234,7 +229,6 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
 		instances:       instances.New(),
 		agentActivity:   newAgentActivity(sessStore.PersistenceDB()),
-		siemExporter:    audit.NewSIEMExporter(""),
 		envMode:         "dev",
 		deviceSessions:  make(map[string]*deviceAuthSession),
 		deviceUserCodes: make(map[string]*deviceAuthSession),
@@ -430,8 +424,9 @@ func (s *Server) registerRoutes() {
 	s.registerMyHistory()
 	s.registerPasskeyRoutes()
 	s.registerPasskeyApprovalRoutes()
-	// BAP-1098: the SIEM export carries every audit event, including full command lines.
-	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.requirePromptReader(s.handleExportSIEM)))
+	// The export carries full command lines, so it is for administrators.
+	s.mux.HandleFunc(auditExportPath, s.requireAdminAuth(s.handleExportAudit))
+	s.mux.HandleFunc("/api/v1/admin/health", s.requireAdminViewer(s.handleOperationalHealth))
 	s.mux.HandleFunc("/api/v1/prompts/reveal", s.handleRevealPrompts)
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
 	s.registerTenancyRoutes()
@@ -570,11 +565,6 @@ func (s *Server) registerRoutes() {
 	// Epic 14: LLM Prompt Injection & Semantic Heuristic Detection (BAP-1401)
 	s.mux.HandleFunc("/api/v1/sessions/prompt/analyze", s.handleAnalyzePrompt)
 
-	// Epic 13: Cloud KMS Audit Notarization & Immutable Cold Storage (BAP-1301, BAP-1302)
-	s.mux.HandleFunc("/api/v1/audit/notarize", s.requireAdminAuth(s.handleNotarizeAuditChain))
-	s.mux.HandleFunc("/api/v1/audit/notarizations", s.requireAdminAuth(s.handleListNotarizations))
-	s.mux.HandleFunc("/api/v1/audit/worm/export", s.requireAdminAuth(s.requirePromptReader(s.handleExportWORMArchive)))
-	s.mux.HandleFunc("/api/v1/audit/worm/manifests", s.requireAdminAuth(s.handleListWORMArchives))
 
 	// Shadow IT & Unmanaged Asset Discovery (Rogue MCP Servers & Environment Variables)
 	s.mux.HandleFunc("/api/v1/discovery/shadow-it/scan", s.handleShadowITScan)
@@ -648,33 +638,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// BAP-722: handleExportSIEM exports security events formatted for SOC/SIEM consumption
-func (s *Server) handleExportSIEM(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	if s.siemExporter == nil {
-		writeError(w, http.StatusInternalServerError, "SIEM exporter not initialized")
-		return
-	}
-	format := r.URL.Query().Get("format")
-	if strings.ToLower(format) == "cef" {
-		cefList := s.siemExporter.ExportAllAsCEF()
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(strings.Join(cefList, "\n")))
-		return
-	}
-	data, err := s.siemExporter.ExportJSON()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Failed to export SIEM events: "+err.Error())
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	w.Write(data)
-}
 
 func (s *Server) handlePreRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -4485,14 +4448,18 @@ func (s *Server) handleVerifyChain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.chainReport())
 		return
 	}
-	// Verifying locks the audit store and reads all of it, so anonymous callers share one recent
-	// result: calling this in a loop must not stall audit writes.
+	writeJSON(w, http.StatusOK, s.cachedChainReport())
+}
+
+// cachedChainReport shares one recent result: verifying locks the audit store and reads all of it, so
+// calling it in a loop must not stall audit writes.
+func (s *Server) cachedChainReport() map[string]any {
 	s.chainMu.Lock()
 	defer s.chainMu.Unlock()
 	if s.chainCached == nil || time.Since(s.chainCachedAt) > 5*time.Second {
 		s.chainCached, s.chainCachedAt = s.chainReport(), time.Now()
 	}
-	writeJSON(w, http.StatusOK, s.chainCached)
+	return s.chainCached
 }
 
 func (s *Server) chainReport() map[string]any {
@@ -5759,72 +5726,6 @@ func (s *Server) handleAnalyzePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	result := session.AnalyzePromptSemantics(req.Prompt)
 	writeJSON(w, http.StatusOK, result)
-}
-
-// BAP-1301: handleNotarizeAuditChain
-func (s *Server) handleNotarizeAuditChain(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req struct {
-		Provider string `json:"provider,omitempty"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	receipt, err := s.notaryStore.NotarizeChain(req.Provider)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, receipt)
-}
-
-// BAP-1301: handleListNotarizations
-func (s *Server) handleListNotarizations(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	receipts := s.notaryStore.ListReceipts()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"count":    len(receipts),
-		"receipts": receipts,
-	})
-}
-
-// BAP-1302: handleExportWORMArchive
-func (s *Server) handleExportWORMArchive(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	var req struct {
-		Bucket         string `json:"bucket,omitempty"`
-		Prefix         string `json:"prefix,omitempty"`
-		RetentionYears int    `json:"retention_years,omitempty"`
-	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	manifest, err := s.notaryStore.ExportWORMArchive(req.Bucket, req.Prefix, req.RetentionYears)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, manifest)
-}
-
-// BAP-1302: handleListWORMArchives
-func (s *Server) handleListWORMArchives(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-	archives := s.notaryStore.ListWORMArchives()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"count":    len(archives),
-		"archives": archives,
-	})
 }
 
 // Discovery accepts enrolled metadata reports; it never scans the server filesystem.

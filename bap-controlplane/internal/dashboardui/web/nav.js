@@ -27,6 +27,7 @@
     ['policies/rules', 'Policies', 'Rules', 'A'],
     ['policies/cedar', 'Policies', 'Cedar and grant rules', 'A'],
     ['policies/layers', 'Policies', 'Layers', 'AVE'],
+    ['settings/health', 'Settings', 'Health', 'AV'],
     ['settings/enrollment', 'Settings', 'Enrollment', 'A'],
     ['settings/passkeys', 'Settings', 'Passkeys', 'A'],
     ['settings/network', 'Settings', 'Trusted network', 'A'],

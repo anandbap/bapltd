@@ -40,7 +40,7 @@ CP_URL = f"http://127.0.0.1:{CP_PORT}"
 
 
 ADMIN_ONLY_PATHS = (
-    "/api/v1/audit/notarizations", "/api/v1/audit/worm/manifests", "/api/v1/audit/export/siem",
+    "/api/v1/audit/export",
 )
 
 
@@ -415,8 +415,8 @@ when {
         self.assertIn("unpresented_grants", report)
         self.assertIn("unconfirmed_executions", report)
 
-    def test_09_cloud_kms_audit_notarization_and_worm_storage(self):
-        """Stage 9: RFC 3161 Cloud KMS audit leaf notarization and 7-year WORM export (Epic 13)."""
+    def test_09_audit_export(self):
+        """Stage 9: the audit log can be downloaded."""
         headers = {"X-BAP-Admin-Token": TEST_ADMIN_TOKEN}
 
         # Ingest an audit event to populate chain
@@ -432,45 +432,13 @@ when {
         }]
         http_req(f"{CP_URL}/api/v1/audit/ingest", method="POST", data=ev)
 
-        # 1. Trigger Cloud KMS / RFC 3161 Notarization
-        status, receipt, _ = http_req(
-            f"{CP_URL}/api/v1/audit/notarize",
-            method="POST",
-            data={"provider": "aws"},
-            headers=headers,
-        )
-        self.assertEqual(status, 200)
-        self.assertIn("receipt_id", receipt)
-        self.assertEqual(receipt.get("status"), "NOTARIZED")
-        self.assertTrue(len(receipt.get("signature", "")) > 10)
-        self.assertTrue(len(receipt.get("tsa_serial_number", "")) > 4)
-
-        # Query notarizations
-        status, list_not, _ = http_req(f"{CP_URL}/api/v1/audit/notarizations")
-        self.assertEqual(status, 200)
-        self.assertTrue(list_not.get("count", 0) >= 1)
-
-        # 2. Export WORM archive with 7-year compliance lock
-        status, manifest, _ = http_req(
-            f"{CP_URL}/api/v1/audit/worm/export",
-            method="POST",
-            data={
-                "bucket": "s3://bap-compliance-vault",
-                "prefix": "2026/e2e",
-                "retention_years": 7,
-            },
-            headers=headers,
-        )
-        self.assertEqual(status, 200)
-        self.assertIn("archive_id", manifest)
-        self.assertEqual(manifest.get("status"), "LOCKED")
-        self.assertEqual(manifest.get("retention_mode"), "COMPLIANCE")
-        self.assertTrue(manifest.get("legal_hold"))
-
-        # Query WORM manifests
-        status, list_worm, _ = http_req(f"{CP_URL}/api/v1/audit/worm/manifests")
-        self.assertEqual(status, 200)
-        self.assertTrue(list_worm.get("count", 0) >= 1)
+        # The export is JSON lines, so it is read as text: a manifest, then the events.
+        req = urllib.request.Request(f"{CP_URL}/api/v1/audit/export", headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            lines = resp.read().decode("utf-8").splitlines()
+        manifest = json.loads(lines[0])
+        self.assertEqual(manifest.get("bap_audit_export"), 1)
+        self.assertEqual(manifest.get("count"), len(lines) - 1)
 
     def test_10_end_to_end_investigation_timeline(self):
         """Stage 10: Reconstruct full causal timeline for remediated proposal (BAP-459)."""

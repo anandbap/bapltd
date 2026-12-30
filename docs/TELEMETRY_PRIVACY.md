@@ -31,4 +31,4 @@ The control plane hides prompt and reply text in every API answer, to administra
 
 - Read another's prompts with `POST /api/v1/prompts/reveal` and `{"session_id": "..."}`. Every attempt, allowed or refused, is recorded with who asked and never with the text. If it cannot be recorded, nothing is shown.
 - Set `BAP_PROMPT_READERS` to a comma-separated list of emails to limit reading to those signed-in people. Unset, any administrator may, and the shared token is recorded as `admin token`.
-- The evidence exports (`/api/v1/audit/worm/export`, `/api/v1/audit/export/siem`) carry what was stored, so they need the same permission and are recorded the same way.
+- The audit export (`/api/v1/audit/export`) holds no prompt or reply text. It is for administrators, and each download is recorded.

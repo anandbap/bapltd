@@ -33,7 +33,6 @@ test_files = [
     "tests.test_hitl_and_supply_chain",
     "tests.test_http_client_auto_grant",
     "tests.test_intent_telemetry",
-    "tests.test_kms_audit_notarization",
     "tests.test_leak",
     "tests.test_mcp_server",
     "tests.test_multi_layer_defense",

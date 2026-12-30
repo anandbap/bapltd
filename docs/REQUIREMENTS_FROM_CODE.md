@@ -386,7 +386,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - The same logical action is logged by several layers, so counts collapse them into one call with one outcome (`calls_summary.go`, `session/coverage.go` arbitration: highest-precedence layer is primary, others corroborate). Coverage shows a layer as observed or silent, never as compliant.
 - Activity API (`/api/activity/*` and identical `/api/v1/activity/*`): live, summary, intents, business-units, topology, stream (SSE), ingest, deviation, categories, lineage.
 - Two-way audit sync: `/api/v1/audit/sync/{hello,result}` and `/api/v1/admin/sync/{request,status}`; a directive can only ask a machine to upload what it already holds.
-- Exports: SIEM CEF/RFC 5424/JSON (`/api/v1/audit/export/siem`), notarization checkpoints and WORM manifests (`/api/v1/audit/{notarize,notarizations,worm/*}`).
+- Export: the hash-chained log as JSON lines or CEF (`/api/v1/audit/export`), checked offline with `bap-verify-audit`. No delivery to a SIEM.
 - Privacy: telemetry is metadata only by default; redacted content needs operator opt-in (`BAP_TELEMETRY_CONTENT`); prompt capture is controlled only by the admin policy setting.
 - **Durability:** with `--durable`, the whole authority state is checkpointed with new ledger links in one SQLite transaction before the response is released (group commit). Single replica only; a generation compare fences a second writer. The checkpoint excludes signing material.
 
@@ -424,7 +424,6 @@ A second, stricter issuer (`internal/workload`, protocol `pkg/workloadproto`) fo
 
 - `internal/attestation/tpm.go`: TPM 2.0 quote is a **simulation**, used only by its test.
 - `internal/sandbox`: "Landlock" and "eBPF" objects are in-memory models, not kernel features.
-- `internal/notary`: "RFC 3161 / Cloud KMS" notarization and "S3 Object Lock" WORM export are local signed records and manifests **[NAMES]**; no cloud SDK is in `go.mod`.
 
 ---
 
@@ -629,7 +628,7 @@ Compared with code: the defence-layer claims in `CLAUDE.md`, `docs/capability-ma
 
 **Stubs and simulations**
 
-- TPM attestation, Landlock/eBPF and notary/WORM storage in the control plane are simulations.
+- TPM attestation and Landlock/eBPF in the control plane are simulations.
 - BAP issues no credential for another service: `/api/v1/egress/exchange` answers 501.
 - `managed` contract has no provider.
 - Envoy path refuses writes because no body digest is available.

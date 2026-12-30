@@ -282,7 +282,7 @@
   shell.start = function () {
     register('assurance', { show: loadAssurance });
     register('activity', { show: loadCalls });
-    ['BapSessions', 'BapMachines', 'BapTokens', 'BapHome', 'BapResources', 'BapGrants'].forEach(function (name) { if (root[name]) root[name].mount(shell); });
+    ['BapSessions', 'BapMachines', 'BapTokens', 'BapHome', 'BapResources', 'BapGrants', 'BapHealth'].forEach(function (name) { if (root[name]) root[name].mount(shell); });
     hostShared();
 
     $('list').addEventListener('click', function (e) {

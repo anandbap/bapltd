@@ -43,7 +43,7 @@ CP_URL = f"http://127.0.0.1:{CP_PORT}"
 
 
 ADMIN_ONLY_PATHS = (
-    "/api/v1/audit/notarizations", "/api/v1/audit/worm/manifests", "/api/v1/audit/export/siem",
+    "/api/v1/audit/export",
     "/api/v1/governance/proposals", "/api/v1/governance/timeline/",
 )
 
@@ -312,8 +312,8 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         self.assertFalse(c_res2.get("active", True), c_res2)
         self.assertNotIn("dpop", c_res2.get("bap_reason", "").lower(), "the replay must fail on the spent grant")
 
-    def test_10_tampered_audit_chain_and_worm_integrity(self):
-        """BAP-458, BAP-1301 & BAP-1302: Audit events are tamper-evident and WORM archives enforce legal holds."""
+    def test_10_audit_export_needs_a_credential(self):
+        """BAP-458: the audit export is for administrators."""
         # 1. Ingest event
         ev = [{
             "event_id": f"ev-adv-{int(time.time() * 1000)}",
@@ -327,34 +327,12 @@ class TestE2EAdversarialHardening(unittest.TestCase):
         }]
         http_req(f"{CP_URL}/api/v1/audit/ingest", method="POST", data=ev)
 
-        # 2. Missing admin auth -> 401 Unauthorized
-        status, _, _ = http_req(
-            f"{CP_URL}/api/v1/audit/notarize",
-            method="POST",
-            data={"provider": "aws"},
-        )
-        self.assertEqual(status, 401)
-
-        # 3. Valid notarization succeeds and is tamper-sealed
-        status, not_res, _ = http_req(
-            f"{CP_URL}/api/v1/audit/notarize",
-            method="POST",
-            data={"provider": "aws"},
-            headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN},
-        )
-        self.assertEqual(status, 200)
-        self.assertEqual(not_res.get("status"), "NOTARIZED")
-
-        # 4. WORM export requires admin token and locks compliance
-        status, worm_res, _ = http_req(
-            f"{CP_URL}/api/v1/audit/worm/export",
-            method="POST",
-            data={"bucket": "s3://bap-compliance-vault", "prefix": "adv", "retention_years": 7},
-            headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN},
-        )
-        self.assertEqual(status, 200)
-        self.assertEqual(worm_res.get("retention_mode"), "COMPLIANCE")
-        self.assertTrue(worm_res.get("legal_hold"))
+        # 2. The export needs the administrator credential.
+        try:
+            urllib.request.urlopen(f"{CP_URL}/api/v1/audit/export", timeout=10)
+            self.fail("the audit export was served without a credential")
+        except urllib.error.HTTPError as err:
+            self.assertEqual(err.code, 401)
 
     def test_11_ambient_credential_shielding(self):
         """BAP-535: Ambient developer credentials in environment are stripped from agent subprocess."""

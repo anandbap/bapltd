@@ -31,7 +31,7 @@ func TestTheServerRefusesWhatV4Hides(t *testing.T) {
 	refused(viewer, "viewer", http.MethodGet, "/api/v1/admin/agents/overview")
 
 	enclave := cookieFor(s, roleEnclave, "payments-admins")
-	for _, path := range []string{"/api/v1/home", "/api/v1/calls", "/api/v1/assurance", "/api/v1/sessions", "/api/v1/agents", "/api/v1/resources", "/api/v1/access/grants"} {
+	for _, path := range []string{"/api/v1/home", "/api/v1/calls", "/api/v1/assurance", "/api/v1/sessions", "/api/v1/agents", "/api/v1/resources", "/api/v1/access/grants", "/api/v1/admin/health"} {
 		refused(enclave, "enclave", http.MethodGet, path)
 	}
 	if code, body := as(s, enclave, http.MethodGet, "/api/v1/tenancy", nil); code != http.StatusOK {

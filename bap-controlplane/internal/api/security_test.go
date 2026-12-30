@@ -311,7 +311,7 @@ func TestAdminAuthDrainsSmallRequestBodyAcrossConnectionClose(t *testing.T) {
 		},
 	}
 	for i := 0; i < 50; i++ {
-		req, err := http.NewRequest(http.MethodPost, srv.URL+"/api/v1/audit/notarize", strings.NewReader(`{}`))
+		req, err := http.NewRequest(http.MethodPost, srv.URL+auditExportPath, strings.NewReader(`{}`))
 		if err != nil {
 			t.Fatalf("NewRequest failed: %v", err)
 		}

@@ -35,10 +35,8 @@ func TestSensitiveReadRoutesRequireAdmin(t *testing.T) {
 	s := setupTestServer()
 	s.SetAdminSecurity("test-admin", true)
 	for _, path := range []string{
-		"/api/v1/audit/export/siem",
-		"/api/v1/audit/export/siem?format=cef",
-		"/api/v1/audit/notarizations",
-		"/api/v1/audit/worm/manifests",
+		"/api/v1/audit/export",
+		"/api/v1/audit/export?format=cef",
 	} {
 		if w := authSurfaceRequest(s, http.MethodGet, path, ""); w.Code != http.StatusUnauthorized {
 			t.Fatalf("GET %s without credential = %d, want 401", path, w.Code)
@@ -90,6 +88,11 @@ func TestRemovedSimulationEndpointsAreNotServed(t *testing.T) {
 		"/api/v1/sandbox/ebpf/execve",
 		"/api/v1/auth/oauth/google-login",
 		"/api/v1/auth/oauth/github-login",
+		"/api/v1/audit/export/siem",
+		"/api/v1/audit/notarize",
+		"/api/v1/audit/notarizations",
+		"/api/v1/audit/worm/export",
+		"/api/v1/audit/worm/manifests",
 	}
 
 	s := setupTestServer()
@@ -259,7 +262,7 @@ func TestInvalidAdminCredentialsAreThrottledButValidOneIsNot(t *testing.T) {
 
 	sawThrottle := false
 	for i := 0; i < 15; i++ {
-		w := authSurfaceRequest(s, http.MethodGet, "/api/v1/audit/notarizations", "guess-"+string(rune('a'+i)))
+		w := authSurfaceRequest(s, http.MethodGet, "/api/v1/audit/export", "guess-"+string(rune('a'+i)))
 		if w.Code == http.StatusTooManyRequests {
 			sawThrottle = true
 			if w.Header().Get("Retry-After") == "" {
@@ -272,7 +275,7 @@ func TestInvalidAdminCredentialsAreThrottledButValidOneIsNot(t *testing.T) {
 	}
 
 	// The real administrator is never locked out, even from the throttled address.
-	if w := authSurfaceRequest(s, http.MethodGet, "/api/v1/audit/notarizations", "test-admin"); w.Code == http.StatusTooManyRequests || w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
+	if w := authSurfaceRequest(s, http.MethodGet, "/api/v1/audit/export", "test-admin"); w.Code == http.StatusTooManyRequests || w.Code == http.StatusUnauthorized || w.Code == http.StatusForbidden {
 		t.Fatalf("valid credential rejected while throttled: %d", w.Code)
 	}
 }

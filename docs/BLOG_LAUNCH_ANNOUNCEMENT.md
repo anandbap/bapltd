@@ -181,8 +181,7 @@ See the [hands-on demo](DB_LOGIN_DEMO.md).
 | Per-layer evidence reporting | Delivered | A layer shows as observed only after real events arrive |
 | Offline spool and re-delivery of audit events | Delivered | |
 | Hash-chained audit log with verification | Delivered, limited | Tamper-evident against edits; not independently notarized |
-| SIEM export (JSON and CEF) | Delivered, limited | Pull export |
-| Notarization and WORM export | Preview | HMAC stand-in for a KMS, and a manifest rather than a write to immutable storage |
+| Audit export (JSON lines and CEF) | Delivered, limited | Pull download; no delivery to a SIEM |
 | Shadow AI discovery and disposition | Delivered, limited | Reports what its scanners can see |
 | Pilot roster and onboarding coverage | Delivered | |
 | Telemetry privacy minimization | Delivered, limited | See [telemetry privacy](TELEMETRY_PRIVACY.md) |

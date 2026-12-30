@@ -76,14 +76,6 @@ func (s *Server) allowPromptRead(w http.ResponseWriter, r *http.Request, session
 	return ok
 }
 
-// requirePromptReader guards the evidence exports, which carry prompts as they were stored.
-func (s *Server) requirePromptReader(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.allowPromptRead(w, r, "", "export "+r.URL.Path) {
-			next(w, r)
-		}
-	}
-}
 
 func (s *Server) handleRevealPrompts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

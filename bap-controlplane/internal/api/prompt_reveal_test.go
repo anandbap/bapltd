@@ -126,18 +126,6 @@ func TestARevealNotRecordedReturnsNothing(t *testing.T) {
 	}
 }
 
-func TestExportsNeedAReader(t *testing.T) {
-	s, _ := promptFixture(t)
-	t.Setenv("BAP_PROMPT_READERS", "reader@example.test")
-	for method, path := range map[string]string{http.MethodGet: "/api/v1/audit/export/siem", http.MethodPost: "/api/v1/audit/worm/export"} {
-		if w := withAdminToken(s, method, path, `{}`); w.Code != http.StatusForbidden {
-			t.Errorf("%s: %d", path, w.Code)
-		}
-	}
-	if got := revealRecords(s); len(got) != 2 {
-		t.Fatalf("%+v", got)
-	}
-}
 
 func TestAViewerSeesNoOneElsesPrompt(t *testing.T) {
 	s, cookie := promptFixture(t)

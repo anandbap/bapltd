@@ -1,14 +1,9 @@
 package audit
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
-	"sync"
 	"time"
-
-	"bap-controlplane/internal/tlsutil"
 )
 
 // SIEMEvent represents a security event normalized for SOC ingestion (BAP-722).
@@ -29,36 +24,30 @@ type SIEMEvent struct {
 	TraceID   string    `json:"trace_id,omitempty"`
 }
 
-// SIEMExporter manages event formatting into CEF/Syslog and webhook dispatching.
-type SIEMExporter struct {
-	mu         sync.RWMutex
-	webhookURL string
-	events     []SIEMEvent
-	client     *http.Client
+// CEFFromEvent maps a ledger event to the SOC form. Prompt and reply text are not carried.
+func CEFFromEvent(ev Event) SIEMEvent {
+	severity := "LOW"
+	if d := strings.ToLower(ev.Decision); strings.Contains(d, "deny") || strings.Contains(d, "block") || strings.Contains(d, "refus") {
+		severity = "HIGH"
+	}
+	kind, action := ev.Executable, ev.CanonicalAction
+	if kind == "" {
+		kind = ev.Source
+	}
+	if action == "" {
+		action = ev.FullCommand
+	}
+	at, _ := time.Parse(time.RFC3339, ev.Timestamp)
+	return SIEMEvent{EventID: ev.EventID, Timestamp: at, Severity: severity, EventType: kind, AgentID: ev.AgentID,
+		SessionID: ev.SessionID, Principal: ev.UserEmail, Action: action, Resource: ev.CanonicalResource,
+		Decision: ev.Decision, Reason: ev.Reason, PolicyVer: ev.PolicyVersion, TraceID: ev.GrantID}
 }
 
-// NewSIEMExporter creates an initialized SIEM exporter.
-func NewSIEMExporter(webhookURL string) *SIEMExporter {
-	return &SIEMExporter{
-		webhookURL: webhookURL,
-		events:     make([]SIEMEvent, 0, 100),
-		client:     &http.Client{Timeout: 5 * time.Second, Transport: tlsutil.Hybrid(nil)},
-	}
-}
-
-// RecordEvent buffers a security event for SOC export.
-func (e *SIEMExporter) RecordEvent(evt SIEMEvent) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	if evt.Timestamp.IsZero() {
-		evt.Timestamp = time.Now().UTC()
-	}
-	e.events = append(e.events, evt)
-	if len(e.events) > 500 {
-		e.events = e.events[1:] // retain ring buffer of recent events
-	}
-}
+// A value must not be able to end its field or its line.
+var (
+	cefHeader    = strings.NewReplacer(`\`, `\\`, `|`, `\|`, "\r", " ", "\n", " ")
+	cefExtension = strings.NewReplacer(`\`, `\\`, `=`, `\=`, "\r", `\r`, "\n", `\n`)
+)
 
 // FormatCEF converts a SIEMEvent into ArcSight Common Event Format (CEF:0).
 func FormatCEF(evt SIEMEvent) string {
@@ -73,22 +62,11 @@ func FormatCEF(evt SIEMEvent) string {
 	case "CRITICAL":
 		sevInt = 10
 	}
-
-	escapedReason := strings.ReplaceAll(evt.Reason, "|", "\\|")
-	return fmt.Sprintf("CEF:0|BAP|ControlPlane|1.1.3|%s|%s|%d|suser=%s duser=%s cs1=%s cs1Label=SessionID cs2=%s cs2Label=TaskID cs3=%s cs3Label=TraceID act=%s res=%s outcome=%s msg=%s",
-		evt.EventType,
-		evt.EventType,
-		sevInt,
-		evt.Principal,
-		evt.AgentID,
-		evt.SessionID,
-		evt.TaskID,
-		evt.TraceID,
-		evt.Action,
-		evt.Resource,
-		evt.Decision,
-		escapedReason,
-	)
+	e := cefExtension.Replace
+	return fmt.Sprintf("CEF:0|BAP|ControlPlane|1.1.3|%s|%s|%d|suser=%s duser=%s cs1=%s cs1Label=SessionID cs2=%s cs2Label=TaskID cs3=%s cs3Label=TraceID act=%s res=%s outcome=%s externalId=%s rt=%d msg=%s",
+		cefHeader.Replace(evt.EventType), cefHeader.Replace(evt.EventType), sevInt,
+		e(evt.Principal), e(evt.AgentID), e(evt.SessionID), e(evt.TaskID), e(evt.TraceID),
+		e(evt.Action), e(evt.Resource), e(evt.Decision), e(evt.EventID), evt.Timestamp.UnixMilli(), e(evt.Reason))
 }
 
 // FormatSyslogRFC5424 formats the security event into standard RFC 5424 Syslog wire format.
@@ -115,24 +93,4 @@ func FormatSyslogRFC5424(evt SIEMEvent, hostname string) string {
 		evt.Action,
 		evt.Reason,
 	)
-}
-
-// ExportAllAsCEF returns all buffered security events formatted as CEF strings.
-func (e *SIEMExporter) ExportAllAsCEF() []string {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-
-	res := make([]string, len(e.events))
-	for i, evt := range e.events {
-		res[i] = FormatCEF(evt)
-	}
-	return res
-}
-
-// ExportJSON returns all buffered events as JSON.
-func (e *SIEMExporter) ExportJSON() ([]byte, error) {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-
-	return json.Marshal(e.events)
 }

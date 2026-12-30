@@ -32,11 +32,11 @@ func (s *Server) ownPromptsEmail(r *http.Request) string {
 	return who.Email
 }
 
-// keepsPrompts marks the answers that are not filtered: the recorded reveal and evidence exports,
+// keepsPrompts marks the answers that are not filtered: the recorded reveal, the audit export,
 // and a workstation reading what it sent itself.
 func (s *Server) keepsPrompts(r *http.Request) bool {
 	switch r.URL.Path {
-	case revealPath, "/api/v1/audit/worm/export", "/api/v1/audit/export/siem":
+	case revealPath, auditExportPath: // the export holds no prompt text, and is JSON lines
 		return true
 	}
 	// Only when the workstation is who the request is: an administrator who sends a laptop's
