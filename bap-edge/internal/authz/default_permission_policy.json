@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "default_tier": "approve",
   "boundary_prefixes": ["workspace://current", "workspace://.", "repo:local"],
   "resource_wildcards": ["/*", "repo://*", "repo:*", "workspace://*"],
   "wildcard_narrowing": {
@@ -46,7 +45,7 @@
   "rules": [
     {
       "id": "deny-credential-access",
-      "tier": "deny",
+      "control": "floor.credentials",
       "scope": "any",
       "match": [
         "credential:*",
@@ -59,32 +58,56 @@
       "reason": "credential access is never grantable to an agent (credential:access archetype)"
     },
     {
+      "id": "exfil-tools",
+      "control": "exfil-tools",
+      "scope": "any",
+      "match": ["net:exfil:exec"],
+      "no_auto_approve": true,
+      "reason": "network tools that can move data off the machine"
+    },
+    {
+      "id": "installers",
+      "control": "installers",
+      "scope": "any",
+      "match": ["sys:installer:exec"],
+      "no_auto_approve": true,
+      "reason": "installing software from outside the workspace"
+    },
+    {
+      "id": "public-registry",
+      "control": "public-registry",
+      "scope": "any",
+      "match": ["pkg:registry:public"],
+      "no_auto_approve": true,
+      "reason": "downloading from a public package registry instead of the company mirror"
+    },
+    {
       "id": "approve-destructive-and-admin",
-      "tier": "approve",
+      "control": "destructive-admin",
       "scope": "any",
       "match": ["*:delete", "*:drop", "*:admin"],
       "no_auto_approve": true,
-      "reason": "destructive or administrative effect requires human approval"
+      "reason": "destructive or administrative effect"
     },
     {
       "id": "approve-git-push",
-      "tier": "approve",
+      "control": "git-push",
       "scope": "any",
       "match": ["git:push", "git:push:*", "git:remote:write", "git:config:write"],
       "no_auto_approve": true,
-      "reason": "publishing code (git push), changing remotes, or rewriting git config (aliases, hooks, url rewrites) requires human approval"
+      "reason": "publishing code (git push), changing remotes, or rewriting git config (aliases, hooks, url rewrites)"
     },
     {
       "id": "approve-git-rewrite",
-      "tier": "approve",
+      "control": "git-rewrite",
       "scope": "any",
       "match": ["git:reset:hard", "git:clean:force", "git:rm:write", "git:branch:delete", "git:changes:discard"],
       "no_auto_approve": true,
-      "reason": "discarding local work (reset --hard, clean, rm, branch -D, restore, checkout of files, forced checkout or switch) requires human approval"
+      "reason": "discarding local work (reset --hard, clean, rm, branch -D, restore, checkout of files, forced checkout or switch)"
     },
     {
       "id": "approve-interpreters-and-unknown-exec",
-      "tier": "approve",
+      "control": "interpreters",
       "scope": "any",
       "match": [
         "cli:*:exec",
@@ -97,19 +120,19 @@
         "exec:opaque",
         "exec:unknown"
       ],
-      "reason": "interpreters and unclassified binaries can do anything; human approval or a sandbox profile is required"
+      "reason": "interpreters and unclassified binaries can do anything"
     },
     {
       "id": "approve-network-egress",
-      "tier": "approve",
+      "control": "network-egress",
       "scope": "any",
       "match": ["http:*", "net:*", "network:egress"],
       "no_auto_approve": true,
-      "reason": "network egress requires approval unless the destination is allow-listed by an explicit rule"
+      "reason": "network egress"
     },
     {
       "id": "allow-workspace-inspect",
-      "tier": "allow",
+      "control": "inspect",
       "match": [
         "inspect:read",
         "git:status",
@@ -133,13 +156,13 @@
     },
     {
       "id": "allow-workspace-mutate",
-      "tier": "allow",
+      "control": "workspace-edit",
       "match": ["workspace:mutate", "fs:write", "fs:file:write", "fs:file:edit", "repo:write"],
       "reason": "project-scoped modification inside the workspace (workspace:mutate archetype)"
     },
     {
       "id": "allow-git-local",
-      "tier": "allow",
+      "control": "git-local",
       "scope": "any",
       "match": [
         "git:commit:write",
@@ -159,14 +182,14 @@
     },
     {
       "id": "allow-git-sync",
-      "tier": "allow",
+      "control": "git-sync",
       "scope": "any",
       "match": ["git:pull:read"],
       "reason": "git fetch/pull from a named remote; a URL remote is classified separately and needs approval"
     },
     {
       "id": "allow-build-and-test",
-      "tier": "allow",
+      "control": "build-test",
       "match": [
         "dev:go:test",
         "dev:go:build",

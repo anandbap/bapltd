@@ -79,6 +79,8 @@ type execContext struct {
 	zspApprovalDetail   string // which rule or window, and who made it; empty for a per-request decision
 	manualRunRequired   bool
 	sandboxProfile      string // what was applied to the command that ran; empty if none ran
+	nativeTool          string // set for a tool call that is not a shell command
+	nativeTarget        string
 }
 
 type sessionRiskState struct {
@@ -198,7 +200,8 @@ func getSessionApprovalsPath(sessionID string) string {
 }
 
 func isSessionTrustGranted(sessionID, fullCommand, executable string) bool {
-	if sessionID == "" {
+	// This file is unsigned, so in passkey mode it is neither read nor written.
+	if passkeys, _ := approvalPasskeys(); passkeys || sessionID == "" {
 		return false
 	}
 	path := getSessionApprovalsPath(sessionID)
@@ -222,6 +225,9 @@ func isSessionTrustGranted(sessionID, fullCommand, executable string) bool {
 }
 
 func recordSessionTrust(sessionID, fullCommand, executable, approvalType string) {
+	if passkeys, _ := approvalPasskeys(); passkeys {
+		return
+	}
 	if sessionID == "" {
 		sessionID = "default"
 	}
@@ -343,6 +349,11 @@ func promptHumanStepUpApproval(ec *execContext, fullCommand, executable, reason 
 	}
 	if envDecision == "deny" || envDecision == "block" || envDecision == "d" {
 		return "denied"
+	}
+
+	// In passkey mode a keystroke approves nothing: the request already raised is answered with a passkey.
+	if passkeys, _ := approvalPasskeys(); passkeys {
+		return "non_interactive_deny"
 	}
 
 	// 4. Interactive Terminal Check:
@@ -912,6 +923,10 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		uPrompt = os.Getenv("BAP_USER_PROMPT")
 	}
 	decomp := authz.RecordedAction(ec.executable, ec.fullCommand, ec.cmdArguments, authz.GetWorkspaceRoot())
+	if ec.nativeTool != "" {
+		// Recorded as it was judged, not as a program named after the tool.
+		decomp.CanonicalAction, decomp.CanonicalResource, _ = authz.ResolveZSPActionAndResource("", "", "", ec.nativeTool, ec.nativeTarget, authz.GetWorkspaceRoot())
+	}
 	if resp.CanonicalAction == "" {
 		resp.CanonicalAction = decomp.CanonicalAction
 	}
@@ -955,6 +970,10 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 		ProcessPID:          resp.Receipt.ProcessPID,
 		CallerBinary:        ec.callerBinary,
 		CallerHash:          ec.callerHash,
+	}
+	entry.LayerDecision = ec.commandLayerDecision(entry.PolicyDecision)
+	if ec.nativeTool != "" {
+		resp.LayerDecision = entry.LayerDecision
 	}
 	if ec.authorizerMS != nil {
 		entry.PolicyEvalMs = *ec.authorizerMS
@@ -1305,6 +1324,10 @@ func RunExec(args []string) {
 			reportingLayer:  *reportingLayer,
 			callerBinary:    callerBin,
 			callerHash:      callerHash,
+			auditLogPath:    *auditLogFlag,
+		}
+		if *toolNameFlag != "" && *cmdB64Flag == "" && len(fs.Args()) == 0 {
+			tempEC.setNativeTool(*toolNameFlag, *targetFlag)
 		}
 		tempEC.exit(resp, 1)
 		return
@@ -1391,9 +1414,7 @@ func RunExec(args []string) {
 					return
 				}
 			}
-			ec.fullCommand = fmt.Sprintf("tool:%s %s", *toolNameFlag, *targetFlag)
-			ec.executable = strings.ToLower(*toolNameFlag)
-			ec.cmdArguments = *targetFlag
+			ec.setNativeTool(*toolNameFlag, *targetFlag)
 			action, res, escapes := authz.ResolveZSPActionAndResource("", "", "", *toolNameFlag, *targetFlag, wsRoot)
 
 			if *argumentCommand != "" && authz.IsConnectorTool(*toolNameFlag) {
@@ -1419,11 +1440,13 @@ func RunExec(args []string) {
 
 			if ec.shadow() {
 				overridden, _ := devOverrideActive()
-				ec.recordShadowFloor(authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden))
+				if ec.blockFloor(authz.NativeShadowFloor(action, *targetFlag, wsRoot, overridden)) {
+					return
+				}
 			}
 
 			if isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsWorkspaceReadOnlyToolCall(*toolNameFlag, *targetFlag, wsRoot) &&
-				!authz.IsApprovedToolCall(*toolNameFlag, *targetFlag, wsRoot) && !authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) && !authz.IsHarnessOnlyToolCall(*toolNameFlag, *targetFlag) {
+				!authz.IsToolDiscoveryCall(*toolNameFlag, *targetFlag) && !authz.IsHarnessOnlyToolCall(*toolNameFlag, *targetFlag) {
 				var svid *types.CryptographicAgentSVID
 				var grant *types.TaskGrant
 				var zspErr error
@@ -1475,7 +1498,7 @@ func RunExec(args []string) {
 				} else if grant != nil {
 					ec.zspGrantID = grant.GrantID
 					ec.zspApproval = approvalSourceFor(grant)
-					ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow)
+					ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow, liveApprovalLookup)
 				}
 			}
 
@@ -1510,12 +1533,6 @@ func RunExec(args []string) {
 	}
 	fullCommand = sandbox.CleanCommandString(fullCommand)
 	ec.fullCommand = fullCommand
-	if verb, humanOnly := humanOnlyBAPCommand(fullCommand); humanOnly && (verb == "recommend" || verb == "review recommend") && isAgentEnvironment(ec.source) {
-		if ec.refuse(types.ExecResponse{Allowed: false, ExitCode: 1, Reason: "Recommendation submission is a human-operator action", Suggestion: "Ask the developer to inspect and submit this recommendation in their own terminal."}) {
-			return
-		}
-	}
-
 	// In enforcement only a person chooses shadow mode. Audit mode records the request and allows it.
 	if isAgentEnvironment(ec.source) && authz.SwitchesEnforcementMode(fullCommand) {
 		if ec.refuse(types.ExecResponse{Allowed: false, Reason: "Security Invariant Violation: switching the enforcement mode is a human-operator action", Suggestion: "AGENT: stop and ask the developer. Do not retry or work around this.", Mode: ec.enforcementMode}) {
@@ -1525,6 +1542,9 @@ func RunExec(args []string) {
 	if ec.shadow() {
 		overridden, _ := devOverrideActive()
 		cwd, _ := os.Getwd()
+		if ec.blockFloor(authz.Floor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden)) {
+			return
+		}
 		ec.recordShadowFloor(authz.ShadowFloor(fullCommand, cwd, authz.GetWorkspaceRoot(), overridden))
 	}
 
@@ -1744,8 +1764,7 @@ func RunExec(args []string) {
 	var executionAuthorization *authz.ExecutionAuthorization
 	if allowed && isZSPRequiredForExec(ec) && taskGrantsEnforced() && !authz.IsZSPControlCommand(fullCommand) &&
 		(authz.IsAutomaticBatchCandidate(fullCommand, workspaceRoot, ec.shell) ||
-			(!authz.IsLocalReadOnlyCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell) &&
-				!authz.IsApprovedLocalCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell))) {
+			!authz.IsLocalReadOnlyCommand(fullCommand, executable, cmdArguments, workspaceRoot, ec.shell)) {
 		zspChecks := authz.ResolveZSPCommandChecks(fullCommand, executable, cmdArguments, "", "", workspaceRoot, ec.shell)
 		svid, grant, _, zspErr := authz.AuthorizeSessionCommandBatch(
 			authz.ResolveZSPDir(),
@@ -1812,7 +1831,7 @@ func RunExec(args []string) {
 		} else if grant != nil {
 			ec.zspGrantID = grant.GrantID
 			ec.zspApproval = approvalSourceFor(grant)
-			ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow)
+			ec.zspApprovalDetail = approvalDetailFor(grant, liveRuleLookup, liveWindow, liveApprovalLookup)
 			if !ec.decisionOnly {
 				executionAuthorization = authz.NewExecutionAuthorization(grant, zspChecks, workspaceRoot, ec.sessionID)
 			}

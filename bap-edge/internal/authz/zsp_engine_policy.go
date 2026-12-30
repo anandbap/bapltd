@@ -9,7 +9,7 @@ func (e *ZSPEngine) signingSecretConfigured() bool {
 	return len(e.pepSecret) > 0
 }
 
-// SetPermissionPolicy installs the effective permission policy (default or signed override).
+// SetPermissionPolicy installs the effective permission policy the engine applies.
 func (e *ZSPEngine) SetPermissionPolicy(p *PermissionPolicy) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -24,16 +24,6 @@ func (e *ZSPEngine) effectivePolicy() (*PermissionPolicy, error) {
 		return p, nil
 	}
 	return DefaultPermissionPolicy()
-}
-
-// InstallSignedPermissionPolicy validates srcPath and installs it as the HMAC-signed override
-// for zspDir using the workstation PEP secret. Human-operator action (BAP-925).
-func InstallSignedPermissionPolicy(zspDir, srcPath string) error {
-	secret, err := loadOrCreatePEPSecret(zspDir)
-	if err != nil {
-		return err
-	}
-	return SignPermissionPolicyFile(zspDir, secret, srcPath)
 }
 
 // DelegationDevOverride marks an envelope minted while a human-activated developer override
@@ -53,7 +43,9 @@ func isOutOfBandApproved(env *types.TaskAuthorizationEnvelope) bool {
 		return DevOverrideActive != nil && DevOverrideActive()
 	case DelegationAutoApprove:
 		// BAP-1100: re-checked on every evaluation; never satisfies the governance gate.
-		return AutoApproveActive != nil && AutoApproveActive()
+		return AutoApproveActive != nil && AutoApproveActive() && !offlinePasskey()
+	case DelegationOfflineHistory:
+		return offlinePasskey()
 	}
 	return false
 }

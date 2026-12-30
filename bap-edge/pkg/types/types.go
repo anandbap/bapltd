@@ -1,6 +1,11 @@
 package types
 
-import "time"
+import (
+	"time"
+
+	"bap-edge/internal/passkey"
+	"bap-layers"
+)
 
 // AttestationResponse is returned by the attestation server when verification succeeds.
 type AttestationResponse struct {
@@ -62,6 +67,9 @@ type ExecResponse struct {
 	// keep retrying a refusal no automation can resolve (BAP-936).
 	Halt       bool   `json:"halt,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
+	// LayerDecision is what the policy layers decided about a native tool call. The hook that
+	// asked keeps it in its own audit record.
+	LayerDecision *layers.Record `json:"layer_decision,omitempty"`
 }
 
 // PluginState represents the observable lifecycle state of an agent plugin (BAP-806).
@@ -269,6 +277,9 @@ type TaskGrant struct {
 	ConsumedCmd         string    `json:"consumed_cmd,omitempty"`
 	ReceiptID           string    `json:"receipt_id,omitempty"`
 	AuthoritySignature  string    `json:"authority_signature"` // Signed by BAP Local PEP
+	// Approval is the person's passkey record, which passkey mode requires. It verifies on its own,
+	// so the local signature does not cover it.
+	Approval *passkey.Record `json:"approval,omitempty"`
 }
 
 // AuditLineageProof provides mathematical non-repudiation linking the full execution chain (BAP-918).

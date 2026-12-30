@@ -71,14 +71,30 @@ func runZSPAutoApprove(args []string) error {
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		if !humanApprovalChallenge("auto-approve", []string{"ZSP step-up auto-approve ON for " + dur.String()}, []string{"workstation"}, "Approve-tier requests will be granted without a prompt until the window ends") {
-			return fmt.Errorf("%w: interactive human approval challenge failed or no terminal is attached", authz.ErrHighRiskApprovalRequired)
-		}
 		by := "developer"
 		if u, err := user.Current(); err == nil && u.Username != "" {
 			by = u.Username
 		}
-		until, err := authz.SetAutoApprove(dir, true, *dur, by)
+		var until time.Time
+		var err error
+		if passkeys, _ := approvalPasskeys(); passkeys {
+			window := *dur
+			if window <= 0 {
+				window = authz.DefaultAutoApproveWindow
+			}
+			window = min(window, authz.MaxAutoApproveWindow)
+			end := time.Now().UTC().Add(window).Truncate(time.Second)
+			rec, confirmErr := confirmStatement("autoapprove:on", "workstation", authz.AutoApproveStatement(end))
+			if confirmErr != nil {
+				return confirmErr
+			}
+			until, err = authz.SetAutoApproveApproved(dir, end, by, *rec)
+		} else {
+			if !humanApprovalChallenge("auto-approve", []string{"ZSP step-up auto-approve ON for " + dur.String()}, []string{"workstation"}, "Approve-tier requests will be granted without a prompt until the window ends") {
+				return fmt.Errorf("%w: interactive human approval challenge failed or no terminal is attached", authz.ErrHighRiskApprovalRequired)
+			}
+			until, err = authz.SetAutoApprove(dir, true, *dur, by)
+		}
 		if err != nil {
 			return err
 		}

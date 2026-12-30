@@ -49,6 +49,7 @@ func writeDangerRefusal(id, asked, why string) {
 	}
 	saved := fileHookEvidence
 	fileHookEvidence.Tool, fileHookEvidence.Path, fileHookEvidence.InputDetails = "danger-zone", "", ""
+	fileHookEvidence.LayerDecision = nil
 	fileHookEvidence.Command = "danger-zone: " + asked
 	_ = spoolFileHookDecision("deny", "DANGER ZONE: "+asked+" was refused ("+id+" is off): "+why)
 	fileHookEvidence = saved

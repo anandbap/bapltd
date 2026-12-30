@@ -502,7 +502,11 @@ func runPluginAdapter(args []string) error {
 	if !ecResp.Allowed {
 		decision = "deny"
 	}
-	recordNativeDefenseDecision(sessionID, client, id, decision, ecResp.Reason)
+	recorded := decision
+	if awaitingHumanApproval(ecResp) {
+		recorded = "pending_approval" // held for a person, not refused
+	}
+	recordNativeDefenseDecision(sessionID, client, id, recorded, ecResp.Reason, toolName, hookOperation(ecResp, sessionID, toolName, command, targetFile))
 
 	// Record to dedup cache
 	if command != "" {
@@ -1961,10 +1965,42 @@ func hasStandaloneClaudeBAPHook(wsRoot string) bool {
 	return false
 }
 
-// evaluateWithBapedgeTool decides a plugin tool call. Audit (shadow) mode only observes: whatever
-// enforcement would refuse is recorded as shadow_deny and the call is allowed.
+const floorReasonPrefix, floorReasonSuffix = "BAP POLICY DENIAL: ", " is permanently denied"
+
+// isFloorReason recognises a refusal audit mode must not turn into an allow.
+func isFloorReason(reason string) bool {
+	return strings.HasPrefix(reason, floorReasonPrefix) && strings.HasSuffix(reason, floorReasonSuffix)
+}
+
+// pluginFloor checks a tool call against the floor (see authz.Floor).
+func pluginFloor(toolName, command, filePath string) (string, bool) {
+	wsRoot := authz.GetWorkspaceRoot()
+	overridden, _ := devOverrideActive()
+	if authz.IsConnectorTool(toolName) {
+		// A connector's arguments are data, not a command; only what they would read matters.
+		return "credential access", authz.LooksLikeCredentialPath(filePath) || authz.CommandReferencesCredential(command)
+	}
+	if command != "" {
+		if why, blocked := authz.Floor(command, wsRoot, wsRoot, overridden); blocked {
+			return why, true
+		}
+	}
+	action := "read"
+	if isMutatingPluginTool(toolName) {
+		action = "write"
+	}
+	return authz.NativeShadowFloor(action, filePath, wsRoot, overridden)
+}
+
+// evaluateWithBapedgeTool decides a plugin tool call. Audit (shadow) mode observes: whatever
+// enforcement would refuse is recorded as shadow_deny and the call is allowed, except for the floor.
 func evaluateWithBapedgeTool(sessionID, client, toolName, command, filePath string, invocation ...authz.NativeToolInvocation) types.ExecResponse {
 	shadow := authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode)
+	if shadow {
+		if why, blocked := pluginFloor(toolName, command, filePath); blocked {
+			return types.ExecResponse{Allowed: false, ExitCode: 1, Reason: floorReasonPrefix + why + floorReasonSuffix}
+		}
+	}
 	resp := evaluatePluginToolCall(shadow, sessionID, client, toolName, command, filePath, invocation...)
 	if !shadow || resp.Allowed {
 		return resp
@@ -2114,12 +2150,10 @@ func evaluatePluginToolCall(shadow bool, sessionID, client, toolName, command, f
 	// Zero Standing Privileges Enforcement for real agent sessions
 	if sessionID != "synthetic-probe-session" && taskGrantsEnforced() &&
 		!(command == "" && authz.IsWorkspaceReadOnlyToolCall(toolName, filePath, wsRoot)) &&
-		!(command == "" && authz.IsApprovedToolCall(toolName, filePath, wsRoot)) &&
 		!(command == "" && (authz.IsToolDiscoveryCall(toolName, filePath) || authz.IsHarnessOnlyToolCall(toolName, filePath))) &&
 		!(command != "" && func() bool {
 			en, ea := sandbox.ParseProgram(command)
-			return authz.IsLocalReadOnlyCommand(command, en, ea, wsRoot, shell) ||
-				authz.IsApprovedLocalCommand(command, en, ea, wsRoot, shell)
+			return authz.IsLocalReadOnlyCommand(command, en, ea, wsRoot, shell)
 		}()) {
 		if command == "" && filePath == "" && toolName == "" {
 			return types.ExecResponse{
@@ -2330,7 +2364,7 @@ func emitPluginDecisionWithSuggestion(client, event, decision, reason, suggestio
 func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, receipt *types.ExecutionReceipt, halt bool, stopReason string) {
 	// Audit (shadow) mode only observes: the final verdict is always allow. evaluateWithBapedgeTool
 	// has already recorded policy refusals; this also covers payload, startup and cached denials.
-	if decision != "allow" && authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode) {
+	if decision != "allow" && !isFloorReason(reason) && authz.IsShadowMode(config.ResolveEndpoints().EnforcementMode) {
 		recordPluginShadow("", normalizeClientAppID(client), event, reason)
 		decision, reason, suggestion, halt, stopReason = "allow", "", "", false, ""
 	}

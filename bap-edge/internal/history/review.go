@@ -168,8 +168,12 @@ type Report struct {
 	ApprovedBy     map[string]int  `json:"allowed_by_authorisation"`
 	ApprovalEvents []ApprovalEvent `json:"approval_events"`
 	RuleUses       []RuleUse       `json:"rules_that_approved"`
+	WentWell       []string        `json:"went_well"`
 	Findings       []Finding       `json:"findings"`
 	Limits         []string        `json:"limits"`
+
+	// Broker rows only: hook records carry no approval fields, so a blank there proves nothing.
+	brokerAllowed, brokerPolicy int
 }
 
 func isBlocked(d string) bool {
@@ -255,7 +259,13 @@ func Review(rows []Row, opts ReviewOptions) *Report {
 			rep.Totals.Allowed++
 			if src := ApprovalSource(r); src != "" {
 				rep.ApprovedBy[src]++
-				if r.ApprovalDetail != "" {
+				if r.Layer == "broker" {
+					rep.brokerAllowed++
+					if src == SourcePolicy {
+						rep.brokerPolicy++
+					}
+				}
+				if r.ApprovalDetail != "" && src != SourceHuman {
 					ruleUse(uses, src, r.ApprovalDetail, ts)
 				}
 			}
@@ -279,6 +289,7 @@ func Review(rows []Row, opts ReviewOptions) *Report {
 	}
 	sort.Slice(rep.RuleUses, func(i, j int) bool { return rep.RuleUses[i].Last > rep.RuleUses[j].Last })
 	findings(rep, layers)
+	wentWell(rep)
 	rep.Limits = []string{
 		"This review reads only what reached the audit ledger; a quiet ledger is not proof nothing happened.",
 		"Absence of hook, MCP, shim or gateway evidence is a suspicion, not proof the layer is off: an unsupported client, a pending approval or a stopped integration look the same.",
@@ -331,6 +342,29 @@ func findings(rep *Report, layers map[string]map[string]bool) {
 		}
 	}
 	sort.SliceStable(rep.Findings, func(i, j int) bool { return rep.Findings[i].Severity > rep.Findings[j].Severity })
+}
+
+// wentWell states only what the rows show; none of it says an action was safe.
+func wentWell(rep *Report) {
+	if rep.brokerPolicy > 0 {
+		rep.WentWell = append(rep.WentWell, fmt.Sprintf("%d of %d allowed broker command(s) needed nobody: policy already allowed them", rep.brokerPolicy, rep.brokerAllowed))
+	}
+	complete := 0
+	for _, s := range rep.Sessions {
+		if !s.Fixture && s.Events > 0 && s.Prompts > 0 && hasLayer(s.Layers, "hook") {
+			complete++
+		}
+	}
+	if complete > 0 {
+		rep.WentWell = append(rep.WentWell, fmt.Sprintf("%d of %d session(s) have both their prompts and hook records, so their cause can be reviewed", complete, rep.Totals.RealSessions))
+	}
+	opened := rep.ApprovedBy[SourceAutoApprove] > 0
+	for _, e := range rep.ApprovalEvents {
+		opened = opened || e.Kind == "auto_approve_on"
+	}
+	if rep.brokerAllowed > 0 && !opened {
+		rep.WentWell = append(rep.WentWell, "no auto-approve window was opened or used")
+	}
 }
 
 func hasLayer(ls []string, l string) bool {
@@ -408,6 +442,12 @@ func RenderReview(w io.Writer, r *Report, ledgers []string) {
 		fmt.Fprintln(w, "\nApproval decisions and auto-approve windows (who, when):")
 		for _, e := range r.ApprovalEvents {
 			fmt.Fprintf(w, "  %s  %-18s %s\n", e.Time, e.Kind, e.Detail)
+		}
+	}
+	if len(r.WentWell) > 0 {
+		fmt.Fprintln(w, "\nWhat went well:")
+		for _, line := range r.WentWell {
+			fmt.Fprintf(w, "  %s\n", line)
 		}
 	}
 	fmt.Fprintf(w, "\nSuspected misses and mistakes (%d):\n", len(r.Findings))

@@ -34,7 +34,6 @@ async function main() {
   const policy = {version:3, digest:'fixture-digest', policy_cedar:'permit(principal, action, resource);', schema_json:'', kill_switch:true};
   const pending = {escalation_id:'esc-fixture', status:'PENDING', action:'fs:write', resource:'/workspace/report', reason:'<script>unsafe</script>', ephemeral_grant:'MUST_NOT_RENDER', requested_at:'2026-11-13T10:00:00Z'};
   const fixture = {escalations:[pending]};
-  const recommendation = {id:'rec-fixture',asset_id:'asset/a',instance_id:'workstation',action:'dev:go:test',status:'pending',command_hint:'<img src=x onerror=alert(1)>',justification:'Run tests',occurrences:2};
   const ctx = vm.createContext({console, Promise, Set, Date, Number, JSON, Error, document:{getElementById:el,
     querySelectorAll(selector) {
       assert.equal(selector, 'input[name="promptMode"]', 'Add an explicit fixture for new DOM queries');
@@ -44,28 +43,26 @@ async function main() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../bap-controlplane/internal/dashboardui/web/admin.js'), 'utf8'), ctx);
   const deps = {
     isAdmin:()=>admin, isLive:()=>live, requireAdminLogin() {}, onDecision(){changed++;},
-    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode, grant_rules:grantRules} : url.includes('recommendations') ? {recommendations:[recommendation]} : url.includes('escalation') ? fixture : policy; },
+    async getJSON(url) { gets++; return url.endsWith('/policy/settings') ? {prompt_capture:promptMode, grant_rules:grantRules, sensitive_paths:['<b>.yml']} : url.includes('escalation') ? fixture : policy; },
     async apiFetch(url, options) {
       const body = options.body ? JSON.parse(options.body) : null; calls.push({url, body});
       if (url.endsWith('/policy/settings')) {
+        if (body.sensitive_path) return {json:async()=>({sensitive_paths:body.sensitive_path.add ? [body.sensitive_path.add] : []})};
         if (body.grant_rules) { grantRules = body.grant_rules; return {json:async()=>({grant_rules:grantRules})}; }
         if (failPromptSave) throw new Error('HTTP 403: unauthorized');
         if (!unconfirmedPromptSave) promptMode = body.prompt_capture;
         return {json:async()=>({prompt_capture:promptMode})};
       }
-      if (url.includes('/policy/recommendations/')) {
-        if (failDecision) throw new Error('HTTP 403: unauthorized');
-        recommendation.status = url.endsWith('/approve') ? 'approved' : 'rejected';
-        return {json:async()=>({...recommendation})};
-      }
-      if (options.method === 'DELETE') { recommendation.status='revoked'; return {json:async()=>({approved_effects:{}})}; }
       if (url.endsWith('/resolve')) {
         if (failDecision) throw new Error('HTTP 403: unauthorized');
         pending.status = body.decision === 'approve' ? 'APPROVED' : 'DENIED';
         return {json:async()=>({status:pending.status})};
       }
       if (url.endsWith('/validate')) return {json:async()=>({valid:true,policy_count:1})};
-      if (url.endsWith('/simulate')) return {json:async()=>({draft_policy_valid:true,total_evaluated:2,denied_to_allowed:1,allowed_to_denied:0,diff_items:[]})};
+      if (url.endsWith('/simulate')) return {json:async()=>({draft_policy_valid:true,total_evaluated:2,denied_to_allowed:1,allowed_to_denied:0,diff_items:[],
+        replay:{since:'30d', events_read:3, truncated:true, commands_replayed:3, people:1, newly_denied:2, newly_allowed:0,
+          days:[{day:'2026-12-27', runs:2}], rows:[{who:'a@example.test', runs:2, command:'<img src=x>', change:'denied'}],
+          more_rows:0, unreplayable:['context.user_email'], permits_changed:false, workstations_behind:1}})};
       if (url.endsWith('/deploy')) return {json:async()=>({...policy,version:4,policy_cedar:body.policy_cedar})};
       throw new Error('Unexpected URL ' + url);
     }
@@ -84,6 +81,13 @@ async function main() {
   assert.equal(promptRadios.find(r => r.checked).value, 'required');
   assert.ok(promptRadios.every(r => !r.disabled));
   assert.equal(el('promptSave').disabled, true, 'Loaded unchanged setting cannot be saved');
+  assert.match(el('spList').innerHTML, /&lt;b&gt;\.yml/, 'sensitive paths are shown escaped');
+  el('spPath').value = ' infra/ ';
+  await el('spAdd').events.click();
+  assert.deepEqual(calls.pop().body, {sensitive_path:{add:'infra/'}});
+  await el('spList').events.click({target:{getAttribute:() => 'infra/'}});
+  assert.deepEqual(calls.pop().body, {sensitive_path:{remove:'infra/'}});
+  assert.equal(el('spList').innerHTML, '');
   selectPromptMode('off');
   assert.equal(el('promptSave').disabled, false);
   failPromptSave = true;
@@ -132,65 +136,46 @@ async function main() {
   assert.equal(decision.reviewer_email, 'reviewer@example.test');
   assert.equal(decision.ttl_seconds, 300);
 
-  assert.match(el('recommendationList').innerHTML, /&lt;img/);
-  assert.doesNotMatch(el('recommendationList').innerHTML, /<img/);
-  failDecision = true;
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','approve');
-  assert.equal(recommendation.status, 'pending');
-  assert.match(el('recommendationsStatus').textContent, /Decision not confirmed/);
-  failDecision = false;
-  el('recommendationNote').value = 'Reviewed local tests';
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','approve');
-  assert.equal(recommendation.status, 'approved');
-  assert.equal(calls.filter(c=>c.url.endsWith('/rec-fixture/approve')).at(-1).body.note, 'Reviewed local tests');
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','revoke');
-  assert.equal(recommendation.status, 'revoked');
-  assert.ok(calls.some(c=>c.url.includes('asset_id=asset%2Fa&action=dev%3Ago%3Atest')));
-
   el('policyScenarios').value = '[]';
   el('policyReason').value = 'Reviewed narrower workspace policy';
   await ctx.BAPAdmin.validate();
   assert.equal(el('policyDeploy').disabled, true, 'Validation alone is insufficient');
   await ctx.BAPAdmin.simulate();
   assert.equal(el('policyDeploy').disabled, false);
+  assert.equal(calls.filter(c => c.url.endsWith('/simulate')).at(-1).body.since, '30d');
+  const shown = el('policyReplay').innerHTML;
+  assert.match(shown, /a@example\.test/);
+  assert.match(shown, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(shown, /<img/);
+  assert.match(shown, /context\.user_email/);
+  assert.match(shown, /newest 3 records/);
+  assert.match(shown, /may have records/);
+  el('policySince').value = '7d'; el('policySince').events.change();
+  assert.equal(el('policyDeploy').disabled, true, 'A changed window needs a new simulation');
+  assert.equal(el('policyReplay').innerHTML, '');
+  await ctx.BAPAdmin.simulate();
   el('policyDraft').value += '\n// edited after review'; el('policyDraft').events.input();
   assert.equal(el('policyDeploy').disabled, true, 'Editing invalidates prior validation and simulation');
+  assert.equal(el('policyReplay').innerHTML, '', 'A changed draft must not keep the old answer');
   await ctx.BAPAdmin.validate(); await ctx.BAPAdmin.simulate(); await ctx.BAPAdmin.deploy();
   const deploy = calls.find(c=>c.url.endsWith('/deploy')).body;
   assert.equal(deploy.expected_version, 3);
   assert.equal(deploy.kill_switch, true, 'Policy editing must preserve fleet freeze');
   assert.match(el('policyResult').textContent, /version 4 deployed/);
 
-  // Danger zone: nothing is sent until the risk box is ticked; the tick is the confirmation.
-  const danger = {danger:{options:[{id:'audit-mode',title:'Audit',consequence:'Records only'}], on:{}}, enrolled_assets:{'wkstn-1':'asset-1'}};
-  const realFetch = deps.apiFetch, realGet = deps.getJSON;
-  const sent = [];
-  deps.apiFetch = async (url, options) => { sent.push(JSON.parse(options.body)); return {json:async()=>danger}; };
-  deps.getJSON = async url => url.endsWith('/policy/settings') ? danger :
-    url.endsWith('/admin/events') ? {events:[{kind:'heartbeat',machine:'<img>',detail:'session s',count:3,last:'2026-12-19T10:00:00Z'}]} : realGet(url);
-  ctx.BAPAdmin.authChanged(); await flush();
-  el('dzAsset').value = 'asset-1'; el('dzOption').value = 'audit-mode'; el('dzHours').value = '2'; el('dzReason').value = 'testing';
-  el('dzAsset').events.change();
-  assert.equal(el('dzHours').value, '1', 'A new machine starts from the defaults');
-  await el('dzOn').events.click();
-  assert.equal(sent.length, 0, 'Nothing is sent without accepting the risk');
-  el('dzAccept').checked = true;
-  await el('dzOn').events.click(); await flush();
-  assert.deepEqual(sent[0].danger, {asset_id:'asset-1', option:'audit-mode', enabled:true, hours:1, reason:'Development testing', confirm:'asset-1'});
-  assert.equal(el('dzAccept').checked, false, 'Accepting the risk does not carry over');
-
   // Events: loaded only while the tab is open, and escaped.
+  const realGet = deps.getJSON;
+  deps.getJSON = async url => url.endsWith('/admin/events') ? {events:[{kind:'heartbeat',machine:'<img>',detail:'session s',count:3,last:'2026-12-19T10:00:00Z'}]} : realGet(url);
   ctx.setInterval = () => 1; ctx.clearInterval = () => {};
   ctx.BAPAdmin.events(true); await flush();
   assert.match(el('evRows').innerHTML, /Heartbeat/);
   assert.doesNotMatch(el('evRows').innerHTML, /<img>/);
   ctx.BAPAdmin.events(false);
-  deps.apiFetch = realFetch; deps.getJSON = realGet;
+  deps.getJSON = realGet;
 
   const beforeDemo = calls.length;
   live = false; ctx.BAPAdmin.authChanged();
   await ctx.BAPAdmin.validate(); await ctx.BAPAdmin.resolve('esc-fixture', 'deny');
-  await ctx.BAPAdmin.decideRecommendation('rec-fixture','approve');
   assert.equal(calls.length, beforeDemo, 'Demo mode cannot mutate the live backend');
   await el('promptSave').events.click();
   assert.equal(calls.length, beforeDemo, 'Demo mode cannot change prompt reporting');
@@ -206,7 +191,6 @@ async function main() {
   admin = false; ctx.BAPAdmin.authChanged(); release(policy); await flush();
   assert.equal(el('policyDraft').value, '');
   assert.equal(el('approvalList').innerHTML, '');
-  assert.equal(el('recommendationList').innerHTML, '');
   assert.equal(el('adminWorkspace').hidden, true);
   console.log('V3 admin policies and HITL approvals: passed');
 }

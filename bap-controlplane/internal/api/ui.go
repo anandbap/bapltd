@@ -99,7 +99,7 @@ func (s *Server) registerControlPlaneRoutes() {
 			"control_plane_url": fmt.Sprintf("%s://%s", scheme, r.Host),
 			"environment":       mode,
 			"demo_mode":         s.demoMode,
-			"admin_signin":      adminSignInOn() && len(s.signInProviders()) > 0,
+			"admin_signin":      s.adminSignInOn() && len(s.signInProviders()) > 0,
 			"my_history":        len(s.signInProviders()) > 0, // /my is not found without one
 		})
 	})

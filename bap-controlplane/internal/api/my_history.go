@@ -68,6 +68,9 @@ func (s *Server) handleMySignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.adminCookie(w, r, myStateCookie, state, http.SameSiteLaxMode, 600)
+	if next := r.URL.Query().Get("next"); myNextAllowed(next) {
+		s.adminCookie(w, r, myNextCookie, next, http.SameSiteLaxMode, 600)
+	}
 	http.Redirect(w, r, to, http.StatusFound)
 }
 
@@ -108,7 +111,14 @@ func (s *Server) finishMySignIn(w http.ResponseWriter, r *http.Request, email, p
 	s.adminCookie(w, r, myStateCookie, "", http.SameSiteLaxMode, -1)
 	// Lax: the browser arrives here from the provider's site and must send it on the next page.
 	s.adminCookie(w, r, myCookie, s.seal("my-history", mySession{Email: email, Exp: time.Now().Add(myTime).Unix()}), http.SameSiteLaxMode, int(myTime.Seconds()))
-	http.Redirect(w, r, "/my", http.StatusFound)
+	to := "/my"
+	if c, err := r.Cookie(myNextCookie); err == nil {
+		if myNextAllowed(c.Value) {
+			to = c.Value
+		}
+		s.adminCookie(w, r, myNextCookie, "", http.SameSiteLaxMode, -1)
+	}
+	http.Redirect(w, r, to, http.StatusFound)
 }
 
 var myPage = template.Must(template.New("my").Parse(`<!DOCTYPE html>

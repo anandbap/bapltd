@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ import (
 	"bap-controlplane/internal/intent"
 	"bap-controlplane/internal/notary"
 	"bap-controlplane/internal/otc"
+	"bap-controlplane/internal/passkey"
 	"bap-controlplane/internal/pilot"
 	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/privacy"
@@ -44,6 +46,7 @@ import (
 	"bap-controlplane/internal/sandbox"
 	"bap-controlplane/internal/session"
 	"bap-controlplane/internal/syncstate"
+	"bap-controlplane/internal/tenancy"
 	"bap-controlplane/internal/workload"
 	"bap-controlplane/internal/writeapproval"
 	"bap-controlplane/pkg/jose"
@@ -139,6 +142,10 @@ type Server struct {
 	// access holds time-limited, approved exceptions to the grant rules.
 	access         *access.Store
 	workloadIssuer *workload.Issuer
+	// passkeys holds enrolled passkeys and the approvals waiting on them.
+	passkeys *passkey.Store
+	// tenancy is the Realm, its Enclaves and which one every machine belongs to.
+	tenancy *tenancy.Store
 }
 
 type deviceAuthSession struct {
@@ -160,6 +167,7 @@ type deviceAuthSession struct {
 	UserEmail    string
 	Department   string
 	Groups       []string
+	EnclaveID    string // where the machine goes if it has no Enclave yet
 	SessionToken string
 	AgentID      string
 	InstanceID   string
@@ -214,6 +222,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		escalationMgr:   hitl.NewEscalationManager("", 30*time.Second, 5),
 		writeApprovals:  writeapproval.NewStore(),
 		access:          access.NewStore(),
+		passkeys:        passkey.NewStore(),
 		workloadIssuer:  initWorkloadIssuer(sessStore.PersistenceDB()),
 		instances:       instances.New(),
 		agentActivity:   newAgentActivity(sessStore.PersistenceDB()),
@@ -232,7 +241,9 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		},
 		mux:         http.NewServeMux(),
 		serverEpoch: session.GenerateSessionID("cp"),
+		tenancy:     tenancy.New(),
 	}
+	auditStore.Stamp = s.stampTenancy
 	// Agent instances outlive a restart: without this a redeploy would orphan every running agent.
 	if err := s.instances.Persist(sessStore.PersistenceDB()); err != nil {
 		log.Printf("[WARN] agent instance registry is in memory only: %v", err)
@@ -240,6 +251,10 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 	// A pending sweep demand and the last report survive a restart the same way.
 	if err := s.auditSync.Persist(sessStore.PersistenceDB()); err != nil {
 		log.Printf("[WARN] audit sync state is in memory only: %v", err)
+	}
+	// Machines refuse a new Realm and an older membership, so the tree must outlive a restart.
+	if err := s.tenancy.Persist(sessStore.PersistenceDB()); err != nil {
+		log.Printf("[WARN] the Realm and Enclave tree is in memory only: %v", err)
 	}
 	s.initActivityEngine()
 	s.registerRoutes()
@@ -392,12 +407,19 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/svid/jwt", s.handleSVIDIssue)
 	s.mux.HandleFunc("/.well-known/spiffe-bundle.json", s.handleSVIDBundle)
 	s.mux.HandleFunc("/api/v1/auth/jwks", s.handleGrantJWKS)
+	// ADR-018. Only the first two are meant to be reachable from the internet.
+	s.mux.HandleFunc("/cloud/.well-known/openid-configuration", s.handleCloudDiscovery)
+	s.mux.HandleFunc("/cloud/jwks", s.handleCloudJWKS)
+	s.mux.HandleFunc("/api/v1/cloud/token", s.handleCloudToken)
 	s.registerOAuthRoutes()
 	s.registerAdminSignIn()
 	s.registerMyHistory()
+	s.registerPasskeyRoutes()
+	s.registerPasskeyApprovalRoutes()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
 	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
+	s.registerTenancyRoutes()
 	s.mux.HandleFunc("/api/v1/agents/register", s.handleRegisterEdge)
 	s.mux.HandleFunc("/api/v1/agents/register-edge", s.handleRegisterEdge)
 	s.mux.HandleFunc("/api/v1/agents/verify", s.handleVerifyAgent)
@@ -432,11 +454,6 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/policy/pubkey", s.handlePolicyPubKey)
 	s.mux.HandleFunc("/api/v1/admin/policy/settings", s.handlePolicySettings)
 	s.mux.HandleFunc("/api/v1/admin/policy/rotate-key", s.handlePolicyRotateKey)
-	s.mux.HandleFunc("/api/v1/admin/policy/suggestions", s.handlePermissionSuggestions)
-	s.mux.HandleFunc("/api/v1/policy/recommendations", s.handleWorkstationRecommendations)
-	s.mux.HandleFunc("/api/v1/admin/policy/recommendations", s.handleAdminRecommendations)
-	s.mux.HandleFunc("/api/v1/admin/policy/recommendations/", s.handleAdminRecommendations)
-	s.mux.HandleFunc("/api/v1/admin/policy/approvals", s.handleAdminApprovals)
 	s.mux.HandleFunc("/api/v1/policy/tier", s.handleEnforcementTier)
 	s.mux.HandleFunc("/api/v1/control/tier", s.handleEnforcementTier)
 	s.mux.HandleFunc("/api/v1/audit/ingest", s.handleAuditIngest)
@@ -657,6 +674,12 @@ func (s *Server) handlePreRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	enclave, err := s.tenancy.EnclaveNamed(req.Enclave)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	agent, err := s.registry.PreRegister(req)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to register agent: "+err.Error())
@@ -673,6 +696,7 @@ func (s *Server) handlePreRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to generate one-time code: "+err.Error())
 		return
 	}
+	s.otcStore.SetEnclave(code, enclave)
 
 	resp := types.PreRegisterResponse{
 		AgentID:      agent.AgentID,
@@ -719,6 +743,15 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 				"server_version":   version.Version,
 				"message":          fmt.Sprintf("Your bapedge version (%s) is outdated and incompatible. Minimum required version is %s.", req.AgentVersion, s.minEdgeVersion),
 			})
+			return
+		}
+	}
+
+	// Nor does a code that cannot place this machine.
+	enclave, known := s.otcStore.Enclave(code)
+	if known {
+		if err := s.tenancy.CheckPlacement(s.enrollingAsset(req.InstanceID, req.AssetID), enclave); err != nil {
+			writeError(w, http.StatusForbidden, "Enrollment failed: "+err.Error())
 			return
 		}
 	}
@@ -814,7 +847,7 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 		SessionToken:             sessionToken,
 		ServerVersion:            version.Version,
 		MinSupportedAgentVersion: s.minEdgeVersion,
-		PolicyEnrollment:         s.policyEnrollment(enrolled.InstanceID, req.AssetID),
+		PolicyEnrollment:         s.policyEnrollment(enrolled.InstanceID, req.AssetID, enclave),
 	}
 	s.events.add("register", enrolled.InstanceID, "registered by "+userEmail)
 	writeJSON(w, http.StatusOK, resp)
@@ -822,7 +855,7 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 
 // policyEnrollment binds the machine's asset id to the just-authenticated workstation identity
 // (OTC register or OIDC login) and returns the signed-policy trust anchor for the client to pin.
-func (s *Server) policyEnrollment(instanceID, reportedAssetID string) types.PolicyEnrollment {
+func (s *Server) policyEnrollment(instanceID, reportedAssetID, enclaveID string) types.PolicyEnrollment {
 	out := types.PolicyEnrollment{}
 	if instanceID == "" {
 		return out
@@ -831,6 +864,7 @@ func (s *Server) policyEnrollment(instanceID, reportedAssetID string) types.Poli
 		reportedAssetID = "" // hostile or malformed: fall back to the derived id
 	}
 	out.PolicyAssetID = s.policyStore.BindEnrolledAsset(instanceID, reportedAssetID)
+	s.inheritTenancy(instanceID, out.PolicyAssetID, enclaveID)
 	if sg := s.policyStore.Signer(); sg != nil {
 		out.PolicyKeyID = sg.KeyID()
 		out.PolicyPublicKey = sg.PublicKeyB64()
@@ -998,6 +1032,12 @@ func (s *Server) handleDevOTCRequest(w http.ResponseWriter, r *http.Request) {
 		agentName = fmt.Sprintf("%s @ %s (%s Workstation)", ownerEmail, hostname, devTitle)
 	}
 
+	enclave, err := s.tenancy.EnclaveNamed(req.Enclave)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	preReq := types.PreRegisterRequest{
 		AppID:           appID,
 		OwnerEmail:      ownerEmail,
@@ -1019,6 +1059,7 @@ func (s *Server) handleDevOTCRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Failed to generate OTC: "+err.Error())
 		return
 	}
+	s.otcStore.SetEnclave(code, enclave)
 
 	resp := types.DevOTCResponse{
 		AgentID:   agent.AgentID,
@@ -1094,17 +1135,10 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 		host = "localhost:8080"
 	}
 
+	// Only this control plane's page finishes the flow; a provider's own device page never reports back.
 	verificationURI := fmt.Sprintf("%s://%s/device", scheme, host)
 	if oidcCfg.VerificationURI != "" {
 		verificationURI = oidcCfg.VerificationURI
-	} else if oidcCfg.ClientID != "" && oidcCfg.IssuerURL != "" {
-		if provider == "entra" {
-			verificationURI = "https://login.microsoftonline.com/common/oauth2/deviceauth"
-		} else if provider == "okta" {
-			verificationURI = "https://auth.corp.okta.com/device"
-		}
-	} else if provider == "github" || provider == "google" {
-		verificationURI = fmt.Sprintf("%s://%s/device", scheme, host)
 	}
 
 	completeURI := fmt.Sprintf("%s://%s/device?user_code=%s", scheme, host, userCode)
@@ -1240,7 +1274,7 @@ func (s *Server) handleOIDCDeviceToken(w http.ResponseWriter, r *http.Request) {
 		ExpiresIn:    int(time.Until(session.ExpiresAt).Seconds()),
 		Provider:     session.Provider,
 	}
-	resp.PolicyEnrollment = s.policyEnrollment(session.InstanceID, req.AssetID)
+	resp.PolicyEnrollment = s.policyEnrollment(session.InstanceID, req.AssetID, session.EnclaveID)
 	s.events.add("register", session.InstanceID, "signed in with "+session.Provider)
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1268,11 +1302,7 @@ func (s *Server) handleOIDCDeviceVerify(w http.ResponseWriter, r *http.Request) 
 	if department == "" {
 		department = "Engineering"
 	}
-	groups := req.Groups
-	if len(groups) == 0 {
-		groups = []string{"developers", "ai-assist-users"}
-	}
-	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, groups, "cli:exec", "mcp:access")
+	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, req.Groups, "cli:exec", "mcp:access")
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -1364,6 +1394,11 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 			dept = "Engineering"
 		}
 	}
+	// Chosen from what the identity provider said, before any placeholder groups are filled in.
+	enclave, err := s.tenancy.EnclaveForGroups(groups)
+	if err != nil {
+		return nil, err
+	}
 	if len(groups) == 0 {
 		groups = []string{"community-developers", "beta-testers"}
 	}
@@ -1428,6 +1463,7 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 	session.UserEmail = email
 	session.Department = dept
 	session.Groups = groups
+	session.EnclaveID = enclave
 	session.AgentID = enrolled.AgentID
 	session.AppID = enrolled.AppID
 	session.InstanceID = enrolled.InstanceID
@@ -1464,7 +1500,7 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
       <span>I initiated this sign-in from my own workstation (do not approve forwarded links).</span>
     </label>
 
-    <a id="googleLink" href="/api/v1/auth/oauth/start?provider=google&user_code={{USER_CODE}}" class="btn btn-google" onclick="return ensureConfirmed();">
+    {{COMPANY_LINK}}<a id="googleLink" href="/api/v1/auth/oauth/start?provider=google&user_code={{USER_CODE}}" class="btn btn-google" onclick="return ensureConfirmed();">
       <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.616z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.184l-2.908-2.258c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332C2.438 15.983 5.482 18 9 18z"/><path fill="#FBBC05" d="M3.964 10.707c-.18-.54-.282-1.117-.282-1.707s.102-1.167.282-1.707V4.961H.957C.347 6.175 0 7.55 0 9s.347 2.825.957 4.039l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0 5.482 0 2.438 2.017.957 4.961L3.964 7.293C4.672 5.166 6.656 3.58 9 3.58z"/></svg>
       Sign in with Google
     </a>
@@ -1490,6 +1526,8 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
       const c = confirmBox.checked ? '&confirm={{CONFIRM_TOKEN}}' : '';
       googleLink.href = '/api/v1/auth/oauth/start?provider=google&user_code=' + code + c;
       githubLink.href = '/api/v1/auth/oauth/start?provider=github&user_code=' + code + c;
+      const companyLink = document.getElementById('companyLink');
+      if (companyLink) companyLink.href = '/api/v1/auth/oauth/start?provider=company&user_code=' + code + c;
     }
 
     function ensureConfirmed() {
@@ -1507,6 +1545,12 @@ func (s *Server) handleDevicePortal(w http.ResponseWriter, r *http.Request) {
 </body>
 </html>`
 	page := strings.ReplaceAll(htmlTmpl, "{{STYLE}}", pageStyle)
+	companyLink := ""
+	if slices.Contains(s.signInProviders(), "company") {
+		companyLink = `<a id="companyLink" href="/api/v1/auth/oauth/start?provider=company&user_code={{USER_CODE}}" class="btn btn-google" onclick="return ensureConfirmed();">Sign in with your company account</a>
+    `
+	}
+	page = strings.ReplaceAll(page, "{{COMPANY_LINK}}", companyLink)
 	page = strings.ReplaceAll(page, "{{USER_CODE}}", html.EscapeString(userCode))
 	page = strings.ReplaceAll(page, "{{CONFIRM_TOKEN}}", confirmToken)
 
@@ -1537,6 +1581,16 @@ func (s *Server) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
 	host := r.Host
 	if host == "" {
 		host = "localhost:8080"
+	}
+
+	if provider == "company" && slices.Contains(s.signInProviders(), provider) {
+		to, err := s.authorizeURL(r, provider, deviceStatePrefix+deviceState(r, userCode))
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "The identity provider could not be reached")
+			return
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+		return
 	}
 
 	if provider == "google" {
@@ -1597,7 +1651,7 @@ func (s *Server) handleGoogleComplete(w http.ResponseWriter, r *http.Request) {
 		provider = "google"
 	}
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", provider, []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", provider, nil)
 	if err != nil {
 		http.Error(w, "Authorization failed: "+err.Error(), http.StatusBadRequest)
 		return
@@ -1622,7 +1676,7 @@ func (s *Server) handleGitHubComplete(w http.ResponseWriter, r *http.Request) {
 	userCode := r.FormValue("user_code")
 	email := r.FormValue("email")
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", nil)
 	if err != nil {
 		http.Error(w, "Authorization failed: "+err.Error(), http.StatusBadRequest)
 		return
@@ -1664,7 +1718,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "google", []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "google", nil)
 	if err != nil {
 		http.Error(w, "Authorization error: "+err.Error(), http.StatusBadRequest)
 		return
@@ -1705,7 +1759,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", []string{"community-developers", "beta-testers"})
+	session, err := s.authorizeDeviceSession(userCode, email, "Beta Community", "github", nil)
 	if err != nil {
 		http.Error(w, "Authorization error: "+err.Error(), http.StatusBadRequest)
 		return
@@ -2547,6 +2601,7 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		machine = claims.InstanceID
+		req.User = strings.ToLower(claims.UserEmail) // whose passkeys go in the bundle
 		asset, ok := s.policyStore.EnrolledAsset(claims.InstanceID)
 		if !ok { // enrolled before asset binding existed: bind on first authenticated sync
 			reported := req.AssetID
@@ -2570,11 +2625,12 @@ func (s *Server) handlePolicySync(w http.ResponseWriter, r *http.Request) {
 	resp.MinEdgeVersion = s.minEdgeVersion
 	if machine != "" {
 		resp.Gateway = s.policyStore.SignedGateway(req.AssetID, os.Getenv("BAP_GATEWAY_URL"))
-		detail := fmt.Sprintf("%s · client %s", resp.Directive, agentVer)
-		for _, g := range resp.DangerGrants {
-			detail += " · danger: " + g.ID
+		bundle, err := s.signedLayers(req.AssetID)
+		if err != nil {
+			log.Printf("[bapcontrolplane] policy sync: layers for %s not sent: %v", req.AssetID, err)
 		}
-		s.events.add("policy_sync", machine, detail)
+		resp.Layers = bundle
+		s.events.add("policy_sync", machine, fmt.Sprintf("%s · client %s", resp.Directive, agentVer))
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -2691,50 +2747,41 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				ID   string `json:"id"`
 				Tier string `json:"tier"`
 			} `json:"permission_tier"`
-			PermissionPreset *string            `json:"permission_preset"`
-			PermissionReset  *bool              `json:"permission_reset"`
-			GrantRules       *policy.GrantRules `json:"grant_rules"`
-			WriteApproval    *struct {
+			GrantRules    *policy.GrantRules `json:"grant_rules"`
+			WriteApproval *struct {
 				Approver            *string `json:"approver"`
 				SignInMaxAgeSeconds *int    `json:"sign_in_max_age_seconds"`
 				Enforce             *bool   `json:"enforce"`
 			} `json:"write_approval"`
-			ProgramException *struct {
-				Add    *policy.ProgramException `json:"add"`
-				Remove string                   `json:"remove"`
-			} `json:"program_exception"`
-			Danger *struct {
-				Asset   string  `json:"asset_id"`
-				Option  string  `json:"option"`
-				Enabled bool    `json:"enabled"`
-				Hours   float64 `json:"hours"`
-				Reason  string  `json:"reason"`
-				Confirm string  `json:"confirm"`
-			} `json:"danger"`
+			SensitivePath *struct {
+				Add    string `json:"add"`
+				Remove string `json:"remove"`
+			} `json:"sensitive_path"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		// A setting this server does not have is refused, not silently ignored.
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 			return
 		}
-		if pe := req.ProgramException; pe != nil {
+		if sp := req.SensitivePath; sp != nil {
 			// Organization-wide, sent on its own, so that a refused request changes nothing.
-			if req.Danger != nil || req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
-				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil || strings.TrimSpace(req.AssetID) != "" ||
-				(pe.Add == nil) == (pe.Remove == "") {
-				writeError(w, http.StatusBadRequest, "program_exception must be sent on its own, with either add or remove")
+			if req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil ||
+				req.WriteApproval != nil || req.PermissionTier != nil ||
+				strings.TrimSpace(req.AssetID) != "" || (sp.Add == "") == (sp.Remove == "") {
+				writeError(w, http.StatusBadRequest, "sensitive_path must be sent on its own, with either add or remove")
 				return
 			}
 			var err error
-			var what string
-			if pe.Add != nil {
-				err = s.policyStore.AddProgramException(*pe.Add)
-				added, _ := json.Marshal(pe.Add)
-				what = "added " + string(added)
+			what := "added " + strconv.Quote(sp.Add)
+			if sp.Add != "" {
+				err = s.policyStore.AddSensitivePath(sp.Add)
 			} else {
-				err = s.policyStore.RemoveProgramException(pe.Remove)
-				what = "removed " + pe.Remove
+				err = s.policyStore.RemoveSensitivePath(sp.Remove)
+				what = "removed " + strconv.Quote(sp.Remove)
 			}
-			if errors.Is(err, policy.ErrProgramException) {
+			if errors.Is(err, policy.ErrSensitivePath) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
@@ -2742,51 +2789,14 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
 				return
 			}
-			record("policy-settings --program_exception "+what, "Program exception "+what)
-			writeJSON(w, http.StatusOK, s.policyStore.Settings())
-			return
-		}
-		if req.Danger != nil {
-			// The danger zone. Sent on its own, so that a refused request changes nothing. Switching an
-			// option ON needs the machine's id typed back and a reason; switching it OFF needs neither.
-			if req.GrantRules != nil || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
-				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil || strings.TrimSpace(req.AssetID) != "" {
-				writeError(w, http.StatusBadRequest, "danger must be sent on its own")
-				return
-			}
-			d := req.Danger
-			asset := strings.TrimSpace(d.Asset)
-			if d.Enabled && strings.TrimSpace(d.Confirm) != asset {
-				writeError(w, http.StatusBadRequest, "To switch a danger-zone option on, type the machine's id in confirm")
-				return
-			}
-			if d.Enabled && d.Hours <= 0 {
-				writeError(w, http.StatusBadRequest, "hours is required to switch a danger-zone option on")
-				return
-			}
-			entry, err := s.policyStore.SetDanger(asset, d.Option, d.Enabled, time.Duration(d.Hours*float64(time.Hour)), "admin", d.Reason)
-			if errors.Is(err, policy.ErrDangerSetting) {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+err.Error())
-				return
-			}
-			if d.Enabled {
-				record(fmt.Sprintf("policy-settings --danger %s on machine %s", d.Option, asset),
-					fmt.Sprintf("DANGER ZONE: %s switched ON for machine %s until %s. Reason: %s", d.Option, asset, entry.Until, entry.Reason))
-			} else {
-				record(fmt.Sprintf("policy-settings --danger %s off machine %s", d.Option, asset),
-					fmt.Sprintf("Danger zone: %s switched OFF for machine %s", d.Option, asset))
-			}
+			record("policy-settings --sensitive_path "+what, "Sensitive path "+what)
 			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
 		if req.GrantRules != nil {
 			// Sent on its own, so that a refused request changes nothing.
 			if strings.TrimSpace(req.AssetID) != "" || req.PromptCapture != nil || req.ZSPReadExempt != nil || req.WriteApproval != nil ||
-				req.PermissionTier != nil || req.PermissionPreset != nil || req.PermissionReset != nil {
+				req.PermissionTier != nil {
 				writeError(w, http.StatusBadRequest, "grant_rules is organization-wide and must be sent on its own")
 				return
 			}
@@ -2831,25 +2841,14 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
-		if req.PermissionTier != nil || req.PermissionPreset != nil || (req.PermissionReset != nil && *req.PermissionReset) {
-			// Organization-wide permission toggles, sent on their own so a refused request changes nothing.
+		if req.PermissionTier != nil {
+			// The command deny list, sent on its own so a refused request changes nothing.
 			if asset := strings.TrimSpace(req.AssetID); (asset != "" && asset != policy.FleetAssetID) || req.PromptCapture != nil || req.ZSPReadExempt != nil {
-				writeError(w, http.StatusBadRequest, "permission toggles are fleet-wide and must be sent on their own")
+				writeError(w, http.StatusBadRequest, "denied commands are fleet-wide and must be sent on their own")
 				return
 			}
-			var perr error
-			var what string
-			switch {
-			case req.PermissionTier != nil:
-				perr = s.policyStore.SetPermissionTier(req.PermissionTier.ID, req.PermissionTier.Tier)
-				what = fmt.Sprintf("toggle %s=%s", req.PermissionTier.ID, strings.ToLower(req.PermissionTier.Tier))
-			case req.PermissionPreset != nil:
-				perr = s.policyStore.SetPermissionPreset(*req.PermissionPreset)
-				what = "preset " + strings.ToLower(*req.PermissionPreset)
-			default:
-				perr = s.policyStore.ResetPermissionTiers()
-				what = "reset to defaults"
-			}
+			perr := s.policyStore.SetPermissionTier(req.PermissionTier.ID, req.PermissionTier.Tier)
+			what := fmt.Sprintf("%s=%s", req.PermissionTier.ID, strings.ToLower(req.PermissionTier.Tier))
 			if errors.Is(perr, policy.ErrPermissionSetting) {
 				writeError(w, http.StatusBadRequest, perr.Error())
 				return
@@ -2858,7 +2857,7 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, "Failed to persist policy settings: "+perr.Error())
 				return
 			}
-			record("policy-settings --permission "+what, "Permission toggles changed: "+what)
+			record("policy-settings --permission "+what, "Denied commands changed: "+what)
 			writeJSON(w, http.StatusOK, s.policyStore.Settings())
 			return
 		}
@@ -4200,6 +4199,7 @@ func (s *Server) handleSessionTranscript(w http.ResponseWriter, r *http.Request)
 		"narrowed_count":        sum.AllowedLimited,
 		"allowed_limited_count": sum.AllowedLimited,
 		"unclassified_count":    sum.Unclassified,
+		"pending_count":         sum.Pending,
 		"zsp_concepts":          sum.Concepts,
 	}
 	if strings.EqualFold(r.URL.Query().Get("format"), "calls") {
@@ -5661,43 +5661,51 @@ func (s *Server) handleSimulateCedarPolicy(w http.ResponseWriter, r *http.Reques
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20) // 2MB
 	var req struct {
-		DraftPolicy            string            `json:"draft_policy"`
-		Scenarios              []policy.Scenario `json:"scenarios,omitempty"`
-		IncludeHistoricalAudit bool              `json:"include_historical_audit"`
-		MaxHistorical          int               `json:"max_historical,omitempty"`
+		DraftPolicy string            `json:"draft_policy"`
+		Scenarios   []policy.Scenario `json:"scenarios,omitempty"`
+		Since       string            `json:"since"` // replay recorded commands this far back; empty means don't
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
-
-	scenarios := req.Scenarios
-	if req.IncludeHistoricalAudit && s.auditStore != nil {
-		limit := req.MaxHistorical
-		if limit <= 0 || limit > 100 {
-			limit = 50
-		}
-		events := s.auditStore.List(limit)
-		for i, ev := range events {
-			scenarios = append(scenarios, policy.Scenario{
-				ID:               fmt.Sprintf("audit-%d-%s", i, ev.EventID),
-				Executable:       ev.Executable,
-				FullCommand:      ev.FullCommand,
-				Args:             ev.Arguments,
-				EscapesWorkspace: false,
-			})
+	now := time.Now()
+	var since time.Time
+	if req.Since != "" {
+		var err error
+		if since, err = parseReviewSince(req.Since, now); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 	}
 
 	currentBundle := s.policyStore.GetBundle()
-	report, err := policy.SimulatePolicySandbox(currentBundle.PolicyCedar, req.DraftPolicy, scenarios)
+	report, err := policy.SimulatePolicySandbox(currentBundle.PolicyCedar, req.DraftPolicy, req.Scenarios)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error": err.Error(),
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, report)
+	out := struct {
+		*policy.SimulationReport
+		Replay *replaySummary `json:"replay,omitempty"`
+	}{SimulationReport: report}
+	if req.Since != "" && s.auditStore != nil {
+		replay, err := replayRules(currentBundle.PolicyCedar, req.DraftPolicy, s.auditStore.List(replayEventLimit), since, now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Replay failed: "+err.Error())
+			return
+		}
+		replay.Since = req.Since
+		for _, row := range s.auditSync.Snapshot(now.UTC()) {
+			if row.Unsent > 0 || row.Status == "not_checking_in" {
+				replay.WorkstationsBehind++
+			}
+		}
+		out.Replay = &replay
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // BAP-1401: handleAnalyzePrompt

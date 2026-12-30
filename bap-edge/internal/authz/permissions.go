@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"bap-edge/internal/passkey"
 )
 
 // PathPermission represents user-authorized access to a cross-folder directory or file.
@@ -19,6 +21,8 @@ type PathPermission struct {
 	GrantedBy string    `json:"granted_by"`
 	SessionID string    `json:"session_id,omitempty"`
 	Until     time.Time `json:"until"`
+	// Approval is the passkey record that granted this, which passkey mode requires.
+	Approval *passkey.Record `json:"approval,omitempty"`
 }
 
 // sessionTrust is how long a session-scoped grant lasts: its file outlives the session.
@@ -218,11 +222,16 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 		return true, "dev-override"
 	}
 
+	holds := func(p PathPermission, scope string) bool {
+		return p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) &&
+			StatementApproved(p.Approval, PermissionStatement(p, scope, workspaceRoot))
+	}
+
 	// 1. Check Session Scope
 	if sessionID != "" {
 		sessionFile := GetSessionPermissionsPath(workspaceRoot, sessionID)
 		for _, p := range readPermissionsFile(sessionFile) {
-			if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+			if holds(p, "session") {
 				return true, "session"
 			}
 		}
@@ -230,7 +239,7 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 		if sessionID != "default" {
 			defaultFile := GetSessionPermissionsPath(workspaceRoot, "default")
 			for _, p := range readPermissionsFile(defaultFile) {
-				if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+				if holds(p, "session") {
 					return true, "session"
 				}
 			}
@@ -240,7 +249,7 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 	// 2. Check Project Scope
 	projectFile := GetProjectPermissionsPath(workspaceRoot)
 	for _, p := range readPermissionsFile(projectFile) {
-		if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+		if holds(p, "project") {
 			return true, "project"
 		}
 	}
@@ -248,7 +257,7 @@ func IsTargetAuthorized(workspaceRoot, sessionID, targetPath, action string) (bo
 	// 3. Check Global Scope
 	globalFile := GetGlobalPermissionsPath()
 	for _, p := range readPermissionsFile(globalFile) {
-		if p.Live() && IsPathCovered(p.Path, cleanTarget) && actionMatches(p.Actions, normAction) {
+		if holds(p, "global") {
 			return true, "global"
 		}
 	}
@@ -285,11 +294,26 @@ func GrantPermission(workspaceRoot, sessionID, targetPath, scope string, actions
 
 // GrantPermissionFor is GrantPermission for 1, 3, 6, 9 or 12 months; a session grant ignores months.
 func GrantPermissionFor(workspaceRoot, sessionID, targetPath, scope string, actions []string, months int) error {
+	perm, err := PlanPermission(workspaceRoot, sessionID, targetPath, scope, actions, months)
+	if err != nil {
+		return err
+	}
+	return SavePermission(workspaceRoot, perm)
+}
+
+// PlanPermission checks a grant and returns what would be saved, so that a person can be shown it.
+func PlanPermission(workspaceRoot, sessionID, targetPath, scope string, actions []string, months int) (PathPermission, error) {
+	var none PathPermission
 	if !slices.Contains([]int{1, 3, 6, 9, 12}, months) {
-		return fmt.Errorf("a permission lasts 1, 3, 6, 9 or 12 months, not %d", months)
+		return none, fmt.Errorf("a permission lasts 1, 3, 6, 9 or 12 months, not %d", months)
 	}
 	if targetPath == "" {
-		return fmt.Errorf("target path cannot be empty")
+		return none, fmt.Errorf("target path cannot be empty")
+	}
+	switch strings.ToLower(scope) {
+	case "session", "project", "global":
+	default:
+		return none, fmt.Errorf("invalid permission scope %q (must be 'session', 'project', or 'global')", scope)
 	}
 	cleanPath := ResolveCanonicalPath(targetPath, workspaceRoot)
 	if cleanPath == "" {
@@ -300,7 +324,7 @@ func GrantPermissionFor(workspaceRoot, sessionID, targetPath, scope string, acti
 		}
 	}
 	if err := ValidateTrustTarget(cleanPath); err != nil {
-		return err
+		return none, err
 	}
 
 	if len(actions) == 0 {
@@ -312,7 +336,7 @@ func GrantPermissionFor(workspaceRoot, sessionID, targetPath, scope string, acti
 	if strings.EqualFold(scope, "session") {
 		until = now.Add(sessionTrust)
 	}
-	perm := PathPermission{
+	return PathPermission{
 		Until:     until,
 		Path:      cleanPath,
 		Actions:   actions,
@@ -320,24 +344,30 @@ func GrantPermissionFor(workspaceRoot, sessionID, targetPath, scope string, acti
 		GrantedAt: now,
 		GrantedBy: "user_override",
 		SessionID: sessionID,
-	}
+	}, nil
+}
 
+// SavePermission records a planned permission. In passkey mode it must carry the person's record.
+func SavePermission(workspaceRoot string, perm PathPermission) error {
+	if !StatementApproved(perm.Approval, PermissionStatement(perm, perm.Scope, workspaceRoot)) {
+		return ErrPasskeyRequired
+	}
 	var filePath string
-	switch strings.ToLower(scope) {
+	switch strings.ToLower(perm.Scope) {
 	case "session":
-		filePath = GetSessionPermissionsPath(workspaceRoot, sessionID)
+		filePath = GetSessionPermissionsPath(workspaceRoot, perm.SessionID)
 	case "project":
 		filePath = GetProjectPermissionsPath(workspaceRoot)
 	case "global":
 		filePath = GetGlobalPermissionsPath()
 	default:
-		return fmt.Errorf("invalid permission scope %q (must be 'session', 'project', or 'global')", scope)
+		return fmt.Errorf("invalid permission scope %q (must be 'session', 'project', or 'global')", perm.Scope)
 	}
 
 	existing := readPermissionsFile(filePath)
 	updated := false
 	for i, p := range existing {
-		if strings.EqualFold(filepath.Clean(p.Path), cleanPath) {
+		if strings.EqualFold(filepath.Clean(p.Path), perm.Path) {
 			existing[i] = perm
 			updated = true
 			break

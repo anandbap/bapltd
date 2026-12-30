@@ -5,11 +5,14 @@ import (
 	"time"
 )
 
-// SetMaxPolicyAge is deployment configuration, not a client preference. Zero preserves legacy
-// compatibility; pilot production config should explicitly choose a bounded offline budget.
+// MaxOfflineWindow is the longest a machine may keep deciding without reaching the control plane.
+const MaxOfflineWindow = 4 * time.Hour
+
+// SetMaxPolicyAge is deployment configuration, not a client preference. Zero means no lease and is
+// for tests; the server refuses it.
 func (s *Store) SetMaxPolicyAge(age time.Duration) error {
-	if age != 0 && (age < time.Minute || age > 7*24*time.Hour) {
-		return fmt.Errorf("policy max age must be between 1m and 168h")
+	if age != 0 && (age < time.Minute || age > MaxOfflineWindow) {
+		return fmt.Errorf("policy max age must be between 1m and 4h")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

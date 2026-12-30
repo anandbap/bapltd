@@ -39,10 +39,6 @@ func handsOver(zspDir, sessionID, clientType, command, workspace string, checks 
 	if policy == nil {
 		return false
 	}
-	// An effect the administrator approved runs.
-	if IsApprovedLocalCommand(command, "", "", workspace) {
-		return false
-	}
 	_, resources, decision := EvaluateApprovalScope(policy, checks, workspace, sessionID)
 	if len(decision.Denied) > 0 {
 		return false

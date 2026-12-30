@@ -21,6 +21,7 @@ const (
 	outcomeBlocked        = "blocked"
 	outcomeFailed         = "failed" // allowed by policy, but the command itself exited non-zero
 	outcomeUnclassified   = "unclassified"
+	outcomePending        = "pending" // held for a person (approval or hand-off); it has not run
 )
 
 func isAllowDecision(d string) bool {
@@ -63,6 +64,7 @@ type CallsSummary struct {
 	Blocked        int
 	Failed         int // allowed by policy but exited non-zero (counted here, not in Allowed)
 	Unclassified   int // decision value BAP does not recognize (never counted as allowed)
+	Pending        int // waiting for a person
 	// DeniedButAllowed counts actions policy denied that audit mode let run. They are also
 	// counted by their outcome above.
 	DeniedButAllowed int
@@ -174,6 +176,18 @@ func summarizeSessionCalls(events []audit.Event) CallsSummary {
 
 	var groups []*callGroup
 	for _, e := range acts {
+		// An approval request changing state is not an action; the held call has its own record.
+		if e.Executable == "zsp_approval" && e.Decision == "observed" {
+			continue
+		}
+		// A hook record keeps its verdict in its observation, so that session counters do not count it
+		// twice. With no operation named, another record (hand-off) stands for the call.
+		if e.Decision == "observed" && e.ReportingLayer == "hook" && len(e.DefenseObservations) > 0 {
+			if e.FullCommand == "" {
+				continue
+			}
+			e.Decision, e.Reason = e.DefenseObservations[0].Decision, e.DefenseObservations[0].Reason
+		}
 		ts := parseEventTime(e.Timestamp)
 		key := callKey(e.FullCommand)
 		var target *callGroup
@@ -209,6 +223,8 @@ func summarizeSessionCalls(events []audit.Event) CallsSummary {
 			sum.Failed++
 		case outcomeUnclassified:
 			sum.Unclassified++
+		case outcomePending:
+			sum.Pending++
 		default:
 			sum.Allowed++
 		}
@@ -281,6 +297,8 @@ func resolveGroup(g *callGroup) CallRecord {
 		outcome, rep = outcomeFailed, failed
 	case shadow != nil:
 		rep = shadow
+	case rep.Decision == "pending_approval" || rep.Decision == "handed_off":
+		outcome = outcomePending
 	case !isAllowDecision(rep.Decision):
 		// Never let an unrecognized decision (ERROR, UNKNOWN, ...) inflate the allowed count.
 		outcome = outcomeUnclassified
@@ -292,6 +310,8 @@ func resolveGroup(g *callGroup) CallRecord {
 		decision = "BLOCKED"
 	case outcomeAllowedLimited:
 		decision = "ALLOWED-LIMITED"
+	case outcomePending:
+		decision = "PENDING"
 	}
 
 	policy, reason := "allow", rep.Reason
@@ -302,6 +322,8 @@ func resolveGroup(g *callGroup) CallRecord {
 		policy = "deny"
 	case outcome == outcomeUnclassified:
 		policy = ""
+	case outcome == outcomePending:
+		policy = "approval_required"
 	}
 
 	concept := rep.ZSPConcept

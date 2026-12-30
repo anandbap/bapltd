@@ -222,8 +222,17 @@ func reexecUnderWinpty(subcmd string, args []string) (handled bool, err error) {
 	return true, cmd.Run()
 }
 
+// reviewArgs drops the word in `bap review session`, which the script would take as a session ID.
+func reviewArgs(args []string) []string {
+	if len(args) > 0 && (strings.EqualFold(args[0], "session") || strings.EqualFold(args[0], "sessions")) {
+		return args[1:]
+	}
+	return args
+}
+
 // RunReview launches the interactive session reviewer and performance inspector.
 func RunReview(args []string) error {
+	args = reviewArgs(args)
 	var script string
 	if runtime.GOOS == "windows" {
 		script = resolveLauncherScript([]string{"review_session.ps1", "scripts/review_session.ps1"})

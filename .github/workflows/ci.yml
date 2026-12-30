@@ -67,6 +67,9 @@ jobs:
             GOOS=darwin GOARCH=arm64 go test -c ./internal/identityd -o /dev/null
           fi
 
+      - name: Test policy layers
+        run: go -C bap-layers test ./...
+
       - name: Test BAP Control Plane
         shell: bash
         run: |
@@ -103,15 +106,6 @@ jobs:
         env:
           BAP_TELEMETRY_E2E: '1'
         run: go test ./internal/api -run '^TestOnboardingProbeWireEndToEnd$' -count=1 -timeout=90s
-
-      - name: Test recommendation transport and durable restart with matching binaries
-        shell: bash
-        run: |
-          EXT=""
-          if [ "${{ matrix.os }}" = "windows-latest" ]; then EXT=".exe"; fi
-          CONTROLPLANE_BIN="$RUNNER_TEMP/bap-recommendation-controlplane$EXT"
-          go -C bap-controlplane build -o "$CONTROLPLANE_BIN" ./cmd/server
-          BAP_RECOMMENDATION_E2E=1 BAP_CONTROLPLANE_TEST_BIN="$CONTROLPLANE_BIN" go -C bap-edge test ./cmd -run '^TestRecommendationWireEndToEnd$' -count=1 -timeout=90s
 
       - name: Set up Node for dashboard contract tests
         uses: actions/setup-node@v4
@@ -244,7 +238,7 @@ jobs:
         env:
           BAP_REQUIRE_NATIVE_SHELLS: '1'
         run: |
-          for module in bap-edge bap-controlplane cchook bap-gateway copilot; do
+          for module in bap-edge bap-layers bap-controlplane cchook bap-gateway copilot; do
             (cd "$module" && go test -v -race -timeout=5m ./...) || exit 1
           done
 

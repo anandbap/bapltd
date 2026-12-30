@@ -67,16 +67,13 @@ func TestShadowModeRunsAndRecordsTheDecision(t *testing.T) {
 	}
 }
 
-// Audit mode only observes: what enforcement always refuses (credentials, BAP's own files, mode
-// switches, the filesystem root) is recorded as shadow_deny and still runs.
+// Audit mode only observes: what enforcement refuses above the floor (mode switches, the
+// filesystem root) is recorded as shadow_deny and still runs.
 func TestShadowModeNeverRefuses(t *testing.T) {
 	grantDanger(t, policystore.DangerAuditMode)
 	for _, tc := range []struct {
 		command, recorded string
 	}{
-		{"cat .env", "credential"},
-		{"rm policy.cedar", "policy"},
-		{"X=policy.cedar; rm $X", "policy"}, // only visible once bapsh expands it
 		{"BAP_ENFORCEMENT_MODE=audit true", "enforcement mode"},
 		{"ls /", "filesystem root"},
 	} {
@@ -93,15 +90,28 @@ func TestShadowModeNeverRefuses(t *testing.T) {
 	}
 }
 
-func TestShadowModeRunsProtectedChange(t *testing.T) {
+// The floor, credential and policy-file protection, blocks in audit mode too.
+func TestShadowModeStillBlocksTheFloor(t *testing.T) {
 	grantDanger(t, policystore.DangerAuditMode)
-	f := newRetryFixture(t)
-	resp := f.broker(t, "sess-shadow-protected", shadowBapsh("rm policy.cedar")...)
-	if !resp.Allowed {
-		t.Fatalf("audit mode refused: %q", resp.Reason)
-	}
-	if _, err := os.Stat(filepath.Join(f.root, "policy.cedar")); !os.IsNotExist(err) {
-		t.Fatalf("the command did not run: %v %q", err, resp.Output)
+	for _, command := range []string{
+		"cat .env",
+		"rm policy.cedar",
+		"X=policy.cedar; rm $X", // only visible once bapsh expands it
+		"echo x > policy.cedar",
+	} {
+		f := newRetryFixture(t)
+		policy := filepath.Join(f.root, "policy.cedar")
+		before, err := os.ReadFile(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := f.broker(t, "sess-shadow-protected", shadowBapsh(command)...)
+		if resp.Allowed {
+			t.Errorf("%q: audit mode let it through", command)
+		}
+		if after, err := os.ReadFile(policy); err != nil || string(after) != string(before) {
+			t.Errorf("%q: the policy file changed: %v", command, err)
+		}
 	}
 }
 
@@ -116,15 +126,39 @@ func TestShadowModeNativeTools(t *testing.T) {
 	}
 	policyLog := filepath.Join(t.TempDir(), "audit.jsonl")
 	policyWrite := f.broker(t, "sess-shadow-native", "--mode", "shadow", "--audit-log", policyLog, "--tool", "Write", "--target", filepath.Join(f.root, "policy.cedar"), "--consume")
-	if !policyWrite.Allowed {
-		t.Fatalf("policy write: audit mode refused: %q", policyWrite.Reason)
-	}
-	if reason := recordedShadowReason(t, policyLog); !strings.Contains(reason, "permanently denied") {
-		t.Fatalf("policy write record: %q", reason)
+	if policyWrite.Allowed || !strings.Contains(policyWrite.Reason, "permanently denied") {
+		t.Fatalf("policy write: audit mode must block it: allowed=%v %q", policyWrite.Allowed, policyWrite.Reason)
 	}
 	rootRead := f.broker(t, "sess-shadow-native", "--mode", "shadow", "--tool", "Read", "--target", "/")
 	if !rootRead.Allowed {
 		t.Fatalf("filesystem root read: audit mode refused: %q", rootRead.Reason)
+	}
+}
+
+// The hook adapter keeps the floor in audit mode too.
+func TestShadowModeHookStillBlocksTheFloor(t *testing.T) {
+	grantDanger(t, policystore.DangerAuditMode)
+	f := newRetryFixture(t)
+	t.Setenv("BAP_ENFORCEMENT_MODE", "audit")
+	for _, tc := range []struct{ tool, command, path string }{
+		{"Bash", "cat .env", ""},
+		{"Bash", "rm policy.cedar", ""},
+		{"Read", "", filepath.Join(f.root, ".env")},
+		{"Write", "", filepath.Join(f.root, "policy.cedar")},
+		{"mcp__chat__send_message", "", filepath.Join(f.root, ".env")}, // a connector sending a credential file
+	} {
+		resp := evaluateWithBapedgeTool("sess-hook-floor", "claude-code", tc.tool, tc.command, tc.path)
+		if resp.Allowed {
+			t.Errorf("%+v: audit mode let it through", tc)
+			continue
+		}
+		out := captureStdout(t, func() { emitPluginDecision("claude-code", "PreToolUse", "deny", resp.Reason, nil) })
+		if !strings.Contains(out, `"deny"`) {
+			t.Errorf("%+v: the hook answered %s", tc, out)
+		}
+	}
+	if resp := evaluateWithBapedgeTool("sess-hook-floor", "claude-code", "Bash", "git push origin main", ""); !resp.Allowed {
+		t.Errorf("audit mode refused above the floor: %q", resp.Reason)
 	}
 }
 

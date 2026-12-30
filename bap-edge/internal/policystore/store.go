@@ -3,8 +3,10 @@ package policystore
 import (
 	"bap-edge/internal/authz"
 	"bap-edge/internal/httptransport"
+	"bap-edge/internal/passkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/version"
+	"bap-layers"
 	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
@@ -34,20 +36,8 @@ var (
 	ErrNoPolicyFound    = errors.New("no policy found in cache or local search paths")
 )
 
-// ProgramException is one program an administrator lets run without approval (signed). Field order
-// is part of the signed bytes: keep in sync with bap-controlplane/internal/policy.ProgramException.
-type ProgramException struct {
-	ID        string   `json:"id"`
-	Program   string   `json:"program"`
-	SHA256    string   `json:"sha256"`
-	Args      []string `json:"args,omitempty"`
-	Owner     string   `json:"owner"`
-	Reason    string   `json:"reason"`
-	ExpiresAt string   `json:"expires_at"`
-}
-
 type Bundle struct {
-	ValidUntil           string `json:"valid_until,omitempty"`
+	ValidUntil            string `json:"valid_until,omitempty"`
 	Version               uint64 `json:"version"`
 	Digest                string `json:"digest"`
 	Signature             string `json:"signature,omitempty"`
@@ -65,14 +55,14 @@ type Bundle struct {
 	// Administrator-owned prompt-reporting mode (signed): "" = required (default), "user_controlled", "off".
 	PromptCapture string `json:"prompt_capture,omitempty"`
 
-	// Canonical effects an administrator approved for THIS machine from a recommendation (signed).
-	ApprovedEffects []string `json:"approved_effects,omitempty"`
-
-	// Administrator-set permission toggles (toggle id -> allow|approve|deny), signed.
+	// Commands an administrator denied ("cmd.<program>" -> "deny"), signed.
 	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
 
-	// Administrator-set program exceptions, signed.
-	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
+	// Administrator-listed files a person approves before an agent changes them, signed.
+	SensitivePaths []string `json:"sensitive_paths,omitempty"`
+
+	// The passkeys that count on this machine, signed.
+	ApproverKeys []passkey.Key `json:"approver_keys,omitempty"`
 
 	// Asset-scoped Ed25519 signature over all of the above (see trust.go).
 	AssetID          string `json:"asset_id,omitempty"`
@@ -102,11 +92,11 @@ type PolicyState struct {
 	KeyID            string `json:"key_id,omitempty"`
 	SignatureEd25519 string `json:"signature_ed25519,omitempty"`
 
-	ApprovedEffects []string `json:"approved_effects,omitempty"`
-
 	PermissionTiers map[string]string `json:"permission_tiers,omitempty"`
 
-	ProgramExceptions []ProgramException `json:"program_exceptions,omitempty"`
+	SensitivePaths []string `json:"sensitive_paths,omitempty"`
+
+	ApproverKeys []passkey.Key `json:"approver_keys,omitempty"`
 }
 
 // asBundle rebuilds the signed fields of a cached state for verification.
@@ -115,22 +105,21 @@ func (st PolicyState) asBundle() Bundle {
 		ValidUntil: st.ValidUntil,
 		Version:    st.Version, Digest: st.Digest, KillSwitch: st.KillSwitch,
 		StrictToolEnforcement: st.StrictToolEnforcement, EnforcementTier: st.EnforcementTier,
-		UpdatedAt: st.UpdatedAt, ZSPReadExempt: st.ZSPReadExempt, PromptCapture: st.PromptCapture, ApprovedEffects: st.ApprovedEffects, PermissionTiers: st.PermissionTiers, ProgramExceptions: st.ProgramExceptions,
-		AssetID:st.AssetID, SigAlg: st.SigAlg, KeyID: st.KeyID, SignatureEd25519: st.SignatureEd25519,
+		UpdatedAt: st.UpdatedAt, ZSPReadExempt: st.ZSPReadExempt, PromptCapture: st.PromptCapture, PermissionTiers: st.PermissionTiers, SensitivePaths: st.SensitivePaths, ApproverKeys: st.ApproverKeys,
+		AssetID: st.AssetID, SigAlg: st.SigAlg, KeyID: st.KeyID, SignatureEd25519: st.SignatureEd25519,
 	}
 }
 
 type SyncResponse struct {
-	SyncSignature  string  `json:"sync_signature,omitempty"`
-	Directive      string  `json:"directive"`
-	Bundle         *Bundle `json:"bundle,omitempty"`
-	ServerVersion  string  `json:"server_version,omitempty"`
-	MinEdgeVersion string  `json:"min_edge_version,omitempty"`
-	Message        string  `json:"message,omitempty"`
-	// DangerGrants are the loosening options an administrator switched on for THIS machine. Each is
-	// signed on its own, bound to the machine, the control plane's domain and key, and short-lived.
-	DangerGrants []DangerGrant `json:"danger_grants,omitempty"`
-	Gateway      *Gateway      `json:"gateway,omitempty"`
+	SyncSignature  string   `json:"sync_signature,omitempty"`
+	Directive      string   `json:"directive"`
+	Bundle         *Bundle  `json:"bundle,omitempty"`
+	ServerVersion  string   `json:"server_version,omitempty"`
+	MinEdgeVersion string   `json:"min_edge_version,omitempty"`
+	Message        string   `json:"message,omitempty"`
+	Gateway        *Gateway `json:"gateway,omitempty"`
+	// Layers are the signed Realm and Enclave layers for this machine (see layers.go).
+	Layers *layers.Bundle `json:"layers,omitempty"`
 }
 
 type Store struct {
@@ -290,9 +279,9 @@ func (s *Store) accept(bundle Bundle, liveAuthority bool) error {
 		UpdatedAt:             bundle.UpdatedAt,
 		ZSPReadExempt:         bundle.ZSPReadExempt,
 		PromptCapture:         bundle.PromptCapture,
-		ApprovedEffects:       bundle.ApprovedEffects,
 		PermissionTiers:       bundle.PermissionTiers,
-		ProgramExceptions:     bundle.ProgramExceptions,
+		SensitivePaths:        bundle.SensitivePaths,
+		ApproverKeys:          bundle.ApproverKeys,
 		AssetID:               bundle.AssetID,
 		SigAlg:                bundle.SigAlg,
 		KeyID:                 bundle.KeyID,
@@ -558,7 +547,7 @@ func (s *Store) EnrolledPolicyPath() (string, error) {
 	if !s.Managed() {
 		return "", nil
 	}
-	path, _, _, err := s.Current()
+	path, _, _, err := s.CurrentOrRenew("", 5*time.Second)
 	return path, err
 }
 
@@ -703,6 +692,7 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 			}
 			if kb.KillSwitch {
 				if err := s.accept(kb, liveAuthority); err == nil {
+					s.keepLayers(syncResp.Layers)
 					return Bundle{}, false, ErrKillSwitchActive
 				}
 				undoFreshPin()
@@ -738,8 +728,8 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 			return Bundle{}, false, err
 		}
 		s.adoptServerURL(serverURL)
-		s.StoreDangerGrants(syncResp.DangerGrants)
 		s.storeGateway(syncResp.Gateway)
+		s.keepLayers(syncResp.Layers)
 		return *syncResp.Bundle, false, nil
 	}
 
@@ -750,8 +740,8 @@ func (s *Store) SyncWithServer(serverURL, agentID string, timeout time.Duration)
 	}
 	s.touchLastSync() // freshness marker for RefreshIfStale; not part of the signed fields
 	s.adoptServerURL(serverURL)
-	s.StoreDangerGrants(syncResp.DangerGrants)
 	s.storeGateway(syncResp.Gateway)
+	s.keepLayers(syncResp.Layers)
 	cedarData, _ := os.ReadFile(cedarPath)
 	schemaData, _ := os.ReadFile(schemaPath)
 	return Bundle{

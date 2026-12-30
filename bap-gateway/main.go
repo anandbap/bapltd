@@ -3,15 +3,12 @@ package main
 import (
 	"bap-gateway/internal/egress"
 	"bap-gateway/internal/httptransport"
-	"bap-gateway/internal/tokenexchange"
-	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -19,7 +16,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -33,7 +29,7 @@ import (
 type GatewayConfig struct {
 	Port         int
 	ControlPlane string
-	// SecretKey signs the downstream credentials this gateway brokers. It is
+	// SecretKey is no longer used: the gateway issues no downstream credentials. It is
 	// never used to verify grants: those verify with the issuer's public keys.
 	SecretKey string
 	// Issuer is the expected grant issuer; empty means the control plane's
@@ -57,6 +53,9 @@ type GatewayConfig struct {
 	MinAssurance string
 	// Derive names the action and resource of a request. Nil uses deriveOperation.
 	Derive func(method, path string) (action, resource string)
+	// ResourceExcludesQuery leaves the query out of the resource, for calls whose rules name something
+	// wider than one URL. The request digest still covers the query.
+	ResourceExcludesQuery bool
 	// keyExchange is set on a per-request copy of the config, for that request's audit events: the
 	// TLS key exchange of the client's connection, empty when this process did not terminate TLS.
 	keyExchange string
@@ -161,7 +160,8 @@ Common Flags for 'start' / 'serve':
                        needs --tls-cert here, not a TLS terminator in front
   --min-assurance <l>  Refuse grants whose instance assurance is below label|process|isolated|attested
                        (default: $BAP_GATEWAY_MIN_ASSURANCE; a grant with no assurance counts as label)
-  --secret <key>       Signing secret for brokered downstream credentials (never used for grants)
+  --aws <file>         S3 buckets to list and read through AWS token trust (or $BAP_GATEWAY_AWS)
+  --secret <key>       Unused; accepted so existing launch scripts keep working
   --consume            Spend grant uses at the control plane via RFC 7662 introspection (default: true)
                        With --consume=false the gateway verifies offline and accepts each grant once
 
@@ -264,7 +264,7 @@ func runStart(args []string) {
 	if envSec := os.Getenv("BAP_SECRET_KEY"); envSec != "" {
 		defaultSecret = envSec
 	}
-	secret := fs.String("secret", defaultSecret, "Signing secret for brokered downstream credentials")
+	secret := fs.String("secret", defaultSecret, "Unused")
 	audience := fs.String("audience", os.Getenv("BAP_GATEWAY_AUDIENCE"), "This gateway's resource identifier (RFC 8707)")
 	issuer := fs.String("issuer", os.Getenv("BAP_GRANT_ISSUER"), "Trusted grant issuer (default: control plane metadata)")
 	issuerJWKS := fs.String("issuer-jwks", os.Getenv("BAP_GRANT_ISSUER_JWKS"), "File or URL of the issuer's JWKS")
@@ -274,6 +274,7 @@ func runStart(args []string) {
 	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
 	apisFile := fs.String("apis", os.Getenv("BAP_GATEWAY_APIS"), "JSON file naming the APIs to protect: backends, and which action each method and path is")
 	minAssurance := fs.String("min-assurance", os.Getenv("BAP_GATEWAY_MIN_ASSURANCE"), "Weakest instance assurance accepted: label, process, isolated, attested (default: any)")
+	awsFile := fs.String("aws", os.Getenv("BAP_GATEWAY_AWS"), "JSON file naming the S3 buckets agents may list and read through AWS token trust")
 
 	tlsCert := fs.String("tls-cert", os.Getenv("BAP_GATEWAY_TLS_CERT"), "TLS certificate PEM file; serves HTTPS when set")
 	tlsKey := fs.String("tls-key", os.Getenv("BAP_GATEWAY_TLS_KEY"), "TLS private key PEM file")
@@ -377,6 +378,18 @@ func runStart(args []string) {
 		log.Printf("[bap-gateway] Protected APIs           : %d operations from %s", len(apis.routes), *apisFile)
 	}
 
+	if *awsFile != "" {
+		table, err := loadAWS(*awsFile)
+		if err != nil {
+			log.Fatalf("[bap-gateway] %v", err)
+		}
+		if cfg.GatewayToken == "" {
+			log.Fatal("[bap-gateway] --aws needs BAP_GATEWAY_TOKEN")
+		}
+		table.mount(mux, cfg, newAWSCreds(cfg))
+		log.Printf("[bap-gateway] AWS S3 (read only)         : %d buckets from %s", len(table.buckets), *awsFile)
+	}
+
 	// Protected Backend Endpoints (Guarded by Gateway PEP)
 	mux.HandleFunc("/api/v1/financial-records", pepGuard(cfg, handleFinancialRecords))
 	mux.HandleFunc("/api/v1/core-banking/", pepGuard(cfg, handleCoreBanking))
@@ -394,9 +407,8 @@ func runStart(args []string) {
 	mux.HandleFunc("/api/v1/egress", pepEgressGuard(cfg, egressNext))
 	mux.HandleFunc("/egress/", pepEgressGuard(cfg, egressNext))
 
-	// Ephemeral JIT Token Brokering & Single-Use Grant Exchange Gateway (BAP-563)
-	exchangeGw := tokenexchange.NewTokenExchangeGateway(cfg.SecretKey)
-	mux.HandleFunc("/api/v1/egress/exchange", handleTokenExchange(cfg, exchangeGw))
+	// Kept so a caller is told why, instead of a 404.
+	mux.HandleFunc("/api/v1/egress/exchange", handleCredentialExchange(cfg))
 
 	addr := fmt.Sprintf("%s:%d", listenHost, cfg.Port)
 	log.Printf("===============================================================================")
@@ -622,7 +634,7 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			derive = cfg.Derive
 		}
 		action, resource := derive(r.Method, r.URL.Path)
-		if r.URL.RawQuery != "" {
+		if r.URL.RawQuery != "" && !cfg.ResourceExcludesQuery {
 			resource += "?" + r.URL.RawQuery
 		}
 		sessID := r.Header.Get("X-BAP-Session-ID")
@@ -675,6 +687,9 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			r.URL.Path, claims.Sub, claims.AppID, durationMs)
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
+		if claims.Instance != "" {
+			r.Header.Set("X-BAP-Verified-Instance", claims.Instance)
+		}
 		r.Header.Set("X-BAP-Verified-App", claims.AppID)
 		r.Header.Set("X-BAP-Verified-Grant", claims.GrantID)
 		if claims.Action != "" {
@@ -1051,140 +1066,14 @@ func handleEgressProxy(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// TokenExchangeRequest represents the body payload for JIT downstream credential brokering (BAP-563)
-type TokenExchangeRequest struct {
-	Service    string `json:"service"`
-	TargetEnv  string `json:"target_env"`
-	TaskID     string `json:"task_id"`
-	GrantToken string `json:"grant_token,omitempty"`
-}
-
-// credentialExchangeAction is the action a grant must cover to be exchanged for a downstream
-// credential. The resource is credential://<service>/<target environment>.
-const credentialExchangeAction = "credential.exchange"
-
-const maxExchangeBody = 64 << 10
-
-var targetEnvPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-
-// handleTokenExchange verifies a BAP grant for the requested service and environment, uses it up,
-// and brokers an ephemeral downstream token
-func handleTokenExchange(cfg GatewayConfig, exchangeGw *tokenexchange.TokenExchangeGateway) http.HandlerFunc {
+// handleCredentialExchange refuses every request: BAP issues no credential for another service.
+// The request is not read, so no grant is spent. See docs/adr/ADR-018 for the planned cloud access.
+func handleCredentialExchange(cfg GatewayConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		cfg := cfg.observedAt(r)
-		if r.Method != http.MethodPost {
-			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{
-				"error":   "MethodNotAllowed",
-				"message": "Only POST is supported for JIT token exchange",
-			})
-			return
-		}
-
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxExchangeBody))
-		if err != nil {
-			writeUnreadableRequest(w, err)
-			return
-		}
-		var req TokenExchangeRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{
-				"error":   "InvalidPayload",
-				"message": "Malformed JSON payload: " + err.Error(),
-			})
-			return
-		}
-
-		grantToken := grantToken(r)
-		if grantToken == "" {
-			grantToken = req.GrantToken
-		}
-
-		sessID := r.Header.Get("X-BAP-Session-ID")
-
-		if grantToken == "" {
-			emitGatewayAuditWithTenant(cfg, sessID, "rogue-agent", "unknown", "/api/v1/egress/exchange", r.Method, "deny",
-				"BLOCKED: Missing BAP Grant for JIT token exchange", "", req.Service, time.Since(start).Milliseconds(), 401)
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"error":         "AccessDenied",
-				"pep_decision":  "DENY",
-				"message":       "Missing BAP grant for JIT credential exchange",
-				"required_auth": "Authorization: DPoP <bap_grant> with a DPoP proof (RFC 9449)",
-			})
-			return
-		}
-
-		service := strings.ToLower(strings.TrimSpace(req.Service))
-		targetEnv := strings.ToLower(strings.TrimSpace(req.TargetEnv))
-		resource := "credential://" + service + "/" + targetEnv
-		deny := func(status int, reason string) {
-			emitGatewayAuditWithTenant(cfg, sessID, "agent", "token-broker", "/api/v1/egress/exchange", r.Method, "deny",
-				"BROKERING DENIED: "+reason, "", resource, time.Since(start).Milliseconds(), status)
-			writeJSON(w, status, map[string]any{
-				"error":        "Forbidden",
-				"pep_decision": "DENY",
-				"message":      reason,
-			})
-		}
-
-		// A request that could never be brokered is refused before the grant is used.
-		if !tokenexchange.ApprovedService(service) {
-			deny(http.StatusForbidden, fmt.Sprintf("%v: %q", tokenexchange.ErrUnapprovedService, req.Service))
-			return
-		}
-		if !targetEnvPattern.MatchString(targetEnv) {
-			deny(http.StatusBadRequest, "target_env must be 1 to 32 letters, digits or hyphens")
-			return
-		}
-
-		var requestDigest string
-		if cfg.UseConsume {
-			r.Body = io.NopCloser(bytes.NewReader(raw))
-			if requestDigest, err = digestRequest(r, resource); err != nil {
-				writeUnreadableRequest(w, err)
-				return
-			}
-		}
-		// The gateway names the action and resource, and the grant must cover both.
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		valid, claims, err := validateGrantWithDetails(cfg, r, grantToken, credentialExchangeAction, resource, sessID, requestDigest)
-		if !valid || err != nil {
-			reason := "Invalid, expired, or replayed BAP Grant"
-			if err != nil {
-				reason = err.Error()
-			}
-			status := http.StatusForbidden
-			if errors.Is(err, errOfflineReplay) {
-				status = http.StatusUnauthorized
-			} else if errors.Is(err, errReplayCacheFull) {
-				status = http.StatusServiceUnavailable
-			}
-			deny(status, "BAP Grant verification failed: "+reason)
-			return
-		}
-
-		// Broker downstream credential (burns the grant here too, which offline verification
-		// relies on to refuse a replay)
-		cred, err := exchangeGw.BrokerDownstreamCredential(service, targetEnv, req.TaskID, sessID, grantToken)
-		if err != nil {
-			status := http.StatusForbidden
-			if strings.Contains(err.Error(), "GrantAlreadyBurned") {
-				status = http.StatusUnauthorized
-			}
-			deny(status, err.Error())
-			return
-		}
-
-		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, "/api/v1/egress/exchange", r.Method, "allow",
-			fmt.Sprintf("JIT credential brokered for service %s (env: %s)", cred.Service, cred.TargetEnv),
-			"", resource, time.Since(start).Milliseconds(), 200)
-
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status":            "success",
-			"gateway":           "bap-gateway-pep",
-			"pep_decision":      "ALLOW",
-			"credential":        cred,
-			"security_boundary": "Downstream JIT Credential Isolation Enforced",
+		const reason = "BAP does not issue credentials for other services; no grant was used"
+		emitGatewayAudit(cfg.observedAt(r), "", "unknown", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED: "+reason, 0, http.StatusNotImplemented)
+		writeJSON(w, http.StatusNotImplemented, map[string]any{
+			"error": "NotImplemented", "gateway": "bap-gateway-pep", "pep_decision": "DENY", "message": reason,
 		})
 	}
 }

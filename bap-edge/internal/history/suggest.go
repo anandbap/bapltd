@@ -142,9 +142,8 @@ func Suggest(t *Timeline) []Suggestion {
 	for _, k := range dk {
 		e := deniedEx[k]
 		out = append(out, Suggestion{Kind: "repeated_denial", Level: "attention", Count: denied[k],
-			Title:   fmt.Sprintf("%q was refused %d times", clip(e.Attempted, 70), denied[k]),
-			Why:     "The agent keeps retrying something policy refuses (" + clip(e.Reason, 120) + "). Tell it to stop or to use another approach. If it is genuinely needed and safe, ask your administrator with `bap recommend`; policy is not changed from here.",
-			Command: "bap recommend"})
+			Title: fmt.Sprintf("%q was refused %d times", clip(e.Attempted, 70), denied[k]),
+			Why:   "The agent keeps retrying something policy refuses (" + clip(e.Reason, 120) + "). Tell it to stop or to use another approach. If it is genuinely needed and safe, ask your administrator for an exception; policy is not changed from here."})
 	}
 
 	// 4. Danger zone.

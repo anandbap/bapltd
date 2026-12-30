@@ -483,6 +483,9 @@ func AuthorizeCommand(args []string, dir, ws, sess, client string) error {
 	if err := guardProtectedCommand(args, dir, ws); err != nil {
 		return err
 	}
+	if err := guardSensitive(authz.HiddenSensitive(args, dir, ws), ws, sess, nil); err != nil {
+		return err
+	}
 	return bapGuard(args, ws, sess, client, 0, nil, nil)
 }
 
@@ -492,12 +495,20 @@ func AuthorizeOpen(path string, write bool, dir, ws string) error {
 	if write {
 		flags = os.O_CREATE
 	}
-	return guardRedirection(path, flags, dir, ws)
+	if err := guardRedirection(path, flags, dir, ws); err != nil {
+		return err
+	}
+	return guardSensitive(sensitiveRedirect(path, flags, dir, ws), ws, "", nil)
 }
 
-// block returns err under enforcement. Shadow mode records it and returns nil: the operation runs.
+// floorError is a refusal no mode lets through: credential access or a change to BAP itself.
+type floorError struct{ error }
+
+// block returns err under enforcement. Shadow mode records it and returns nil, so the operation
+// runs, unless it is a floor refusal.
 func (o Options) block(err error) error {
-	if err == nil || o.Shadow == nil {
+	var floor floorError
+	if err == nil || o.Shadow == nil || errors.As(err, &floor) {
 		return err
 	}
 	if o.Shadow.Record != nil {
@@ -578,7 +589,31 @@ func ExtractCallCommands(f *syntax.File) [][]string {
 // before any grant is considered: approval never covers these targets.
 func guardProtectedCommand(args []string, dir, ws string) error {
 	if target, found := authz.ProtectedCommandTarget(args, dir, ws); found {
-		return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: %q may not modify protected asset %q", args[0], target)
+		return floorError{fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: %q may not modify protected asset %q", args[0], target)}
+	}
+	return nil
+}
+
+// guardSensitive refuses a change to a sensitive file that the approved command did not name: one
+// reached through a variable or after a cd. An approval the broker holds for it lets it run.
+func guardSensitive(found []authz.ZSPActionCheck, ws, sess string, authorization *authz.ExecutionAuthorization) error {
+	if !authz.IsZSPEnforced() {
+		return nil
+	}
+	for _, c := range found {
+		if !authorization.Covers(c, ws, sess) {
+			return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: %q needs approval and the command did not name it; use your edit tool, or name the file from the workspace root", c.CanonicalResource)
+		}
+	}
+	return nil
+}
+
+func sensitiveRedirect(target string, flags int, dir, ws string) []authz.ZSPActionCheck {
+	if flags&(os.O_CREATE|os.O_TRUNC|os.O_APPEND) == 0 || authz.IsStandardDevicePath(target) {
+		return nil
+	}
+	if c, ok := authz.SensitiveRedirect(target, dir, ws); ok {
+		return []authz.ZSPActionCheck{c}
 	}
 	return nil
 }
@@ -590,10 +625,10 @@ func guardRedirection(target string, flags int, dir, ws string) error {
 		return nil
 	}
 	if authz.LooksLikeCredentialPath(target) || authz.LooksLikeCredentialPath(authz.ResolveCanonicalPath(target, dir)) {
-		return fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", target)
+		return floorError{fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", target)}
 	}
 	if flags&(os.O_CREATE|os.O_TRUNC|os.O_APPEND) != 0 && authz.IsProtectedTarget(target, dir, ws) {
-		return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: redirection may not modify protected asset %q", target)
+		return floorError{fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: redirection may not modify protected asset %q", target)}
 	}
 	return nil
 }
@@ -615,18 +650,22 @@ func bapGuard(
 	// 1. Hard-deny credential files and BAP authority paths
 	for _, arg := range originalArgs {
 		if authz.IsBAPAuthorityPath(arg) {
-			return fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: Access to BAP authority/state path %q is strictly forbidden", arg)
+			return floorError{fmt.Errorf("BAP ZERO-TRUST SECURITY VIOLATION: Access to BAP authority/state path %q is strictly forbidden", arg)}
 		}
 		lower := strings.ToLower(filepath.ToSlash(arg))
 		if strings.Contains(lower, ".env") ||
 			strings.Contains(lower, ".aws/credentials") ||
 			strings.Contains(lower, ".ssh/id_") {
-			return fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", arg)
+			return floorError{fmt.Errorf("BAP POLICY DENIAL: Access to credential file %q is permanently denied", arg)}
 		}
 	}
 
-	// Shadow mode skips the grant flow below; record what enforcement always refuses, then allow.
+	// Shadow mode skips the grant flow below. The floor still refuses; anything else enforcement
+	// always refuses is recorded and allowed.
 	if shadow != nil && shadow.Record != nil {
+		if why, blocked := authz.Floor(fullLine, ws, ws, shadow.ProtectedAllowed); blocked {
+			return floorError{fmt.Errorf("BAP POLICY DENIAL: %s is permanently denied", why)}
+		}
 		if why, blocked := authz.ShadowFloor(fullLine, ws, ws, shadow.ProtectedAllowed); blocked {
 			shadow.Record(fmt.Sprintf("BAP POLICY DENIAL: %s is permanently denied", why))
 		}
@@ -798,6 +837,8 @@ func runPOSIX(
 			}
 		} else if err := opts.block(guardRedirection(path, flags, interp.HandlerCtx(hCtx).Dir, ws)); err != nil {
 			return nil, refuse(err)
+		} else if err := opts.block(guardSensitive(sensitiveRedirect(path, flags, interp.HandlerCtx(hCtx).Dir, ws), ws, sess, opts.Authorization)); err != nil {
+			return nil, refuse(err)
 		}
 		f, err := interp.DefaultOpenHandler()(hCtx, path, flags, perm)
 		if err != nil {
@@ -874,6 +915,9 @@ func runPOSIX(
 
 		// ── BAP policy guard (always against originalArgs) ────────────────
 		if err := opts.block(guardProtectedCommand(originalArgs, interp.HandlerCtx(hCtx).Dir, ws)); err != nil {
+			return refuse(err)
+		}
+		if err := opts.block(guardSensitive(authz.HiddenSensitive(originalArgs, interp.HandlerCtx(hCtx).Dir, ws), ws, sess, opts.Authorization)); err != nil {
 			return refuse(err)
 		}
 		// nil means permitted (or, in shadow mode, recorded). Non-nil means denied or needs approval.

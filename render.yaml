@@ -31,7 +31,7 @@ services:
       - key: BAP_ALLOW_OPEN_SOCIAL_LOGIN
         value: "true"
       - key: BAP_POLICY_MAX_AGE
-        value: 24h
+        value: 4h
       - key: BAP_POLICY_SIGNING_SEED
         sync: false
       # Production refuses to start without a stable managed-workload issuer key (base64 of a

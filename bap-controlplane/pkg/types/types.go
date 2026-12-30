@@ -57,6 +57,9 @@ type RegisteredAgent struct {
 	AgentVersion        string      `json:"agent_version,omitempty"`
 	ProtocolVersion     int         `json:"protocol_version,omitempty"`
 	Subagents           []string    `json:"subagents,omitempty"`
+	// RealmID and EnclaveID come from the machine the agent enrolled on, never from a request.
+	RealmID   string `json:"realm_id,omitempty"`
+	EnclaveID string `json:"enclave_id,omitempty"`
 }
 
 type PreRegisterRequest struct {
@@ -68,6 +71,9 @@ type PreRegisterRequest struct {
 	PermittedScopes     []string   `json:"permitted_scopes,omitempty"`
 	TTLMins             int        `json:"ttl_minutes,omitempty"`
 	MaxInstances        int        `json:"max_instances,omitempty"`
+	// Enclave is the id or name of the Enclave the code enrolls into. Needed once the Realm has any
+	// besides the default one.
+	Enclave string `json:"enclave,omitempty"`
 }
 
 type PreRegisterResponse struct {
@@ -204,6 +210,7 @@ type DevOTCRequest struct {
 	IPAddress  string `json:"ip_address,omitempty"`
 	OwnerEmail string `json:"owner_email,omitempty"`
 	AgentName  string `json:"agent_name,omitempty"`
+	Enclave    string `json:"enclave,omitempty"`
 }
 
 type DevOTCResponse struct {

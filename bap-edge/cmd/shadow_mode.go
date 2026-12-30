@@ -67,7 +67,7 @@ func approvalSourceFor(grant *types.TaskGrant) string {
 	switch d := grant.DelegationType; {
 	case d == authz.DelegationRememberedRule && authz.IsSessionRuleID(grant.RuleID):
 		return "session"
-	case d == authz.DelegationRememberedRule, d == authz.DelegationAutoApprove, d == authz.DelegationProgramException:
+	case d == authz.DelegationRememberedRule, d == authz.DelegationAutoApprove:
 		return d
 	case strings.HasPrefix(d, "human_interactive"):
 		return "human"
@@ -112,6 +112,7 @@ func unremarkedView(resp types.ExecResponse, shadowDenied bool) types.ExecRespon
 	if !resp.Allowed || !shadowDenied {
 		return resp
 	}
+	resp.LayerDecision = nil
 	resp.Decision = "allow"
 	resp.Warning, resp.Suggestion = "", ""
 	if !strings.HasPrefix(resp.Reason, "Command execution failed") {
@@ -156,8 +157,17 @@ func (ec *execContext) refuse(resp types.ExecResponse) bool {
 	return true
 }
 
-// recordShadowFloor adds what enforcement always refuses (credential access, changing BAP,
-// human-only commands) to the audit record. Audit mode still allows it.
+// blockFloor refuses a floor violation in any mode (see authz.Floor) and reports that it did.
+func (ec *execContext) blockFloor(why string, blocked bool) bool {
+	if !blocked {
+		return false
+	}
+	ec.exit(types.ExecResponse{Allowed: false, Reason: "BAP POLICY DENIAL: " + why + " is permanently denied", Mode: ec.enforcementMode}, 1)
+	return true
+}
+
+// recordShadowFloor adds what enforcement always refuses above the floor (human-only commands,
+// switching the mode) to the audit record. Audit mode still allows it.
 func (ec *execContext) recordShadowFloor(why string, blocked bool) {
 	if blocked {
 		ec.recordShadow("BAP POLICY DENIAL: " + why + " is permanently denied")

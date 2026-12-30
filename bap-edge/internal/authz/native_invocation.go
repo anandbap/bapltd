@@ -186,18 +186,6 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 	if len(decision.Denied) > 0 {
 		return svid, nil, nil, ErrActionDenied
 	}
-	// Evaluate explicit target rules too. The generic file:// default is not
-	// in-boundary, but a matching target restriction must never be discarded.
-	for _, rule := range policy.Rules {
-		if len(rule.ResourceMatch) > 0 && globAny(rule.Match, action) && globAny(rule.ResourceMatch, strings.ToLower(resource)) {
-			if rule.Tier == TierDeny {
-				return svid, nil, nil, ErrActionDenied
-			}
-			if rule.Tier == TierApprove {
-				return svid, nil, nil, fmt.Errorf("%w: native target requires a target-scoped human authorization", ErrNativeUngrantable)
-			}
-		}
-	}
 	fingerprint, _ := NativeToolInputDigest([]string{session, svid.Subject, canonicalBatchWorkspace(workspace), tool, canonical, invocation.InputDigest})
 	path := nativeInvocationPath(dir, session, invocation.ID)
 	var grant *types.TaskGrant

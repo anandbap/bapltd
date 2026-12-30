@@ -1,19 +1,17 @@
 package authz
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"bap-layers"
 )
 
 // BAP-925 / BAP-924: data-driven permission policy.
@@ -35,7 +33,6 @@ var (
 	ErrMintCapExceeded         = errors.New("per-session permit mint cap exceeded")
 	ErrSigningSecretMissing    = errors.New("permit signing secret is not configured; refusing to operate (fail-closed)")
 	ErrPermissionPolicyInvalid = errors.New("permission policy is invalid")
-	ErrPolicySignature         = errors.New("permission policy override signature missing or invalid")
 )
 
 // PermissionTier is the decision attached to an (action, resource) pair.
@@ -58,16 +55,17 @@ func tierRank(t PermissionTier) int {
 }
 
 // PermissionRule maps action patterns (path.Match globs where ':' is an ordinary character)
-// to a tier. A rule with no ResourceMatch applies to in-boundary resources only, unless
-// Scope is "any". A rule with ResourceMatch applies only to resources matching a pattern.
+// to the control they fall under; the policy layers set each control's level. A rule with no
+// ResourceMatch applies to in-boundary resources only, unless Scope is "any". A rule with
+// ResourceMatch applies only to resources matching a pattern.
 type PermissionRule struct {
-	ID            string         `json:"id"`
-	Tier          PermissionTier `json:"tier"`
-	Match         []string       `json:"match"`
-	ResourceMatch []string       `json:"resource_match,omitempty"`
-	Scope         string         `json:"scope,omitempty"`
-	Reason        string         `json:"reason,omitempty"`
-	// NoAutoApprove marks an approve-tier rule that step-up auto-approve (BAP-1100) can never satisfy.
+	ID            string   `json:"id"`
+	Control       string   `json:"control"`
+	Match         []string `json:"match"`
+	ResourceMatch []string `json:"resource_match,omitempty"`
+	Scope         string   `json:"scope,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	// NoAutoApprove marks a rule that step-up auto-approve (BAP-1100) can never satisfy.
 	NoAutoApprove bool `json:"no_auto_approve,omitempty"`
 }
 
@@ -98,7 +96,6 @@ const DefaultGrantClass = "single_use"
 // PermissionPolicy is the full data-driven policy document.
 type PermissionPolicy struct {
 	Version           int                 `json:"version"`
-	DefaultTier       PermissionTier      `json:"default_tier"`
 	BoundaryPrefixes  []string            `json:"boundary_prefixes"`
 	ResourceWildcards []string            `json:"resource_wildcards"`
 	WildcardNarrowing map[string][]string `json:"wildcard_narrowing"`
@@ -113,8 +110,12 @@ type PairDecision struct {
 	Tier     PermissionTier
 	RuleID   string
 	Reason   string
-	// NoAutoApprove is true when any matching approve-tier rule forbids step-up auto-approve.
+	// NoAutoApprove is true when any matching rule forbids step-up auto-approve.
 	NoAutoApprove bool
+	// Passkey is true when the person who approves must use a passkey.
+	Passkey bool
+	// Layer is what the policy layers decided and which of them set it.
+	Layer layers.Decision
 }
 
 // PolicyEvaluation aggregates per-pair decisions.
@@ -135,7 +136,7 @@ var (
 
 // DefaultPermissionPolicy returns the embedded baseline policy.
 func DefaultPermissionPolicy() (*PermissionPolicy, error) {
-	return withControlPlaneToggles(baseDefaultPermissionPolicy())
+	return baseDefaultPermissionPolicy()
 }
 
 func baseDefaultPermissionPolicy() (*PermissionPolicy, error) {
@@ -156,9 +157,6 @@ func ParsePermissionPolicy(data []byte) (*PermissionPolicy, error) {
 	}
 	if p.Version != 1 {
 		return nil, fmt.Errorf("%w: unsupported version %d", ErrPermissionPolicyInvalid, p.Version)
-	}
-	if p.DefaultTier != TierApprove && p.DefaultTier != TierDeny {
-		return nil, fmt.Errorf("%w: default_tier must be approve or deny, got %q", ErrPermissionPolicyInvalid, p.DefaultTier)
 	}
 	if len(p.BoundaryPrefixes) == 0 {
 		return nil, fmt.Errorf("%w: boundary_prefixes must not be empty", ErrPermissionPolicyInvalid)
@@ -182,8 +180,8 @@ func ParsePermissionPolicy(data []byte) (*PermissionPolicy, error) {
 		if r.ID == "" {
 			return nil, fmt.Errorf("%w: rule %d has no id", ErrPermissionPolicyInvalid, i)
 		}
-		if r.Tier != TierAllow && r.Tier != TierApprove && r.Tier != TierDeny {
-			return nil, fmt.Errorf("%w: rule %s has invalid tier %q", ErrPermissionPolicyInvalid, r.ID, r.Tier)
+		if r.Control == "" {
+			return nil, fmt.Errorf("%w: rule %s names no control", ErrPermissionPolicyInvalid, r.ID)
 		}
 		if r.Scope != "" && r.Scope != "any" && r.Scope != "workspace" {
 			return nil, fmt.Errorf("%w: rule %s has invalid scope %q", ErrPermissionPolicyInvalid, r.ID, r.Scope)
@@ -215,6 +213,9 @@ func (p *PermissionPolicy) InBoundary(res string) bool {
 	r := strings.ToLower(strings.TrimSpace(res))
 	if strings.Contains(r, "..") {
 		return false // path traversal can never be proven in-boundary by prefix alone
+	}
+	if strings.HasPrefix(r, repoFileScheme) {
+		return true // names one workspace file; outside-workspace writes are refused before this
 	}
 	for _, b := range p.BoundaryPrefixes {
 		b = strings.ToLower(strings.TrimSpace(b))
@@ -289,27 +290,51 @@ func (r *PermissionRule) appliesToResource(p *PermissionPolicy, res string) bool
 	return p.InBoundary(res)
 }
 
-// decide resolves one (action, resource) pair: the most restrictive matching rule wins;
-// no match falls back to the default tier (never allow).
-func (p *PermissionPolicy) decide(action, resource string) PairDecision {
+// decide resolves one (action, resource) pair: the pair falls under every matching rule's control, or
+// "unmatched", and the strictest level the layers give any of them applies.
+func (p *PermissionPolicy) decide(st layers.Stack, action, resource string) PairDecision {
 	a := strings.ToLower(strings.TrimSpace(action))
-	best := PairDecision{Action: action, Resource: resource, Tier: p.DefaultTier, RuleID: "default", Reason: "no rule matches; default tier applies"}
-	matched := false
+	var matched []*PermissionRule
+	var controls []string
 	noAuto := false
 	for i := range p.Rules {
 		r := &p.Rules[i]
 		if !globAny(r.Match, a) || !r.appliesToResource(p, resource) {
 			continue
 		}
-		if r.Tier == TierApprove && r.NoAutoApprove {
-			noAuto = true
-		}
-		if !matched || tierRank(r.Tier) > tierRank(best.Tier) {
-			best = PairDecision{Action: action, Resource: resource, Tier: r.Tier, RuleID: r.ID, Reason: r.Reason}
-			matched = true
+		matched, controls = append(matched, r), append(controls, r.Control)
+		noAuto = noAuto || r.NoAutoApprove
+	}
+	d := layers.Evaluate(st, controls, time.Now())
+	best := PairDecision{Action: action, Resource: resource, Tier: TierDeny, RuleID: "default", Reason: "no rule matches", Layer: d,
+		NoAutoApprove: noAuto}
+	switch d.Level {
+	case layers.Allow:
+		best.Tier = TierAllow
+	case layers.Typed:
+		best.Tier = TierApprove
+	case layers.Passkey:
+		best.Tier, best.Passkey = TierApprove, true
+	}
+	for _, r := range matched {
+		if r.Control == d.Control {
+			best.RuleID, best.Reason = r.ID, r.Reason
+			break
 		}
 	}
-	best.NoAutoApprove = noAuto
+	if best.Tier == TierDeny || d.Source != layers.SourceRealm {
+		best.Reason += "; " + heldBy(d)
+	}
+	// Sensitive files are a floor in code: no policy file or administrator toggle lowers it.
+	switch {
+	case a == SensitiveUnknownAction:
+		best.Tier, best.RuleID, best.Reason = TierDeny, "sensitive-paths", "the list of sensitive paths cannot be verified"
+	case a == SensitiveWriteAction:
+		best.NoAutoApprove = true
+		if tierRank(best.Tier) < tierRank(TierApprove) {
+			best.Tier, best.RuleID, best.Reason = TierApprove, "sensitive-paths", "changing this file needs a person"
+		}
+	}
 	return best
 }
 
@@ -319,9 +344,10 @@ func (p *PermissionPolicy) Evaluate(actions, resources []string) PolicyEvaluatio
 		resources = []string{"workspace://current"}
 	}
 	var ev PolicyEvaluation
+	st := currentLayers() // one reading of the layers for the whole ask
 	for _, act := range actions {
 		for _, res := range resources {
-			d := p.decide(act, res)
+			d := p.decide(st, act, res)
 			ev.Decisions = append(ev.Decisions, d)
 			switch d.Tier {
 			case TierDeny:
@@ -426,61 +452,10 @@ func FormatPairs(ds []PairDecision) string {
 	return strings.Join(parts, "; ")
 }
 
-const permissionPolicyOverrideName = "permission-policy.json"
-
-func policyMAC(secret string, data []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(data)
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// LoadPermissionPolicy returns the effective policy for a ZSP state directory: the signed
-// administrator override if present, otherwise the embedded default. An override that is
-// unsigned, tampered with, or invalid is a hard error (fail-closed), never silently ignored.
-func LoadPermissionPolicy(zspDir, pepSecret string) (*PermissionPolicy, error) {
-	overridePath := filepath.Join(zspDir, permissionPolicyOverrideName)
-	data, err := os.ReadFile(overridePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return DefaultPermissionPolicy()
-		}
-		return nil, fmt.Errorf("%w: %v", ErrPermissionPolicyInvalid, err)
-	}
-	if pepSecret == "" {
-		return nil, ErrSigningSecretMissing
-	}
-	sigData, err := os.ReadFile(overridePath + ".sig")
-	if err != nil {
-		return nil, ErrPolicySignature
-	}
-	want := policyMAC(pepSecret, data)
-	if !hmac.Equal([]byte(strings.TrimSpace(string(sigData))), []byte(want)) {
-		return nil, ErrPolicySignature
-	}
-	return withControlPlaneToggles(ParsePermissionPolicy(data))
-}
-
-// SignPermissionPolicyFile validates srcPath and installs it as the signed override in zspDir.
-// This is a human-operator action; the CLI refuses to run it inside an agent broker.
-func SignPermissionPolicyFile(zspDir, pepSecret, srcPath string) error {
-	if pepSecret == "" {
-		return ErrSigningSecretMissing
-	}
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		return err
-	}
-	if _, err := ParsePermissionPolicy(data); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(zspDir, 0700); err != nil {
-		return err
-	}
-	dst := filepath.Join(zspDir, permissionPolicyOverrideName)
-	if err := writeFileAtomic(dst, data, 0600); err != nil {
-		return err
-	}
-	return writeFileAtomic(dst+".sig", []byte(policyMAC(pepSecret, data)), 0600)
+// LoadPermissionPolicy returns the policy a ZSP state directory is held to. Nothing in that directory
+// can change it: levels come from the signed Realm and Enclave layers.
+func LoadPermissionPolicy(_, _ string) (*PermissionPolicy, error) {
+	return DefaultPermissionPolicy()
 }
 
 // countSessionGrants counts grant files already minted for a session (burned and expired included).

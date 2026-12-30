@@ -42,8 +42,11 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 	originalDirector := proxy.Director
 	proxy.Director = func(r *http.Request) {
 		originalDirector(r)
+		asked := r.Host
 		r.Host = controlPlane.Host
-		if r.Header.Get("Origin") != "" {
+		// Only this dashboard's own pages may pass as the control plane's. Any other origin is forwarded
+		// as it came, for the control plane to refuse. r.Host is still the address the browser asked.
+		if origin := r.Header.Get("Origin"); origin == "https://"+asked || r.TLS == nil && origin == "http://"+asked {
 			r.Header.Set("Origin", controlPlane.Scheme+"://"+controlPlane.Host)
 		}
 	}
@@ -134,13 +137,17 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"control_plane_url": controlPlane.String()})
 	})
-	mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	guarded := func(w http.ResponseWriter, r *http.Request) {
 		if !allowRemoteAdmin && isAdminPath(r.URL.Path) && !isLoopback(r.RemoteAddr) {
 			http.Error(w, "remote administrative dashboard access is disabled", http.StatusForbidden)
 			return
 		}
 		proxy.ServeHTTP(w, r)
-	}))
+	}
+	mux.HandleFunc("/api/", guarded)
+	// A sign-in made at the control plane is a cookie for the host, so this port receives it too.
+	mux.HandleFunc("/admin/me", guarded)
+	mux.HandleFunc("/admin/signout", guarded)
 	// The control plane serves the roles page; forward it so the dashboard's own port has it too.
 	mux.Handle("/agents", proxy)
 	mux.Handle("/agents/app.js", proxy)
@@ -166,7 +173,8 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 }
 
 func isAdminPath(path string) bool {
-	return strings.HasPrefix(path, "/api/v1/control/") ||
+	return path == "/admin/me" || path == "/api/v1/tenancy" || strings.HasPrefix(path, "/api/v1/tenancy/") ||
+		strings.HasPrefix(path, "/api/v1/control/") ||
 		strings.HasPrefix(path, "/api/v1/admin/") ||
 		path == "/api/v1/sessions/reset" ||
 		path == "/api/v1/sessions/revoke" ||

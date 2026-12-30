@@ -98,7 +98,7 @@ func TestBAP931_CallsAreDeduplicatedAndClassified(t *testing.T) {
 	if sum.Allowed != 2 || sum.Failed != 1 || sum.AllowedLimited != 1 || sum.Blocked != 3 {
 		t.Fatalf("allowed=%d failed=%d limited=%d blocked=%d (want 2/1/1/3)", sum.Allowed, sum.Failed, sum.AllowedLimited, sum.Blocked)
 	}
-	if sum.Allowed+sum.Failed+sum.AllowedLimited+sum.Blocked+sum.Unclassified != sum.TotalActions {
+	if sum.Allowed+sum.Failed+sum.AllowedLimited+sum.Blocked+sum.Pending+sum.Unclassified != sum.TotalActions {
 		t.Fatal("outcome counts must sum to the number of distinct actions")
 	}
 

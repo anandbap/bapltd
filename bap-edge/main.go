@@ -38,7 +38,6 @@ Zero-Trust Governance & HITL Authorization:
   antibypass   Multi-tier anti-bypass inspection and egress isolation engine (BAP-560)
   shield       Ambient credential shielding, disk token virtualization, and canary traps (BAP-562)
   stepup       Task-scoped HITL step-up escalation with approval fatigue throttling (BAP-565)
-  recommend    Inspect a blocked call and recommend it to the control plane as benign for administrator approval (--status shows outcomes)
 
 Execution & Protocol Integration:
   run          run claude|codex: launch a governed agent. run -- <command>: run it in a process boundary
@@ -68,6 +67,7 @@ Identity & Central Control Plane:
   config       View or update central control plane and gateway host URLs
   policy-setting Print an effective control-plane-managed setting (prompt-capture)
   history      Show what happened in agent sessions: what BAP allowed, held and blocked, with suggestions
+  passkey      Add your approval passkey: bapedge passkey enroll
   mysessions   Open this machine's sessions in the browser (needs the identity service)
   verify-log   Verify cryptographic integrity and anti-tamper hash-chain of local audit log
   version      Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
@@ -250,20 +250,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error in client command: %v\n", err)
 			os.Exit(1)
 		}
-	case "recommend":
-		if err := cmd.RunRecommend(args); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
 	case "review", "review-session", "review-sessions", "sessions":
-		// `bap review recommend` reaches the same inspect-and-recommend flow from the session reviewer.
-		if len(args) > 0 && strings.EqualFold(args[0], "recommend") {
-			if err := cmd.RunRecommend(args[1:]); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				os.Exit(1)
-			}
-			return
-		}
 		if err := cmd.RunReview(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error running review: %v\n", err)
 			os.Exit(1)
@@ -433,6 +420,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
+	case "sensitive-path":
+		if err := cmd.RunSensitivePath(args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "policy-setting":
 		if err := cmd.RunPolicySetting(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -446,6 +438,11 @@ func main() {
 	case "session-end":
 		if err := cmd.RunSessionEnd(args); err != nil {
 			fmt.Fprintf(os.Stderr, "Error ending session: %v\n", err)
+			os.Exit(1)
+		}
+	case "passkey":
+		if err := cmd.RunPasskey(args); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 	case "mysessions":

@@ -16,10 +16,11 @@ var fileHookEvidence struct {
 	SessionID, AppID, Tool, Path, Command, UserPrompt string
 	InputDetails                                      string
 	PID                                               int
+	LayerDecision                                     json.RawMessage // what bapedge said the layers decided
 }
 
 func prepareHookEvidence(payload HookPayload, sessionID, appID string) {
-	fileHookEvidence.InputDetails = ""
+	fileHookEvidence.InputDetails, fileHookEvidence.LayerDecision = "", nil
 	{
 		if raw, err := json.Marshal(payload.ToolInput); err == nil {
 			var fields map[string]json.RawMessage
@@ -165,7 +166,7 @@ func spoolFileHookDecision(decision, reason string) error {
 	case "edit", "notebookedit":
 		action = "fs:file:edit"
 	}
-	data, err := json.Marshal(map[string]any{
+	record := map[string]any{
 		"event_id":           id,
 		"session_id":         e.SessionID,
 		"source":             e.AppID,
@@ -181,7 +182,11 @@ func spoolFileHookDecision(decision, reason string) error {
 		"canonical_action":   action,
 		"canonical_resource": e.Path,
 		"zsp_concept":        hookDecisionConcept(reason),
-	})
+	}
+	if len(e.LayerDecision) > 0 {
+		record["layer_decision"] = e.LayerDecision
+	}
+	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}

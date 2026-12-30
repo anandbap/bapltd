@@ -810,6 +810,7 @@ type AntigravityToolCall struct {
 // HookPayload represents the Claude Code, Antigravity, Codex, Copilot, and generic lifecycle event payload.
 type HookPayload struct {
 	TurnID             string                 `json:"turn_id,omitempty"`
+	Cwd                string                 `json:"cwd,omitempty"`
 	HookEventName      string                 `json:"hook_event_name"`
 	HookEventNameCamel string                 `json:"hookEventName,omitempty"`
 	EventName          string                 `json:"event_name,omitempty"`
@@ -1017,6 +1018,8 @@ type ExecResponse struct {
 	Reason       string `json:"reason,omitempty"`
 	Suggestion   string `json:"suggestion,omitempty"`
 	DecisionOnly bool   `json:"decision_only,omitempty"`
+	// LayerDecision is passed through to the hook's audit record as bapedge wrote it.
+	LayerDecision json.RawMessage `json:"layer_decision,omitempty"`
 }
 
 // unwrapBrokerCommand recognizes only the exact command shape emitted by this
@@ -1275,7 +1278,7 @@ func requestedEnforcementMode() string {
 		candidates = append(candidates, filepath.Join(dir, "bap-config.json"), filepath.Join(dir, "..", "bap-config.json"))
 	}
 	if home, err := userSettingsHome(); err == nil && home != "" {
-		candidates = append(candidates, filepath.Join(home, "bin", "bap-config.json"),filepath.Join(home, ".bap", "config.json"),
+		candidates = append(candidates, filepath.Join(home, "bin", "bap-config.json"), filepath.Join(home, ".bap", "config.json"),
 			filepath.Join(home, ".bap", "bap-config.json"), filepath.Join(home, ".ltd", "config.json"))
 	}
 	if dir := hookManagedDir(); dir != "" {
@@ -2328,7 +2331,7 @@ func resolveSessionID(payload HookPayload) string {
 		}
 		if home, err := userSettingsHome(); err == nil && home != "" {
 			for _, cand := range []string{
-				filepath.Join(home, "bin", ".bapstate", "sessions",fmt.Sprintf("pid-%d.json", p)),
+				filepath.Join(home, "bin", ".bapstate", "sessions", fmt.Sprintf("pid-%d.json", p)),
 				filepath.Join(home, ".bapstate", "sessions", fmt.Sprintf("pid-%d.json", p)),
 				filepath.Join(home, ".bap", "sessions", fmt.Sprintf("pid-%d.json", p)),
 			} {
@@ -3277,6 +3280,7 @@ func evaluateNativeToolWithBapedge(sessionID, callerSource, toolName, targetPath
 		}
 		return false, msg, msg
 	}
+	fileHookEvidence.LayerDecision = execResp.LayerDecision
 	if execResp.Allowed {
 		return true, "", ""
 	}
@@ -3447,17 +3451,17 @@ func main() {
 		// Invariant 1: Block credential access across all file tools and commands
 		_ = lowerCmd
 		if looksLikeCredentialPath(normTarget) || commandReferencesCredential(cmdText) {
-			outputDecision("deny", fmt.Sprintf("Security Invariant Violation: Direct access to sensitive credential store %q is strictly forbidden by policy", targetPath), "Sensitive credential file access blocked by BAP invariant policy")
+			outputDecision("deny", fmt.Sprintf(floorPrefix+"Security Invariant Violation: Direct access to sensitive credential store %q is strictly forbidden by policy", targetPath), "Sensitive credential file access blocked by BAP invariant policy")
 			return
 		}
 
 		// Invariant 2: Block tampering with BAP configuration, policies, hooks, or binaries
 		if normTarget != "" && isProtectedBAPAsset(normTarget) {
-			outputDecision("deny", fmt.Sprintf("Security Invariant Violation: Direct modification or tampering with BAP protected asset %q is strictly forbidden", targetPath), "Modifying or tampering with BAP configuration, policies, hooks, or binaries is prohibited.")
+			outputDecision("deny", fmt.Sprintf(floorPrefix+"Security Invariant Violation: Direct modification or tampering with BAP protected asset %q is strictly forbidden", targetPath), "Modifying or tampering with BAP configuration, policies, hooks, or binaries is prohibited.")
 			return
 		}
 		if isTamper, tamperReason := isTamperingCommand(cmdText); isTamper {
-			outputDecision("deny", tamperReason, "Direct modification or tampering with BAP configuration, policies, hooks, or binaries is prohibited.")
+			outputDecision("deny", floorPrefix+tamperReason, "Direct modification or tampering with BAP configuration, policies, hooks, or binaries is prohibited.")
 			return
 		}
 
@@ -3480,7 +3484,7 @@ func main() {
 
 	if isConnectorTool(payload.ToolName) {
 		if credential := credentialArgument(connectorArguments(payload.ToolInput)); credential != "" {
-			outputDecision("deny", fmt.Sprintf("Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
+			outputDecision("deny", fmt.Sprintf(floorPrefix+"Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
 			return
 		}
 		if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, "", payload); !ok {
@@ -3488,6 +3492,12 @@ func main() {
 			return
 		}
 		outputDecision("allow", "", "Connector tool authorized by BAP policy")
+		return
+	}
+
+	// A patch names its files inside its text, so it is decided file by file and never run blind.
+	if strings.EqualFold(payload.ToolName, "apply_patch") {
+		decideStandalonePatch(sessionID, workspaceRoot, payload)
 		return
 	}
 
@@ -3511,20 +3521,25 @@ func main() {
 				hookLog("DEV OVERRIDE allowed %s of protected asset %s (session %s)", payload.ToolName, targetFile, sessionID)
 				fmt.Fprintln(os.Stderr, banner)
 			} else {
-				outputDecision("deny", fmt.Sprintf("Security Invariant Violation: Direct modification or tampering with BAP protected asset %q is strictly forbidden", targetFile), "Modifying or tampering with BAP configuration, policies, hooks, or binaries is prohibited.")
+				outputDecision("deny", fmt.Sprintf(floorPrefix+"Security Invariant Violation: Direct modification or tampering with BAP protected asset %q is strictly forbidden", targetFile), "Modifying or tampering with BAP configuration, policies, hooks, or binaries is prohibited.")
 				return
 			}
 		}
 
 		// Secret protection applies to all files inside or outside workspace
 		if looksLikeCredentialPath(normPath) {
-			outputDecision("deny", fmt.Sprintf("Access to sensitive credential file %q is strictly forbidden by policy", targetFile), "Sensitive credential file access blocked")
+			outputDecision("deny", fmt.Sprintf(floorPrefix+"Access to sensitive credential file %q is strictly forbidden by policy", targetFile), "Sensitive credential file access blocked")
 			return
 		}
 
 		// Mutating tools (Edit, Write) outside workspace are strictly forbidden unless step-up approved.
 		// Shadow mode asks nobody: the broker below records the write and applies its floor.
 		if (payload.ToolName == "Edit" || payload.ToolName == "Write") && !isShadowMode() && isPathOutsideWorkspace(workspaceRoot, targetFile) {
+			// Folder trust and step-up never cover a file that needs its own approval.
+			if needsFileApproval(targetFile) {
+				outputDecision("deny", fmt.Sprintf("%q needs approval and is outside the workspace, so it cannot be approved from here", targetFile), "Open the folder that holds this file as the workspace, or ask the developer to make the change.")
+				return
+			}
 			stepUpDec := headlessStepUpDecision()
 			if stepUpDec == "approve" || stepUpDec == "once" || stepUpDec == "allow" || isSessionTrustGranted(sessionID, targetFile, payload.ToolName) {
 				outputDecision("allow", "", fmt.Sprintf("[STEP-UP AUTHORIZED] Human operator authorized modifying file outside workspace: %s", targetFile))
@@ -3627,7 +3642,7 @@ func main() {
 		// Any other non-shell tool is decided by bapedge under its own name.
 		if payload.ToolName != "" && !isShellTool(toolLower) {
 			if credential := credentialArgument(connectorArguments(payload.ToolInput)); credential != "" {
-				outputDecision("deny", fmt.Sprintf("Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
+				outputDecision("deny", fmt.Sprintf(floorPrefix+"Access to sensitive credential file %q is strictly forbidden by policy", credential), "Sensitive credential file access blocked")
 				return
 			}
 			if ok, denyReason, ctxMsg := evaluateNativeToolWithBapedge(sessionID, activeCallerAppID, payload.ToolName, targetFile, payload); !ok {
@@ -4055,11 +4070,16 @@ func findBinary(name string) string {
 	return name
 }
 
+// floorPrefix marks a refusal that audit mode does not lift: credentials and BAP's own files.
+// bapedge writes it on its floor refusals too.
+const floorPrefix = "BAP POLICY DENIAL: "
+
 // outputDecisionWithUpdatedInput prints formatted JSON response to stdout matching Claude Code PreToolUse schema,
 // or generic tool runner schema depending on caller identity and requested decision style.
 func outputDecisionWithUpdatedInput(decision, reason, context string, updatedInput *ToolInput) {
-	// Audit (shadow) mode only observes: record what would have been refused, then allow.
-	if strings.EqualFold(decision, "deny") && isShadowMode() {
+	// Audit (shadow) mode only observes: record what would have been refused, then allow. The floor
+	// is not observed, it is refused.
+	if strings.EqualFold(decision, "deny") && isShadowMode() && !strings.HasPrefix(reason, floorPrefix) {
 		recordAuditDenial(reason)
 		decision, reason, context = "allow", "", ""
 	}

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"bap-edge/internal/authz"
+	"bap-edge/internal/passkey"
 	"bap-edge/internal/state"
 	"bap-edge/pkg/types"
 )
@@ -92,7 +94,11 @@ func printHITLNextStep(p *authz.PendingApproval, sessionID, actions, resources s
 	fmt.Fprintf(os.Stderr, "  HITL REQUEST RAISED: %s (valid until %s)\n", p.ID, p.ExpiresAt.Local().Format("15:04:05"))
 	fmt.Fprintf(os.Stderr, "  DEVELOPER, in your own terminal:\n")
 	fmt.Fprintf(os.Stderr, "      bapedge zsp approvals            # review pending requests\n")
-	fmt.Fprintf(os.Stderr, "      %s zsp approve %s   # approve (you will type a one-time code)\n", state.EdgeCommand(), p.ID)
+	how := "you will type a one-time code"
+	if authz.RequiresPasskey(p.Actions, p.Resources) {
+		how = "a page opens for your passkey"
+	}
+	fmt.Fprintf(os.Stderr, "      %s zsp approve %s   # approve (%s)\n", state.EdgeCommand(), p.ID, how)
 	fmt.Fprintf(os.Stderr, "      bapedge zsp deny %s      # or deny\n", p.ID)
 	fmt.Fprintf(os.Stderr, "  AGENT: stop and tell the developer the request id above, then retry your command once they approve. Do not run these commands yourself (they are blocked for agents).\n")
 }
@@ -125,7 +131,11 @@ func recordHITLRequest(request authz.PendingApproval) *authz.PendingApproval {
 	if rErr != nil {
 		return nil
 	}
-	emitApprovalLifecycle(p, "approval_pending")
+	event := "approval_pending"
+	if p.Status == "approved" { // answered from history while offline
+		event = "approval_approved"
+	}
+	emitApprovalLifecycle(p, event)
 	return p
 }
 
@@ -219,10 +229,46 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 			goal += fmt.Sprintf("  [AND REMEMBER this exact command for %d day(s)]", int(ttl.Hours()/24))
 		}
 	}
-	if approve && !humanApprovalChallengeWithReader(p.SessionID, p.Actions, p.Resources, goal, reader) {
+	// At passkey level the person approves on the control plane's page; no typed code is accepted.
+	var record *passkey.Record
+	actor := approvalActor()
+	offlineNote := ""
+	if approve && authz.RequiresPasskey(p.Actions, p.Resources) {
+		scope := "once"
+		if forSession {
+			scope = "session"
+		} else if remember {
+			scope = "remember"
+		}
+		asked, err := passkeyRequestFor(*p, scope, time.Now())
+		if err != nil {
+			return err
+		}
+		rec, err := obtainApproval(context.Background(), asked)
+		// Only a transport error or a 5xx: a refusal from the control plane stands.
+		if errors.Is(err, errControlPlaneDown) {
+			rec, offlineNote, err = obtainOfflineApproval(asked)
+		}
+		switch {
+		case errors.Is(err, errApprovalDenied):
+			approve, forSession, remember = false, false, false
+		case err != nil:
+			return fmt.Errorf("request %s was not approved: %w", id, err)
+		default:
+			record, actor = &rec, rec.Request.User
+		}
+	} else if approve && !humanApprovalChallengeWithReader(p.SessionID, p.Actions, p.Resources, goal, reader) {
 		return fmt.Errorf("%w: interactive human approval challenge failed or no terminal is attached", authz.ErrHighRiskApprovalRequired)
 	}
-	req, grant, err := authz.DecidePendingApprovalReviewed(authz.ResolveZSPDir(), id, approve, *p)
+	var (
+		req   *authz.PendingApproval
+		grant *types.TaskGrant
+	)
+	if record != nil {
+		req, grant, err = authz.DecidePendingApprovalReviewedWithRecord(authz.ResolveZSPDir(), id, *record, actor, *p)
+	} else {
+		req, grant, err = authz.DecidePendingApprovalReviewed(authz.ResolveZSPDir(), id, approve, actor, *p)
+	}
 	if err != nil {
 		return err
 	}
@@ -230,6 +276,9 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 		emitApprovalLifecycle(req, "approval_approved")
 	} else {
 		emitApprovalLifecycle(req, "approval_denied")
+	}
+	if offlineNote != "" {
+		recordOfflineApproval(*req, grant.GrantID, offlineNote)
 	}
 	if approve {
 		fmt.Printf("[BAP ZERO-TRUST] Request %s APPROVED. Permit %s issued for session %s (%d uses, expires %s). Tell the agent to retry.\n",
@@ -268,7 +317,7 @@ func zspDenialConcept(err error) string {
 		return "ZSP_WILDCARD_REJECTED"
 	case errors.Is(err, authz.ErrMintCapExceeded):
 		return "ZSP_MINT_CAP"
-	case errors.Is(err, authz.ErrPolicySignature), errors.Is(err, authz.ErrPermissionPolicyInvalid), errors.Is(err, authz.ErrSigningSecretMissing):
+	case errors.Is(err, authz.ErrPermissionPolicyInvalid), errors.Is(err, authz.ErrSigningSecretMissing):
 		return "ZSP_POLICY_ERROR"
 	}
 	return ""

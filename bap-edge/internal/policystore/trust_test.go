@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"bap-layers"
 )
 
 const testCedar = "permit(principal, action, resource);"
@@ -29,8 +31,8 @@ type fakeCP struct {
 	kill    bool
 	srv     *httptest.Server
 
-	approved  []string          // administrator-approved effects delivered to enrolled machines
 	permTiers map[string]string // administrator permission toggles delivered to enrolled machines
+	layers    *layers.Bundle    // Realm and Enclave layers sent beside every answer
 
 	// Authenticated-enrollment behaviour: when enrolledAsset is set, a request carrying
 	// "Bearer <token>" is issued a bundle for enrolledAsset (the body is ignored); anyone else
@@ -94,7 +96,7 @@ func newFakeCP(t *testing.T) *fakeCP {
 		if cp.kill {
 			directive = "KILL_SWITCH"
 		} else if req.InstalledVersion == b.Version && req.InstalledKeyID == cp.keyID && req.InstalledAsset == req.AssetID {
-			_ = json.NewEncoder(w).Encode(map[string]any{"directive": "CURRENT"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"directive": "CURRENT", "layers": cp.layers})
 			return
 		}
 		proof := cp.replayProof
@@ -108,7 +110,7 @@ func newFakeCP(t *testing.T) *fakeCP {
 			}
 			proof = base64.StdEncoding.EncodeToString(ed25519.Sign(signKey, syncProofPayload(req.SyncNonce, boundDirective, b.SignatureEd25519)))
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"directive": directive, "bundle": b, "sync_signature": proof})
+		_ = json.NewEncoder(w).Encode(map[string]any{"directive": directive, "bundle": b, "sync_signature": proof, "layers": cp.layers})
 	})
 	cp.srv = httptest.NewServer(mux)
 	t.Cleanup(cp.srv.Close)
@@ -122,10 +124,7 @@ func (cp *fakeCP) bundleFor(asset string) Bundle {
 		UpdatedAt: "2026-11-13T00:00:00Z", AssetID: asset, SigAlg: "ed25519", KeyID: cp.keyID,
 	}
 	b.Digest = ComputeDigest(b.PolicyCedar, "")
-	if asset != "" {
-		b.ApprovedEffects = cp.approved
-	}
-	payload := canonicalPayload(asset, b.Version, b.Digest, b.KillSwitch, b.StrictToolEnforcement, b.EnforcementTier, b.ZSPReadExempt, b.UpdatedAt, b.ApprovedEffects...)
+	payload := canonicalPayload(asset, b.Version, b.Digest, b.KillSwitch, b.StrictToolEnforcement, b.EnforcementTier, b.ZSPReadExempt, b.UpdatedAt)
 	if len(cp.permTiers) > 0 {
 		b.PermissionTiers = cp.permTiers
 		payload = append(payload, []byte("permission_tiers="+encodePermissionTiers(cp.permTiers)+"\n")...)
@@ -201,8 +200,8 @@ func TestEditingAnyEnforcementFlagLocallyIsDetected(t *testing.T) {
 		"tier":            func(p *PolicyState) { p.EnforcementTier = "tier_2_strict" },
 		"kill_switch":     func(p *PolicyState) { p.KillSwitch = !p.KillSwitch },
 		"version":         func(p *PolicyState) { p.Version += 5 },
-		"approved_effects": func(p *PolicyState) {
-			p.ApprovedEffects = append(append([]string(nil), p.ApprovedEffects...), "dev:go:build")
+		"permission_tiers": func(p *PolicyState) {
+			p.PermissionTiers = map[string]string{"cmd.del": "deny"}
 		},
 	} {
 		cp := newFakeCP(t)

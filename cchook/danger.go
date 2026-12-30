@@ -12,44 +12,26 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"bap-layers"
 )
 
-// The danger zone, as the hook sees it. Options that LOOSEN enforcement are off unless the control
-// plane this machine enrolled with has switched them on for this machine, for a limited time.
-// Nothing local (an environment variable, a file in the profile) can switch one on.
+// The danger zone, as the hook sees it. Options that LOOSEN enforcement are off unless the Realm
+// and Enclave layers from the control plane this machine enrolled with set them to allow. Nothing
+// local (an environment variable, a file in the profile) can switch one on.
 //
-// This is a second implementation of bap-edge/internal/policystore/danger.go. The hook is a separate
-// module and cannot import it. Both verify the same signed bytes (dangerPayload), and both modules
-// carry the same golden-bytes test, so a change to one that is not made to the other fails a build.
+// The hook reads the same files as bap-edge/internal/policystore and decides with the same
+// bap-layers evaluator, so the two cannot disagree about what the layers say.
 const (
-	dangerHooksDisabled = "hooks-disabled"
-	dangerAuditMode     = "audit-mode"
-	dangerDevOverride   = "dev-override"
+	dangerHooksDisabled = layers.ControlHooksDisabled
+	dangerAuditMode     = layers.ControlAuditMode
+	dangerDevOverride   = layers.ControlDevOverride
 )
-
-// maxDangerGrantLifetime caps how long one grant may be valid; see policystore.MaxDangerGrantLifetime.
-const maxDangerGrantLifetime = 24 * time.Hour
-
-type dangerGrant struct {
-	ID        string `json:"id"`
-	Asset     string `json:"asset"`
-	Issuer    string `json:"issuer"`
-	KeyID     string `json:"key_id"`
-	NotAfter  string `json:"not_after"`
-	Signature string `json:"signature"`
-}
 
 type dangerPin struct {
-	KeyID     string `json:"key_id"`
 	PublicKey string `json:"public_key"`
 	AssetID   string `json:"asset_id"`
 	ServerURL string `json:"server_url"`
-}
-
-// dangerPayload is the exact byte string the control plane signs.
-func dangerPayload(g dangerGrant) []byte {
-	return []byte(fmt.Sprintf("bap-danger-v1\nissuer=%s\nasset=%s\nkey=%s\nid=%s\nnot_after=%s\n",
-		g.Issuer, g.Asset, g.KeyID, g.ID, g.NotAfter))
 }
 
 // hookDevBuild reports a build made without the distribution flag. Such a build keeps the local
@@ -69,9 +51,9 @@ func hookPolicyDir() string {
 	return filepath.Join(hookStateDir(), "policy")
 }
 
-// hookTrustDirRedirect names the environment variable that moves where the pin and grants are read
+// hookTrustDirRedirect names the environment variable that moves where the pin and layers are read
 // from, or "". In a distribution build such a redirect is never believed: whoever sets it can supply a
-// pin and a grant of their own that verify perfectly.
+// pin and layers of their own that verify perfectly.
 func hookTrustDirRedirect() string {
 	if trustDirSeam != "" || hookDevBuild() {
 		return ""
@@ -128,7 +110,7 @@ func hookLockedServer() (string, bool) {
 	return "", false
 }
 
-// dangerIssuerError says why a control plane may not be the source of danger grants, or "" if it may.
+// dangerIssuerError says why a control plane may not switch danger options on, or "" if it may.
 // One that only this machine can reach is the control plane a user stands up to authorise themselves.
 func dangerIssuerError(serverURL string) string {
 	if hookDevBuild() {
@@ -151,61 +133,32 @@ func dangerIssuerError(serverURL string) string {
 	return ""
 }
 
-func verifyDangerSignature(pubB64 string, payload []byte, sigB64 string) bool {
-	pub, err := base64.StdEncoding.DecodeString(pubB64)
+// hookLayerStack is the cached layers, verified against the pin. Anything missing or unproven denies.
+func hookLayerStack(dir string, pin dangerPin) layers.Stack {
+	missing := layers.Stack{Chain: []layers.Slot{{Problem: "missing"}}}
+	pub, err := base64.StdEncoding.DecodeString(pin.PublicKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return false
+		return missing
 	}
-	sig, err := base64.StdEncoding.DecodeString(sigB64)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return false
-	}
-	return ed25519.Verify(ed25519.PublicKey(pub), payload, sig)
-}
-
-func verifyDangerGrant(pin dangerPin, g dangerGrant, now time.Time) error {
-	if pin.PublicKey == "" || pin.KeyID == "" || pin.KeyID == "corrupt" {
-		return fmt.Errorf("the control plane key is not pinned")
-	}
-	if pin.ServerURL == "" {
-		return fmt.Errorf("this machine has not recorded which control plane it enrolled with; sync once with it")
-	}
-	if pin.AssetID == "" {
-		return fmt.Errorf("this machine has no enrolled identity")
-	}
-	if msg := dangerIssuerError(pin.ServerURL); msg != "" {
-		return fmt.Errorf("%s", msg)
-	}
-	if normalizeOrigin(g.Issuer) != normalizeOrigin(pin.ServerURL) {
-		return fmt.Errorf("issued by %s, not by the control plane this machine enrolled with (%s)", normalizeOrigin(g.Issuer), normalizeOrigin(pin.ServerURL))
-	}
-	if g.KeyID != pin.KeyID {
-		return fmt.Errorf("signed by key %s, not the pinned key %s", g.KeyID, pin.KeyID)
-	}
-	if g.Asset != pin.AssetID {
-		return fmt.Errorf("issued for another machine")
-	}
-	until, err := time.Parse(time.RFC3339, g.NotAfter)
+	data, err := os.ReadFile(filepath.Join(dir, "policy-layers.json"))
 	if err != nil {
-		return fmt.Errorf("no valid expiry")
+		return missing
 	}
-	if !now.Before(until) {
-		return fmt.Errorf("expired at %s", g.NotAfter)
+	var b layers.Bundle
+	if json.Unmarshal(data, &b) != nil {
+		return missing
 	}
-	if until.Sub(now) > maxDangerGrantLifetime+time.Minute {
-		return fmt.Errorf("claims to last longer than %s", maxDangerGrantLifetime)
-	}
-	if !verifyDangerSignature(pin.PublicKey, dangerPayload(g), g.Signature) {
-		return fmt.Errorf("signature does not verify")
-	}
-	return nil
+	return b.Stack(pub, pin.AssetID)
 }
 
 // hookDangerAllowed says whether the danger option id is switched on for this machine, and why not
 // when it is not. Anything that cannot be verified is "not switched on".
 func hookDangerAllowed(id string) (bool, string) {
 	if name := hookTrustDirRedirect(); name != "" {
-		return false, name + " is set, so the enrollment this machine would check a grant against is not its own; danger-zone options are refused until it is unset"
+		return false, name + " is set, so the enrollment this machine would check its layers against is not its own; danger-zone options are refused until it is unset"
+	}
+	if id == dangerDevOverride && !hookDevBuild() {
+		return false, "only a developer build has the developer override"
 	}
 	dir := hookPolicyDir()
 	data, err := os.ReadFile(filepath.Join(dir, "policy-trust.json"))
@@ -216,43 +169,29 @@ func hookDangerAllowed(id string) (bool, string) {
 		return false, "this machine is not enrolled with a control plane, and only a control plane can switch this on"
 	}
 	var pin dangerPin
-	if json.Unmarshal(data, &pin) != nil || pin.PublicKey == "" {
-		pin = dangerPin{KeyID: "corrupt"} // a pin that cannot be read is a pin that cannot be trusted
+	if json.Unmarshal(data, &pin) != nil {
+		pin = dangerPin{} // a pin that cannot be read is a pin that cannot be trusted
 	}
 	if locked, ok := hookLockedServer(); ok && normalizeOrigin(pin.ServerURL) != locked {
 		return false, fmt.Sprintf("this machine's enrollment (%s) is not the control plane its administrator locked it to (%s)", normalizeOrigin(pin.ServerURL), locked)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "danger-grants.json"))
-	if err != nil {
+	if msg := dangerIssuerError(pin.ServerURL); msg != "" {
+		return false, msg
+	}
+	if layers.Evaluate(hookLayerStack(dir, pin), []string{id}, time.Now()).Level != layers.Allow {
 		return false, "your control plane has not switched this on for this machine"
 	}
-	var grants []dangerGrant
-	if json.Unmarshal(raw, &grants) != nil {
-		return false, "the stored danger grants are unreadable"
-	}
-	reason := "your control plane has not switched this on for this machine"
-	now := time.Now()
-	for _, g := range grants {
-		if g.ID != id {
-			continue
-		}
-		if err := verifyDangerGrant(pin, g, now); err != nil {
-			reason = "the grant for this option is not valid: " + err.Error()
-			continue
-		}
-		return true, "switched on by " + normalizeOrigin(pin.ServerURL) + " until " + g.NotAfter
-	}
-	return false, reason
+	return true, "switched on by " + normalizeOrigin(pin.ServerURL)
 }
 
 var dangerNoticeOnce sync.Map
 
 // noteDangerRefused says, once per process and option, that a local request to loosen enforcement
-// was ignored. The hook has nobody to ask, so it keeps enforcing and leaves a line in its log.
+// was ignored.
 func noteDangerRefused(id, asked, why string) {
 	if _, seen := dangerNoticeOnce.LoadOrStore(id, true); seen {
 		return
 	}
-	hookLog("DANGER ZONE: %s ignored (%s is off): %s", asked, id, why)
+	fmt.Fprintf(os.Stderr, "[BAP] %s ignored: %s.\n", asked, why)
 	queueDangerRefusal(id, asked, why) // also lands in the session's history (danger_audit.go)
 }

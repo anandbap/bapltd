@@ -515,7 +515,7 @@ func runHeal(args []string, out io.Writer, env healEnv, in *bufio.Reader, record
 	}
 	if !*apply {
 		fmt.Fprintln(out, "\nNothing was changed. To make these fixes, run in your own terminal: bapedge heal --apply")
-		fmt.Fprintln(out, "Debris is moved to the quarantine folder (nothing is deleted); config fixes ask for a one-time code.")
+		fmt.Fprintln(out, "Debris is moved to the quarantine folder (nothing is deleted); config fixes ask for a one-time code or your passkey.")
 		return nil
 	}
 	if err := refuseAgentContext("healing changes BAP's own files and is a human-operator action; it cannot run inside an agent session"); err != nil {
@@ -537,12 +537,23 @@ func runHeal(args []string, out io.Writer, env healEnv, in *bufio.Reader, record
 			actions = append(actions, "heal:"+i.ID)
 			resources = append(resources, i.Paths...)
 		}
-		if healHumanChallenge("heal", actions, resources, "change BAP hook settings or hook programs (originals are kept in quarantine)", in) {
+		const what = "change BAP hook settings or hook programs (originals are kept in quarantine)"
+		confirmed := false
+		if passkeys, _ := approvalPasskeys(); passkeys {
+			if _, err := confirmByPasskey("heal", actions, resources, "heal: "+what, 0); err != nil {
+				fmt.Fprintln(out, err)
+			} else {
+				confirmed = true
+			}
+		} else {
+			confirmed = healHumanChallenge("heal", actions, resources, what, in)
+		}
+		if confirmed {
 			for _, i := range configIssues {
 				failed += applyHeal(out, i, q, record)
 			}
 		} else {
-			fmt.Fprintf(out, "\nSkipped %d config fix(es): the one-time code was not confirmed in a terminal. Nothing in those files changed.\n", len(configIssues))
+			fmt.Fprintf(out, "\nSkipped %d config fix(es): the approval was not given (a one-time code in a terminal, or your passkey). Nothing in those files changed.\n", len(configIssues))
 			failed += len(configIssues)
 		}
 	}

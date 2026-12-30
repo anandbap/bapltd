@@ -3,6 +3,8 @@ package authz
 import (
 	"fmt"
 	"strings"
+
+	"bap-layers"
 )
 
 // PermitVerdict is the answer to "what would BAP do with this command, right now?". It is
@@ -24,6 +26,8 @@ type PermitRow struct {
 	Resource string `json:"resource"`
 	Tier     string `json:"tier"`
 	Rule     string `json:"rule"`
+	// Record is what the layers decided for this effect, and what a person can do about it.
+	layers.Record
 }
 
 // explainDenyList returns why the administrator's deny list refuses command, or "".
@@ -50,8 +54,8 @@ func explainDenyList(command string) string {
 }
 
 // ExplainCommand reports the policy decision for every effect of command and whether the broker
-// would turn it into an automatic permit. It uses the same candidate check and the same policy
-// evaluation as AuthorizeSessionCommandBatch, so the two cannot disagree; the only thing it does not
+// would turn it into an automatic permit. It uses the same candidate check, the same checks and the
+// same policy evaluation as AuthorizeSessionCommandBatch, so the two cannot disagree; the only thing it does not
 // see is a permit that already exists, which can only make a command easier, never harder.
 func ExplainCommand(policy *PermissionPolicy, command, workspace string, shell ...string) PermitVerdict {
 	v := PermitVerdict{Outcome: "needs-approval"}
@@ -59,21 +63,23 @@ func ExplainCommand(policy *PermissionPolicy, command, workspace string, shell .
 		v.Outcome, v.Reason = "denied", reason
 		return v
 	}
-	actions, err := DecomposePipeline(command, workspace)
-	if err != nil {
+	if _, err := ParseAST(command); err != nil {
 		v.Reason = "BAP could not parse the command, so it cannot be permitted automatically: " + err.Error()
 		return v
 	}
 	var denied, approve []string
-	for _, a := range actions {
-		for _, d := range policy.Evaluate([]string{a.CanonicalAction}, []string{a.CanonicalResource}).Decisions {
-			v.Rows = append(v.Rows, PermitRow{Action: d.Action, Resource: d.Resource, Tier: string(d.Tier), Rule: d.RuleID})
-			switch strings.ToLower(string(d.Tier)) {
-			case "deny":
-				denied = append(denied, d.Action)
-			case "approve":
-				approve = append(approve, d.Action)
-			}
+	for _, d := range commandDecisions(policy, command, "", "", workspace, "", strings.Join(shell, "")) {
+		record := d.Layer.Record()
+		// A rule in code (sensitive files) can be stricter than the level; its reason is then what to do.
+		if (d.Tier == TierAllow) != (d.Layer.Level == layers.Allow) || (d.Tier == TierDeny) != (d.Layer.Level == layers.Deny) {
+			record.Next = d.Reason
+		}
+		v.Rows = append(v.Rows, PermitRow{Action: d.Action, Resource: d.Resource, Tier: string(d.Tier), Rule: d.RuleID, Record: record})
+		switch d.Tier {
+		case TierDeny:
+			denied = append(denied, d.Action)
+		case TierApprove:
+			approve = append(approve, d.Action)
 		}
 	}
 	if len(denied) > 0 {
@@ -82,18 +88,7 @@ func ExplainCommand(policy *PermissionPolicy, command, workspace string, shell .
 		return v
 	}
 	if len(approve) > 0 {
-		if e := matchProgramException(command, workspace, batchShell(shell)); e != nil {
-			acts, res := []string{}, []string{}
-			for _, a := range actions {
-				acts, res = append(acts, a.CanonicalAction), append(res, a.CanonicalResource)
-			}
-			if exceptionLifts(policy, acts, res, policy.Evaluate(acts, res)) {
-				v.AutoPermit, v.Outcome = true, "auto-permit"
-				v.Reason = fmt.Sprintf("program exception %s (owner %s, until %s): the broker issues a single-use permit", e.ID, e.Owner, e.ExpiresAt)
-				return v
-			}
-		}
-		v.Reason = "policy requires a human to approve " + strings.Join(approve, ", ") + " (a control plane toggle, or `bapedge zsp autoapprove` for a bounded window)"
+		v.Reason = "policy requires a human to approve " + strings.Join(approve, ", ") + " (`bapedge zsp autoapprove` covers some effects for a bounded window)"
 		return v
 	}
 	if len(v.Rows) == 0 {

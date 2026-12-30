@@ -38,7 +38,7 @@ func TestExecutionCacheStillRequiresSignedLeaseAndFreshState(t *testing.T) {
 				b.ValidUntil = time.Now().Add(tc.lease).UTC().Format(time.RFC3339)
 			}
 			b.Digest = ComputeDigest(b.PolicyCedar, "")
-			payload := canonicalPayload(b.AssetID, b.Version, b.Digest, b.KillSwitch, false, "", false, "", nil...)
+			payload := canonicalPayload(b.AssetID, b.Version, b.Digest, b.KillSwitch, false, "", false, "")
 			if b.ValidUntil != "" {
 				payload = append(payload, []byte("valid_until="+b.ValidUntil+"\n")...)
 			}

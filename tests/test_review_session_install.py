@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +20,25 @@ class TestReviewSessionInstall(unittest.TestCase):
                 self.assertIn("review_session.ps1", text)
                 for helper in HELPERS:
                     self.assertIn(helper, text)
+
+    def test_every_claude_hook_writer_starts_the_program_without_a_shell(self):
+        # Without args, Claude Code runs the command in Git Bash, which removes the backslashes.
+        writers = ("scripts/install_bap_global.ps1", "run_claude_cli_bap.ps1", "bap/run_claude_cli_bap.ps1",
+                   "bap/launchers/run_claude_cli_bap.ps1")
+        for script in writers:
+            with self.subTest(script=script):
+                lines = [line for line in (ROOT / script).read_text(encoding="utf-8", errors="replace").splitlines()
+                         if re.search(r"""type\s*=\s*["']command["'];\s*command\s*=.*(interceptor|claudeHook)""", line, re.I)
+                         and "--event" not in line]
+                self.assertTrue(lines, "no Claude hook entry found")
+                for line in lines:
+                    self.assertIn("args = @()", line)
+
+        for script in ("scripts/bap_install.py", "bap/bap_install.py"):
+            with self.subTest(script=script):
+                text = (ROOT / script).read_text(encoding="utf-8")
+                entry = text[text.index("interceptor_hook = {"):]
+                self.assertIn('"args": []', entry[:entry.index("}")])
 
     def test_edited_installer_scripts_parse(self):
         shell = shutil.which("pwsh") or shutil.which("powershell")

@@ -157,8 +157,18 @@ func writtenByCopy(destination string, sources []string, dir string) []string {
 // ProtectedCommandTarget returns the protected asset that a command, run in dir with these
 // arguments, would modify.
 func ProtectedCommandTarget(args []string, dir, workspaceRoot string) (string, bool) {
+	for _, target := range ModifiedTargets(args, dir) {
+		if IsProtectedTarget(target, dir, workspaceRoot) {
+			return target, true
+		}
+	}
+	return "", false
+}
+
+// ModifiedTargets lists the paths a command with these arguments, run in dir, would modify.
+func ModifiedTargets(args []string, dir string) []string {
 	if len(args) < 2 {
-		return "", false
+		return nil
 	}
 	name := strings.ToLower(path.Base(strings.ReplaceAll(args[0], `\`, "/")))
 	name = strings.TrimSuffix(name, ".exe")
@@ -216,14 +226,11 @@ func ProtectedCommandTarget(args []string, dir, workspaceRoot string) (string, b
 		}
 	}
 
+	var all []string
 	for _, target := range targets {
 		// PowerShell accepts a comma-separated list, and cmd.exe also splits on ';' and '='.
 		parts := strings.FieldsFunc(target, func(r rune) bool { return r == ',' || r == ';' || r == '=' })
-		for _, part := range append([]string{target}, parts...) {
-			if IsProtectedTarget(part, dir, workspaceRoot) {
-				return part, true
-			}
-		}
+		all = append(append(all, target), parts...)
 	}
-	return "", false
+	return all
 }

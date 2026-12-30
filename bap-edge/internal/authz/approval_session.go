@@ -159,8 +159,12 @@ func SessionScope(command string) (string, error) {
 // can be none.
 func CheckSessionApprovable(zspDir string, p PendingApproval) (string, error) {
 	tool, isTool := SessionApprovableTool(p)
+	file, isFile := SessionApprovableFile(p)
 	scope, err := tool+" with any arguments", error(nil)
-	if !isTool {
+	switch {
+	case isFile:
+		scope = "edit " + file
+	case !isTool:
 		scope, err = SessionScope(p.Command)
 	}
 	if err != nil {
@@ -171,6 +175,12 @@ func CheckSessionApprovable(zspDir string, p PendingApproval) (string, error) {
 	}
 	if p.RequestingSessionID != "" && p.RequestingSessionID != p.SessionID {
 		return "", fmt.Errorf("%w for a session: the request links two sessions", ErrNotRememberable)
+	}
+	if isFile {
+		if err := fileEffectsApprovable(zspDir, p); err != nil {
+			return "", err
+		}
+		return scope, nil
 	}
 	if isTool {
 		if err := toolEffectsApprovable(zspDir, p); err != nil {
@@ -223,7 +233,10 @@ func ApproveForSession(zspDir string, p PendingApproval, ttl time.Duration, by s
 		Command: strings.TrimSpace(p.Command), Workspace: canonicalBatchWorkspace(p.Workspace),
 		Shell:   batchShell([]string{p.Shell}),
 		Actions: uniqueSorted(p.Actions), Resources: uniqueSorted(p.Resources),
-		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID,
+		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID, Approval: p.Approval,
+	}
+	if !ruleApproved(rule) {
+		return nil, fmt.Errorf("%w: the request was not approved with a passkey for this session", ErrPasskeyRequired)
 	}
 	rule.Signature = ruleSignature(secret, rule)
 	data, err := json.MarshalIndent(rule, "", "  ")
@@ -252,7 +265,7 @@ func matchSessionRule(zspDir, sessionID, command, workspace string, shell ...str
 	ws := canonicalBatchWorkspace(workspace)
 	for _, r := range rules {
 		if r.Session != sessionID || r.Scope != scope || !IsSessionRuleID(r.ID) || r.Workspace != ws || r.Shell != batchShell(shell) ||
-			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL {
+			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL || !ruleApproved(r) {
 			continue
 		}
 		rule := r

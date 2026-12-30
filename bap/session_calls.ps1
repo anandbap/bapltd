@@ -13,6 +13,17 @@ function ConvertTo-LogicalCalls {
             if ($seen.ContainsKey($id)) { continue }
             $seen[$id] = $true
         }
+        # An approval request changing state is not an action; the held call has its own record.
+        if ($e.executable -eq 'zsp_approval' -and $e.decision -eq 'observed') { continue }
+        # A hook record keeps its verdict in its observation. With no operation named, another
+        # record (hand-off) stands for the call.
+        if ($e.decision -eq 'observed' -and $e.reporting_layer -eq 'hook' -and $e.defense_observations) {
+            if (-not $e.full_command) { continue }
+            $o = @($e.defense_observations)[0]
+            $e = $e | Select-Object *
+            $e.decision = $o.decision
+            $e | Add-Member -NotePropertyName reason -NotePropertyValue ([string]$o.reason) -Force
+        }
         $key = (([string]$e.full_command).Trim() -replace '\s+', ' ').ToLowerInvariant()
         # Missing content is not evidence that two operations are the same.
         if (-not $key) {
@@ -49,7 +60,8 @@ function ConvertTo-LogicalCalls {
             } elseif ($d -match 'deny|denied|block|forbid') {
                 if ($null -eq $deny -or ([string]$e.reason).Length -gt ([string]$deny.reason).Length) { $deny = $e }
             } elseif ($e.narrowing_applied -eq $true -or $d -match 'limit|narrow') { $limited = $e }
-            elseif (([string]$e.reason).ToLowerInvariant().Contains('command execution failed') -or ($e.exit_code -and $e.exit_code -ne 0)) { $failed = $e }
+            # A call waiting for a person never ran, whatever exit code the refusal carried.
+            elseif ($d -notin @('pending_approval', 'handed_off') -and (([string]$e.reason).ToLowerInvariant().Contains('command execution failed') -or ($e.exit_code -and $e.exit_code -ne 0))) { $failed = $e }
             if ($e.grant_id -and -not $rep.grant_id) { $rep = $e }
         }
         $outcome = 'allowed'; $decision = 'allow'
@@ -57,8 +69,9 @@ function ConvertTo-LogicalCalls {
         elseif ($null -ne $limited) { $outcome = 'allowed_limited'; $decision = 'ALLOWED-LIMITED'; $rep = $limited }
         elseif ($null -ne $failed) { $outcome = 'failed'; $decision = 'failed'; $rep = $failed }
         elseif ($null -ne $shadow) { $rep = $shadow }
+        elseif ($rep.decision -in @('pending_approval', 'handed_off')) { $outcome = 'pending'; $decision = 'pending' }
         elseif (([string]$rep.decision).Trim().ToLowerInvariant() -notmatch '^allow|^(approve|approved|granted|ok|enrolled|restored)$') { $outcome = 'unclassified'; $decision = 'unclassified' }
-        $policy = if ($null -ne $deny -or $null -ne $shadow) { 'deny' } elseif ($outcome -eq 'unclassified') { '' } else { 'allow' }
+        $policy = if ($null -ne $deny -or $null -ne $shadow) { 'deny' } elseif ($outcome -eq 'unclassified') { '' } elseif ($outcome -eq 'pending') { 'approval_required' } else { 'allow' }
         $concept = [string]$rep.zsp_concept
         if (-not $concept) {
             $r = ([string]$rep.reason).ToLowerInvariant()

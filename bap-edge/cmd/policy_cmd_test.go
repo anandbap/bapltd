@@ -40,24 +40,25 @@ func TestWorkstationCannotChangePolicyAndNeedsNoAdminToken(t *testing.T) {
 	}
 }
 
-func TestPolicyShowListsEveryToggleWithItsDefault(t *testing.T) {
+func TestPolicyShowListsEveryControlWithItsLevel(t *testing.T) {
 	out := captureStdout(t, func() {
 		if err := RunPolicy([]string{"show", "--json"}); err != nil {
 			t.Fatal(err)
 		}
 	})
 	var got struct {
-		Toggles []struct{ ID, Tier, Default string }
+		Controls []struct{ ID, Level, Source string }
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if len(got.Toggles) != len(authz.PermissionToggleIDs()) {
-		t.Fatalf("catalog and toggle ids disagree: %d vs %d", len(got.Toggles), len(authz.PermissionToggleIDs()))
+	levels := map[string]string{}
+	for _, c := range got.Controls {
+		levels[c.ID] = c.Level
 	}
-	for _, tg := range got.Toggles {
-		if tg.Tier == "" || tg.Default == "" {
-			t.Errorf("%+v", tg)
+	for id, want := range map[string]string{"inspect": "allow", "git-push": "typed", "installers": "deny", "floor.credentials": "deny"} {
+		if levels[id] != want {
+			t.Errorf("%s: %q, want %q (%s)", id, levels[id], want, out)
 		}
 	}
 }
@@ -70,6 +71,42 @@ func TestPolicyTestExplainsAShellChain(t *testing.T) {
 	})
 	if !strings.Contains(out, "ALLOW") || !strings.Contains(out, "APPROVE") || !strings.Contains(out, "approve-git-push") {
 		t.Fatalf("the chain must show checkout allowed and push gated by its rule:\n%s", out)
+	}
+}
+
+func TestPolicyWhatIfSaysWhatDecidesEachEffect(t *testing.T) {
+	underBaseline(t, nil)
+	out := captureStdout(t, func() {
+		if err := RunPolicy([]string{"what-if", "--json", "--shell", "bash", "git checkout main && git push origin main"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var got struct {
+		Outcome string
+		Rows    []struct{ Action, Level, Control, Source, Next string }
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	pushed := false
+	for _, r := range got.Rows {
+		if r.Control == "git-push" {
+			pushed = r.Level == "typed" && r.Source == "realm" && r.Next != ""
+		}
+	}
+	if got.Outcome != "needs-approval" || !pushed {
+		t.Fatalf("%s", out)
+	}
+
+	text := captureStdout(t, func() {
+		if err := RunPolicy([]string{"what-if", "git push origin main"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, want := range []string{"git-push", "typed", "realm", "a person can approve it"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q:\n%s", want, text)
+		}
 	}
 }
 

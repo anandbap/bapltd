@@ -171,47 +171,6 @@ func TestE2E_HumanApprovalCannotBeScriptedOrSpoofed(t *testing.T) {
 	if err := authorize(sess, "--actions", "cli:python:exec", "--oob-approve"); !errors.Is(err, authz.ErrHighRiskApprovalRequired) {
 		t.Errorf("--oob-approve inside broker must be refused, got %v", err)
 	}
-	// policy-sign is a human action; refused for agents.
-	if err := RunZSP([]string{"policy-sign", "--file", "x.json"}); !errors.Is(err, authz.ErrHighRiskApprovalRequired) {
-		t.Errorf("policy-sign inside broker must be refused, got %v", err)
-	}
-}
-
-func TestE2E_MintCapAndSignedPolicyOverride(t *testing.T) {
-	zspDir := e2eEnv(t)
-	actAsHumanOperator(t)
-	sess := "sess-e2e-cap"
-
-	// Human operator installs a signed policy with a tiny mint cap.
-	src := filepath.Join(t.TempDir(), "policy.json")
-	def, err := os.ReadFile(filepath.Join("..", "internal", "authz", "default_permission_policy.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	custom := strings.Replace(string(def), `"max_mints_per_session": 200`, `"max_mints_per_session": 3`, 1)
-	if err := os.WriteFile(src, []byte(custom), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := RunZSP([]string{"policy-sign", "--file", src}); err != nil {
-		t.Fatalf("operator policy-sign failed: %v", err)
-	}
-	for i := 0; i < 3; i++ {
-		if err := authorize(sess, "--actions", "git:status"); err != nil {
-			t.Fatalf("mint %d should succeed: %v", i, err)
-		}
-	}
-	if err := authorize(sess, "--actions", "git:status"); !errors.Is(err, authz.ErrMintCapExceeded) {
-		t.Fatalf("4th mint must hit the cap, got %v", err)
-	}
-
-	// Tampering with the installed override is fail-closed: minting stops instead of reverting to defaults.
-	target := filepath.Join(zspDir, "permission-policy.json")
-	if err := os.WriteFile(target, []byte(strings.Replace(custom, `"max_mints_per_session": 3`, `"max_mints_per_session": 9999`, 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := authorize("sess-e2e-tamper", "--actions", "git:status"); !errors.Is(err, authz.ErrPolicySignature) {
-		t.Fatalf("tampered policy must fail closed, got %v", err)
-	}
 }
 
 // Developer productivity (BAP-932): `git add` and `git commit` with a heredoc message must be governed by

@@ -163,8 +163,9 @@ the signed control plane toggles. Since 2026-12-06 `policy test` also ends with 
 `AUTO-PERMIT` (the broker issues a single-use permit by itself), `NEEDS-APPROVAL` (a human decides) or `DENIED`,
 with the reason, and it accepts `--shell <bash|sh|zsh|cmd|powershell|pwsh>` because quoting rules differ. It
 uses the same checks as the broker and has no side effects: nothing is run, minted or consumed. The agent hook
-admits `bapedge policy show` and `bapedge policy test` (read-only) and still refuses `set`, `preset`, `reset`
-and `suggest`. `bapedge zsp authorize` is a human command: inside an agent session it refuses and tells the
+admits `bapedge policy show`, `bapedge policy test` and `bapedge policy what-if` (read-only) and still refuses
+`set`, `preset`, `reset` and `suggest`. `bapedge policy what-if "<command>"` gives the same verdict and, for
+each effect, the level, control, deciding layer and its version, any exception, and what a person can do next. `bapedge zsp authorize` is a human command: inside an agent session it refuses and tells the
 agent to run its command normally. See [Grants and permits](GRANTS_AND_PERMITS.md) for the vocabulary.
 
 Broker defaults: timeout 30 minutes (or `BAP_EXEC_TIMEOUT_SEC`), bounded to 24 hours;
@@ -508,6 +509,22 @@ do not manufacture another session to evade policy.
 | `bap serve` | `[--socket <path>] [--allowed-hash <sha256,...>]`; start the local attestation transport server, default socket `/tmp/ltd.sock`. |
 | `bap attest` | `[--socket <path>] [--timeout <seconds>]`; client for local attestation/OBO transport, default timeout 5 seconds. Distinct from control-plane binary-image verification evidence. |
 | `bap help` | Top-level usage. Aliases: `-h`, `--help`. |
+| `bap sensitive-path --target <path>` | Print `yes` or `no`: whether an agent's change to this file needs a person. Used by the Claude hook. |
+
+**Sensitive paths.** An agent's change to a CI file needs a person: `.github/workflows/`, `.github/actions/` and
+`CODEOWNERS` (also in `.github/` and `docs/`), at any depth, and any move or deletion of `.github` itself.
+
+- A file edit raises an approval request. `bap zsp approve <id>` covers later edits to that one file for the rest
+  of the session; `--once` covers one change.
+- A shell command that changes such a file is handed to the developer, or with handoff off is approved per command.
+  `bapsh` refuses one that reaches the file through a variable or a `cd`.
+- The MCP write tools refuse these files; the agent uses its own edit tool.
+- Files BAP protects (instruction files, policy, hooks) stay refused. Step-up auto-approve never covers either.
+
+Not covered: code that runs, including tests and builds that need no approval, can still change these files; a
+connector tool approved by name can write any file; Git commands that rewrite files (`checkout`, `merge`, `apply`)
+are not screened; a PowerShell folder change to a computed path is not followed; a path containing `.env` or `.aws`
+cannot be approved.
 
 ### 2.14 Agent Instance Identity (`bapedge identity`)
 
@@ -531,6 +548,7 @@ operating system's connection table, not from anything the caller sends. Assuran
 | `bapedge identity grant` | `--action <a> --resource <r> [--max-uses N] [--session <id>] [--audience <aud>] [--addr <host:port>]`; request a grant bound to the caller's own key. |
 | `bapedge access request` | `--action <a> --resource <r> --why <text> [--for 1h]`; a running agent asks, for at most 8h, for one exact operation no grant rule permits it or its subagents. It grants nothing: a signed-in administrator approves, denies or revokes it on the `/agents` page, and by default may not approve their own request. A forbid rule, blocked role, scope or kill switch still refuses. |
 | `bapedge identity present` | Sign a proof for a grant with the caller's key (also used by `bapedge grant present` inside an instance). Refuses a grant bound to another instance's key. |
+| `bapedge identity cloud exec` | `--gateway <url> [--addr <host:port>] -- aws <args>`; runs one AWS CLI command with its S3 list and read calls sent through the gateway. No AWS key is used. See [CLOUD_ACCESS.md](CLOUD_ACCESS.md). |
 | `bapedge identity mcp` | `--gateway <url> [--addr <host:port>] [--log <file>]`; stdio MCP server for the agent, with tools `bap_list` and `bap_request`. Each call gets a one-use grant as the calling instance, is signed, and is sent to the gateway. See [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md). |
 
 The workstation key no longer mints or presents grants. The control plane issues only grants bound to a registered agent instance (`/api/v1/instances/grants`, or token exchange with the instance key; the workstation key and `/api/v1/grants/acquire` get 403), delegation needs an instance-bound parent and a registered child instance, and the gateway rejects any grant with no `instance` claim. `bapedge grant present` outside `bapedge identity run` refuses with "not inside an agent instance". Enrollment and `--no-token` proofs still use the host key. `bapedge delegate` cannot sign for an instance yet: start a subagent with `bapedge identity spawn` and request its grant with `bapedge identity grant`. Python SDK: `acquire_grant` outside an instance raises and names `bapedge identity run`. `bapedge identity run` starts the identity service if none is running.
@@ -556,6 +574,12 @@ Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes
 | Command | Arguments / Flags | Description |
 |---|---|---|
 | `bapedge mysessions` | | Opens a one-time link, good for one minute, to a read-only page of this machine's sessions: actions and outcomes, never prompts or replies. Needs `bapedge identity serve` running; it does not start it. It proves the machine, not the person. |
+
+#### `bapedge passkey`
+
+| Command | Arguments / Flags | Description |
+|---|---|---|
+| `bapedge passkey enroll` | | Opens a one-time page, good for one minute, to add your approval passkey, using the workstation credential. The first passkey added this way approves nothing until an administrator confirms its code under Passkeys on the `/agents` page; then run `bapedge sync`. |
 
 #### `bapedge heal`
 

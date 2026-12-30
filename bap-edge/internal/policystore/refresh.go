@@ -3,6 +3,7 @@ package policystore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"time"
 )
@@ -22,6 +23,22 @@ func (s *Store) FreshExecutionPolicy(serverURL string) (string, PolicyState, boo
 		return "", st, false
 	}
 	return path, st, true
+}
+
+// CurrentOrRenew is Current, except that an expired offline window is first renewed from the control
+// plane with the credential this machine already holds. An empty serverURL means the pinned one.
+func (s *Store) CurrentOrRenew(serverURL string, timeout time.Duration) (cedarPath, schemaPath string, st PolicyState, err error) {
+	cedarPath, schemaPath, st, err = s.Current()
+	if !errors.Is(err, ErrPolicyExpired) {
+		return cedarPath, schemaPath, st, err
+	}
+	if pin, managed := s.LoadPin(); managed && serverURL == "" {
+		serverURL = pin.ServerURL
+	}
+	if serverURL != "" {
+		_, _, _ = s.SyncWithServer(serverURL, "", timeout)
+	}
+	return s.Current()
 }
 
 // DefaultSyncInterval is how often a running bapedge polls the control plane. A change an

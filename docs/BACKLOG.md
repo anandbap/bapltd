@@ -83,6 +83,69 @@ Status: not started (2026-12-25).
 
 Status: proposed, not approved (2026-12-25). Each company picks which kinds of command need a person.
 
+## Access to outside services (from the Keycard comparison)
+
+Compared on 2026-12-28 with [Keycard's docs](https://docs.keycard.ai/llms.txt): the main concept pages and a few
+guides, not all of them.
+
+**Done or started 2026-12-28**
+- Done: the stand-in credential exchange refuses (501) instead of returning BAP's own token under a service's
+  name.
+- Cloud access: [ADR-018](adr/ADR-018-Cloud-Access-Through-Token-Trust.md). Read-only S3 is built; the test against
+  a real AWS account is left ([CLOUD_ACCESS.md](CLOUD_ACCESS.md)). Then: SDK scripts, writes, Azure and GCP.
+  **AWS test parked (2026-12-28).** It may not need the hosted control plane: AWS fetches only the two public
+  `/cloud` files, which could sit on a static HTTPS host while the control plane runs locally with the same
+  secret key. Not tried.
+- Keycard ratings in [vendor_capability_taxonomy.json](vendor_capability_taxonomy.json) and the dashboard
+  corrected.
+
+**Next, to decide after those**
+- One resource catalog: each API and MCP server registered once, with how its credentials are issued. Today they
+  are spread over the gateway's `--apis` file, `BAP_MCP_CONFIG`, two environment variables and grant rules.
+- Per-user access to GitHub, Slack and Google, if customers need it: stored consent, encrypted refresh tokens,
+  refresh and per-person revocation, including agents that run while the person is away. Today the gateway uses
+  one shared token per service. BAP would then hold long-lived user credentials.
+- MCP gateway: several servers on one gateway, and per-tool rules in Cedar rather than a separate allow list.
+- Workload sign-in with ordinary OIDC tokens (AWS, Azure, GCP, GitHub Actions). Today only SPIFFE JWT-SVIDs.
+
+- Policy history and restore: earlier versions of the grant rules can be listed and put back.
+
+**Deferred**
+- Several isolated zones (own keys, rules, administrators) in one deployment. Cheaper to decide early.
+- User and group sync (SCIM).
+- MCP dynamic client registration.
+- Audit export in OCSF to object storage (BAP has a SIEM exporter in CEF).
+
+**Decided against**
+- A default rule that lets every signed-in user reach every resource.
+
+## Policy from the repository, and working without a control plane
+
+Raised by the owner on 2026-12-28 while the hosted control plane was down. Not designed. A repository is
+writable by developers and agents, so it may carry policy but never be trusted for it. Options, smallest first:
+
+1. A tighten-only file in the repository: extra `forbid` rules on top of the machine's policy. No signing, no
+   server. Suggested first.
+2. Signed policy from git: CI signs, the machine checks a key pinned at setup, with an expiry.
+3. Solo mode: one person, their own policy file, labelled guardrails rather than enforcement.
+
+**CI signing (option 2) parked (2026-12-28):** the control plane stays the only policy source. Build it only if a
+customer needs disconnected or air-gapped machines.
+- For: policy changes work with the control plane down; policy is reviewed in pull requests.
+- Against: whoever controls the CI job controls every machine; kill switch and revocation wait for the next fetch;
+  a bundle is signed for one machine and taken only from the enrolled server, so both would change; second-person
+  approval, central audit, gateway grants and cloud access still need a control plane.
+- The CI key must be its own, not the release key.
+
+## Hook records show as UNCLASSIFIED
+
+Status: hook records fixed 2026-12-28 (they name the tool and call; reports read their verdict). Tests not run.
+
+Left:
+- Held calls show as PENDING and stay so after a person says no; approval state changes are not listed as actions.
+- In audit mode a shell command can appear twice: the shadow record names the tool before the command.
+- Two calls of one tool with no file argument, within 20 seconds, count as one action.
+
 ## Ready now
 
 No new infrastructure, admin rights, accounts or spend. From `PENDWORK.md` and the ticket files.
@@ -91,8 +154,28 @@ NEW-61. Not re-checked: NEW-14, NEW-17, NEW-25, NEW-41 item 6, NEW-64, identity 
 and hookless items.
 
 **Approvals and refusals**
-- Tighten: agents can edit BAP's own policy code and CI workflows with no approval (NEW-41 item 6). A non-`mcp__` tool with a `command`
+- Tighten: agents can edit CI workflows with no approval (NEW-41 item 6): built-in list written, not yet verified on
+  an installed build. BAP's own source and the scripts CI runs need the company list (not built;
+  `docs/superpowers/plans/2026-12-28-sensitive-paths.md`, Part 2). A non-`mcp__` tool with a `command`
   argument is judged as a command (left from item 5).
+  **Sensitive paths parked (2026-12-28):** built-in list committed (d3919f02). Left: the live check on an installed
+  build, then Part 2.
+- **Idea (2026-12-28): reason before run.** Enterprises that allow a command but ask "why" afterwards (for example
+  `sha256sum`) can ask first. Levels: allow; run with a reason (no approver, reviewed later); approve (someone
+  else); never (no way to ask). Only administrator-listed commands can be requested; every attempt is logged.
+  Not designed. Limits:
+  - BAP sees agent commands and commands run through it, not what a person types in their own terminal. Covering
+    that needs AppLocker or WDAC to block and BAP to run after the grant; endpoint privilege tools (CyberArk EPM,
+    BeyondTrust; not checked) do versions of this. Separate product decision.
+  - A name rule is weak: `Get-FileHash` or a script does the same as `sha256sum`.
+  - Arguments matter (`certutil -hashfile` against `-urlcache`); the default policy now blocks any `certutil`
+    (`bap-edge/policy.cedar`), so it needs rules on arguments.
+  - Signed program exceptions exist (program, arguments, owner, reason, expiry); a reason from the person asking
+    was not found. Suggested first step: agents only.
+  - **People in `bapsh` (parked 2026-12-28):** a signed-in person works in `bapsh`, so BAP can ask the reason and
+    record the command. Needs an interactive prompt (today `-c` only), a human identity (the caller defaults to
+    `agent`) and rules for people. Voluntary first: run it there, give the reason once, and security matches its
+    alerts to the record. Making it required needs Windows to block the tools everywhere else.
 - Test and build approval for other languages; list every action of a command in its receipt (NEW-64; approvals
   per session are already counted by `bapedge zsp stats`).
 

@@ -264,7 +264,6 @@ when {
             data={
                 "draft_policy": draft_policy,
                 "scenarios": scenarios,
-                "include_historical_audit": False,
             },
         )
         self.assertEqual(st, 200)
@@ -291,7 +290,8 @@ when {
         # 1. Ingest an audit event
         audit_event = [{
             "event_id": f"ev-{int(time.time() * 1000)}",
-            "timestamp": "2026-10-04T12:00:00Z",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "session_id": f"sess-replay-{int(time.time() * 1000)}",
             "source": "bapedge",
             "executable": "curl",
             "full_command": "curl -X POST https://internal-api/data",
@@ -320,14 +320,13 @@ when {
             method="POST",
             data={
                 "draft_policy": draft_policy,
-                "include_historical_audit": True,
-                "max_historical": 10,
+                "since": "7d",
             },
         )
         self.assertEqual(st, 200)
-        self.assertTrue(report.get("total_evaluated") >= 1)
-        # The ingested curl event should be tested and flipped from DENIED -> ALLOWED
-        self.assertTrue(report.get("denied_to_allowed") >= 1)
+        self.assertTrue(report["replay"]["commands_replayed"] >= 1)
+        # This draft changes which commands are permitted; replay compares forbid rules only, and says so.
+        self.assertTrue(report["replay"]["permits_changed"])
 
     def test_08_dashboard_hosts_policy_studio(self):
         """BAP-1001: Control plane serves consolidated dashboard hosting Cedar Policy Studio."""

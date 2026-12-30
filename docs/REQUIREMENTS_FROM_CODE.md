@@ -448,12 +448,13 @@ Go, standard library only. **Depends on:** the control plane over HTTP (JWKS, RF
 8. Session ID mismatch is refused. Verified identity headers are injected, and the outcome is audited with the backend's status.
 
 **Protected surfaces**
-- `--apis file.json`: `{"apis":[{name,url,token_env,token_header,actions:{action:["METHOD /path/*"]}}]}`. `*` is one segment. Unmatched is refused. Non-canonical paths (dot segments, double slashes, encoded characters, backslashes, `;`) are refused. Reserved prefixes: `api`, `egress`, `health`, `.well-known`. Publishes `/.well-known/bap-apis` and `/.well-known/bap-operation`.
+- `--apis file.json`: `{"apis":[{name,url,token_env,token_header,actions:{action:["METHOD /path/*"]}}]}`. `*` is one segment. Unmatched is refused. Non-canonical paths (dot segments, double slashes, encoded characters, backslashes, `;`) are refused. Reserved prefixes: `api`, `aws`, `egress`, `health`, `.well-known`. Publishes `/.well-known/bap-apis` and `/.well-known/bap-operation`.
 - `import-openapi`: builds that file from OpenAPI 3 or Swagger 2 JSON with actions like `orders.read|create|update|delete|refund`; skipped operations are reported and unreachable.
+- `--aws file.json` (ADR-018): read-only S3 through AWS token trust. The control plane publishes a second issuer at `/cloud` and issues role tokens only to the gateway, under `cloud.token` rules with grant rules enforced. See [CLOUD_ACCESS.md](CLOUD_ACCESS.md).
 - `--backend-url`: one explicit backend that must itself require `BAP_BACKEND_TOKEN`. Exclusive with `--apis`.
 - **Egress guard** (`/api/v1/egress[/proxy]`, `/egress/`): target from `X-BAP-Target-URL`, `?target=` or the URL. Service comes from the host and tenant from the address (GitHub owner, S3 bucket, Slack webhook workspace; Google Workspace recognised). Client headers never set the tenant, except `x-amz-expected-bucket-owner`. Tenant must be in `BAP_APPROVED_TENANTS` or the defaults. Targets that cannot be judged are refused.
 - **GitHub egress:** with `BAP_GITHUB_TOKEN[_FILE]`, the gateway calls api.github.com with its own token after spending the grant; only allow-listed headers pass; calls that create or transfer repositories under a body-named owner are refused.
-- **Credential exchange** (`/api/v1/egress/exchange`): grant for `credential://<service>/<env>` (services: railway, aws, github, salesforce, stripe) is burned once and exchanged for a 5-minute HMAC-signed credential. **This credential is BAP's own token, not one issued by the named service.** Burned grants are tracked in memory only.
+- **Credential exchange** (`/api/v1/egress/exchange`): refused with 501. BAP issues no credential for another service, and no grant is used. Planned cloud access: [ADR-018](adr/ADR-018-Cloud-Access-Through-Token-Trust.md).
 - **Demo backends:** `/api/v1/financial-records` and `/api/v1/core-banking/` are built-in mock handlers, always mounted, including in production use. See appendix A.
 - `fake-model`: canned Anthropic-style `/v1/messages` and `/count_tokens` on a unix socket (no TCP, no credential), for tests of contained agents.
 
@@ -629,7 +630,7 @@ Compared with code: the defence-layer claims in `CLAUDE.md`, `docs/capability-ma
 **Stubs and simulations**
 
 - TPM attestation, Landlock/eBPF and notary/WORM storage in the control plane are simulations.
-- The "exchanged" downstream credential is BAP's own HMAC token, not a real service credential.
+- BAP issues no credential for another service: `/api/v1/egress/exchange` answers 501.
 - `managed` contract has no provider.
 - Envoy path refuses writes because no body digest is available.
 

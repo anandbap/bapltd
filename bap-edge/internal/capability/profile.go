@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"bap-edge/internal/passkey"
 )
 
 // Profile is the declarative boundary for one agent run. The zero value is the safest one: workspace
@@ -33,6 +35,9 @@ type Profile struct {
 	// Until is when each saved egress_allow or extra_write entry stops holding. Load drops the ones
 	// that have; hosts named for one run never pass through Load.
 	Until map[string]time.Time `json:"until,omitempty"`
+
+	// Approvals is the passkey record behind each saved egress_allow entry, which passkey mode requires.
+	Approvals map[string]*passkey.Record `json:"approvals,omitempty"`
 
 	// Seatbelt only: macOS has no network namespace, so each reachable loopback port is named.
 	LoopbackPorts []int    `json:"-"`
