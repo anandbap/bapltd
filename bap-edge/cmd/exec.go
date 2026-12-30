@@ -1320,6 +1320,10 @@ func RunExec(args []string) {
 			reportingLayer:  *reportingLayer,
 			callerBinary:    callerBin,
 			callerHash:      callerHash,
+			auditLogPath:    *auditLogFlag,
+		}
+		if *toolNameFlag != "" && *cmdB64Flag == "" && len(fs.Args()) == 0 {
+			tempEC.setNativeTool(*toolNameFlag, *targetFlag)
 		}
 		tempEC.exit(resp, 1)
 		return
@@ -1406,10 +1410,7 @@ func RunExec(args []string) {
 					return
 				}
 			}
-			ec.fullCommand = fmt.Sprintf("tool:%s %s", *toolNameFlag, *targetFlag)
-			ec.executable = strings.ToLower(*toolNameFlag)
-			ec.cmdArguments = *targetFlag
-			ec.nativeTool, ec.nativeTarget = *toolNameFlag, *targetFlag
+			ec.setNativeTool(*toolNameFlag, *targetFlag)
 			action, res, escapes := authz.ResolveZSPActionAndResource("", "", "", *toolNameFlag, *targetFlag, wsRoot)
 
 			if *argumentCommand != "" && authz.IsConnectorTool(*toolNameFlag) {
