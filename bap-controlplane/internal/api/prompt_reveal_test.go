@@ -148,3 +148,18 @@ func TestAViewerSeesNoOneElsesPrompt(t *testing.T) {
 		}
 	}
 }
+
+// A prompt given when the session starts is on the session record, with no event of its own.
+func TestRevealReturnsThePromptASessionStartedWith(t *testing.T) {
+	s, _ := promptFixture(t)
+	postAsToken(t, s, "/api/v1/sessions/start", `{"session_id":"sess-s","app_id":"antigravity","user_prompt":"SECRET-MARKER-start"}`)
+	w := withAdminToken(s, http.MethodPost, revealPath, `{"session_id":"sess-s"}`)
+	if w.Code != http.StatusOK || strings.Count(w.Body.String(), "SECRET-MARKER-start") != 1 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	// One that is also an event is shown once.
+	w = withAdminToken(s, http.MethodPost, revealPath, `{"session_id":"sess-p"}`)
+	if strings.Count(w.Body.String(), "SECRET-MARKER-prompt") != 1 {
+		t.Fatalf("%s", w.Body)
+	}
+}

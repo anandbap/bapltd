@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -111,6 +112,13 @@ func (s *Server) handleRevealPrompts(w http.ResponseWriter, r *http.Request) {
 			items = append(items, item{ev.Timestamp, "prompt", ev.UserPrompt})
 		case ev.FullCommand == "AGENT_RESPONSE" && ev.AgentResponse != "":
 			items = append(items, item{ev.Timestamp, "response", ev.AgentResponse})
+		}
+	}
+	// A prompt given when the session started is on its record, and may have no event.
+	if s.sessionStore != nil {
+		if run, err := s.sessionStore.Get(req.SessionID); err == nil && run != nil && run.UserPrompt != "" &&
+			!slices.ContainsFunc(items, func(i item) bool { return i.Text == run.UserPrompt }) {
+			items = append([]item{{run.StartedAt.UTC().Format(time.RFC3339Nano), "prompt", run.UserPrompt}}, items...)
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
