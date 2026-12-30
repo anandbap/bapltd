@@ -3,6 +3,7 @@ package siem
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 
 	"bap-controlplane/internal/audit"
@@ -37,8 +38,6 @@ type Record struct {
 
 // NewRecord takes from ev, the event at position sequence of the log, what may be sent.
 func NewRecord(sequence int, ev audit.Event) Record {
-	// Some events name a request in place of a program, so a query string can be there too.
-	executable, _, _ := strings.Cut(ev.Executable, "?")
 	// A workstation builds a resource from command arguments, so it can be a password or a token in a
 	// shape nothing here would recognize. Only the control plane's and a gateway's resources are sent.
 	resource := ""
@@ -48,8 +47,9 @@ func NewRecord(sequence int, ev audit.Event) Record {
 	return Record{
 		Sequence: sequence, EventID: cut(ev.EventID), EventHash: ev.EventHash, Time: cut(ev.Timestamp),
 		Source: cut(ev.Source), ReportingLayer: cut(ev.ReportingLayer), EvidenceGrade: cut(ev.EvidenceGrade),
-		Executable: cut(executable), Action: cut(ev.CanonicalAction), Resource: cut(resource),
-		Decision: cut(ev.Decision), PolicyDecision: cut(ev.PolicyDecision), Approval: cut(ev.Approval),
+		Executable: cut(bareExecutable(ev.Source, ev.Executable)), Action: cut(ev.CanonicalAction), Resource: cut(resource),
+		Decision: cut(ev.Decision), PolicyDecision: oneOf(ev.PolicyDecision, "allow", "approval_required", "deny"),
+		Approval: oneOf(ev.Approval, "human", "session", "remembered_rule", "auto_approve"),
 		AgentID: cut(ev.AgentID), InstanceID: cut(ev.InstanceID), SessionID: cut(ev.SessionID),
 		UserID: cut(ev.UserID), UserEmail: cut(ev.UserEmail), SPIFFEID: cut(ev.SPIFFEID),
 		GrantID: cut(ev.GrantID), PolicyVersion: cut(ev.PolicyVersion), ExitCode: ev.ExitCode,
@@ -61,6 +61,37 @@ func NewRecord(sequence int, ev audit.Event) Record {
 func fromControlPath(source string) bool {
 	return strings.HasPrefix(source, "controlplane") || source == "grant_consume" ||
 		source == "resource_authorization" || source == "bap-gateway-pep"
+}
+
+var programName = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
+
+// bareExecutable is the program, or for the control plane and a gateway the request named in its
+// place. From a workstation only a plain name is sent, without the directory it was run from.
+func bareExecutable(source, value string) string {
+	if fromControlPath(source) {
+		if i := strings.IndexAny(value, "?#"); i >= 0 {
+			value = value[:i]
+		}
+		if strings.Contains(value, "@") {
+			return ""
+		}
+		return value
+	}
+	name := value[strings.LastIndexAny(value, `/\`)+1:]
+	if strings.Contains(value, "://") || !programName.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+// oneOf keeps a value a reporter sends only if it is one BAP knows.
+func oneOf(value string, known ...string) string {
+	for _, k := range known {
+		if strings.EqualFold(value, k) {
+			return k
+		}
+	}
+	return ""
 }
 
 // bareResource drops the parts of a resource URL that carry credentials.

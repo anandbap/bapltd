@@ -754,7 +754,8 @@ storage (`-durable`) and refuses to start with a SIEM and without it.
   Sent: who (including email), agent, session, program, action, decision, grant and policy version.
 * **Resources** are sent only for events the control plane or a gateway wrote, without query or user info.
   A secret inside a URL path is not detected. Workstation events carry no resource, because a workstation
-  builds it from command arguments.
+  builds it from command arguments. A workstation's program is sent only as a plain name, without its
+  directory.
 * **Failures** show in Settings > Health, on each call, on Home and in the server log. They never block a request.
 
 ---

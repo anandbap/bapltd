@@ -38,6 +38,32 @@ func TestRecordSendsNoWorkstationResource(t *testing.T) {
 	}
 }
 
+func TestRecordSendsOnlyAPlainProgramName(t *testing.T) {
+	for value, want := range map[string]string{
+		"git": "git", "/usr/bin/git": "git", `C:\Program Files\Git\git.exe`: "git.exe", "mcp__x__y": "mcp__x__y",
+		"https://h/SECRET": "", "TOKEN=SECRET": "", "u:SECRET@h": "", "curl -H SECRET": "",
+	} {
+		if got := NewRecord(1, audit.Event{Source: "claude-code", Executable: value}).Executable; got != want {
+			t.Errorf("%q: %q, want %q", value, got, want)
+		}
+	}
+	for value, want := range map[string]string{"GET /a#SECRET": "GET /a", "GET //u:SECRET@h/a": ""} {
+		if got := NewRecord(1, audit.Event{Source: "bap-gateway-pep", Executable: value}).Executable; got != want {
+			t.Errorf("%q: %q, want %q", value, got, want)
+		}
+	}
+}
+
+func TestRecordSendsOnlyKnownApprovalValues(t *testing.T) {
+	r := NewRecord(1, audit.Event{Approval: "human", PolicyDecision: "DENY"})
+	if r.Approval != "human" || r.PolicyDecision != "deny" {
+		t.Fatalf("%+v", r)
+	}
+	if r := NewRecord(1, audit.Event{Approval: "SECRET", PolicyDecision: "SECRET"}); r.Approval != "" || r.PolicyDecision != "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestRecordKeepsIdentity(t *testing.T) {
 	r := NewRecord(7, audit.Event{EventID: "e", EventHash: "h", UserEmail: "a@x.test", GrantID: "g", Decision: "DENY",
 		AgentID: strings.Repeat("a", 600)})

@@ -558,7 +558,7 @@ func runStart(args []string) {
 			log.Print("Durable single-node authority enabled; keep this database on persistent storage and run one replica")
 		}
 	}
-	unlockStartup()
+	// Before the startup lock is released: nodes starting together would race to create its table.
 	siemConfig, err := siem.FromEnv(os.Getenv)
 	if err != nil {
 		log.Fatal(err)
@@ -576,6 +576,7 @@ func runStart(args []string) {
 		}
 		log.Print("[bapcontrolplane] SIEM delivery is on")
 	}
+	unlockStartup()
 	server.SetPolicyKeyDir(signerDir)
 	if *pilotRoster != "" {
 		f, err := os.Open(*pilotRoster)
