@@ -501,7 +501,7 @@ def main():
         LLMProxy.bundle_url = cp + "/.well-known/spiffe-bundle.json?standard=true"
         LLMProxy.expected_aud = llm_url
         env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
-               "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
+               "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_TELEMETRY_TOKEN": g.TELEMETRY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
 
         def start(name, cmd, child_env):

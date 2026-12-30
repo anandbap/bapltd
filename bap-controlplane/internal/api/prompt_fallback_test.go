@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"bap-controlplane/internal/audit"
@@ -31,7 +33,15 @@ func TestPromptFallbackAuditAndHookEndpointShareCanonicalTurn(t *testing.T) {
 	}
 	s.SetAdminSecurity("test-admin", true)
 	text, unlocked := transcriptText(t, s, func(r *http.Request) { r.Header.Set("Authorization", "Bearer test-admin") })
-	if !unlocked || text != "Fix the parser bug" {
-		t.Fatalf("canonical transcript did not prefer hook: %q", text)
+	if !unlocked || text != hiddenPrompt {
+		t.Fatalf("transcript shows prompt text without a reveal: %q", text)
+	}
+	reveal := httptest.NewRequest(http.MethodPost, revealPath, strings.NewReader(`{"session_id":"sess-t"}`))
+	reveal.Header.Set("Authorization", "Bearer test-admin")
+	reveal.RemoteAddr = "127.0.0.1:1234"
+	shown := httptest.NewRecorder()
+	s.Handler().ServeHTTP(shown, reveal)
+	if !strings.Contains(shown.Body.String(), "Fix the parser bug") || strings.Contains(shown.Body.String(), "Review the request") {
+		t.Fatalf("canonical prompt did not prefer hook: %d %s", shown.Code, shown.Body.String())
 	}
 }

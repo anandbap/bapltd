@@ -10,7 +10,7 @@ param (
     [int]$Port = 8443,
     [switch]$Http,
     [string]$TrustDomain = "bap.internal",
-    [int]$TTL = 30
+    [int]$TTL = 5
 )
 
 $ErrorActionPreference = "Stop"

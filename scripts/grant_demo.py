@@ -50,6 +50,7 @@ except ImportError as exc:  # pragma: no cover
 EXE = ".exe" if os.name == "nt" else ""
 ADMIN_TOKEN = _instance.ADMIN_TOKEN = "demo-admin-token-0123456789abcdef"
 GATEWAY_TOKEN = "demo-gateway-token-0123456789abcdef"
+TELEMETRY_TOKEN = "demo-telemetry-token-0123456789abcdef"
 SECRET = "demo-signing-secret-0123456789abcdef"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 RECORDS = "/api/v1/financial-records"
@@ -193,7 +194,7 @@ def main():
         cp_port, gw_port = free_port(), free_port()
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
         env = {**os.environ, "BAP_SECRET_KEY": SECRET, "BAP_ADMIN_TOKEN": ADMIN_TOKEN,
-               "BAP_GATEWAY_TOKEN": GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
+               "BAP_GATEWAY_TOKEN": GATEWAY_TOKEN, "BAP_TELEMETRY_TOKEN": TELEMETRY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
         print(c("1", "BAP standards-based grants: local sandbox"))
         say(f"control plane (authorization server): {cp}")

@@ -82,7 +82,7 @@ func (tm *TokenMinter) AddPreviousKeys(keys Keys) {
 // database's authority, so an existing database stays usable when the keys are set apart.
 func NewTokenMinterWithKeys(secretKey string, keys Keys, defaultTTL time.Duration) *TokenMinter {
 	if defaultTTL <= 0 {
-		defaultTTL = 30 * time.Minute
+		defaultTTL = 5 * time.Minute
 	}
 	issuerKey := ed25519.NewKeyFromSeed(issuerSeed(keys.Grant))
 	publicJWK, err := jose.PublicJWK(issuerKey.Public())

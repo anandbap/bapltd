@@ -44,9 +44,9 @@ if "%IS_LOCAL%"=="1" (
     ) else (
         echo [*] Launching local bapcontrolplane daemon on %CP_URL%...
         if "%CP_HTTPS%"=="1" (
-            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -https -ttl 30 -trust-domain bap.internal' -WindowStyle Hidden"
+            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -https -ttl 5 -trust-domain bap.internal' -WindowStyle Hidden"
         ) else (
-            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -ttl 30 -trust-domain bap.internal' -WindowStyle Hidden"
+            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -ttl 5 -trust-domain bap.internal' -WindowStyle Hidden"
         )
         ping -n 3 127.0.0.1 >nul
     )

@@ -151,7 +151,7 @@ func runStart(args []string) {
 	secretKey := fs.String("secret", "", "HMAC signing secret for tokens")
 	adminToken := fs.String("admin-token", "", "Administrative secret token for control APIs (default: auto-generated or read from BAP_ADMIN_TOKEN)")
 	allowRemoteAdmin := fs.Bool("allow-remote-admin", false, "Allow remote network callers to invoke admin APIs with valid token (default: false, localhost only)")
-	grantTTL := fs.Int("ttl", 30, "Default grant TTL in minutes")
+	grantTTL := fs.Int("ttl", 5, "Default grant TTL in minutes")
 	policyPath := fs.String("policy", "", "Path to authoritative Cedar policy file")
 	schemaPath := fs.String("schema", "", "Path to authoritative Cedar schema file")
 	trustDomain := fs.String("trust-domain", "bap.internal", "SPIFFE Trust Domain for agent workload identities")

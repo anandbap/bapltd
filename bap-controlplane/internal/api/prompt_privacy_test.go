@@ -29,7 +29,8 @@ func TestAViewerSeesOnlyTheirOwnPrompts(t *testing.T) {
 	if got := as(roleViewer); !strings.Contains(got, "my own prompt") || strings.Contains(got, "someone else prompt") {
 		t.Fatalf("viewer: %s", got)
 	}
-	if got := as(roleAdmin); !strings.Contains(got, "someone else prompt") {
+	// An administrator reads others' prompts only through the recorded reveal.
+	if got := as(roleAdmin); !strings.Contains(got, "my own prompt") || strings.Contains(got, "someone else prompt") {
 		t.Fatalf("admin: %s", got)
 	}
 }

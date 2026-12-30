@@ -53,6 +53,7 @@ type CallRecord struct {
 	ReportingLayer    string   `json:"reporting_layer,omitempty"`
 	Layers            []string `json:"layers,omitempty"`
 	EventCount        int      `json:"event_count"`
+	EventIDs          []string `json:"event_ids,omitempty"`
 }
 
 // CallsSummary is the corrected, de-duplicated view of a session.
@@ -164,7 +165,8 @@ func summarizeSessionCalls(events []audit.Event) CallsSummary {
 
 	acts := make([]audit.Event, 0, len(events))
 	for _, e := range events {
-		if isConversationEvent(e) {
+		// A grant decision is not a command the session ran; the call views read it on its own.
+		if isConversationEvent(e) || e.IsGrantRecord() {
 			continue
 		}
 		acts = append(acts, e)
@@ -371,7 +373,15 @@ func resolveGroup(g *callGroup) CallRecord {
 		repLayer = g.events[i].ReportingLayer
 	}
 
+	ids := make([]string, 0, len(g.events))
+	for _, e := range g.events {
+		if e.EventID != "" {
+			ids = append(ids, e.EventID)
+		}
+	}
+
 	return CallRecord{
+		EventIDs:          ids,
 		Timestamp:         rep.Timestamp,
 		Action:            rep.FullCommand,
 		Decision:          decision,

@@ -27,6 +27,17 @@ func (s *Server) registerControlPlaneRoutes() {
 		_, _ = w.Write(v3Data)
 	}
 
+	serveV4 := func(w http.ResponseWriter, r *http.Request) {
+		v4Data, err := fs.ReadFile(webFS, "v4.html")
+		if err != nil {
+			http.Error(w, "v4 asset unavailable", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(v4Data)
+	}
+
 	serveV2 := func(w http.ResponseWriter, r *http.Request) {
 		v2Data, err := fs.ReadFile(webFS, "v2.html")
 		if err != nil {
@@ -47,6 +58,16 @@ func (s *Server) registerControlPlaneRoutes() {
 	})
 	s.mux.HandleFunc("/dashboard/v3/", func(w http.ResponseWriter, r *http.Request) {
 		serveV3(w, r)
+	})
+	s.mux.HandleFunc("/dashboard/v4", func(w http.ResponseWriter, r *http.Request) {
+		target := "/dashboard/v4/"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	})
+	s.mux.HandleFunc("/dashboard/v4/", func(w http.ResponseWriter, r *http.Request) {
+		serveV4(w, r)
 	})
 	s.mux.HandleFunc("/dashboard/v2", func(w http.ResponseWriter, r *http.Request) {
 		target := "/dashboard/v2/"

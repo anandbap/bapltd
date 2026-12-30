@@ -59,6 +59,23 @@ type GatewayConfig struct {
 	// keyExchange is set on a per-request copy of the config, for that request's audit events: the
 	// TLS key exchange of the client's connection, empty when this process did not terminate TLS.
 	keyExchange string
+	// call is likewise per request: the grant this request presented, once its signature and
+	// presenter are verified, and the operation asked of it.
+	call *auditedCall
+}
+
+// auditedCall names the grant and operation an audit event is about.
+type auditedCall struct {
+	grantID, action, resource string
+}
+
+// forCall returns cfg naming the call, or cfg unchanged when no grant was verified.
+func (cfg GatewayConfig) forCall(claims *TokenClaims, action, resource string) GatewayConfig {
+	if claims != nil && claims.GrantID != "" {
+		resource, _, _ = strings.Cut(resource, "?")
+		cfg.call = &auditedCall{claims.GrantID, action, resource}
+	}
+	return cfg
 }
 
 // observedAt returns cfg carrying what this gateway saw on r's connection.
@@ -296,6 +313,9 @@ func runStart(args []string) {
 	// The gateway's own calls read the variable, so the flag applies to them too.
 	if err := os.Setenv(httptransport.TransportEnv, transport); err != nil {
 		log.Fatalf("[bap-gateway] %v", err)
+	}
+	if warning := telemetryWarning(); warning != "" {
+		log.Printf("[bap-gateway] %s", warning)
 	}
 
 	if *detach && !*fg {
@@ -670,7 +690,7 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			log.Printf("[BAP-GATEWAY-PEP] [BLOCKED FORBIDDEN] 403 Forbidden | Path: %s | Source: %s | Latency: %dms | Reason: %s",
 				r.URL.Path, r.RemoteAddr, durationMs, reason)
 
-			emitGatewayAudit(cfg, sessID, "unauthorized-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED FORBIDDEN: "+reason+" (HTTP 403)", durationMs, 403)
+			emitGatewayAudit(cfg.forCall(claims, action, resource), sessID, "unauthorized-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED FORBIDDEN: "+reason+" (HTTP 403)", durationMs, 403)
 
 			writeJSON(w, http.StatusForbidden, map[string]any{
 				"error":         "Forbidden",
@@ -714,7 +734,7 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		if status == 0 {
 			status = http.StatusOK
 		}
-		emitGatewayAudit(cfg, sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow",
+		emitGatewayAudit(cfg.forCall(claims, action, resource), sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow",
 			fmt.Sprintf("GATEWAY PEP: DPoP presenter verified; grant=%s; resource handler returned HTTP %d (handler result, not a signed backend commit)", claims.GrantID, status), time.Since(start).Milliseconds(), status)
 	}
 }
@@ -849,7 +869,7 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			}
 			log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED FORBIDDEN] 403 Forbidden | Target: %s | Reason: %s", recorded, recordedReason(reason))
 
-			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-agent", "unknown", recorded, r.Method, "deny",
+			emitGatewayAuditWithTenant(cfg.forCall(claims, action, recorded), sessID, "unauthorized-agent", "unknown", recorded, r.Method, "deny",
 				"BLOCKED FORBIDDEN: "+recordedReason(reason)+" (HTTP 403)", extraction.TenantID, recorded, durationMs, 403)
 
 			writeJSON(w, http.StatusForbidden, map[string]any{
@@ -872,7 +892,7 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			verifiedTenant = ""
 		}
 
-		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, recorded, r.Method, "allow",
+		emitGatewayAuditWithTenant(cfg.forCall(claims, action, recorded), sessID, claims.Sub, claims.AppID, recorded, r.Method, "allow",
 			"GATEWAY PEP: Verified BAP Grant for "+claims.Sub+" to tenant "+verifiedTenant+" (HTTP 200)",
 			verifiedTenant, recorded, durationMs, 200)
 
@@ -912,6 +932,12 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 		"exit_code":             exitCode,
 		"destination_tenant_id": destinationTenantID,
 		"canonical_resource":    canonicalResource,
+	}
+	if c := cfg.call; c != nil {
+		ev["grant_id"], ev["canonical_action"] = c.grantID, c.action
+		if canonicalResource == "" {
+			ev["canonical_resource"] = c.resource
+		}
 	}
 	if cfg.keyExchange != "" {
 		ev["tls_key_exchange"] = cfg.keyExchange
@@ -973,46 +999,46 @@ func validateGrantWithDetails(cfg GatewayConfig, r *http.Request, token, action,
 	}
 	claims := v.Claims
 	if claims.SessionID != "" && sessionID != "" && !strings.EqualFold(claims.SessionID, sessionID) {
-		return false, nil, fmt.Errorf("session mismatch: grant bound to %s, caller presented %s", claims.SessionID, sessionID)
+		return false, claims, fmt.Errorf("session mismatch: grant bound to %s, caller presented %s", claims.SessionID, sessionID)
 	}
 
 	// Mode A: the control plane matches and spends the use atomically.
 	if cfg.UseConsume {
 		used, err := introspectUse(cfg, token, v, r.Method, action, resource, sessionID, requestDigest)
 		if err != nil {
-			return false, nil, err
+			return false, claims, err
 		}
 		return true, used, nil
 	}
 
 	// Mode B: offline. Uses are counted in this process only.
 	if len(claims.Constraints) > 0 || claims.HasAncestorBudgets {
-		return false, nil, fmt.Errorf("constrained grants require central atomic consumption")
+		return false, claims, fmt.Errorf("constrained grants require central atomic consumption")
 	}
 	if claims.Action != "" && action != "" && claims.Action != "*" && !strings.EqualFold(claims.Action, action) {
-		return false, nil, fmt.Errorf("action mismatch: grant authorized %s, requested %s", claims.Action, action)
+		return false, claims, fmt.Errorf("action mismatch: grant authorized %s, requested %s", claims.Action, action)
 	}
 	if claims.Resource != "" && resource != "" && claims.Resource != "*" && !strings.EqualFold(claims.Resource, resource) {
-		return false, nil, fmt.Errorf("resource mismatch: grant authorized %s, requested %s", claims.Resource, resource)
+		return false, claims, fmt.Errorf("resource mismatch: grant authorized %s, requested %s", claims.Resource, resource)
 	}
 	if err := checkScopes(claims, action, resource); err != nil {
-		return false, nil, err
+		return false, claims, err
 	}
 	if claims.GrantID == "" {
-		return false, nil, fmt.Errorf("grant has no ID, so its use cannot be recorded")
+		return false, claims, fmt.Errorf("grant has no ID, so its use cannot be recorded")
 	}
 	if claims.StatusURI == "" {
-		return false, nil, fmt.Errorf("grant has no status list entry, so its revocation cannot be checked offline")
+		return false, claims, fmt.Errorf("grant has no status list entry, so its revocation cannot be checked offline")
 	}
 	isRevoked, err := revoked(cfg, claims.StatusURI, claims.StatusIdx)
 	if err != nil {
-		return false, nil, fmt.Errorf("revocation status unavailable: %v", err)
+		return false, claims, fmt.Errorf("revocation status unavailable: %v", err)
 	}
 	if isRevoked {
-		return false, nil, fmt.Errorf("grant %s is revoked", claims.GrantID)
+		return false, claims, fmt.Errorf("grant %s is revoked", claims.GrantID)
 	}
 	if !markOfflineGrantUsed(claims.GrantID, claims.Exp) {
-		return false, nil, fmt.Errorf("%w, grant %s was used at this gateway (offline replay blocked)", errOfflineReplay, claims.GrantID)
+		return false, claims, fmt.Errorf("%w, grant %s was used at this gateway (offline replay blocked)", errOfflineReplay, claims.GrantID)
 	}
 	return true, claims, nil
 }

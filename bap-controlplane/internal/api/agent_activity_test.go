@@ -116,7 +116,7 @@ func TestWatchThenApproveRefusesWhatWasNeverSeen(t *testing.T) {
 	}
 	try := func(action, resource string) string {
 		reason := s.grantRuleRefusal(inst, action, resource)
-		s.recordAgentCall(inst, action, resource, reason)
+		s.recordAgentCall(inst, action, resource, "", reason, nil)
 		return reason
 	}
 	overview := func() (out struct {

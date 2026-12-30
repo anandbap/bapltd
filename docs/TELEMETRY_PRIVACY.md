@@ -24,3 +24,11 @@ Recommendation justification, administrator notes, enrollment/IdP requests, poli
 Pilot verification uses synthetic marker strings in disposable fixtures. Inspect the actual outbound records, local retry state and central export. Check privacy again after an offline replay, and verify that IDs and policy outcomes still reconcile. Keep sanitized evidence metadata and hashes; do not attach raw prompts, tokens or credential files to the qualification bundle.
 
 Define retention for the persistent database, local retry/archive files, reports and backups with the pilot owner. Automatic global retention/purge and a complete all-producer payload inventory remain open; metadata minimization alone does not establish either.
+
+## Who can read prompt text
+
+The control plane hides prompt and reply text in every API answer, to administrators too. A signed-in person still sees their own, and a workstation reading with its own credential sees what it sent.
+
+- Read another's prompts with `POST /api/v1/prompts/reveal` and `{"session_id": "..."}`. Every attempt, allowed or refused, is recorded with who asked and never with the text. If it cannot be recorded, nothing is shown.
+- Set `BAP_PROMPT_READERS` to a comma-separated list of emails to limit reading to those signed-in people. Unset, any administrator may, and the shared token is recorded as `admin token`.
+- The evidence exports (`/api/v1/audit/worm/export`, `/api/v1/audit/export/siem`) carry what was stored, so they need the same permission and are recorded the same way.

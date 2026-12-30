@@ -17,6 +17,8 @@ type GrantRule struct {
 	Months int `json:"months,omitempty"`
 	// Until is when the rule stops allowing anything. A rule with none allows nothing.
 	Until time.Time `json:"until,omitzero"`
+	// AddedBy names who added the rule. The server sets it; a caller's value is ignored.
+	AddedBy string `json:"added_by,omitempty"`
 }
 
 // Key identifies what a rule allows, however long for.
@@ -37,6 +39,8 @@ type GrantRules struct {
 	// HostTrust limits enrolled workstations to the networks IT secures. Kept when left out of an
 	// update, like Cedar above. It is stored here so it shares their endpoint, audit and storage.
 	HostTrust *HostTrust `json:"host_trust,omitempty"`
+	// By names who is saving, for the rules that are new in this update.
+	By string `json:"-"`
 }
 
 // ErrGrantRule marks a rejected rule set.
@@ -52,6 +56,20 @@ const (
 func (g GrantRules) Allows(agentType, action, resource string) bool {
 	d, _ := g.Compile()
 	return d.Refusal(GrantSubject{AgentType: agentType}, action, resource) == ""
+}
+
+// Match returns the first rule that permits the operation, by the same matching the decider uses.
+func (g GrantRules) Match(agentType, action, resource string, now time.Time) (GrantRule, bool) {
+	for _, r := range g.Rules {
+		prefix, wild := strings.CutSuffix(r.Resource, "*")
+		if now.Before(r.Until) &&
+			(r.AgentType == "*" || r.AgentType == strings.ToLower(agentType)) &&
+			(r.Action == "*" || strings.EqualFold(r.Action, action)) &&
+			(r.Resource == "*" || r.Resource == resource || wild && strings.HasPrefix(resource, prefix) && !strings.Contains(resource, "..")) {
+			return r, true
+		}
+	}
+	return GrantRule{}, false
 }
 
 // Narrowed returns the agent types that lose something when next replaces g. "*" means every type.
@@ -169,6 +187,7 @@ type compiledGrantRules struct {
 // SetGrantRules replaces the rules and returns the ones they replaced.
 func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
 	clearCedar := next.Cedar != nil && strings.TrimSpace(*next.Cedar) == ""
+	by := next.By
 	next, err = normalizeGrantRules(next)
 	if err != nil {
 		return GrantRules{}, err
@@ -178,9 +197,9 @@ func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
 	defer s.mu.Unlock()
 	before = s.grantRulesLocked()
 	// Every save carries the whole list, so only Months may move an expiry.
-	stored := map[GrantRule]time.Time{}
+	stored, addedBy := map[GrantRule]time.Time{}, map[GrantRule]string{}
 	for _, r := range before.Rules {
-		stored[r.Key()] = r.Until
+		stored[r.Key()], addedBy[r.Key()] = r.Until, r.AddedBy
 	}
 	for i, r := range next.Rules {
 		until, known := stored[r.Key()]
@@ -191,6 +210,11 @@ func (s *Store) SetGrantRules(next GrantRules) (before GrantRules, err error) {
 			return before, fmt.Errorf("%w: say how long the rule for %q lasts: months 1, 3, 6, 9 or 12", ErrGrantRule, r.AgentType)
 		}
 		next.Rules[i].Months, next.Rules[i].Until = 0, until
+		if known {
+			next.Rules[i].AddedBy = addedBy[r.Key()]
+		} else {
+			next.Rules[i].AddedBy = by
+		}
 	}
 	if keep {
 		next.Cedar = before.Cedar

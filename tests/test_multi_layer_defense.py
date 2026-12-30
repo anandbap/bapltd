@@ -278,7 +278,15 @@ exit /b %ERRORLEVEL%
             data = json.loads(resp.read().decode())
         self.assertEqual(data.get("session_id"), session_id)
         self.assertEqual(data.get("app_id"), "antigravity")
-        self.assertEqual(data.get("user_prompt"), test_prompt, "Session prompt must be registered on control plane")
+        self.assertEqual(data.get("user_prompt"), "[Protected: reveal to read]")
+        reveal = urllib.request.Request(
+            f"{self.server_url}/api/v1/prompts/reveal",
+            data=json.dumps({"session_id": session_id}).encode(),
+            headers={"X-BAP-Admin-Token": TEST_ADMIN_TOKEN, "Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(reveal, timeout=1.0) as resp:
+            texts = [item["text"] for item in json.loads(resp.read().decode())["items"]]
+        self.assertIn(test_prompt, texts, "Session prompt must be registered on control plane")
 
         # Execute governed action under this session
         res_exec = subprocess.run(

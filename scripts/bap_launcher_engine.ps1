@@ -536,7 +536,7 @@ function Ensure-ControlPlaneRunning {
                 $cpBin = Resolve-BinaryPath -Paths $cpCandidates -Commands @('bapcontrolplane.exe')
                 if (-not [string]::IsNullOrWhiteSpace($cpBin)) {
                     Write-Host "[*] Auto-starting local BAP Control Plane on port $($uri.Port)..." -ForegroundColor Yellow
-                    $cpArgs = @('-port', [string]$uri.Port, '-ttl', '30', '-trust-domain', 'bap.internal')
+                    $cpArgs = @('-port', [string]$uri.Port, '-ttl', '5', '-trust-domain', 'bap.internal')
                     if ($uri.Scheme -eq 'https') { $cpArgs += '-https' }
                     Start-Process -FilePath $cpBin -ArgumentList $cpArgs -WindowStyle Hidden | Out-Null
                     Start-Sleep -Seconds 2

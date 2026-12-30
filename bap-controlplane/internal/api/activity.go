@@ -1528,14 +1528,12 @@ func (s *Server) handleActivityStream(w http.ResponseWriter, r *http.Request) {
 // streamData is what the activity stream sends this reader.
 func (s *Server) streamData(r *http.Request, value any) []byte {
 	// Asked first: a session expiring between the two checks must not let an event through unfiltered.
-	email, viewer := s.viewerEmail(r)
+	email := s.ownPromptsEmail(r)
 	if !s.isAdminViewer(r) && (s.adminToken != "" || !isLoopbackAddress(r.RemoteAddr)) {
 		value = redactedTelemetry(value)
 	}
 	data, _ := json.Marshal(value)
-	if viewer {
-		data, _ = filterPrompts(data, email) // nil when unreadable: nothing is sent
-	}
+	data, _ = filterPrompts(data, email) // nil when unreadable: nothing is sent
 	return data
 }
 

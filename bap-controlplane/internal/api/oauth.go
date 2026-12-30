@@ -401,7 +401,7 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 		req.Constraints = &types.GrantConstraints{MaxUses: d.Limits.MaxUses, MaxAmount: d.Limits.MaxAmount}
 	}
 	if reason := s.grantRuleRefusal(inst, req.Action, req.Resource); reason != "" {
-		s.recordAgentCall(inst, req.Action, req.Resource, reason)
+		s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, reason, nil)
 		writeOAuthError(w, http.StatusForbidden, "access_denied", reason)
 		return
 	}
@@ -410,12 +410,13 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 	use := s.accessFor(inst, req.Action, req.Resource)
 	resp, status, msg := s.issueGrant(r, &scoped, req, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance), authz.NotAfter(use.until))
 	if status != http.StatusOK {
+		s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, firstNonEmpty(msg, "the grant was not issued"), nil)
 		writeOAuthError(w, status, "access_denied", msg)
 		return
 	}
 	s.instances.RecordGrant(inst.ID, resp.GrantID, resp.ExpiresAt)
 	s.auditAccessGrant(use, inst.ID, resp.GrantID)
-	s.recordAgentCall(inst, req.Action, req.Resource, "")
+	s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, "", &resp)
 	issued, _ := s.minter.Verify(resp.Token)
 	out := map[string]any{
 		"access_token":      resp.Token,

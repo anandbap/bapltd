@@ -57,3 +57,11 @@ func sendPEPTelemetry(server string, data []byte) error {
 	}
 	return nil
 }
+
+// telemetryWarning says what goes missing when the gateway has no identity to report with.
+func telemetryWarning() string {
+	if len(os.Getenv("BAP_TELEMETRY_TOKEN")) >= 32 {
+		return ""
+	}
+	return "BAP_TELEMETRY_TOKEN is not set (32+ characters, the same on the control plane): this gateway's refusals and the resource's answers stay in its local audit file and do not appear in the console"
+}

@@ -78,7 +78,8 @@ func TestPromptRedactionAcrossReadRoutes(t *testing.T) {
 				t.Fatalf("%s: %d", path, w.Code)
 			}
 			for _, privateValue := range []string{"private prompt", "private-session", "private-instance", "private-user", "private@example.test", "spiffe://private", "private-host", "987654"} {
-				if strings.Contains(w.Body.String(), privateValue) != authenticated {
+				// Prompt text is never shown here, only through the recorded reveal.
+				if strings.Contains(w.Body.String(), privateValue) != (authenticated && privateValue != "private prompt") {
 					t.Fatalf("telemetry value %q visibility wrong at %s (authenticated=%v): %s", privateValue, path, authenticated, w.Body.String())
 				}
 			}

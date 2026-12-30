@@ -22,7 +22,7 @@ if %errorlevel% equ 0 (
     curl.exe -s --max-time 2 --connect-timeout 2 -X POST "http://localhost:8080/api/v1/sessions/reset" >nul 2>&1
 ) else (
     echo [*] Starting BAP Control Plane daemon on port 8080...
-    start "BAP Control Plane (8080)" /min "%~dp0bap-controlplane\bapcontrolplane.exe" -port 8080 -ttl 30 -trust-domain bap.internal
+    start "BAP Control Plane (8080)" /min "%~dp0bap-controlplane\bapcontrolplane.exe" -port 8080 -ttl 5 -trust-domain bap.internal
     ping -n 3 127.0.0.1 >nul
     echo [+] Control Plane started successfully!
 )

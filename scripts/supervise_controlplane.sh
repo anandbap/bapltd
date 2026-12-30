@@ -59,7 +59,7 @@ resolve_args() {
         fi
     fi
 
-    echo "-port $port -ttl 30 -trust-domain bap.internal $tls_flag"
+    echo "-port $port -ttl 5 -trust-domain bap.internal $tls_flag"
 }
 
 run_supervisor_loop() {

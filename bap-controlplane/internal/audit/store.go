@@ -88,7 +88,11 @@ type Event struct {
 	NarrowingReason     string   `json:"narrowing_reason,omitempty"`
 	RequestedActions    []string `json:"requested_actions,omitempty"`
 	AllowedActions      []string `json:"allowed_actions,omitempty"`
-	ZSPConcept          string   `json:"zsp_concept,omitempty"`
+	// PolicyVersion, GrantExpires and GrantMaxUses describe a grant the control plane issued (hash v9).
+	PolicyVersion string `json:"policy_version,omitempty"`
+	GrantExpires  string `json:"grant_expires,omitempty"`
+	GrantMaxUses  int    `json:"grant_max_uses,omitempty"`
+	ZSPConcept    string `json:"zsp_concept,omitempty"`
 	// KeyExchange is the TLS key exchange of the connection the action arrived on, set by the
 	// component that terminated it: the gateway for its events, otherwise the control plane (hash v6).
 	KeyExchange string `json:"tls_key_exchange,omitempty"`
@@ -318,6 +322,9 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		if ev.LayerDecision != nil {
 			ev.HashVersion = 8
 		}
+		if ev.coveredByV9() {
+			ev.HashVersion = 9
+		}
 
 		h := sha256.New()
 		h.Write([]byte(ev.PreviousHash))
@@ -540,6 +547,37 @@ func writeEventIdentity(h hash.Hash, ev Event) {
 		h.Write([]byte("\x00bap-layer-decision-v8\x00"))
 		h.Write(decision)
 	}
+	if ev.HashVersion >= 9 {
+		grant, _ := json.Marshal([]any{ev.Executable, ev.CanonicalAction, ev.CanonicalResource, ev.GrantID, ev.Reason,
+			ev.ApprovalDetail, ev.Lineage, ev.PolicyVersion, ev.GrantExpires, ev.GrantMaxUses, ev.ExitCode})
+		h.Write([]byte("\x00bap-grant-record-v9\x00"))
+		h.Write(grant)
+	}
+}
+
+// GrantSource and GrantExecutable mark the control plane's own record of a grant decision.
+const (
+	GrantSource     = "controlplane-grants"
+	GrantExecutable = "GRANT"
+)
+
+// IsGrantRecord reports whether the event is the record of a grant decision.
+func (e Event) IsGrantRecord() bool {
+	return e.Source == GrantSource && e.Executable == GrantExecutable
+}
+
+// coveredByV9 names the events a call is built from on the control plane's or a gateway's word.
+func (e Event) coveredByV9() bool {
+	switch e.Source {
+	case "grant_consume", "resource_authorization", "bap-gateway-pep":
+		return true
+	}
+	return e.IsGrantRecord() || e.IsGrantRevocation()
+}
+
+// IsGrantRevocation reports whether the event is the record of a revoked grant.
+func (e Event) IsGrantRevocation() bool {
+	return e.Source == "controlplane-admin" && e.Executable == "grant.revoke"
 }
 
 // copyRecord keeps a caller from changing a stored, already hashed decision.

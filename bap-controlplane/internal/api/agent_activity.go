@@ -19,6 +19,7 @@ import (
 
 	"bap-controlplane/internal/instances"
 	"bap-controlplane/internal/policy"
+	"bap-controlplane/pkg/types"
 )
 
 const (
@@ -196,9 +197,10 @@ func looksLikeID(s string) bool {
 	return digits == len(s) || (hex == len(s) && len(s) >= 12 && digits > 0)
 }
 
-// recordAgentCall notes one grant decision. While rules are not enforced it also remembers what was
+// recordAgentCall notes one grant decision, in memory and in the audit log; grant is nil for a refusal. While rules are not enforced it also remembers what was
 // granted, for the instance's type and for the types above it, because enforced rules ask all of them.
-func (s *Server) recordAgentCall(inst *instances.Instance, action, resource, refusal string) {
+func (s *Server) recordAgentCall(inst *instances.Instance, action, resource, sessionID, refusal string, grant *types.AcquireGrantResponse) {
+	s.auditGrantDecision(inst, action, resource, sessionID, refusal, grant)
 	s.agentActivity.record(agentCall{Time: time.Now().UTC(), InstanceID: inst.ID, AgentType: inst.Definition,
 		Action: action, Resource: resource, Allowed: refusal == "", Reason: refusal})
 	if refusal != "" || s.policyStore.GrantRules().Enforce {

@@ -146,6 +146,8 @@ type Server struct {
 	passkeys *passkey.Store
 	// tenancy is the Realm, its Enclaves and which one every machine belongs to.
 	tenancy *tenancy.Store
+	// callReadCap overrides how many events the call views read; 0 means defaultCallReadCap.
+	callReadCap int
 }
 
 type deviceAuthSession struct {
@@ -417,7 +419,8 @@ func (s *Server) registerRoutes() {
 	s.registerPasskeyRoutes()
 	s.registerPasskeyApprovalRoutes()
 	// BAP-1098: the SIEM export carries every audit event, including full command lines.
-	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.handleExportSIEM))
+	s.mux.HandleFunc("/api/v1/audit/export/siem", s.requireAdminAuth(s.requirePromptReader(s.handleExportSIEM)))
+	s.mux.HandleFunc("/api/v1/prompts/reveal", s.handleRevealPrompts)
 	s.mux.HandleFunc("/api/v1/agents/pre-register", s.requireAdminAuth(s.handlePreRegister))
 	s.registerTenancyRoutes()
 	s.mux.HandleFunc("/api/v1/agents/register", s.handleRegisterEdge)
@@ -458,6 +461,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/control/tier", s.handleEnforcementTier)
 	s.mux.HandleFunc("/api/v1/audit/ingest", s.handleAuditIngest)
 	s.mux.HandleFunc("/api/v1/audit/events", s.requireAdminViewer(s.handleListAuditEvents))
+	s.mux.HandleFunc("/api/v1/calls", s.requireAdminViewer(s.handleCalls))
+	s.mux.HandleFunc("/api/v1/calls/", s.requireAdminViewer(s.handleCallDetail))
 	s.mux.HandleFunc("/api/v1/sessions/start", s.requireSessionIdentity(s.handleSessionStart))
 	s.mux.HandleFunc("/api/v1/sessions/resume", s.handleSessionResume)
 	s.mux.HandleFunc("/api/v1/sessions/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
@@ -553,7 +558,7 @@ func (s *Server) registerRoutes() {
 	// Epic 13: Cloud KMS Audit Notarization & Immutable Cold Storage (BAP-1301, BAP-1302)
 	s.mux.HandleFunc("/api/v1/audit/notarize", s.requireAdminAuth(s.handleNotarizeAuditChain))
 	s.mux.HandleFunc("/api/v1/audit/notarizations", s.requireAdminAuth(s.handleListNotarizations))
-	s.mux.HandleFunc("/api/v1/audit/worm/export", s.requireAdminAuth(s.handleExportWORMArchive))
+	s.mux.HandleFunc("/api/v1/audit/worm/export", s.requireAdminAuth(s.requirePromptReader(s.handleExportWORMArchive)))
 	s.mux.HandleFunc("/api/v1/audit/worm/manifests", s.requireAdminAuth(s.handleListWORMArchives))
 
 	// Shadow IT & Unmanaged Asset Discovery (Rogue MCP Servers & Environment Variables)
@@ -2105,7 +2110,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	// The subagent's own type must be allowed what it is being handed.
 	if reason := s.grantRuleRefusal(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource)); reason != "" {
-		s.recordAgentCall(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource), reason)
+		s.recordAgentCall(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource), req.SessionID, reason, nil)
 		writeError(w, http.StatusForbidden, "Delegation rejected: "+reason)
 		return
 	}
@@ -2130,6 +2135,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		delegateOpts...,
 	)
 	if err != nil {
+		s.recordAgentCall(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource), req.SessionID, err.Error(), nil)
 		if strings.Contains(err.Error(), "PrivilegeEscalationBlocked") {
 			s.auditRefusal(layerDelegation, "DELEGATE", "delegate to "+childInst.ID, err.Error())
 			w.Header().Set("Content-Type", "application/json")
@@ -2147,7 +2153,8 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 	// Recorded against the subagent, so that revoking it or narrowing its type's rules reaches this grant.
 	s.instances.RecordGrant(childInst.ID, childGrantID, expiresAt)
 	s.auditAccessGrant(use, childInst.ID, childGrantID)
-	s.recordAgentCall(childInst, childClaims.Action, childClaims.Resource, "")
+	s.recordAgentCall(childInst, childClaims.Action, childClaims.Resource, req.SessionID, "",
+		&types.AcquireGrantResponse{Token: token, GrantID: childGrantID, ExpiresAt: expiresAt})
 
 	// An existing session keeps its record; delegation only creates the child's.
 	if req.SessionID != "" && !sessionExists && s.sessionStore != nil {
@@ -2228,6 +2235,11 @@ func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	revokedGrants := s.minter.RevokeGrant(req.GrantID, reason)
+	named := revokedGrants
+	if !slices.Contains(named, req.GrantID) {
+		named = append([]string{req.GrantID}, named...)
+	}
+	s.recordRevocation(r, named, reason)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"grant_id":       req.GrantID,
@@ -2800,7 +2812,12 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, "grant_rules is organization-wide and must be sent on its own")
 				return
 			}
-			before, err := s.policyStore.SetGrantRules(*req.GrantRules)
+			next := *req.GrantRules
+			next.By = "admin token"
+			if who, ok := s.signedIn(r); ok {
+				next.By = who.Email
+			}
+			before, err := s.policyStore.SetGrantRules(next)
 			if errors.Is(err, policy.ErrGrantRule) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
@@ -3013,6 +3030,9 @@ func (s *Server) handleAuditIngest(w http.ResponseWriter, r *http.Request) {
 	if !s.isAdminCaller(r) && !serviceCaller {
 		for i := range events {
 			events[i].InstanceID, events[i].UserID, events[i].UserEmail, events[i].SPIFFEID = enrolled.InstanceID, enrolled.Sub, enrolled.UserEmail, enrolled.SPIFFEID
+			if isControlSource(events[i].Source) {
+				events[i].Source = "workstation-claimed-" + events[i].Source
+			}
 		}
 		if err := s.sessionStore.ReserveReportingSessions(events, func(id string) string { return s.recoveredSessionSVID(enrolled.InstanceID, enrolled.SPIFFEID, id) }); err != nil {
 			writeError(w, 403, err.Error())
@@ -6421,7 +6441,7 @@ func (s *Server) handleAttestIntent(w http.ResponseWriter, r *http.Request) {
 			Timestamp:   time.Now().UTC().Format(time.RFC3339),
 			Source:      "intent_governance",
 			Executable:  "intent_attest",
-			FullCommand: fmt.Sprintf("intent attest task=%s goal=%s envs=%v actions=%v", req.TaskID, req.GoalDescription, req.PermittedEnvs, req.PermittedActions),
+			FullCommand: fmt.Sprintf("intent attest task=%s envs=%v actions=%v", req.TaskID, req.PermittedEnvs, req.PermittedActions),
 			Decision:    "ALLOW",
 			Reason:      "Task intent attested and cryptographically signed",
 		}})

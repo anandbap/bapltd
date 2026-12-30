@@ -115,6 +115,21 @@ if !ERRORLEVEL! neq 0 (
 :: -----------------------------------------------------------------------------
 :: Step 3: Test Permitted Developer & Init Commands (Fast Runner)
 :: -----------------------------------------------------------------------------
+where node >nul 2>&1
+if errorlevel 1 (
+    echo [SKIP] Node is not installed: dashboard page tests not run.
+) else (
+    for %%t in (tests\test_console_calls.cjs tests\test_v3_roles.cjs) do (
+        node "%%t"
+        if errorlevel 1 (
+            echo [FAIL] %%t failed!
+            set /a FAIL_COUNT+=1
+        ) else (
+            set /a PASS_COUNT+=1
+        )
+    )
+)
+
 echo.
 echo [3/11] Testing Permitted Developer and Init Commands...
 cd /d "%ROOT_DIR%bap-edge"
@@ -352,7 +367,7 @@ set "CP_TLS_ARG="
 echo !CP_URL! | findstr /i "^https:" >nul 2>&1
 if !ERRORLEVEL! equ 0 set "CP_TLS_ARG=-https"
 echo [*] Starting local BAP Control Plane on port !CP_PORT! !CP_TLS_ARG!...
-start "BAP Control Plane" /min "%ROOT_DIR%dist\windows-amd64\controlplane\bapcontrolplane.exe" -port !CP_PORT! !CP_TLS_ARG! -admin-token admin123 -ttl 30 -trust-domain bap.internal
+start "BAP Control Plane" /min "%ROOT_DIR%dist\windows-amd64\controlplane\bapcontrolplane.exe" -port !CP_PORT! !CP_TLS_ARG! -admin-token admin123 -ttl 5 -trust-domain bap.internal
 ping -n 3 127.0.0.1 >nul
 goto :after_start_cp
 

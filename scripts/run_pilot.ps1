@@ -167,7 +167,7 @@ function Start-PilotServers {
     $env:BAP_ENVIRONMENT = 'development'
     $env:BAP_DEV_OVERRIDE = ''
     $env:BAP_ADMIN_TOKEN = 'admin123'
-    $cpArgs = @('-port', "$cpPort", '-admin-token', 'admin123', '-ttl', '30', '-trust-domain', 'bap.internal',
+    $cpArgs = @('-port', "$cpPort", '-admin-token', 'admin123', '-ttl', '5', '-trust-domain', 'bap.internal',
         '-db', (Join-Path $serverDir 'bap-controlplane.db'),
         '-policy', (Join-Path $repoRoot 'policy.cedar'), '-schema', (Join-Path $repoRoot 'schema.json'))
     $cp = Start-Process -FilePath $cpExe -ArgumentList $cpArgs `
