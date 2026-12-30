@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"strings"
+
 	"bap-edge/internal/authz"
 	"bap-layers"
 )
@@ -20,6 +22,14 @@ func layerRecordFor(policyDecision string, d layers.Decision) *layers.Record {
 	}
 	r := d.Record()
 	return &r
+}
+
+// setNativeTool says the request is a tool call rather than a shell command.
+func (ec *execContext) setNativeTool(tool, target string) {
+	ec.nativeTool, ec.nativeTarget = tool, target
+	ec.fullCommand = "tool:" + tool + " " + target
+	ec.executable = strings.ToLower(tool)
+	ec.cmdArguments = target
 }
 
 // commandLayerDecision is what the audit record of this command says the layers decided.
