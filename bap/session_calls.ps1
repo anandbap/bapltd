@@ -60,7 +60,8 @@ function ConvertTo-LogicalCalls {
             } elseif ($d -match 'deny|denied|block|forbid') {
                 if ($null -eq $deny -or ([string]$e.reason).Length -gt ([string]$deny.reason).Length) { $deny = $e }
             } elseif ($e.narrowing_applied -eq $true -or $d -match 'limit|narrow') { $limited = $e }
-            elseif (([string]$e.reason).ToLowerInvariant().Contains('command execution failed') -or ($e.exit_code -and $e.exit_code -ne 0)) { $failed = $e }
+            # A call waiting for a person never ran, whatever exit code the refusal carried.
+            elseif ($d -notin @('pending_approval', 'handed_off') -and (([string]$e.reason).ToLowerInvariant().Contains('command execution failed') -or ($e.exit_code -and $e.exit_code -ne 0))) { $failed = $e }
             if ($e.grant_id -and -not $rep.grant_id) { $rep = $e }
         }
         $outcome = 'allowed'; $decision = 'allow'

@@ -135,6 +135,8 @@ class TestVersionCompatibility(unittest.TestCase):
             # Test Policy Sync endpoint carries X-BAP-Server-Version header
             sync_payload = json.dumps({
                 "agent_id": "agent-test-1",
+                # The server limits the offline window, so it refuses a client without lease support.
+                "supports_policy_lease": True,
                 "installed_version": 0,
                 "installed_digest": "",
                 "agent_version": "v1.0.0"
@@ -201,6 +203,7 @@ class TestVersionCompatibility(unittest.TestCase):
             # 1. Deprecated Client (v1.0.0 < 1.2.0) on policy sync
             outdated_sync = json.dumps({
                 "agent_id": "agent-outdated",
+                "supports_policy_lease": True,  # so the minimum-version gate is what answers
                 "installed_version": 1,
                 "installed_digest": "dummy",
                 "agent_version": "v1.0.0"
@@ -220,6 +223,7 @@ class TestVersionCompatibility(unittest.TestCase):
             # 2. Compliant Client (v1.2.0 == 1.2.0) on policy sync
             compliant_sync = json.dumps({
                 "agent_id": "agent-compliant",
+                "supports_policy_lease": True,
                 "installed_version": 1,
                 "installed_digest": "dummy",
                 "agent_version": "v1.2.0"
