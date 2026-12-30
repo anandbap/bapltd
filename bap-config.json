@@ -1,11 +1,9 @@
 {
-  "controlplane_url": "https://localhost:8443",
+  "controlplane_url": "http://localhost:8080",
   "gateway_url": "http://localhost:9090",
   "envoy_url": "http://localhost:10000",
   "trust_domain": "bap.internal",
   "environment": "development",
-  "enforcement_mode": "enforce",
-  "developer_features": true,
   "oidc": {
     "enabled": false
   }
