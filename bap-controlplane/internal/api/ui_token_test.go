@@ -29,7 +29,9 @@ func TestDashboardPagesDoNotCarryTheAdminToken(t *testing.T) {
 
 func TestV4IsServedAndV3IsStillTheDefault(t *testing.T) {
 	s := setupTestServer()
-	for path, title := range map[string]string{"/dashboard/v4/": "BAP Console v4", "/dashboard/": "Agent Watch V3", "/dashboard/calls.js": "BapCalls", "/dashboard/assurance.js": "BapAssurance"} {
+	for path, title := range map[string]string{"/dashboard/v4/": "BAP Console v4", "/dashboard/": "Agent Watch V3", "/dashboard/calls.js": "BapCalls", "/dashboard/assurance.js": "BapAssurance",
+		"/dashboard/nav.js": "BapNav", "/dashboard/v4.js": "BapShell", "/dashboard/home.js": "BapHome", "/dashboard/sessions.js": "BapSessions",
+		"/dashboard/machines.js": "BapMachines", "/dashboard/tokens.js": "BapTokens"} {
 		if w := get(t, s, path); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), title) {
 			t.Errorf("%s: %d", path, w.Code)
 		}

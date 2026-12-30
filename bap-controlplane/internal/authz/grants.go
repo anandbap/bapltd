@@ -71,6 +71,9 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 	return NewTokenMinterWithKeys(secretKey, Keys{Grant: secretKey, Workstation: secretKey, SVID: secretKey, Internal: secretKey}, defaultTTL)
 }
 
+// DefaultTTL is how long a grant lasts when nothing asks for less.
+func (tm *TokenMinter) DefaultTTL() time.Duration { return tm.defaultTTL }
+
 // AddPreviousKeys keeps grants and SVIDs signed with earlier separate keys verifiable. Call it after
 // SetGrantSignature: which grant key is kept depends on the algorithm.
 func (tm *TokenMinter) AddPreviousKeys(keys Keys) {

@@ -100,6 +100,22 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 	mux.HandleFunc("/dashboard/v3/", func(w http.ResponseWriter, r *http.Request) {
 		serveV3(w, r)
 	})
+	mux.HandleFunc("/dashboard/v4", func(w http.ResponseWriter, r *http.Request) {
+		target := "/dashboard/v4/"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/dashboard/v4/", func(w http.ResponseWriter, _ *http.Request) {
+		v4Data, err := fs.ReadFile(web, "v4.html")
+		if err != nil {
+			http.Error(w, "v4 asset unavailable", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(v4Data)
+	})
 	mux.HandleFunc("/dashboard/v2", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/dashboard/v2/", http.StatusTemporaryRedirect)
 	})

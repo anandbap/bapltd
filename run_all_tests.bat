@@ -119,7 +119,7 @@ where node >nul 2>&1
 if errorlevel 1 (
     echo [SKIP] Node is not installed: dashboard page tests not run.
 ) else (
-    for %%t in (tests\test_console_calls.cjs tests\test_console_assurance.cjs tests\test_v3_roles.cjs) do (
+    for %%t in (tests\test_console_calls.cjs tests\test_console_assurance.cjs tests\test_console_nav.cjs tests\test_console_hosted.cjs tests\test_console_registry.cjs tests\test_console_machines.cjs tests\test_console_sessions.cjs tests\test_console_tokens.cjs tests\test_console_home.cjs tests\test_console_parity.cjs tests\test_v3_roles.cjs) do (
         node "%%t"
         if errorlevel 1 (
             echo [FAIL] %%t failed!

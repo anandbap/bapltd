@@ -45,6 +45,15 @@ This plan builds v4's Activity only. v3 and `/agents` keep running; whether to r
 | `/agents` Access requests, STS & OBO tokens, HITL inbox, write approvals | Access |
 | `/agents` Roles, Rules; Policy layers; Policies & approvals | Policies |
 | Prompt reporting, `/agents` Settings | Settings |
+| v3 kill switch and fleet freeze | Home (phase 4) |
+| v3 record sync | Agents / Machines |
+| v3 history review | Activity / Review |
+| v3 session history | Opened from Activity / Sessions, Review, Home coverage and risky actions; prompt text only after Reveal |
+| v3 risky actions | Activity / Security and admin events |
+| `/agents` Passkeys | Settings |
+| `showcase.html`, `/my` | Stay where they are; not part of the console |
+| v3 Demo mode and walkthrough, Print summary, "This session" card, fleet dots, 24-hour timeline, stat cards, work-stream bars, OBO ladder drawing | Dropped: Home counts and the Activity filters replace them |
+| v3 per-event defense-layer badges, blocked-action story and "Verify the seal", conversation view | Dropped: the call panel lists events and the chain state; session history with Reveal replaces the conversation |
 
 ---
 

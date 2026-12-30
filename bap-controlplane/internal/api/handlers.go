@@ -467,6 +467,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/control/tier", s.handleEnforcementTier)
 	s.mux.HandleFunc("/api/v1/audit/ingest", s.handleAuditIngest)
 	s.mux.HandleFunc("/api/v1/audit/events", s.requireAdminViewer(s.handleListAuditEvents))
+	s.mux.HandleFunc("/api/v1/home", s.requireAdminViewer(s.handleHome))
 	s.mux.HandleFunc("/api/v1/calls", s.requireAdminViewer(s.handleCalls))
 	s.mux.HandleFunc("/api/v1/calls/", s.requireAdminViewer(s.handleCallDetail))
 	s.mux.HandleFunc("/api/v1/assurance", s.requireAdminViewer(s.handleAssurance))

@@ -128,6 +128,22 @@ func TestRemoteAdministrativeProxyIsDeniedByDefault(t *testing.T) {
 	}
 }
 
+func TestTheDashboardServesV4(t *testing.T) {
+	target, _ := url.Parse("http://127.0.0.1:1")
+	handler := Handler(target, http.DefaultTransport, false)
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/dashboard/v4/", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "BAP Console v4") {
+		t.Fatalf("v4 page: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/dashboard/v4?session=a", nil))
+	if w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/dashboard/v4/?session=a" {
+		t.Fatalf("v4 redirect: %d %q", w.Code, w.Header().Get("Location"))
+	}
+}
+
 func TestV3AdminAssetAndRemoteApprovalBoundary(t *testing.T) {
 	target, _ := url.Parse("http://127.0.0.1:1")
 	handler := Handler(target, http.DefaultTransport, false)
