@@ -35,10 +35,10 @@ func main() {
 			// Attempt to parse as JSON if it looks like JSON
 			if strings.HasPrefix(raw, "{") {
 				var payload struct {
-					Command     string                 `json:"command"`
-					Cmd         string                 `json:"cmd"`
-					CommandLine string                 `json:"CommandLine"`
-					Input       string                 `json:"input"`
+					Command     string `json:"command"`
+					Cmd         string `json:"cmd"`
+					CommandLine string `json:"CommandLine"`
+					Input       string `json:"input"`
 					ToolInput   struct {
 						Command     string `json:"command"`
 						Cmd         string `json:"cmd"`
@@ -150,9 +150,9 @@ func main() {
 	os.Exit(0)
 }
 
-// AllowDevOverrides is set to "false" at build time for distribution builds
-// (-ldflags "-X 'main.AllowDevOverrides=false'"), which then never run a binary found in the workspace.
-var AllowDevOverrides = "true"
+// AllowDevOverrides is "false" unless a developer build asks for it
+// (-ldflags "-X 'main.AllowDevOverrides=true'"). Only then is a binary found in the workspace run.
+var AllowDevOverrides = "false"
 
 // findBinary runs as the user, outside any sandbox, so an installed program is always preferred to one
 // the agent could have written into the workspace.

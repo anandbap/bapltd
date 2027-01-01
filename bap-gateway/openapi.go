@@ -8,153 +8,18 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"sort"
 	"strings"
+
+	"bap-layers/openapi"
 )
-
-type openAPIDoc struct {
-	OpenAPI  string `json:"openapi"`
-	Swagger  string `json:"swagger"`
-	BasePath string `json:"basePath"`
-	Info     struct {
-		Title string `json:"title"`
-	} `json:"info"`
-	Servers []struct {
-		URL string `json:"url"`
-	} `json:"servers"`
-	Paths map[string]map[string]json.RawMessage `json:"paths"`
-}
-
-var openAPIMethods = []string{"get", "head", "post", "put", "patch", "delete"}
 
 // importOpenAPI returns the API entry for a document, and one line for every operation it had to leave
 // out. An operation that is left out is not reachable through the gateway.
 func importOpenAPI(raw []byte, name, backend, tokenEnv string) (apiConfig, []string, error) {
-	var doc openAPIDoc
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return apiConfig{}, nil, fmt.Errorf("the file is not JSON (%v). If it is YAML, convert it to JSON first", err)
-	}
-	if doc.OpenAPI == "" && doc.Swagger == "" || len(doc.Paths) == 0 {
-		return apiConfig{}, nil, fmt.Errorf(`the file has no "openapi"/"swagger" version or no "paths"`)
-	}
-	base := doc.BasePath
-	if len(doc.Servers) > 0 {
-		u, err := url.Parse(doc.Servers[0].URL)
-		if err != nil || strings.ContainsAny(doc.Servers[0].URL, "{}") {
-			return apiConfig{}, nil, fmt.Errorf("servers[0].url %q has variables or cannot be parsed", doc.Servers[0].URL)
-		}
-		base = u.Path
-	}
-	base = strings.TrimRight(base, "/")
-
-	if name == "" {
-		name = actionWord(doc.Info.Title)
-	}
-	if name == "" {
-		name = "api"
-	}
-	out := apiConfig{Name: name, URL: backend, TokenEnv: tokenEnv, Actions: map[string][]string{}}
-
-	paths := make([]string, 0, len(doc.Paths))
-	for p := range doc.Paths {
-		paths = append(paths, p)
-	}
-	// Fixed paths before parameterized ones, so when two collide it is the broader one that is reported.
-	sort.Slice(paths, func(i, j int) bool {
-		a, b := strings.Count(paths[i], "{"), strings.Count(paths[j], "{")
-		if a != b {
-			return a < b
-		}
-		return paths[i] < paths[j]
-	})
-
-	var skipped []string
-	type kept struct {
-		route   apiRoute
-		pattern string
-	}
-	var accepted []kept
-	for _, p := range paths {
-	operations:
-		for _, m := range openAPIMethods {
-			if _, ok := doc.Paths[p][m]; !ok {
-				continue
-			}
-			method := strings.ToUpper(m)
-			segments := strings.Split(strings.Trim(base+p, "/"), "/")
-			for i, s := range segments {
-				if strings.HasPrefix(s, "{") && strings.HasSuffix(s, "}") && strings.Count(s, "{") == 1 {
-					segments[i] = "*"
-				} else if strings.ContainsAny(s, "{}") {
-					skipped = append(skipped, fmt.Sprintf("%s %s: a parameter must be a whole path segment", method, base+p))
-					continue operations
-				}
-			}
-			pattern := method + " /" + strings.Join(segments, "/")
-			route, err := parseAPIPattern(pattern)
-			if err != nil {
-				skipped = append(skipped, fmt.Sprintf("%s %s: %v", method, base+p, err))
-				continue
-			}
-			for _, other := range accepted {
-				if route.overlaps(other.route) {
-					skipped = append(skipped, fmt.Sprintf("%s %s: matches the same requests as %q, which was kept", method, base+p, other.pattern))
-					continue operations
-				}
-			}
-			accepted = append(accepted, kept{route, pattern})
-			action := openAPIAction(method, strings.Split(strings.Trim(p, "/"), "/"))
-			out.Actions[action] = append(out.Actions[action], pattern)
-		}
-	}
-	if len(accepted) == 0 {
-		return out, skipped, fmt.Errorf("no operation in the document can be protected:\n  %s", strings.Join(skipped, "\n  "))
-	}
-	return out, skipped, nil
-}
-
-// openAPIAction names what an operation does in the words a rule is written in: orders.read,
-// orders.create, orders.update, orders.delete, and orders.refund for POST /orders/{id}/refund.
-func openAPIAction(method string, segments []string) string {
-	group := ""
-	for _, s := range segments {
-		if !strings.Contains(s, "{") {
-			group = actionWord(s)
-			break
-		}
-	}
-	if group == "" {
-		group = "root"
-	}
-	switch method {
-	case "GET", "HEAD":
-		return group + ".read"
-	case "DELETE":
-		return group + ".delete"
-	case "PUT", "PATCH":
-		return group + ".update"
-	}
-	if n := len(segments); n >= 3 && strings.HasPrefix(segments[n-2], "{") && !strings.Contains(segments[n-1], "{") {
-		if verb := actionWord(segments[n-1]); verb != "" {
-			return group + "." + verb
-		}
-	}
-	return group + ".create"
-}
-
-func actionWord(s string) string {
-	var b strings.Builder
-	for _, c := range strings.ToLower(s) {
-		switch {
-		case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
-			b.WriteRune(c)
-		case c == ' ':
-			b.WriteByte('-')
-		}
-	}
-	return strings.Trim(b.String(), "-_")
+	api, skipped, err := openapi.Import(raw, name, backend, tokenEnv)
+	return apiConfig{Name: api.Name, URL: api.URL, TokenEnv: api.SecretName, Actions: api.Actions}, skipped, err
 }
 
 func runImportOpenAPI(args []string, stdout, stderr io.Writer) error {

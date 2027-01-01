@@ -342,6 +342,7 @@ func TestAPIFullLifecycle(t *testing.T) {
 
 func TestPEPSimulateEgressScenarios(t *testing.T) {
 	srv := setupTestServer()
+	srv.SetDemoMode(true)
 	srv.SetAdminSecurity("test-admin", true)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set("X-BAP-Admin-Token", "test-admin")

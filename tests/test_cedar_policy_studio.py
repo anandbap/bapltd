@@ -33,6 +33,8 @@ def http_req(url, method="GET", data=None, headers=None):
     hdrs = dict(headers or {})
     if method == "POST" and url in (CP_URL + "/api/v1/audit/ingest", CP_URL + "/api/v1/policies/cedar/simulate"):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
+    if url in (CP_URL + "/api/v1/policies/cedar/current", CP_URL + "/api/v1/policies/cedar/validate"):
+        hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     body_bytes = None
     if data is not None:
         if isinstance(data, (dict, list)):

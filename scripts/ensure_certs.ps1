@@ -13,10 +13,18 @@ $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir = (Get-Item (Join-Path $scriptDir "..")).FullName
 
+
+# Private keys never go into the checkout. They live where the control plane reads them from
+# (Go's os.UserConfigDir()/bap/controlplane/private); only the public certificates stay here.
+$configDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)
+$privateDir = Join-Path (Join-Path (Join-Path $configDir "bap") "controlplane") "private"
+New-Item -ItemType Directory -Path $privateDir -Force | Out-Null
+
 $caCertPath = Join-Path $rootDir "bap-root-ca.crt"
-$caKeyPath  = Join-Path $rootDir "bap-root-ca.key"
+$caKeyPath  = Join-Path $privateDir "bap-root-ca.key"
 $serverCertPath = Join-Path $rootDir "controlplane-cert.pem"
-$serverKeyPath  = Join-Path $rootDir "controlplane-key.pem"
+$serverKeyPath  = Join-Path $privateDir "controlplane-key.pem"
+$serviceCertPath = Join-Path $privateDir "controlplane-cert.pem"
 $serverCsrPath  = Join-Path $rootDir "controlplane.csr"
 $certConfPath   = Join-Path $rootDir "cert_openssl.cnf"
 
@@ -136,6 +144,9 @@ IP.2 = ::1
 
     Write-Host "[+] BAP Root CA and Control Plane TLS certificate successfully created!" -ForegroundColor Green
 }
+
+# The control plane loads the certificate and key as a pair from its private folder.
+Copy-Item -Path $serverCertPath -Destination $serviceCertPath -Force
 
 # 3. Synchronize Root CA into Go packages for binary embedding (optional local dev)
 $embedTargets = @(

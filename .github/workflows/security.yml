@@ -1,0 +1,77 @@
+name: Security checks
+
+# Known holes are checked on every change (backlog B11).
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    - cron: '17 4 * * 1' # new advisories appear without a change here
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The same mirrors as CI; no public fallback is added to an override.
+  GOPROXY: ${{ vars.BAP_GO_PROXY || 'https://proxy.golang.org,direct' }}
+  GOSUMDB: ${{ vars.BAP_GO_SUMDB || 'sum.golang.org' }}
+  GOVULNDB: ${{ vars.BAP_GOVULNDB || 'https://vuln.go.dev' }}
+  PIP_INDEX_URL: ${{ vars.BAP_PYPI_INDEX || 'https://pypi.org/simple' }}
+  PIP_EXTRA_INDEX_URL: ''
+
+jobs:
+  go-vulnerabilities:
+    name: govulncheck (${{ matrix.module }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [ bap-edge, bap-controlplane, bap-gateway, bap-layers, cchook, copilot, perf/loadgen, perf/cluster ]
+        # Much of the edge is Windows-only code, which a Linux run does not analyse.
+        os: [ ubuntu-latest, windows-latest ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'bap-controlplane/go.mod'
+          cache-dependency-path: '**/go.sum'
+      - run: go install golang.org/x/vuln/cmd/govulncheck@${{ vars.BAP_GOVULNCHECK_VERSION || 'latest' }}
+      - run: govulncheck ./...
+        working-directory: ${{ matrix.module }}
+
+  python-dependencies:
+    name: Python dependency check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-audit
+      - run: pip-audit -r requirements-test.txt
+      - run: pip-audit .
+
+  secrets:
+    name: Secret scan
+    # Scans the commits being added. Test fixtures already hold made-up tokens.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'bap-controlplane/go.mod'
+          cache: false
+      - run: go install github.com/zricethezav/gitleaks/v8@${{ vars.BAP_GITLEAKS_VERSION || 'v8.21.2' }}
+      - name: Scan new commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A new branch or a forced push has no usable base: scan the tip commit.
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then range="-1 $HEAD"; else range="$BASE..$HEAD"; fi
+          "$(go env GOPATH)/bin/gitleaks" git --redact --log-opts="$range" .

@@ -44,9 +44,9 @@ if "%IS_LOCAL%"=="1" (
     ) else (
         echo [*] Launching local bapcontrolplane daemon on %CP_URL%...
         if "%CP_HTTPS%"=="1" (
-            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -https -ttl 30 -trust-domain bap.internal' -WindowStyle Hidden"
+            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -https -ttl 5 -trust-domain bap.internal' -WindowStyle Hidden"
         ) else (
-            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -ttl 30 -trust-domain bap.internal' -WindowStyle Hidden"
+            powershell -NoProfile -Command "$p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList '-port %CP_PORT% -ttl 5 -trust-domain bap.internal' -WindowStyle Hidden"
         )
         ping -n 3 127.0.0.1 >nul
     )
@@ -67,15 +67,16 @@ if /i "%1"=="-v2" set "TARGET_PATH=/inspector_v2"
 if /i "%1"=="--v2" set "TARGET_PATH=/inspector_v2"
 
 set "ADMIN_TOK="
-if exist ".bap-admin-token" (
-    set /p ADMIN_TOK=<.bap-admin-token
+set "TOKEN_FILE=%APPDATA%\bap\controlplane\private\.bap-admin-token"
+if exist "%TOKEN_FILE%" (
+    set /p ADMIN_TOK=<"%TOKEN_FILE%"
 )
 REM The control plane no longer accepts the admin token in a URL (it lands in browser history, proxy
 REM and access logs). Open the dashboard without it and paste the token at its admin login prompt.
 echo [*] Opening Inspector Dashboard in your default browser (%TARGET_PATH%)...
 start %CP_URL%%TARGET_PATH%
 if not "%ADMIN_TOK%"=="" (
-    echo [*] Admin token is in .bap-admin-token. Paste it at the dashboard's admin login prompt.
+    echo [*] Admin token is in "%TOKEN_FILE%". Paste it at the dashboard's admin login prompt.
 )
 
 echo.

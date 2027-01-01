@@ -185,6 +185,14 @@ func (ws workstation) register(id int) (agent, error) {
 	return a, nil
 }
 
+// grantAudience is the gateway the grants are for: the one the control plane was told to name.
+func grantAudience() string {
+	if audience := os.Getenv("BAP_GRANT_AUDIENCE"); audience != "" {
+		return audience
+	}
+	return "urn:bap:gateway"
+}
+
 func (ws workstation) grant(a agent, uses int) (string, error) {
 	u := cp + "/oauth2/token"
 	if tokenEndpoint != "" {
@@ -194,7 +202,7 @@ func (ws workstation) grant(a agent, uses int) (string, error) {
 		"grant_type":            {"urn:ietf:params:oauth:grant-type:token-exchange"},
 		"subject_token":         {ws.credential},
 		"subject_token_type":    {"urn:ietf:params:oauth:token-type:jwt"},
-		"resource":              {"urn:bap:gateway"},
+		"resource":              {grantAudience()},
 		"authorization_details": {fmt.Sprintf(`[{"type":"urn:bap:operation:v1","actions":[%q],"identifier":%q,"limits":{"max_uses":%d}}]`, action, path, uses)},
 		"session_id":            {fmt.Sprintf("perf-%d", a.id)},
 	}
@@ -442,7 +450,7 @@ func realAgents(ws workstation, bin string, n int) check {
 	if found, err := exec.LookPath(bin); err == nil {
 		bin = found
 	}
-	write :=func(name string, v any) string {
+	write := func(name string, v any) string {
 		p := filepath.Join(dir, name)
 		raw, _ := json.Marshal(v)
 		if werr := os.WriteFile(p, raw, 0o600); werr != nil && err == nil {

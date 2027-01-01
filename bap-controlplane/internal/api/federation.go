@@ -208,7 +208,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !s.instances.Usable(inst.ID) {
-		s.recordAgentCall(inst, action, d.Identifier, "Instance is revoked")
+		s.recordAgentCall(inst, action, d.Identifier, f.Get("session_id"), "Instance is revoked", nil)
 		writeOAuthError(w, http.StatusForbidden, "access_denied", errInstanceRevoked.Error())
 		return true
 	}
@@ -221,8 +221,15 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if reason := s.grantRuleRefusal(inst, action, d.Identifier); reason != "" {
-		s.recordAgentCall(inst, action, d.Identifier, reason)
+		s.recordAgentCall(inst, action, d.Identifier, f.Get("session_id"), reason, nil)
 		writeOAuthError(w, http.StatusForbidden, "access_denied", reason)
+		return true
+	}
+	// A federated workload has no profile, so only a task for every environment covers it.
+	taskID, taskReason := s.taskRefusal(f.Get("session_id"), action, "")
+	if taskReason != "" {
+		s.recordAgentCall(inst, action, d.Identifier, f.Get("session_id"), taskReason, nil)
+		writeOAuthError(w, http.StatusForbidden, "access_denied", taskReason)
 		return true
 	}
 	federatedAgent := &types.RegisteredAgent{
@@ -233,7 +240,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		AgentName:       "federated-spiffe-workload",
 		PublicKey:       b64Pub,
 		Status:          types.StatusActive,
-		PermittedScopes: []string{"*"},
+		PermittedScopes: []string{action, "resource:" + d.Identifier},
 	}
 	bundlePolicy := s.policyStore.GetBundle()
 	policyVersion := "v0"
@@ -253,6 +260,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		audience,
 		authz.ForInstance(inst.ID, "", inst.Assurance),
 		authz.NotAfter(use.until),
+		authz.ForTask(taskID),
 		func(c *authz.GrantClaims) {
 			if c.CnfJKT == "" {
 				c.CnfJKT = dpopRes.JKT
@@ -260,13 +268,16 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		},
 	)
 	if err != nil {
+		s.recordAgentCall(inst, action, d.Identifier, f.Get("session_id"), "Failed to mint grant: "+err.Error(), nil)
 		writeOAuthError(w, http.StatusForbidden, "access_denied", "Failed to mint grant: "+err.Error())
 		return true
 	}
+	s.auditTaskGrant(taskID, grantID, f.Get("session_id"))
 	issued, _ := s.minter.Verify(token)
 	s.instances.RecordGrant(inst.ID, issued.GrantID, time.Unix(issued.Exp, 0))
 	s.auditAccessGrant(use, inst.ID, grantID)
-	s.recordAgentCall(inst, action, d.Identifier, "")
+	s.recordAgentCall(inst, action, d.Identifier, f.Get("session_id"), "",
+		&types.AcquireGrantResponse{Token: token, GrantID: grantID, ExpiresAt: time.Unix(issued.Exp, 0)})
 	ttl := int(time.Until(time.Unix(issued.Exp, 0)).Seconds())
 	if ttl < 0 {
 		ttl = 0

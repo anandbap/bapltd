@@ -71,6 +71,9 @@ func NewTokenMinter(secretKey string, defaultTTL time.Duration) *TokenMinter {
 	return NewTokenMinterWithKeys(secretKey, Keys{Grant: secretKey, Workstation: secretKey, SVID: secretKey, Internal: secretKey}, defaultTTL)
 }
 
+// DefaultTTL is how long a grant lasts when nothing asks for less.
+func (tm *TokenMinter) DefaultTTL() time.Duration { return tm.defaultTTL }
+
 // AddPreviousKeys keeps grants and SVIDs signed with earlier separate keys verifiable. Call it after
 // SetGrantSignature: which grant key is kept depends on the algorithm.
 func (tm *TokenMinter) AddPreviousKeys(keys Keys) {
@@ -82,7 +85,7 @@ func (tm *TokenMinter) AddPreviousKeys(keys Keys) {
 // database's authority, so an existing database stays usable when the keys are set apart.
 func NewTokenMinterWithKeys(secretKey string, keys Keys, defaultTTL time.Duration) *TokenMinter {
 	if defaultTTL <= 0 {
-		defaultTTL = 30 * time.Minute
+		defaultTTL = 5 * time.Minute
 	}
 	issuerKey := ed25519.NewKeyFromSeed(issuerSeed(keys.Grant))
 	publicJWK, err := jose.PublicJWK(issuerKey.Public())
@@ -175,6 +178,7 @@ type GrantClaims struct {
 	AuthorityEpoch string                  `json:"authority_epoch,omitempty"`
 	AgentID        string                  `json:"agent_id,omitempty"`
 	GrantID        string                  `json:"jti"`
+	TaskID         string                  `json:"bap_task_id,omitempty"`
 	Sub            string                  `json:"sub"`
 	AppID          string                  `json:"app_id"`
 	InstanceID     string                  `json:"instance_id,omitempty"`
@@ -310,6 +314,11 @@ func NotAfter(t time.Time) ClaimMod {
 	}
 }
 
+// ForTask names the declared task a grant was issued under.
+func ForTask(taskID string) ClaimMod {
+	return func(c *GrantClaims) { c.TaskID = taskID }
+}
+
 // ForInstance binds a grant to an agent instance. The instance's key, not the host's, is the one
 // the presenter must prove (the caller passes an agent copy carrying that key).
 func ForInstance(instanceSPIFFE, parentInstanceSPIFFE, assurance string) ClaimMod {
@@ -343,8 +352,8 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	now := time.Now()
 
 	scopes := agent.PermittedScopes
-	if len(scopes) == 0 {
-		scopes = []string{"cli:exec", "zero-trust"}
+	if len(scopes) == 0 && tokenUse != "workstation" {
+		return "", time.Time{}, "", fmt.Errorf("no scopes assigned to this workstation")
 	}
 	registered := scopes
 	if len(requestedScopes) > 0 {
@@ -428,13 +437,8 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	if tokenUse == "workstation" {
 		// Enrollment authenticates the agent to this control plane only.
 		claims.Aud = claims.Iss
-	} else {
-		if claims.Aud == "" {
-			claims.Aud = tm.DefaultAudience()
-		}
-		tm.mu.Lock()
-		tm.assignStatusLocked(&claims)
-		tm.mu.Unlock()
+	} else if claims.Aud == "" {
+		claims.Aud = tm.DefaultAudience()
 	}
 	jwtToken, err := tm.sign(&claims)
 	if err != nil {
@@ -875,6 +879,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 
 	claims := GrantClaims{
 		GrantID:  childGrantID,
+		TaskID:   parentClaims.TaskID,
 		TokenUse: "grant", AuthorityEpoch: tm.authorityEpoch,
 		Sub:             sub,
 		AppID:           childAgent.AppID,
@@ -914,9 +919,6 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		Iat:             now.Unix(),
 		Exp:             expiresAt.Unix(),
 	}
-	tm.mu.Lock()
-	tm.assignStatusLocked(&claims)
-	tm.mu.Unlock()
 	jwtToken, err := tm.sign(&claims)
 	if err != nil {
 		return "", time.Time{}, "", nil, fmt.Errorf("failed to sign token: %w", err)

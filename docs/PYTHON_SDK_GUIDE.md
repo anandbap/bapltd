@@ -1,79 +1,63 @@
 # BAP Python Agent SDK Guide
 
-The **BAP Python Agent SDK** (`bap_sdk`) is a zero-dependency, high-performance client library that embeds Zero-Trust governance, Cedar authorization, and live telemetry observability into custom Python AI agents.
+The BAP Python Agent SDK (`bap_sdk`) is a small client library for Python agents. It uses only the Python standard library. Commands you run through it are checked by `bapedge`.
+
+The SDK is in beta.
 
 ---
 
 ## 1. Installation
 
+Install it from a copy of the repository:
+
 ```bash
-pip install bap-ltd
+pip install ./python-agent
 ```
-Or use the embedded library directly in your repository:
+
 ```python
-from bap_sdk import BAPSession, BAPHttpClient
+from bap_sdk import BAPSession, BAPPolicyViolation
 ```
+
+You also need `bapedge` on the machine.
 
 ---
 
-## 2. Quickstart: Governing Agent Shell Actions
-
-Wrap your agent's tool execution functions inside a governed BAP session:
+## 2. Quick start: run a checked command
 
 ```python
-from bap_sdk import BAPSession
+from bap_sdk import BAPSession, BAPPolicyViolation
 
-# 1. Initialize session with user and agent identity
-session = BAPSession(
-    app_id="financial-reconciler",
-    user_id="alex.developer",
-    user_email="alex@enterprise.corp",
-    workspace_root="."
-)
-session.start()
+with BAPSession(app_id="financial-reconciler") as session:
+    # Tell the control plane what the user asked for.
+    session.set_prompt("Reconcile Q3 payments and audit ledger entries")
 
-# 2. Transmit prompt context and intent
-session.record_prompt(
-    prompt="Reconcile Q3 payments and audit ledger entries",
-    intent="INVESTIGATION"
-)
-
-# 3. Execute governed tool commands
-# Cedar policy is evaluated in-process; violations are blocked before execution
-result = session.execute("python -m pytest tests/test_reconciliation.py")
-
-if result.allowed:
-    print(f"Tool executed successfully: exit {result.exit_code}")
-    print(result.output)
-else:
-    print(f"SECURITY BLOCK: {result.reason}")
-    print(f"Suggested alternative: {result.suggestion}")
-
-# 4. End session and sync telemetry
-session.end()
+    # bapedge checks the command against policy before it runs.
+    try:
+        result = session.exec("git status")
+        if result.is_allowed:
+            print(result.stdout)
+    except BAPPolicyViolation as refusal:
+        print(f"Blocked: {refusal.reason}")
 ```
+
+`exec` raises `BAPPolicyViolation` when policy refuses the command. Pass `raise_on_deny=False` to get the result instead. Then read `result.is_allowed` and `result.reason`.
 
 ---
 
-## 3. Decorator-Based Governance
-
-For function calling and tool pipelines in frameworks like **LangChain**, **CrewAI**, or **AutoGen**:
+## 3. Name a tool with a decorator
 
 ```python
-from bap_sdk import governed_action
-
-@governed_action(intent="DATABASE_CHANGE", resource="db://payments")
-def migrate_database_schema(migration_file: str):
-    """Executes database schema migration under Zero-Trust inspection."""
-    import subprocess
-    return subprocess.run(["alembic", "upgrade", "head"], capture_output=True, text=True)
+@session.tool(name="ledger_status")
+def ledger_status():
+    return session.exec("git status")
 ```
+
+The decorator only names the function. It does not check anything by itself. Only calls that go through `session.exec` are checked.
 
 ---
 
-## 4. Key Capabilities & Invariants
+## 4. What to know
 
-1. **Zero External Dependencies**: Pure Python standard library (`urllib`, `ssl`, `json`, `hashlib`, `subprocess`). No heavy frameworks or complex native dependencies.
-2. **Automatic Offline Fallback**: If the central control plane is unreachable, the SDK falls back to the local `bapedge` broker and local cached Cedar policies without throwing exceptions or blocking execution.
-3. **Intent Heuristics**: Automatically categorizes prompts into canonical enterprise taxonomy (`BUG_FIX`, `REFACTOR`, `INVESTIGATION`, `SECURITY_REMEDIATION`, `DATABASE_CHANGE`, etc.).
-4. **Cryptographic Receipts**: Every call returns a signed receipt ID (`rcpt-...`) and request hash for audit tracking.
+- `bapedge` makes the decision. The SDK does not evaluate policy itself.
+- `start` and `set_prompt` do not stop your program when the control plane is down.
+- `session.client()` returns an HTTP client. It asks for a grant for each call. It needs an agent instance started with `bapedge identity run`.

@@ -157,7 +157,7 @@ def main():
 
         cp_port, gw_port = g.free_port(), g.free_port()
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
-        env = {**clean, "BAP_SECRET_KEY": secret, "BAP_ADMIN_TOKEN": admin_token,
+        env = {**clean, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": secret, "BAP_ADMIN_TOKEN": admin_token,
                "BAP_GATEWAY_TOKEN": secrets.token_hex(16), "BAP_STATE_DIR": os.path.join(root, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
 
@@ -170,7 +170,7 @@ def main():
         proc, log = start("controlplane", [cp_bin, "-port", str(cp_port), "-mode", "dev", "-secret", secret,
                                            "-admin-token", admin_token, "-db", os.path.join(root, "cp.db")], env)
         g.wait_healthy(cp + "/health", proc, "control plane", log)
-        proc, log = start("gateway", [gw_bin, "-port", str(gw_port), "-controlplane", cp, "-consume=true",
+        proc, log = start("gateway", [gw_bin, "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw, "-controlplane", cp, "-consume=true",
                                       "-apis", apis_file], {**env, "BUSINESS_API_TOKEN": api_token})
         g.wait_healthy(gw + "/health", proc, "gateway", log)
 
@@ -208,8 +208,8 @@ def main():
         held = "" if args.auto else f"""
   FIRST: the {HELD}s wait for you. Open the roles page, "Needs decision", and press Approve."""
         print(f"""
-Roles page:   {cp}/agents
-Dashboard:    {cp}/dashboard/
+Agents:       {cp}/dashboard/#agents
+Console:      {cp}/dashboard/
 Admin token:  {admin_token}
 {held}
 What you will see
@@ -223,7 +223,7 @@ What you will see
 Press Enter at any time to stop everything{"" if args.keep else " and delete the portable install"}.
 """, flush=True)
         if not args.no_browser:
-            webbrowser.open(cp + "/agents")
+            webbrowser.open(cp + "/dashboard/#agents")
         threading.Thread(target=lambda: (sys.stdin.readline(), stop.set()), daemon=True).start()
 
         seed = args.seed or secrets.token_hex(3)

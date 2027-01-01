@@ -48,10 +48,10 @@ func TestEnrollmentCodeFromRolesPage(t *testing.T) {
 	if code, _ = post("/api/v1/agents/register-edge", "", enroll); code != http.StatusUnauthorized {
 		t.Fatalf("the code worked twice: %d", code)
 	}
-	for _, path := range []string{"/agents", "/agents/app.js"} {
+	for _, path := range []string{"/dashboard/", "/agents/app.js"} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
-		want := map[string]string{"/agents": `id="enrollform"`, "/agents/app.js": "/api/v1/agents/pre-register"}[path]
+		want := map[string]string{"/dashboard/": `id="enrollform"`, "/agents/app.js": "/api/v1/agents/pre-register"}[path]
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("%s does not offer enrollment codes", path)
 		}

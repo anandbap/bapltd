@@ -1,9 +1,14 @@
 "use strict";
 // Everything an agent can influence (types, actions, resources, reasons) is written with textContent.
 const $ = id => document.getElementById(id);
-let token = sessionStorage.getItem("bap_admin_token") || "";
+// The v4 console sets window.BapHost and shows these screens inside itself. It owns the menu, the
+// sign-in and the address; this script owns the lists and what their buttons do.
+const host = window.BapHost || null;
+let token = host ? "" : sessionStorage.getItem("bap_admin_token") || "";
 let state = null, last = "", drawn = "", timer = null;
 let hosts = new Map(), agentsByID = new Map();
+// An answer asked for before the host left the page or signed out is dropped.
+let generation = 0, hosted = false;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -16,7 +21,7 @@ const keyOf = r => JSON.stringify([r.agent_type, r.action, r.resource]);
 const plain = r => ({agent_type: r.agent_type, action: r.action, resource: r.resource, months: r.months});
 
 async function api(path, body) {
-  const opts = {headers: {"X-BAP-Admin-Token": token}, cache: "no-store"};
+  const opts = {headers: {"X-BAP-Admin-Token": host ? host.token() : token}, cache: "no-store"};
   if (body !== undefined) {
     opts.method = "POST";
     opts.headers["Content-Type"] = "application/json";
@@ -38,6 +43,7 @@ function showError(message) {
 }
 
 function signedOut(message) {
+  if (host) { hostReset(); host.signedOut(); return; }
   clearInterval(timer);
   token = "";
   sessionStorage.removeItem("bap_admin_token");
@@ -51,14 +57,17 @@ function signedOut(message) {
 // one response.
 let unreachable = false;
 async function refresh() {
+  const run = generation;
   try {
     const next = await api("/api/v1/admin/agents/overview");
     next.access = (await api("/api/v1/access-requests")).requests;
     next.passkeys = (await api("/api/v1/admin/passkeys")).passkeys;
+    if (run !== generation) return;
     if (unreachable) { unreachable = false; showError(""); }
     const text = JSON.stringify(next);
     if (text !== last) { state = next; render(); last = text; }
   } catch (e) {
+    if (run !== generation) return;
     if (e.status === 401 || e.status === 403) signedOut("That admin token was not accepted.");
     else { unreachable = true; showError("Cannot reach the control plane: " + e.message); }
   }
@@ -68,7 +77,7 @@ async function act(fn) {
   showError("");
   try { await fn(); } catch (e) { showError(e.message); }
   last = "";
-  refresh();
+  if (!host || hosted) refresh();
 }
 
 function button(text, cls, fn) {
@@ -415,7 +424,10 @@ const VIEWS = {
 const PAGE = 50;
 const uis = {};
 const ui = name => uis[name] || (uis[name] = {tab: "", words: "", sort: VIEWS[name].sort || null, page: 0, picked: new Set(), open: null});
-const current = () => VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : "attention";
+const current = () => {
+  const name = host ? host.page() : location.hash.slice(1);
+  return VIEWS[name] ? name : "attention";
+};
 let shown = [];
 
 function counts() {
@@ -425,7 +437,7 @@ function counts() {
 }
 
 // The same menu, in the same order, as the dashboard's: its pages are links, this page's are buttons.
-const PAGES = (hash, label) => [label, "/dashboard/v3/" + hash];
+const PAGES = (hash, label) => [label, "/dashboard/" + hash];
 const MENU = [
   ["Monitor", [PAGES("", "Agent activity"), PAGES("#events", "Events")]],
   ["Fleet", [PAGES("#workstations", "Registered agents"), PAGES("#discovery", "Discovery & coverage")]],
@@ -434,6 +446,7 @@ const MENU = [
 ];
 
 function drawNav() {
+  if (host) return;
   const n = state ? counts() : {}, name = current();
   const view = ([id, v]) => {
     const b = el("button", "", v.title);
@@ -589,7 +602,7 @@ function render() {
   $("mode").textContent = state.enforce ? "Blocking anything no rule allows" : "Watch mode: nothing is blocked";
   $("mode").className = "badge " + (state.enforce ? "enforce" : "watch");
   $("toggle").textContent = state.enforce ? "Switch to watch mode" : "Start blocking";
-  $("who").replaceChildren(signin().email ? document.createTextNode("Signed in as " + signin().email)
+  if (!host) $("who").replaceChildren(signin().email ? document.createTextNode("Signed in as " + signin().email)
     : signin().on ? signInLink("Sign in with your identity provider") : "");
   if (!typing) {
     $("neton").checked = trust().enforce;
@@ -605,7 +618,7 @@ function render() {
 
 drawNav(); // the way to the other pages must not wait for data, or for sign-in
 window.addEventListener("hashchange", () => {
-  if (!state) return;
+  if (host || !state) return;
   const u = ui(current());
   u.open = null;
   $("search").value = u.words;
@@ -652,10 +665,12 @@ $("addprogram").onsubmit = e => {
 $("enrollform").onsubmit = e => {
   e.preventDefault();
   act(async () => {
+    const run = generation;
     const email = $("enrollemail").value.trim();
     $("enrollresult").replaceChildren(); // an earlier person's code must not pass for this one
     const out = await api("/api/v1/agents/pre-register", {app_id: "workstation-desktop", agent_name: "Workstation", owner_email: email,
       permitted_scopes: ["cli:exec", "mcp:access"], ttl_minutes: Number($("enrollminutes").value)});
+    if (run !== generation) return; // the person who asked has left or signed out
     $("enrollresult").replaceChildren(
       el("p", "", "Ask " + email + " to run this on their laptop before " + time(out.expires_at) + ":"),
       el("code", "", "bapedge register --server " + location.origin + " --code " + out.one_time_code),
@@ -721,14 +736,55 @@ function start() {
   timer = setInterval(refresh, 1500);
 }
 
-$("signout").onclick = () => signedOut();
-$("login").onsubmit = e => {
-  e.preventDefault();
-  token = $("token").value.trim();
-  $("token").value = "";
-  if (!token) return;
-  sessionStorage.setItem("bap_admin_token", token);
-  start();
-};
-// Without a token, try the identity provider sign-in before asking for one.
-token ? start() : api("/api/v1/admin/agents/overview").then(start, () => signedOut());
+/* ---- hosted in the v4 console ---- */
+function hostShow() {
+  const u = ui(current());
+  u.open = null;
+  $("search").value = u.words;
+  generation++;
+  hosted = true;
+  showError("");
+  if (state) draw(true);
+  refresh();
+  clearInterval(timer);
+  timer = setInterval(refresh, 1500);
+}
+
+function hostHide() {
+  generation++;
+  hosted = false;
+  clearInterval(timer);
+}
+
+// hostReset leaves nothing of the last person's view behind.
+function hostReset() {
+  hostHide();
+  state = null;
+  last = drawn = "";
+  for (const name of Object.keys(uis)) delete uis[name];
+  chosen.clear();
+  unticked.clear();
+  scanned = [];
+  typing = false;
+  for (const id of ["thead", "tbody", "tabs", "bulk", "drawer", "scanlist", "enrollresult", "hint"]) $(id).replaceChildren();
+  $("drawer").hidden = true;
+  $("title").textContent = "";
+  $("mode").textContent = "";
+  $("search").value = $("nets").value = $("proxies").value = $("scanjson").value = "";
+}
+
+if (host) {
+  window.BapRegistry = {show: hostShow, hide: hostHide, reset: hostReset};
+} else {
+  $("signout").onclick = () => signedOut();
+  $("login").onsubmit = e => {
+    e.preventDefault();
+    token = $("token").value.trim();
+    $("token").value = "";
+    if (!token) return;
+    sessionStorage.setItem("bap_admin_token", token);
+    start();
+  };
+  // Without a token, try the identity provider sign-in before asking for one.
+  token ? start() : api("/api/v1/admin/agents/overview").then(start, () => signedOut());
+}

@@ -57,7 +57,7 @@ How to read the status column:
 | Workstation enrollment by device flow / OIDC sign-in | Delivered, limited | Not yet qualified against a customer's corporate IdP |
 | Workstation proof key, host proof of possession | Delivered | |
 | Per-instance Ed25519 key for each running agent | Delivered, limited | `bapedge identity run`. Assurance level `process`. Measured on Windows; the Linux implementation is not yet accepted on a real host. For single-user workstations; not yet qualified for shared or multi-user hosts. Same-user processes are not isolated from each other |
-| Subagent identity, registered with a proof from the parent | Delivered | Up to 8 levels deep. A child is never more trusted than its parent |
+| Subagent identity, registered with a proof from the parent | Delivered | Up to 3 levels deep. A child is never more trusted than its parent |
 | Delegation chain in grants (RFC 8693 `act`) | Delivered | |
 | Assurance levels, with a per-gateway minimum | Delivered, limited | `--min-assurance`. `isolated` and `attested` are defined but no provider qualifies for them yet |
 | SPIFFE-format instance identity, single trust domain | Delivered, limited | Minted by the control plane and bound to the instance key; carried in grants and as the URI SAN of database login certificates. No standard SVIDs, no published trust bundle, no SPIRE |
@@ -181,8 +181,7 @@ See the [hands-on demo](DB_LOGIN_DEMO.md).
 | Per-layer evidence reporting | Delivered | A layer shows as observed only after real events arrive |
 | Offline spool and re-delivery of audit events | Delivered | |
 | Hash-chained audit log with verification | Delivered, limited | Tamper-evident against edits; not independently notarized |
-| SIEM export (JSON and CEF) | Delivered, limited | Pull export |
-| Notarization and WORM export | Preview | HMAC stand-in for a KMS, and a manifest rather than a write to immutable storage |
+| Audit export (JSON lines and CEF) | Delivered, limited | Pull download; no delivery to a SIEM |
 | Shadow AI discovery and disposition | Delivered, limited | Reports what its scanners can see |
 | Pilot roster and onboarding coverage | Delivered | |
 | Telemetry privacy minimization | Delivered, limited | See [telemetry privacy](TELEMETRY_PRIVACY.md) |

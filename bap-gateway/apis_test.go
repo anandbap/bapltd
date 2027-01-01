@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func writeAPIs(t *testing.T, body string) (*apiTable, error) {
+func writeAPIs(t *testing.T, body string) (*apiSet, error) {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "apis.json")
 	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {

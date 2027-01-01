@@ -116,7 +116,7 @@ func TestWatchThenApproveRefusesWhatWasNeverSeen(t *testing.T) {
 	}
 	try := func(action, resource string) string {
 		reason := s.grantRuleRefusal(inst, action, resource)
-		s.recordAgentCall(inst, action, resource, reason)
+		s.recordAgentCall(inst, action, resource, "", reason, nil)
 		return reason
 	}
 	overview := func() (out struct {
@@ -180,8 +180,8 @@ func TestAgentOverviewNeedsTheAdministrator(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agents", nil))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Roles &amp; approvals") || w.Header().Get("Content-Security-Policy") == "" {
-		t.Fatalf("dashboard page: %d", w.Code)
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/agents/app.js", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "/api/v1/admin/agents/overview") || w.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("roles script: %d", w.Code)
 	}
 }

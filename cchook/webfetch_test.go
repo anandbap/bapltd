@@ -27,6 +27,8 @@ func TestPreToolUseWebFetchNeedsApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	ownTestSession(t, session)
+
 	for name, input := range map[string]map[string]any{
 		"with a url":    {"url": "https://example.com/page", "prompt": "summarize"},
 		"without a url": {"prompt": "summarize"},

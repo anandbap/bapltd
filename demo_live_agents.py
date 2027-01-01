@@ -36,6 +36,9 @@ sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "python-agent"))
 
 from bap_sdk import BAPSession, resolve_endpoints
 
+sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "scripts"))
+from admin_token import read_admin_token  # noqa: E402
+
 # TLS context for localhost dev certs
 ssl_ctx = ssl.create_default_context()
 ssl_ctx.check_hostname = False
@@ -96,18 +99,6 @@ def safe_input(prompt_text: str, default: str = "") -> str:
     except (EOFError, KeyboardInterrupt):
         print("")
         return default
-
-
-def read_admin_token() -> str:
-    """Reads administrative bearer token from .bap-admin-token if present."""
-    token_file = os.path.join(WORKSPACE_ROOT, ".bap-admin-token")
-    if os.path.isfile(token_file):
-        try:
-            with open(token_file, "r", encoding="utf-8") as f:
-                return f.read().strip()
-        except Exception:
-            pass
-    return os.getenv("BAP_ADMIN_TOKEN", "")
 
 
 def get_inspector_telemetry(server_url: str, admin_token: str) -> Dict[str, Any]:

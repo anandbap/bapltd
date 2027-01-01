@@ -133,6 +133,25 @@ func forgetTestAgentSession(t *testing.T, repoRoot string) {
 	}
 }
 
+// ownTestSession makes the test process the running agent that owns a session. The broker refuses a
+// session id that no live agent ancestor owns (B08). The hook records the owner when it starts a
+// session, which tests that fake a running watcher skip.
+func ownTestSession(t *testing.T, sessionID string) {
+	t.Helper()
+	pid := os.Getpid()
+	data, err := json.Marshal(map[string]any{"session_id": sessionID, "pid": pid, "app_id": "claude-code", "process_birth": getProcessBirth(pid)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := sessionMarkerPathForPID(pid)
+	if err := os.MkdirAll(filepath.Dir(marker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestInterceptorDevOverrideOmitsGrantGuidance(t *testing.T) {
 	_, _, interceptor := setupZSPHookTestEnv(t)
 	workspace := t.TempDir()
@@ -303,6 +322,8 @@ func TestInterceptorPreToolUseScenario2ZSPAuthorizeAndGitStatus(t *testing.T) {
 		t.Fatalf("bapedge zsp authorize failed: %v\n%s", err, string(mintOut))
 	}
 
+	ownTestSession(t, sessID) // the developer has issued the grant; the test is the agent again
+
 	// 3. Subsequent git status under the same session MUST now be allowed by ZSP + Cedar.
 	outGit := runHook("PowerShell", sessID, "git status")
 	if !strings.Contains(outGit, `"permissionDecision":"allow"`) && !strings.Contains(outGit, `"permissionDecision": "allow"`) {
@@ -390,6 +411,8 @@ func TestInterceptorPreToolUseScenario2CompoundGitStatusAndLog(t *testing.T) {
 	if mintOut, err := mintCmd.CombinedOutput(); err != nil {
 		t.Fatalf("bapedge zsp authorize failed: %v\n%s", err, string(mintOut))
 	}
+
+	ownTestSession(t, sessID) // the developer has issued the grant; the test is the agent again
 
 	// 3. Compound command retry MUST now be allowed by both cchook PreToolUse and ZSP checks.
 	outAllow := runPreTool(compoundCmd)
@@ -561,6 +584,7 @@ func TestFirstTurnBashHookAuthorizesExactInspectionAndPreservesShell(t *testing.
 		_ = err // A denied hook is permitted to return a nonzero exit status.
 		return response
 	}
+	ownTestSession(t, session)
 	response := runHook(command)
 	if response.HookSpecificOutput.PermissionDecision != "allow" || response.HookSpecificOutput.UpdatedInput == nil {
 		t.Fatalf("fresh first turn required authorization retry: %+v", response)

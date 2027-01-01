@@ -1,0 +1,32 @@
+warning: in the working copy of '.claude/settings.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'bap-controlplane/cmd/server/main.go', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'bap-edge/cmd/exec.go', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'bap/bap-config.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'docs/CLI_REFERENCE.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'docs/REQUIREMENTS_FROM_CODE.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/bap_install.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/build_wheel.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'scripts/start_local_cp.ps1', LF will be replaced by CRLF the next time Git touches it
+ .agents/hooks.json                                 |  66 [32m+++[m[31m----[m
+ .claude/settings.json                              | 193 [32m+++++++++++[m[31m----------[m
+ CODEX.md                                           |  51 [31m------[m
+ bap-controlplane/cmd/server/main.go                |  54 [32m++++[m[31m--[m
+ bap-edge/cmd/exec.go                               |  84 [32m+++++[m[31m----[m
+ bap/bap-config.json                                |   3 [32m+[m[31m-[m
+ bap/plugins/antigravity/hooks.json                 |   2 [32m+[m[31m-[m
+ bap/plugins/antigravity/plugin.json                |  16 [32m+[m[31m-[m
+ bap/plugins/claude/.claude-plugin/plugin.json      |  28 [32m++[m[31m-[m
+ bap/plugins/claude/hooks/hooks.json                |  56 [32m++++[m[31m--[m
+ bap/plugins/codex/plugin.json                      |  27 [32m+[m[31m--[m
+ .../copilot/com.github.copilot/hooks/hooks.json    |  37 [32m++[m[31m--[m
+ bap/plugins/copilot/plugin.json                    |  14 [32m+[m[31m-[m
+ bap/plugins/opencode/index.js                      |  69 [32m++++[m[31m----[m
+ bap/plugins/opencode/plugin.json                   |  12 [32m+[m[31m-[m
+ build_all_platforms.ps1                            |   2 [32m+[m[31m-[m
+ docs/CLI_REFERENCE.md                              |   6 [32m+[m[31m-[m
+ docs/REQUIREMENTS_FROM_CODE.md                     |  10 [32m+[m[31m-[m
+ plugins/opencode/index.js                          |  69 [32m++++[m[31m----[m
+ scripts/bap_install.py                             |  10 [32m+[m[31m-[m
+ scripts/build_wheel.py                             |   2 [32m+[m[31m-[m
+ scripts/start_local_cp.ps1                         |  38 [32m+++[m[31m-[m
+ 22 files changed, 438 insertions(+), 411 deletions(-)

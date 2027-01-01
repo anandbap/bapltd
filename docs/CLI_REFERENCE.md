@@ -181,6 +181,10 @@ tool's `command` argument, which only adds refusals no approval lifts), and
 and enterprise policy can prohibit changing enforcement, pin verification or audit
 settings; documenting a parser option does not authorize bypassing those rules.
 
+Enrolled or locked machines require a readable, nonempty pin manifest for commands
+and native tool requests. Neither audit mode nor `--verify-pins=false` waives this
+check. A named skill must be pinned for the caller or for all agents.
+
 ### 2.4a Quoting rules for `bap exec`
 
 The command is one string. On Windows, PowerShell parses that string first, so the escape character is the
@@ -680,10 +684,10 @@ without `BAP_SECRET_KEY` it signs with a new key at every start.
 | `--enable-simulated-endpoints` | *(no-op)* | **Deprecated.** The simulated SPIFFE, TPM, Landlock (not implemented) and eBPF (simulation only) endpoints were removed; the flag is accepted so old launch scripts still start. |
 | `--db <path>` | `bap-controlplane.db` | Path to persistent SQLite database (`memory` for in-memory). |
 | `--durable` | `false` | Commit authority and audit history to disk before acknowledging API calls (mandatory in prod). |
-| `--admin-token <token>` | auto-generated | Administrative secret token for control APIs (`$BAP_ADMIN_TOKEN`). |
+| `--admin-token <token>` | service credential directory | Administrative secret token for control APIs (`$BAP_ADMIN_TOKEN`). Generated credentials live under the service account’s OS configuration directory in `bap/controlplane/private`. |
 | `--allow-remote-admin` | `false` | Allow non-localhost callers with valid admin token to execute admin APIs. |
 | `--secret <key>` | auto-generated | HMAC signing secret for session tokens (`$BAP_SECRET_KEY`). |
-| `--policy <path>` | *(embedded)* | Path to authoritative Cedar policy file. |
+| `--policy <path>` | Required in production | Production reads only this file and refuses startup if it is missing, unreadable, invalid or contains no rules. Development searches nearby paths when the flag is omitted and denies all access if no usable policy loads. |
 | `--schema <path>` | *(embedded)* | Path to authoritative Cedar schema file. |
 | `--trust-domain <dom>` | `bap.internal` | SPIFFE Trust Domain for agent workload identities. |
 | `--ttl <minutes>` | `30` | Default grant TTL in minutes. |
@@ -733,6 +737,31 @@ Invoke-RestMethod -Method Post -Uri "$cp/api/v1/auth/stream-ticket" -Headers @{ 
   verified email. In `--mode dev` the placeholder identities (`developer@gmail.com` / `developer@github.com`) still work.
 * **Dashboard token.** `start_inspector.bat` no longer puts the admin token in the URL; paste it at the dashboard's admin login prompt.
 
+### 3.4 SIEM delivery
+
+The control plane sends its audit log to one SIEM. Settings are environment variables. It needs durable
+storage (`-durable`) and refuses to start with a SIEM and without it.
+
+| Variable | Meaning |
+|---|---|
+| `BAP_SIEM_URL` | `https://host:8088` for a Splunk HTTP Event Collector, `syslog+tls://host:6514` for syslog (CEF). `http://` only for this machine. |
+| `BAP_SIEM_TOKEN` | The collector token. Required for HTTPS, refused for syslog. |
+| `BAP_SIEM_CA_FILE` | Optional PEM file with the receiver's certificate authority. |
+
+* **Acknowledgment.** A collector with indexer acknowledgment reports *indexed*, one without it *accepted*.
+  Syslog confirms nothing, and data can be lost when a connection drops: health shows **Not confirmed**.
+* **Restart and outage.** The stored log is the buffer. A batch is sent again until it is taken, and none
+  is skipped. A new URL receives the log from its first event.
+* **Duplicates.** A batch can arrive twice. Each record carries `event_id`, `sequence` and `event_hash`;
+  deduplicate on `event_id` in the SIEM.
+* **Not sent:** command text, arguments, prompts, replies, error text, intent and free-text reasons.
+  Sent: who (including email), agent, session, program, action, decision, grant and policy version.
+* **Resources** are sent only for events the control plane or a gateway wrote, without query or user info.
+  A secret inside a URL path is not detected. Workstation events carry no resource, because a workstation
+  builds it from command arguments. A workstation's program is sent only as a plain name, without its
+  directory.
+* **Failures** show in Settings > Health, on each call, on Home and in the server log. They never block a request.
+
 ---
 
 ## 4. `bapdashboard` CLI Reference
@@ -774,19 +803,31 @@ bapgateway serve [flags]       # Run in foreground (alias for 'start --foregroun
 bapgateway version             # Display version and build info
 bapgateway import-openapi -url URL -token-env VAR [-name NAME] [-out apis.json] openapi.json
                                # Write an --apis file from an OpenAPI or Swagger 2 JSON document
+bapgateway secret set NAME     # Save an API's secret on this machine; the value is read from standard input
 ```
+
+Run `secret set` as the account the gateway runs as. The folder is `BAP_GATEWAY_SECRETS_DIR`, or `secrets`
+in the gateway's state folder, and only that account can read it. An environment variable named `NAME`
+wins over the saved file.
 
 ### 5.2 Flags & Options for `start` / `serve`
 
 | Flag | Default | Description |
 |---|---|---|
 | `--port <p>` | `9090` / `$BAP_GATEWAY_PORT` | Port for Gateway PEP server. |
+| `--mode prod\|dev` | `prod` | `dev` relaxes only the TLS rules, for container networks on a test machine: plain HTTP on any listener and public URL. Audience and public URL are still required. |
+| `--host <ip>` | All interfaces | In `prod`, plain HTTP requires a loopback IP. Other listeners need `--tls-cert` and `--tls-key`. |
+| `--audience <id>` | `$BAP_GATEWAY_AUDIENCE` | Required and unique to the gateway. Set the same `BAP_GRANT_AUDIENCE` on the control plane. The shared default is refused. |
+| `--public-url <origin>` | `$BAP_GATEWAY_PUBLIC_URL` | Required. Use HTTPS except for local loopback HTTP. |
+| `--demo` | Off | Mount the sample finance and banking handlers. |
 | `--detach`, `-d` | `false` | Run as detached background daemon. |
 | `--foreground`, `--fg` | `false` | Run the gateway in the foreground. |
 | `--controlplane <url>` | `http://localhost:8080` | BAP Control Plane base URL. |
 | `--secret <key>` | *(empty)* | HMAC secret key for offline JWT verification. |
 | `--consume` | `true` | Atomically consume single-use task grants via control plane on egress. With `false`, each gateway process accepts a grant once. |
 | `--apis <file>` | `$BAP_GATEWAY_APIS` | JSON file of APIs to protect: backend URL, the env var holding its token, and which method and path patterns are which action. Unmatched requests are refused. Cannot be combined with `--backend-url`. See [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md). |
+
+The control plane keeps its admin token (`.bap-admin-token`), policy signing key and TLS pair in `bap/controlplane/private` under the OS configuration directory (`%APPDATA%` on Windows), never in the working folder. To turn grant rules on for an existing production install, set `BAP_ENFORCE_GRANT_RULES=true`. To run with them off for a while, sign an exception with `bapcontrolplane rules-exception --key <file> --until <RFC3339>`.
 
 Set `BAP_GATEWAY_TOKEN` to the same value on the gateway and the control plane. Without it, or the administrator token, every grant consumption is refused.
 

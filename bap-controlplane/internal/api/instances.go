@@ -197,7 +197,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.instances.Usable(inst.ID) {
-		s.recordAgentCall(inst, req.Action, req.Resource, "Instance, or an ancestor of it, is revoked")
+		s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, "Instance, or an ancestor of it, is revoked", nil)
 		writeError(w, http.StatusForbidden, "Instance, or an ancestor of it, is revoked")
 		return
 	}
@@ -207,7 +207,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reason := s.grantRuleRefusal(inst, req.Action, req.Resource); reason != "" {
-		s.recordAgentCall(inst, req.Action, req.Resource, reason)
+		s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, reason, nil)
 		writeError(w, http.StatusForbidden, reason)
 		return
 	}
@@ -218,6 +218,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	use := s.accessFor(inst, req.Action, req.Resource)
 	resp, st, m := s.issueGrant(r, &scoped, acquire, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance), authz.NotAfter(use.until))
 	if st != http.StatusOK {
+		s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, firstNonEmpty(m, "the grant was not issued"), nil)
 		if m == "" {
 			return
 		}
@@ -232,7 +233,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	s.instances.RecordGrant(inst.ID, resp.GrantID, resp.ExpiresAt)
 	s.auditAccessGrant(use, inst.ID, resp.GrantID)
-	s.recordAgentCall(inst, req.Action, req.Resource, "")
+	s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, "", &resp)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"grant": resp, "instance_id": inst.ID, "assurance": inst.Assurance,
 	})
@@ -342,6 +343,9 @@ func (s *Server) handleRevokeInstance(w http.ResponseWriter, r *http.Request) {
 	var revokedGrants []string
 	for _, g := range grants {
 		revokedGrants = append(revokedGrants, s.minter.RevokeGrant(g, reason)...)
+	}
+	if len(revokedGrants) > 0 {
+		s.recordRevocation(r, revokedGrants, reason)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance_id": req.InstanceID, "revoked_instances": revoked, "revoked_grants": revokedGrants, "status": "revoked",

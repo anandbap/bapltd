@@ -24,6 +24,9 @@ import unittest
 import urllib.error
 import urllib.request
 
+from _presenter import host_proof_headers, new_presenter_key
+from session_owner import record_empty_pin_baseline
+
 
 # These exercise grant policy through the legacy host-key flow, which a production-mode control plane
 # now refuses by default. Opt in explicitly; identity behaviour is covered by scripts/identity_demo.py.
@@ -40,7 +43,8 @@ CP_URL = f"http://127.0.0.1:{CP_PORT}"
 
 
 ADMIN_ONLY_PATHS = (
-    "/api/v1/audit/notarizations", "/api/v1/audit/worm/manifests", "/api/v1/audit/export/siem",
+    "/api/v1/audit/export",
+    "/api/v1/policies/cedar/validate",
 )
 
 
@@ -67,7 +71,7 @@ def http_req(url, method="GET", data=None, headers=None, retries=2):
             body_bytes = data
 
     for attempt in range(retries):
-        req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method)
+        req = urllib.request.Request(url, data=body_bytes, headers=host_proof_headers(method, url, hdrs), method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 raw = resp.read()
@@ -110,6 +114,8 @@ class TestE2EFullMissionLifecycle(unittest.TestCase):
             os.path.expanduser("~/.bapstate/policy"),
         ) if not os.path.exists(p)]
         cls.tmp_dir = tempfile.mkdtemp(prefix="bap_e2e_")
+        # Syncing the server's policy makes this a managed machine, which must have a pin record.
+        record_empty_pin_baseline(os.environ["BAP_STATE_DIR"])
         cls._prev_zsp = os.environ.get("BAP_ZSP")
         os.environ["BAP_ZSP"] = "off"
         db_path = os.path.join(cls.tmp_dir, "e2e-lifecycle.db")
@@ -202,7 +208,7 @@ class TestE2EFullMissionLifecycle(unittest.TestCase):
             "agent_name": "E2EFinancialReconciler",
             "hostname": "workstation-alice",
             "binary_hash": self.binary_hash,
-            "public_key": "e2e-ed25519-public-key-sample",
+            "public_key": new_presenter_key()[1],
             "spiffe_id": f"spiffe://bap.internal/agent/{TestE2EFullMissionLifecycle.agent_id}",
         }
         status, reg_resp, _ = http_req(
@@ -415,8 +421,8 @@ when {
         self.assertIn("unpresented_grants", report)
         self.assertIn("unconfirmed_executions", report)
 
-    def test_09_cloud_kms_audit_notarization_and_worm_storage(self):
-        """Stage 9: RFC 3161 Cloud KMS audit leaf notarization and 7-year WORM export (Epic 13)."""
+    def test_09_audit_export(self):
+        """Stage 9: the audit log can be downloaded."""
         headers = {"X-BAP-Admin-Token": TEST_ADMIN_TOKEN}
 
         # Ingest an audit event to populate chain
@@ -432,45 +438,13 @@ when {
         }]
         http_req(f"{CP_URL}/api/v1/audit/ingest", method="POST", data=ev)
 
-        # 1. Trigger Cloud KMS / RFC 3161 Notarization
-        status, receipt, _ = http_req(
-            f"{CP_URL}/api/v1/audit/notarize",
-            method="POST",
-            data={"provider": "aws"},
-            headers=headers,
-        )
-        self.assertEqual(status, 200)
-        self.assertIn("receipt_id", receipt)
-        self.assertEqual(receipt.get("status"), "NOTARIZED")
-        self.assertTrue(len(receipt.get("signature", "")) > 10)
-        self.assertTrue(len(receipt.get("tsa_serial_number", "")) > 4)
-
-        # Query notarizations
-        status, list_not, _ = http_req(f"{CP_URL}/api/v1/audit/notarizations")
-        self.assertEqual(status, 200)
-        self.assertTrue(list_not.get("count", 0) >= 1)
-
-        # 2. Export WORM archive with 7-year compliance lock
-        status, manifest, _ = http_req(
-            f"{CP_URL}/api/v1/audit/worm/export",
-            method="POST",
-            data={
-                "bucket": "s3://bap-compliance-vault",
-                "prefix": "2026/e2e",
-                "retention_years": 7,
-            },
-            headers=headers,
-        )
-        self.assertEqual(status, 200)
-        self.assertIn("archive_id", manifest)
-        self.assertEqual(manifest.get("status"), "LOCKED")
-        self.assertEqual(manifest.get("retention_mode"), "COMPLIANCE")
-        self.assertTrue(manifest.get("legal_hold"))
-
-        # Query WORM manifests
-        status, list_worm, _ = http_req(f"{CP_URL}/api/v1/audit/worm/manifests")
-        self.assertEqual(status, 200)
-        self.assertTrue(list_worm.get("count", 0) >= 1)
+        # The export is JSON lines, so it is read as text: a manifest, then the events.
+        req = urllib.request.Request(f"{CP_URL}/api/v1/audit/export", headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            lines = resp.read().decode("utf-8").splitlines()
+        manifest = json.loads(lines[0])
+        self.assertEqual(manifest.get("bap_audit_export"), 1)
+        self.assertEqual(manifest.get("count"), len(lines) - 1)
 
     def test_10_end_to_end_investigation_timeline(self):
         """Stage 10: Reconstruct full causal timeline for remediated proposal (BAP-459)."""
@@ -507,7 +481,7 @@ when {
         fake_token = "ghp_77776666555544443333222211110000aaaa"
         cmd_redact = f'"{BAPEDGE_BIN}" exec --server {CP_URL} --source e2e-agent --session-id {session_id} --json "echo Secret: {fake_token}"'
         proc_redact = subprocess.run(cmd_redact, shell=True, capture_output=True, text=True, cwd=WORKSPACE_ROOT)
-        self.assertEqual(proc_redact.returncode, 0)
+        self.assertEqual(proc_redact.returncode, 0, proc_redact.stdout + proc_redact.stderr)
         res_redact = json.loads(proc_redact.stdout)
         self.assertIn("[BAP_REDACTED_GITHUB_TOKEN]", res_redact.get("output", ""))
         self.assertNotIn(fake_token, res_redact.get("output", ""))
@@ -519,7 +493,7 @@ when {
         # 1. Verify process tree ancestry in execution receipt
         cmd_proc = f'"{BAPEDGE_BIN}" exec --server {CP_URL} --source e2e-agent --session-id {session_id} --json "git --version"'
         proc_proc = subprocess.run(cmd_proc, shell=True, capture_output=True, text=True, cwd=WORKSPACE_ROOT)
-        self.assertEqual(proc_proc.returncode, 0)
+        self.assertEqual(proc_proc.returncode, 0, proc_proc.stdout + proc_proc.stderr)
         res_proc = json.loads(proc_proc.stdout)
         receipt = res_proc.get("receipt", {})
         self.assertIsNotNone(receipt)

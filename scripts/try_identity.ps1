@@ -109,7 +109,7 @@ while True:
 
     ""
     "Ready."
-    "  Admin page:   $cp/agents"
+    "  Admin page:   $cp/dashboard/#agents"
     "  Admin token:  $token"
     "  Next:         run  .\scripts\try_identity.ps1 agent"
     "                Approval is required: that first run is refused and files a request."

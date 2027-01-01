@@ -49,4 +49,4 @@ ENV BAP_DB_PATH=/app/bap-controlplane.db
 EXPOSE 8080
 
 ENTRYPOINT ["/app/bapcontrolplane"]
-CMD ["start"]
+CMD ["start", "--policy", "/app/bap-edge/policy.cedar"]

@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BAP</title>
+<link rel="icon" href="/dashboard/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/dashboard/console.css">
+</head>
+<body>
+<div class="app">
+<div class="side" id="side">
+  <div class="brand"><img src="/dashboard/logo.svg" alt="">BAP<button type="button" class="btn" id="menuToggle" aria-controls="menu" aria-expanded="false">Menu</button></div>
+  <nav id="menu" aria-label="Sections"></nav>
+</div>
+<main class="wrap">
+  <header>
+    <h1 id="heading">Console</h1>
+    <a href="/admin/signin" id="providerSignIn" hidden>Sign in with your identity provider</a>
+    <button type="button" class="btn" id="signout" hidden>Sign out</button>
+  </header>
+  <nav id="submenu" aria-label="Pages"></nav>
+  <form id="signin" hidden>
+    <input type="password" id="adminToken" placeholder="Admin token" autocomplete="off" aria-label="Admin token">
+    <button type="submit">Sign in</button>
+  </form>
+  <div class="notice" id="notice" hidden></div>
+
+  <div id="registry" data-view="agents/programs agents/instances access policies/roles policies/rules settings/enrollment settings/passkeys settings/network" data-admin-control hidden>
+    <div id="errorbar" role="alert" hidden><span id="error"></span><button type="button" id="errorclose">Dismiss</button></div>
+    <div class="head"><h2 class="title" id="title"></h2><span id="hint" class="sub"></span><span class="actions"><span id="mode" class="badge"></span><button type="button" id="toggle"></button></span></div>
+    <div id="listing" style="display:contents">
+      <div class="bar">
+        <div id="tabs" class="tabs" role="tablist"></div>
+        <input id="search" type="search" placeholder="Search" aria-label="Search this list">
+        <label id="monthsbox">Approve or renew for <select id="months">
+          <option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="9">9 months</option><option value="12" selected>12 months</option>
+        </select></label>
+        <span id="bulk"></span>
+      </div>
+      <div class="split">
+        <div class="tablebox" id="tablebox">
+          <table><thead id="thead"></thead><tbody id="tbody"></tbody></table>
+          <div id="empty" class="empty"></div>
+        </div>
+        <aside id="drawer" hidden></aside>
+      </div>
+      <div class="foot"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button><span id="pageinfo" class="sub"></span></div>
+    </div>
+
+    <div class="panels">
+      <div data-for="programs" hidden>
+        <details>
+          <summary>Import a scan</summary>
+          <p class="sub">Paste what <code>bapedge identity scan &lt;folder&gt;</code> prints. Nothing is approved until you choose files and approve them. Batch files can never be agents.</p>
+          <form id="scanform" class="add">
+            <textarea id="scanjson" rows="4" aria-label="Scan output" required></textarea>
+            <input id="scanrole" placeholder="Role name for the chosen files" required>
+            <button>Show files</button>
+          </form>
+          <div id="scanlist"></div>
+          <p><button type="button" id="scanadd" class="primary" hidden>Approve chosen files</button></p>
+        </details>
+        <details>
+          <summary>Add a program</summary>
+          <p class="sub">A native program cannot ask. Add it here with what <code>bapedge identity fingerprint</code> prints. It is approved for the months chosen above.</p>
+          <form id="addprogram" class="add">
+            <input id="programrole" placeholder="Role name" required>
+            <input id="programpath" placeholder="Program path" size="34" required>
+            <input id="programhash" placeholder="Fingerprint (64 characters)" size="66" pattern="[0-9a-fA-F]{64}" required>
+            <input id="programenv" placeholder="Variables it may have, e.g. ANTHROPIC_API_KEY" size="44">
+            <button class="primary">Add program</button>
+          </form>
+        </details>
+      </div>
+      <div data-for="passkeys" class="card" hidden>
+        <strong>How approvals are given</strong>
+        <p class="sub">The Realm and Enclave policy says which actions need a passkey. Confirm your own passkey so that you can approve them.</p>
+      </div>
+      <div data-for="roles" class="card" hidden>
+        <strong>Create or update a role</strong>
+        <form id="addrole" class="add">
+          <input id="rolename" placeholder="Role name, e.g. planner" required>
+          <select id="rolehost" aria-label="Who may ask"></select>
+          <select id="roleparent" aria-label="Parent role"></select>
+          <select id="rolemonths" aria-label="Role lasts">
+            <option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option>
+            <option value="9">9 months</option><option value="12" selected>12 months</option>
+          </select>
+          <button class="primary">Create or update role</button>
+        </form>
+      </div>
+      <div data-for="rules" class="card" hidden>
+        <strong>Add a rule</strong>
+        <form id="addrule" class="add">
+          <select id="rulerole" aria-label="Role" required></select>
+          <input id="ruleaction" placeholder="Action, e.g. GET" required>
+          <input id="ruleresource" placeholder="Resource, e.g. /orders/*" required>
+          <select id="rulemonths" aria-label="Rule lasts">
+            <option value="1" selected>1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="9">9 months</option><option value="12">12 months</option>
+          </select>
+          <button>Add rule</button>
+        </form>
+      </div>
+    </div>
+
+    <div data-for="enroll" class="panels" hidden>
+      <div class="card">
+        <strong>Issue an enrollment code</strong>
+        <p class="sub">The code enrolls one laptop under this person's email, once. It is shown only here.</p>
+        <form id="enrollform" class="add">
+          <input id="enrollemail" type="email" placeholder="Person's email" aria-label="Person's email" size="34" required>
+          <select id="enrollminutes" aria-label="Code is valid for">
+            <option value="15">valid 15 minutes</option><option value="60" selected>valid 1 hour</option><option value="1440">valid 24 hours</option>
+          </select>
+          <button class="primary">Issue code</button>
+        </form>
+        <div id="enrollresult" role="status"></div>
+      </div>
+    </div>
+
+    <div data-for="settings" class="panels" hidden>
+      <div class="card">
+        <strong>Trusted network</strong>
+        <p class="sub">IT secures the laptops on your network, so a laptop on it can be trusted to enroll and ask. Until device certificates (mTLS) are in place, this is the check.</p>
+        <p><label><input type="checkbox" id="neton"> Refuse workstations that are not on these networks</label></p>
+        <form id="netform" class="add">
+          <input id="nets" placeholder="Networks, e.g. 10.0.0.0/8, 172.16.0.0/12" aria-label="Trusted networks" size="34">
+          <input id="proxies" placeholder="Load balancers in front, e.g. 10.9.0.5" aria-label="Load balancer addresses" size="30">
+          <button class="primary">Save network</button>
+        </form>
+        <p class="sub">Name your load balancers only if one sits in front of this server (Render does). It is the only thing whose "forwarded for" is believed.</p>
+      </div>
+    </div>
+  </div>
+
+  <div data-view="home" hidden>
+    <section class="panel"><h2>Needs me</h2><div id="homeWaiting"></div></section>
+    <section class="panel"><h2>Stopped</h2><div id="homeStopped"></div></section>
+    <section class="panel"><h2>Not covered</h2><div id="homeNotCovered"></div></section>
+    <p><a href="#freeze">Freeze or unfreeze agents</a></p>
+    <section class="panel"><h2>Refused recently</h2><div id="homeRefusals"></div></section>
+    <section class="panel"><h2>Coverage</h2><div class="scroll" id="homeCoverage"></div></section>
+    <section class="panel"><h2>The six steps</h2><div id="homeSteps"></div></section>
+  </div>
+
+  <section class="panel" data-view="freeze" hidden><h2>Fleet freeze</h2><div id="homeFreeze"></div></section>
+
+  <div id="inboxBody" data-view="inbox" hidden></div>
+  <div id="addApiBody" data-view="setup/add-api" hidden></div>
+  <div id="setupBody" data-view="setup/limits setup/tasks setup/gateways setup/mcp setup/agents" hidden></div>
+
+  <div id="assurance" data-view="assurance" hidden></div>
+
+  <div data-view="activity" hidden>
+    <form id="filters">
+      <select name="outcome" aria-label="Outcome">
+        <option value="">Any outcome</option><option value="allowed">Allowed</option><option value="refused">Refused</option>
+        <option value="granted_unused">Granted, not used</option><option value="approval_pending">Waiting for approval</option>
+        <option value="audit_only">Ran in audit mode</option><option value="failed">Failed</option><option value="unclassified">Not evaluated</option>
+      </select>
+      <input name="agent" placeholder="Agent" aria-label="Agent">
+      <input name="person" placeholder="Person" aria-label="Person">
+      <input name="resource" placeholder="Resource" aria-label="Resource">
+      <input name="session" placeholder="Session" aria-label="Session">
+      <button type="submit">Filter</button>
+    </form>
+    <div id="list"></div>
+  </div>
+
+  <div class="scroll" id="sessionsList" data-view="activity/sessions" hidden></div>
+
+  <div data-view="activity/review" hidden>
+    <form id="reviewForm">
+      <label>Window <select id="reviewSince"><option value="24h" selected>Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option></select></label>
+      <button type="submit">Review</button>
+    </form>
+    <div class="scroll" id="reviewBody"></div>
+  </div>
+
+  <div data-view="activity/events" hidden>
+    <section class="panel">
+      <h2>Events</h2>
+      <p class="cov-note">Registrations, heartbeats, syncs, refusals and admin changes. Identical events within 5 minutes share a row. Kept in memory: a control plane restart empties this list.</p>
+      <div id="evLocked"><p>Verify your admin token to see events.</p><button class="btn" id="evUnlock" type="button">Sign in as admin</button></div>
+      <div id="evWorkspace" hidden>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0">
+          <label>Show <select id="evKind"><option value="">All events</option><option value="heartbeat">Heartbeats</option><option value="policy_sync">Policy syncs</option><option value="check_in">Audit check-ins</option><option value="sweep">Audit sweeps</option><option value="register">Registrations</option><option value="instance">Agent instances</option><option value="deregister">Sign-outs</option><option value="refused">Refused</option><option value="admin">Admin changes</option></select></label>
+          <input id="evSearch" type="search" placeholder="Filter by machine, user or detail...">
+          <span id="evStatus" role="status" class="facts">Not loaded.</span>
+        </div>
+        <div class="reg-table-wrap">
+          <table class="cov">
+            <thead><tr><th>Last seen</th><th>Event</th><th>Machine</th><th>Detail</th><th>Times</th></tr></thead>
+            <tbody id="evRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <section class="panel"><h2>Risky actions</h2><div class="scroll" id="riskyBody"></div></section>
+  </div>
+
+  <div data-view="agents/machines" hidden>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+      <label>Show <select id="machineFilter"><option value="all">All</option><option value="online">Online</option><option value="offline">Offline</option><option value="frozen">Frozen</option></select></label>
+      <input id="machineSearch" type="search" placeholder="Search machines" aria-label="Search machines">
+    </div>
+    <div class="scroll" id="machineRows"></div>
+    <section class="panel">
+      <h2>Record sync</h2>
+      <p class="cov-note">Whether each machine's record has reached the control plane.</p>
+      <button class="btn" id="syncAll" type="button" data-admin-control hidden>Request sync from all</button>
+      <p id="syncMsg" role="status" class="facts"></p>
+      <div class="scroll" id="syncBody"></div>
+    </section>
+  </div>
+
+  <div data-view="agents/discovery" hidden>
+    <p class="cov-note">Configured MCP servers, running agents and native MCP calls are separate observations. Tools outside reported scopes remain unknown.</p>
+    <section class="panel">
+      <p id="discoverySummary"></p><p id="discoveryStorage"></p>
+      <label>Workstation ID <input id="discoveryFilter_instance_id" placeholder="All workstations"></label>
+      <label>Evidence <select id="discoveryFilter_kind"><option value="">All</option><option value="mcp_config">Configured MCP</option><option value="agent_process">Running agent</option><option value="mcp_call">Native MCP invocation</option></select></label>
+      <label>Presence <select id="discoveryFilter_state"><option value="">All</option><option value="present">Present</option><option value="not_seen">Not seen in latest complete scope</option></select></label>
+      <button class="btn" id="discoveryRefresh" type="button">Refresh</button> <button class="btn" id="discoveryRescan" type="button" data-admin-control hidden>Request scan</button>
+      <p id="discoveryMessage" role="status">No discovery data loaded.</p><p id="discoveryCount"></p>
+      <div class="scroll"><table><thead><tr><th>Name</th><th>Workstation</th><th>Kind</th><th>Evidence</th><th>Presence</th><th>Review</th><th>Last seen</th><th>Details</th></tr></thead><tbody id="discoveryRows"></tbody></table></div>
+      <button class="link" id="discoveryMore" type="button" disabled>Load next 50</button>
+      <details><summary>Expected pilot workstations</summary><p id="pilotCoverageSummary">Pilot roster not loaded.</p><div id="pilotCoverageRows"></div><p>Check-ins describe registry liveness, not complete prompt or operation capture.</p></details>
+      <details><summary>Latest scan coverage (up to 100 workstations)</summary><div id="discoveryCoverage">No scan coverage loaded.</div></details>
+    </section>
+  </div>
+
+  <div class="scroll" id="tokensBody" data-view="access/tokens" hidden></div>
+  <div class="scroll" id="grantsBody" data-view="access/grants" hidden></div>
+  <div class="scroll" id="delegationBody" data-view="access/delegation" hidden></div>
+  <div class="scroll" id="resApis" data-view="resources/apis" hidden></div>
+  <div class="scroll" id="resDatabases" data-view="resources/databases" hidden></div>
+  <div class="scroll" id="resMcp" data-view="resources/mcp" hidden></div>
+  <div class="scroll" id="resCredentials" data-view="resources/credentials" hidden></div>
+  <div class="scroll" id="healthBody" data-view="settings/health" hidden></div>
+
+  <div id="viewAdmin" data-view="access/approvals policies/cedar settings/platform" hidden>
+    <div id="adminLocked"><p>Verify your admin token to manage policies and review requests.</p><button class="btn" id="adminUnlock" type="button">Sign in as admin</button></div>
+    <p id="adminModeNotice" role="status" hidden>Administration is available in Live mode.</p>
+    <div id="adminWorkspace" hidden>
+      <section class="panel" data-view="policies/cedar" aria-labelledby="spHeading" hidden>
+        <h2 id="spHeading">Sensitive paths</h2>
+        <p>An agent's change to these files needs a person. CI workflows, CI actions and CODEOWNERS are always included. Give a file, or a folder ending in /, relative to the project. Entries apply to every repository on every machine.</p>
+        <p><b>Before adding the first one, update BAP on every machine:</b> an older version rejects the signed policy and blocks all commands.</p>
+        <div id="spList"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+          <label>Path <input id="spPath" placeholder="deploy/prod.yml or infra/" style="width:260px"></label>
+          <button class="btn" id="spAdd" type="button">Add path</button>
+        </div>
+        <p id="spStatus" role="status" aria-live="polite">Not loaded.</p>
+      </section>
+      <section class="panel" data-view="settings/platform" aria-labelledby="promptHeading" hidden>
+        <h2 id="promptHeading">Prompt reporting</h2>
+        <p>Controls whether the text of user prompts is reported to this control plane. It applies to the whole fleet, is signed with the policy bundle, and reaches machines on their next policy sync. It cannot be changed from a workstation.</p>
+        <fieldset id="promptModeSet" style="border:0;padding:0;margin:0">
+          <legend style="position:absolute;left:-9999px">Prompt reporting mode</legend>
+          <label style="display:block;margin:6px 0"><input type="radio" name="promptMode" value="required" checked> <b>On for everyone</b> (default) &mdash; prompts are always reported; no local setting can turn it off.</label>
+          <label style="display:block;margin:6px 0"><input type="radio" name="promptMode" value="user_controlled"> <b>User controlled</b> &mdash; reported by default; users may opt out on their own machine.</label>
+          <label style="display:block;margin:6px 0"><input type="radio" name="promptMode" value="off"> <b>Off</b> &mdash; prompt text is withheld everywhere; only a hash and the classified intent are kept.</label>
+        </fieldset>
+        <button class="btn" id="promptSave" type="button">Save prompt reporting</button>
+        <p id="promptStatus" role="status" aria-live="polite">Not loaded.</p>
+      </section>
+      <section class="panel" data-view="policies/cedar" aria-labelledby="grantRulesHeading" hidden>
+        <h2 id="grantRulesHeading">Agent grant rules</h2>
+        <p>Which <b>type of agent</b> may be given a grant for which operation on which resource. Each rule expires; add it again to renew it. A rule can only narrow what the workstation's registration already permits. When rules are enforced, anything not listed is refused, including agent types not named here. Removing a rule revokes that agent type's grants at once. An agent states its own type when it registers.</p>
+        <label style="display:block;margin:6px 0"><input id="grEnforce" type="checkbox"> <b>Enforce these rules</b></label>
+        <div id="grList"></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin:8px 0">
+          <label>Agent type <input id="grAgent" placeholder="finance-agent"></label>
+          <label>Action <input id="grAction" placeholder="financial.records.read"></label>
+          <label>Resource <input id="grResource" placeholder="/api/v1/financial-records"></label>
+          <label>Lasts <select id="grMonths"><option value="1" selected>1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="9">9 months</option><option value="12">12 months</option></select></label>
+          <button class="btn" id="grAdd" type="button">Add rule</button>
+        </div>
+        <p id="grStatus" role="status" aria-live="polite">Not loaded.</p>
+      </section>
+      <section class="panel" data-view="settings/platform" aria-labelledby="writeApprovalHeading" hidden>
+        <h2 id="writeApprovalHeading">Degraded-write approval (ADR-011)</h2>
+        <p>Controls who may approve writes from uncontained sessions and whether unapproved degraded writes are refused. <a href="#inbox">Open the inbox</a>.</p>
+        <label style="display:block;margin:6px 0">Approver policy
+          <select id="waApprover">
+            <option value="other_person">Other person (default)</option>
+            <option value="requester_after_sign_in">Requester after sign-in</option>
+          </select>
+        </label>
+        <label style="display:block;margin:6px 0">Sign-in max age (seconds, 60–3600)
+          <input id="waMaxAge" type="number" min="60" max="3600" value="300" style="width:90px">
+        </label>
+        <label style="display:block;margin:6px 0"><input id="waEnforce" type="checkbox"> Refuse unapproved degraded writes</label>
+        <button class="btn" id="waSave" type="button">Save write approval</button>
+        <p id="waStatus" role="status" aria-live="polite">Not loaded.</p>
+      </section>
+      <section class="panel" data-view="access/approvals" aria-labelledby="approvalsHeading" hidden>
+        <h2 id="approvalsHeading">HITL approval inbox</h2>
+        <p>Control-plane step-up requests. Workstation-local ZSP requests are not synchronized to this inbox yet.</p>
+        <label>Reviewer email <input id="approvalReviewer" type="email" autocomplete="email" placeholder="you@company.com"></label>
+        <label>Approval lifetime <select id="approvalTTL"><option value="60">1 minute</option><option value="300" selected>5 minutes</option><option value="900">15 minutes</option></select></label>
+        <button class="btn" id="approvalsRefresh" type="button">Refresh inbox</button>
+        <p id="approvalsStatus" role="status" aria-live="polite">No requests loaded.</p>
+        <div id="approvalList"></div>
+      </section>
+      <section class="panel" data-view="policies/cedar" aria-labelledby="policyHeading" hidden>
+        <h2 id="policyHeading">Cedar policy studio</h2>
+        <p id="policyVersion">Current policy not loaded.</p>
+        <button class="btn" id="policyReload" type="button">Reload current policy</button>
+        <label style="display:block;margin-top:16px">Policy draft<textarea id="policyDraft" rows="16" spellcheck="false" style="display:block;width:100%;font-family:var(--mono);padding:12px"></textarea></label>
+        <details><summary>Policy schema</summary><label>Schema JSON<textarea id="policySchema" rows="8" spellcheck="false" style="display:block;width:100%;font-family:var(--mono)"></textarea></label></details>
+        <details><summary>Additional simulation scenarios</summary><p>Optional JSON array of scenarios with id, executable, full_command, args and escapes_workspace. Recorded commands are replayed separately, over the history window below.</p><label>Scenarios<textarea id="policyScenarios" rows="5" spellcheck="false" style="display:block;width:100%;font-family:var(--mono)">[]</textarea></label></details>
+        <p>Simulation evaluates Cedar rules against recorded commands. It does not verify operating-system sandbox containment.</p>
+        <label>History to replay <select id="policySince"><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="90d">Last 90 days</option></select></label>
+        <div class="btns"><button class="btn" id="policyValidate" type="button">Validate draft</button><button class="btn" id="policySimulate" type="button">Test against recent calls</button></div>
+        <pre id="policyResult" role="status" aria-live="polite"></pre>
+        <div id="policyReplay" aria-live="polite" style="overflow-wrap:anywhere"></div>
+        <label>Change reason <input id="policyReason" placeholder="Explain why this policy should change" style="width:100%"></label>
+        <p>Publishing needs a validated draft and a test of that same draft. A fleet freeze stays on.</p>
+        <button class="btn btn-primary" id="policyDeploy" type="button" disabled>Publish</button>
+      </section>
+      <section class="panel" data-view="policies/cedar" aria-labelledby="historyHeading" hidden>
+        <h2 id="historyHeading">Policy history</h2>
+        <div id="policyHistory"></div>
+      </section>
+    </div>
+  </div>
+
+  <div data-view="policies/layers" hidden>
+    <p class="cov-note">The level each control has for the Realm and each Enclave, who set it, and what a change would do. Nothing on this page saves.</p>
+    <div id="layLocked"><p>Sign in to see the policy layers.</p><button class="btn" id="layUnlock" type="button">Sign in as admin</button></div>
+    <div id="layWorkspace" hidden>
+      <p id="layStatus" role="status" aria-live="polite"></p>
+      <div style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start">
+        <nav aria-label="Realm and Enclaves" style="flex:0 0 200px">
+          <ul id="layTree" style="padding:0;margin:0"></ul>
+          <button class="btn" id="layRefresh" type="button">Refresh</button>
+        </nav>
+        <div style="flex:1 1 300px;min-width:0">
+          <h2 id="layHeading">Effective levels</h2>
+          <p><label>Machine <input id="layMachine" placeholder="asset id (optional)"></label>
+            <button class="btn" id="layMachineApply" type="button">Apply</button></p>
+          <div class="reg-table-wrap" id="layLevels"></div>
+          <h2>Exceptions</h2>
+          <div class="reg-table-wrap" id="layExceptions"></div>
+          <h2>What if</h2>
+          <form id="layWhatIf" style="align-items:center">
+            <label>Control <select id="layControl"></select></label>
+            <label>Change <select id="layTarget"></select></label>
+            <label>To <select id="layLevel"></select></label>
+            <button class="btn" type="submit">Try it</button>
+          </form>
+          <p id="layWhatIfStatus" role="status" aria-live="polite"></p>
+          <div class="reg-table-wrap" id="layProposed"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+</div>
+<dialog id="detail"><button type="button" id="close">Close</button><div id="panel"></div></dialog>
+<dialog id="histDialog" aria-labelledby="histTitle">
+  <button type="button" class="btn" id="histClose">Close</button>
+  <h2 id="histTitle">Session history</h2>
+  <p>Prompts are hidden. <button type="button" class="btn" id="histReveal">Reveal</button></p>
+  <pre id="histRevealed"></pre>
+  <div class="scroll" id="histBody" aria-live="polite"></div>
+</dialog>
+<dialog id="discoveryDrawer"><h2 id="discoveryEvidenceTitle"></h2><pre id="discoveryEvidenceBody"></pre><p>Acknowledgment or exception records a review decision; it does not enroll or protect a tool.</p><button type="button" id="discoveryAcknowledge" data-admin-control>Acknowledge</button><button type="button" id="discoveryException" data-admin-control>Time-limited exception</button><button type="button" id="discoveryReopen" data-admin-control>Reopen</button><button type="button" id="discoveryClose">Close</button></dialog>
+
+<script src="/dashboard/nav.js"></script>
+<script src="/dashboard/ui.js"></script>
+<script src="/dashboard/calls.js"></script>
+<script src="/dashboard/assurance.js"></script>
+<script src="/dashboard/sessions.js"></script>
+<script src="/dashboard/machines.js"></script>
+<script src="/dashboard/tokens.js"></script>
+<script src="/dashboard/resources.js"></script>
+<script src="/dashboard/grants.js"></script>
+<script src="/dashboard/health.js"></script>
+<script src="/dashboard/home.js"></script>
+<script src="/dashboard/freeze.js"></script>
+<script src="/dashboard/inbox.js"></script>
+<script src="/dashboard/setup.js"></script>
+<script src="/dashboard/add-api.js"></script>
+<script src="/dashboard/policy.js"></script>
+<script src="/dashboard/defense-live.js"></script>
+<script src="/dashboard/admin.js"></script>
+<script src="/dashboard/layers.js"></script>
+<script src="/dashboard/discovery.js"></script>
+<script src="/dashboard/v4.js"></script>
+<script src="/agents/app.js"></script>
+<script>BapShell.start();</script>
+</body>
+</html>

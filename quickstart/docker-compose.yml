@@ -35,6 +35,7 @@ services:
       BAP_SECRET_KEY: quickstart-only-signing-secret-do-not-deploy
       BAP_ADMIN_TOKEN: quickstart-admin-token
       BAP_GATEWAY_TOKEN: quickstart-gateway-token
+      BAP_GRANT_AUDIENCE: urn:bap:quickstart-gateway
       BAP_DB_PATH: /tmp/authority.db
       BAP_ISSUER_URL: http://localhost:8080
       BAP_OIDC_ISSUER_URL: http://localhost:8180/realms/bap
@@ -45,7 +46,9 @@ services:
 
   gateway:
     <<: *bap
-    command: bapgateway -port 8090 -controlplane http://keycloak:8080
+    command: >
+      bapgateway -mode dev -port 8090 -controlplane http://keycloak:8080
+      -audience urn:bap:quickstart-gateway -public-url http://localhost:8090
     environment:
       BAP_SECRET_KEY: quickstart-only-signing-secret-do-not-deploy
       BAP_GATEWAY_TOKEN: quickstart-gateway-token

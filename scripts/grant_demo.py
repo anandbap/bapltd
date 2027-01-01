@@ -50,6 +50,7 @@ except ImportError as exc:  # pragma: no cover
 EXE = ".exe" if os.name == "nt" else ""
 ADMIN_TOKEN = _instance.ADMIN_TOKEN = "demo-admin-token-0123456789abcdef"
 GATEWAY_TOKEN = "demo-gateway-token-0123456789abcdef"
+TELEMETRY_TOKEN = "demo-telemetry-token-0123456789abcdef"
 SECRET = "demo-signing-secret-0123456789abcdef"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 RECORDS = "/api/v1/financial-records"
@@ -192,8 +193,8 @@ def main():
 
         cp_port, gw_port = free_port(), free_port()
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
-        env = {**os.environ, "BAP_SECRET_KEY": SECRET, "BAP_ADMIN_TOKEN": ADMIN_TOKEN,
-               "BAP_GATEWAY_TOKEN": GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
+        env = {**os.environ, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": SECRET, "BAP_ADMIN_TOKEN": ADMIN_TOKEN,
+               "BAP_GATEWAY_TOKEN": GATEWAY_TOKEN, "BAP_TELEMETRY_TOKEN": TELEMETRY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
         print(c("1", "BAP standards-based grants: local sandbox"))
         say(f"control plane (authorization server): {cp}")
@@ -207,7 +208,7 @@ def main():
         wait_healthy(cp + "/health", procs[0], "control plane", cp_log)
         say("control plane is up; starting gateway...")
         procs.append(subprocess.Popen(
-            [gw_bin, "-port", str(gw_port), "-controlplane", cp, "-consume=true"], env=env, cwd=tmp,
+            [gw_bin, "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw, "--demo", "-controlplane", cp, "-consume=true"], env=env, cwd=tmp,
             stdout=open(gw_log, "w"), stderr=subprocess.STDOUT))
         wait_healthy(gw + "/health", procs[1], "gateway", gw_log)
         say("both servers are healthy.")
@@ -268,7 +269,7 @@ def main():
         say("The agent says exactly what it wants to do (authorization_details), for which gateway")
         say("(resource = audience), and proves it holds its key (a DPoP proof on the token request).")
 
-        def exchange(resource="urn:bap:gateway", max_uses=1, signer=None, action="financial.records.read",
+        def exchange(resource=gw, max_uses=1, signer=None, action="financial.records.read",
                      identifier=RECORDS):
             details = [{"type": "urn:bap:operation:v1", "actions": [action],
                         "identifier": identifier, "limits": {"max_uses": max_uses}}]
@@ -281,7 +282,7 @@ def main():
         status, out = exchange()
         assert status == 200, out
         grant = out["access_token"]
-        show("request", {"grant_type": "token-exchange", "resource": "urn:bap:gateway",
+        show("request", {"grant_type": "token-exchange", "resource": gw,
                          "authorization_details": [{"type": "urn:bap:operation:v1",
                                                     "actions": ["financial.records.read"],
                                                     "identifier": RECORDS, "limits": {"max_uses": 1}}]})

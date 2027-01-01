@@ -36,7 +36,7 @@ CP_URL = f"http://127.0.0.1:{CP_PORT}"
 
 def http_req(url, method="GET", data=None, headers=None, retries=3):
     hdrs = dict(headers or {})
-    if "/api/v1/governance/proposals" in url or "/api/v1/governance/timeline/" in url:
+    if any(p in url for p in ("/api/v1/governance/proposals", "/api/v1/governance/timeline/", "/api/v1/governance/simulate")):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     if "Connection" not in hdrs:
         hdrs["Connection"] = "close"

@@ -53,14 +53,9 @@ def _find_bapedge():
 @pytest.fixture(scope="session", autouse=True)
 def setup_gateway_agent_credentials():
     creds_path = os.getenv("BAP_CREDENTIALS", os.path.expanduser("~/.ltd/credentials.json"))
-    admin_token = os.getenv("BAP_ADMIN_TOKEN", "")
-    token_file = os.path.join(root_dir, ".bap-admin-token")
-    if not admin_token and os.path.exists(token_file):
-        try:
-            with open(token_file, "r", encoding="utf-8") as tf:
-                admin_token = tf.read().strip()
-        except Exception:
-            pass
+    sys.path.insert(0, os.path.join(root_dir, "scripts"))
+    from admin_token import read_admin_token
+    admin_token = read_admin_token()
 
     tmp_dir = tempfile.mkdtemp(prefix="bap_test_creds_")
     auto_creds = os.path.join(tmp_dir, "credentials.json")

@@ -6,8 +6,12 @@ import (
 	"testing"
 )
 
-// A distribution build must not run a program that was written into the workspace.
-func TestFindBinaryIgnoresWorkspaceInDistributionBuilds(t *testing.T) {
+// A distribution build must not run a program that was written into the workspace, and a build that
+// says nothing is a distribution build (SEC-9).
+func TestCopilotReleaseBuildIgnoresWorkspaceBinary(t *testing.T) {
+	if AllowDevOverrides != "false" {
+		t.Fatalf("a build with no flag allows developer overrides: %q", AllowDevOverrides)
+	}
 	const name = "bap-fake-edge-for-test"
 	work := t.TempDir()
 	t.Setenv("PATH", t.TempDir())

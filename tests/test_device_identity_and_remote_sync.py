@@ -20,15 +20,12 @@ class TestDeviceIdentityAndRemoteSync(unittest.TestCase):
         self.assertIn("DeviceType", t_content)
         self.assertIn("IPAddress", t_content)
 
-    def test_v3_html_freeze_and_deregister_buttons(self):
-        v3_path = "bap-controlplane/internal/dashboardui/web/v3.html"
-        with open(v3_path, "r", encoding="utf-8") as f:
-            v3_content = f.read()
-        self.assertIn('data-action="freeze"', v3_content)
-        self.assertIn('data-action="unfreeze"', v3_content)
-        self.assertIn('data-action="deregister"', v3_content)
-        self.assertIn('devIcon', v3_content)
-        self.assertIn('.btn-action-sm.freeze', v3_content)
+    def test_console_freeze_and_deregister_buttons(self):
+        with open("bap-controlplane/internal/dashboardui/web/machines.js", "r", encoding="utf-8") as f:
+            machines = f.read()
+        self.assertIn("['freeze', 'Freeze']", machines)
+        self.assertIn("['unfreeze', 'Unfreeze']", machines)
+        self.assertIn('data-action="deregister"', machines)
 
     def test_login_uses_verified_token_provider(self):
         login_path = "bap-edge/cmd/login.go"

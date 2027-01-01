@@ -8,13 +8,13 @@ version = "0.1.0"
 description = "Zero-dependency Python SDK for Bounded Authority Plane (BAP) AI Agent Governance"
 readme = "README.md"
 requires-python = ">=3.8"
-license = {text = "Proprietary / Enterprise Confidential"}
+license = {text = "BUSL-1.1"}
 authors = [
     {name = "Enterprise Security Architecture Team"}
 ]
 keywords = ["bap", "ai-safety", "security", "spiffe", "agent-governance", "zero-trust"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Information Technology",
     "Programming Language :: Python :: 3",
@@ -29,8 +29,8 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-"Homepage" = "https://github.com/anandnomura/bapltd"
-"Documentation" = "https://github.com/anandnomura/bapltd/blob/main/python-agent/README.md"
+"Homepage" = "https://github.com/anandbap/bapltd"
+"Documentation" = "https://github.com/anandbap/bapltd/blob/main/python-agent/README.md"
 
 [tool.setuptools.packages.find]
 where = ["."]

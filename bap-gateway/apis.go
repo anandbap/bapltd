@@ -23,9 +23,10 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path"
 	"sort"
 	"strings"
+
+	"bap-layers/openapi"
 )
 
 type apiConfig struct {
@@ -36,6 +37,8 @@ type apiConfig struct {
 	// TokenHeader is the header it is sent in. Default: Authorization, as "Bearer <token>".
 	TokenHeader string              `json:"token_header,omitempty"`
 	Actions     map[string][]string `json:"actions"`
+	// Fields names, per action, the body fields the control plane compares with its call rules.
+	Fields map[string][]string `json:"fields,omitempty"`
 }
 
 type apiRoute struct {
@@ -44,16 +47,22 @@ type apiRoute struct {
 	method   string
 	segments []string
 	proxy    http.Handler
+	fields   []string
+	// off says why this route cannot serve, or is empty.
+	off string
 }
 
-type apiTable struct {
+// apiSet is one version of the protected APIs.
+type apiSet struct {
 	routes []apiRoute
+	// configs is what was loaded, for the report to the control plane.
+	configs []apiConfig
 }
 
 // Paths the gateway serves itself. A configured pattern may not reach into them.
-var reservedAPIPrefixes = []string{"api", "aws", "egress", "health", ".well-known"}
+var reservedAPIPrefixes = openapi.Reserved
 
-func loadAPIs(file string, getenv func(string) string) (*apiTable, error) {
+func loadAPIs(file string, getenv func(string) string) (*apiSet, error) {
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("apis: %w", err)
@@ -69,102 +78,82 @@ func loadAPIs(file string, getenv func(string) string) (*apiTable, error) {
 	if len(doc.APIs) == 0 {
 		return nil, fmt.Errorf("apis: %s defines no APIs", file)
 	}
-	t := &apiTable{}
+	t := &apiSet{}
 	for _, a := range doc.APIs {
-		if a.Name == "" || len(a.Actions) == 0 {
-			return nil, fmt.Errorf("apis: every API needs a name and at least one action")
-		}
-		target, err := url.Parse(a.URL)
-		if err != nil || target.Host == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" ||
-			(target.Path != "" && target.Path != "/") || (target.Scheme != "http" && target.Scheme != "https") {
-			return nil, fmt.Errorf("apis: %s: url must be an HTTP(S) origin without path, credentials or query", a.Name)
-		}
 		token := strings.TrimSpace(getenv(a.TokenEnv))
 		if a.TokenEnv == "" || token == "" {
 			return nil, fmt.Errorf("apis: %s: token_env must name an environment variable that holds the backend's credential", a.Name)
 		}
-		header, value := a.TokenHeader, token
-		if header == "" || strings.EqualFold(header, "Authorization") {
-			header, value = "Authorization", "Bearer "+token
-		}
-		proxy := apiProxy(target, header, value)
-		actions := make([]string, 0, len(a.Actions))
-		for action := range a.Actions {
-			actions = append(actions, action)
-		}
-		sort.Strings(actions)
-		for _, action := range actions {
-			if action == "" || strings.ContainsAny(action, "* \t") {
-				return nil, fmt.Errorf("apis: %s: invalid action name %q", a.Name, action)
-			}
-			for _, pattern := range a.Actions[action] {
-				route, err := parseAPIPattern(pattern)
-				if err != nil {
-					return nil, fmt.Errorf("apis: %s: %s: %w", a.Name, action, err)
-				}
-				route.api, route.action, route.proxy = a.Name, action, proxy
-				// Two patterns that can match one request would make the action depend on their order.
-				for _, other := range t.routes {
-					if route.overlaps(other) {
-						return nil, fmt.Errorf("apis: %q (%s) and %s /%s (%s) can match the same request",
-							pattern, action, other.method, strings.Join(other.segments, "/"), other.action)
-					}
-				}
-				t.routes = append(t.routes, route)
-			}
+		if err := t.add(a, token, ""); err != nil {
+			return nil, err
 		}
 	}
 	return t, nil
 }
 
+// add checks one API and takes all of its routes, or none. off, when set, is why it cannot serve.
+func (t *apiSet) add(a apiConfig, token, off string) error {
+	if a.Name == "" || len(a.Actions) == 0 {
+		return fmt.Errorf("apis: every API needs a name and at least one action")
+	}
+	target, err := url.Parse(a.URL)
+	if err != nil || target.Host == "" || target.User != nil || target.RawQuery != "" || target.Fragment != "" ||
+		(target.Path != "" && target.Path != "/") || (target.Scheme != "http" && target.Scheme != "https") {
+		return fmt.Errorf("apis: %s: url must be an HTTP(S) origin without path, credentials or query", a.Name)
+	}
+	header, value := a.TokenHeader, token
+	if header == "" || strings.EqualFold(header, "Authorization") {
+		header, value = "Authorization", "Bearer "+token
+	}
+	for action, names := range a.Fields {
+		if len(a.Actions[action]) == 0 || len(names) == 0 {
+			return fmt.Errorf("apis: %s: fields must name an action of this API and at least one field", a.Name)
+		}
+	}
+	proxy := apiProxy(target, header, value)
+	actions := make([]string, 0, len(a.Actions))
+	for action := range a.Actions {
+		actions = append(actions, action)
+	}
+	sort.Strings(actions)
+	routes := append([]apiRoute(nil), t.routes...)
+	for _, action := range actions {
+		if action == "" || strings.ContainsAny(action, "* \t") {
+			return fmt.Errorf("apis: %s: invalid action name %q", a.Name, action)
+		}
+		for _, pattern := range a.Actions[action] {
+			route, err := parseAPIPattern(pattern)
+			if err != nil {
+				return fmt.Errorf("apis: %s: %s: %w", a.Name, action, err)
+			}
+			route.api, route.action, route.proxy, route.fields, route.off = a.Name, action, proxy, a.Fields[action], off
+			// Two patterns that can match one request would make the action depend on their order.
+			for _, other := range routes {
+				if route.overlaps(other) {
+					return fmt.Errorf("apis: %q (%s) and %s /%s (%s) can match the same request",
+						pattern, action, other.method, strings.Join(other.segments, "/"), other.action)
+				}
+			}
+			routes = append(routes, route)
+		}
+	}
+	t.routes, t.configs = routes, append(t.configs, a)
+	return nil
+}
+
 func parseAPIPattern(pattern string) (apiRoute, error) {
-	method, p, ok := strings.Cut(strings.TrimSpace(pattern), " ")
-	p = strings.TrimSpace(p)
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-	default:
-		return apiRoute{}, fmt.Errorf(`pattern %q must look like "GET /orders/*"`, pattern)
-	}
-	if !ok || !canonicalAPIPath(p) || p == "/" {
-		return apiRoute{}, fmt.Errorf(`pattern %q must look like "GET /orders/*"`, pattern)
-	}
-	segments := strings.Split(p[1:], "/")
-	for _, s := range segments {
-		if s != "*" && strings.Contains(s, "*") {
-			return apiRoute{}, fmt.Errorf("pattern %q: * must be a whole path segment", pattern)
-		}
-	}
-	for _, reserved := range reservedAPIPrefixes {
-		if segments[0] == reserved || segments[0] == "*" {
-			return apiRoute{}, fmt.Errorf("pattern %q: the first segment must be a fixed name, and not one of %v", pattern, reservedAPIPrefixes)
-		}
-	}
-	return apiRoute{method: method, segments: segments}, nil
+	method, segments, err := openapi.ParsePattern(pattern)
+	return apiRoute{method: method, segments: segments}, err
 }
 
 func (r apiRoute) overlaps(o apiRoute) bool {
-	if r.method != o.method || len(r.segments) != len(o.segments) {
-		return false
-	}
-	for i, s := range r.segments {
-		if s != "*" && o.segments[i] != "*" && !strings.EqualFold(s, o.segments[i]) {
-			return false
-		}
-	}
-	return true
+	return openapi.Overlaps(r.method, r.segments, o.method, o.segments)
 }
 
-// canonicalAPIPath accepts only paths that the gateway and any backend will read the same way. The
-// action is decided from this string, so a spelling a backend might normalize differently (dot
-// segments, doubled slashes, encoded characters, backslashes, ";" parameters) is refused.
-func canonicalAPIPath(p string) bool {
-	if !strings.HasPrefix(p, "/") || path.Clean(p) != p {
-		return false
-	}
-	return !strings.ContainsAny(p, "%\\;?#") && strings.IndexFunc(p, func(c rune) bool { return c <= ' ' || c > '~' }) < 0
-}
+// canonicalAPIPath accepts only paths that the gateway and any backend will read the same way.
+func canonicalAPIPath(p string) bool { return openapi.CanonicalPath(p) }
 
-func (t *apiTable) match(method, escapedPath string) (apiRoute, bool) {
+func (t *apiSet) match(method, escapedPath string) (apiRoute, bool) {
 	if !canonicalAPIPath(escapedPath) || escapedPath == "/" {
 		return apiRoute{}, false
 	}
@@ -203,7 +192,7 @@ func apiProxy(target *url.URL, header, value string) http.Handler {
 }
 
 // mount serves the configured APIs, each behind pepGuard with the action its pattern names.
-func (t *apiTable) mount(mux *http.ServeMux, cfg GatewayConfig) {
+func (t *apiSet) mount(mux *http.ServeMux, cfg GatewayConfig) {
 	mux.HandleFunc("/.well-known/bap-operation", t.handleOperation)
 	mux.HandleFunc("/.well-known/bap-apis", t.handleList)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -216,14 +205,19 @@ func (t *apiTable) mount(mux *http.ServeMux, cfg GatewayConfig) {
 			})
 			return
 		}
+		if route.off != "" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": route.off})
+			return
+		}
 		routed := cfg
 		routed.Derive = func(string, string) (string, string) { return route.action, r.URL.EscapedPath() }
+		routed.Fields = route.fields
 		pepGuard(routed, route.proxy.ServeHTTP)(w, r)
 	})
 }
 
 // handleOperation tells a client which grant a request will need. It decides nothing.
-func (t *apiTable) handleOperation(w http.ResponseWriter, r *http.Request) {
+func (t *apiSet) handleOperation(w http.ResponseWriter, r *http.Request) {
 	method := strings.ToUpper(r.URL.Query().Get("method"))
 	p, query, hasQuery := strings.Cut(r.URL.Query().Get("path"), "?")
 	route, ok := t.match(method, p)
@@ -239,7 +233,7 @@ func (t *apiTable) handleOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleList names the protected operations, without backend addresses, so an agent can be told what exists.
-func (t *apiTable) handleList(w http.ResponseWriter, r *http.Request) {
+func (t *apiSet) handleList(w http.ResponseWriter, r *http.Request) {
 	type op struct {
 		API    string `json:"api"`
 		Action string `json:"action"`

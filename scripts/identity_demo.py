@@ -170,7 +170,7 @@ def main():
 
         cp_port, gw_port = free_port(), free_port()
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
-        env = {**os.environ, "BAP_SECRET_KEY": SECRET, "BAP_ADMIN_TOKEN": ADMIN_TOKEN,
+        env = {**os.environ, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": SECRET, "BAP_ADMIN_TOKEN": ADMIN_TOKEN,
                "BAP_GATEWAY_TOKEN": GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
         print(c("1", "BAP identity conformance (instance grants only)"))
@@ -180,7 +180,7 @@ def main():
              "-db", os.path.join(tmp, "cp.db")], env=env, cwd=tmp, stdout=open(cp_log, "w"), stderr=subprocess.STDOUT))
         wait_healthy(cp + "/health", procs[0], "control plane", cp_log)
         procs.append(subprocess.Popen(
-            [gw_bin, "-port", str(gw_port), "-controlplane", cp, "-consume=true"], env=env, cwd=tmp,
+            [gw_bin, "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw, "--demo", "-controlplane", cp, "-consume=true"], env=env, cwd=tmp,
             stdout=open(gw_log, "w"), stderr=subprocess.STDOUT))
         wait_healthy(gw + "/health", procs[1], "gateway", gw_log)
 
@@ -208,7 +208,7 @@ def main():
             json.dump({"kty": "OKP", "crv": "Ed25519", "x": public_jwk(key)["x"], "d": b64u(seed),
                        "created": "2026-01-01T00:00:00Z"}, fh)
 
-        def exchange(session_id, signer=None, resource="urn:bap:gateway", max_uses=1):
+        def exchange(session_id, signer=None, resource=gw, max_uses=1):
             details = [{"type": "urn:bap:operation:v1", "actions": ["financial.records.read"],
                         "identifier": RECORDS, "limits": {"max_uses": max_uses}}]
             return call(meta["token_endpoint"], "POST",
@@ -261,8 +261,8 @@ def main():
             body.update(fingerprint="demo-" + definition, program=definition, kind="script", request_approval=True)
             return call(reg_url, "POST", body, host_hdr if headers is None else headers)
 
-        def instance_grant(inst, ikey, session, proof_key=None, max_uses=3):
-            body = {"instance_id": inst["instance_id"], "binary_hash": "0" * 64, "session_id": session,
+        def instance_grant(inst, ikey, session, proof_key=None, max_uses=3, audience=gw):
+            body = {"audience": audience, "instance_id": inst["instance_id"], "binary_hash": "0" * 64, "session_id": session,
                     "action": "financial.records.read", "resource": RECORDS,
                     "constraints": {"max_uses": max_uses}}
             return call(igrant_url, "POST", body, {
@@ -384,12 +384,12 @@ def main():
             gw2 = f"http://127.0.0.1:{gw2_port}"
             gw2_log = os.path.join(tmp, "gateway2.log")
             procs.append(subprocess.Popen(
-                [gw_bin, "-port", str(gw2_port), "-controlplane", cp, "-consume=true", "-min-assurance", "process"],
+                [gw_bin, "-port", str(gw2_port), "--host", "127.0.0.1", "--public-url", gw2, "--audience", gw2, "--demo", "-controlplane", cp, "-consume=true", "-min-assurance", "process"],
                 env=env, cwd=tmp, stdout=open(gw2_log, "w"), stderr=subprocess.STDOUT))
             wait_healthy(gw2 + "/health", procs[-1], "gateway (min-assurance)", gw2_log)
             kl, publ = new_presenter_key()
             _, label_inst = register("claude-code", kl, publ)  # no claim: label
-            _, lg = instance_grant(label_inst, kl, "isess-L")
+            _, lg = instance_grant(label_inst, kl, "isess-L", audience=gw2)
             label_tok = lg["grant"]["token"]
 
             gw2_last = {}
@@ -399,12 +399,14 @@ def main():
                 gw2_last[tok] = body_
                 return st_
 
-            proc_ok = gw2_status(igrants[1], ikeys[1])
+            _, proc_grant = instance_grant(insts[1], ikeys[1], "isess-B", audience=gw2)
+            proc_token = proc_grant["grant"]["token"]
+            proc_ok = gw2_status(proc_token, ikeys[1])
             label_refused = gw2_status(label_tok, kl)
             record("T2", "P5", "resource can require a minimum assurance level",
                    PREVENTED if proc_ok == 200 and label_refused != 200 else EXPOSED,
                    f"gateway --min-assurance process: process-level instance HTTP {proc_ok}, "
-                   f"label-level instance HTTP {label_refused}; process-level reply: {jtxt(gw2_last.get(igrants[1]))}")
+                   f"label-level instance HTTP {label_refused}; process-level reply: {jtxt(gw2_last.get(proc_token))}")
 
             # revoking one instance takes its subtree with it and leaves siblings alone
             if child_ok:

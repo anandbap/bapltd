@@ -72,54 +72,29 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 	})
 
-	serveV3 := func(w http.ResponseWriter, r *http.Request) {
-		v3Data, err := fs.ReadFile(web, "v3.html")
-		if err != nil {
-			http.Error(w, "v3 asset unavailable", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(v3Data)
+	// There is one console. Its old addresses, and the old separate pages, lead to it.
+	for path, target := range map[string]string{
+		"/dashboard/v2": "/dashboard/", "/dashboard/v2/": "/dashboard/",
+		"/dashboard/v3": "/dashboard/", "/dashboard/v3/": "/dashboard/",
+		"/dashboard/v4": "/dashboard/", "/dashboard/v4/": "/dashboard/",
+		"/agents": "/dashboard/#agents", "/write-approvals": "/dashboard/#inbox",
+	} {
+		mux.Handle(path, http.RedirectHandler(target, http.StatusFound))
 	}
-
-	serveV2 := func(w http.ResponseWriter, r *http.Request) {
-		v2Data, err := fs.ReadFile(web, "v2.html")
-		if err != nil {
-			http.Error(w, "v2 asset unavailable", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(v2Data)
-	}
-
-	mux.HandleFunc("/dashboard/v3", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/dashboard/v3/", http.StatusTemporaryRedirect)
-	})
-	mux.HandleFunc("/dashboard/v3/", func(w http.ResponseWriter, r *http.Request) {
-		serveV3(w, r)
-	})
-	mux.HandleFunc("/dashboard/v2", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/dashboard/v2/", http.StatusTemporaryRedirect)
-	})
-	mux.HandleFunc("/dashboard/v2/", func(w http.ResponseWriter, r *http.Request) {
-		serveV2(w, r)
-	})
-	// The retired v1 addresses land on the current dashboard. The query is dropped: ?persona= would serve v2.
+	// The retired v1 addresses land on the console too.
 	for _, path := range []string{"/dashboard/v1", "/dashboard/v1/", "/dashboard/legacy", "/dashboard/legacy/"} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/dashboard/", http.StatusTemporaryRedirect)
-		})
+		mux.Handle(path, http.RedirectHandler("/dashboard/", http.StatusTemporaryRedirect))
 	}
 
 	mux.HandleFunc("/dashboard/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/dashboard/" {
-			if r.URL.Query().Get("persona") != "" || r.URL.Query().Get("v") == "v2" {
-				serveV2(w, r)
+			page, err := fs.ReadFile(web, "v4.html")
+			if err != nil {
+				http.Error(w, "console unavailable", http.StatusNotFound)
 				return
 			}
-			serveV3(w, r)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(page)
 			return
 		}
 		files.ServeHTTP(w, r)
@@ -148,8 +123,7 @@ func Handler(controlPlane *url.URL, transport http.RoundTripper, allowRemoteAdmi
 	// A sign-in made at the control plane is a cookie for the host, so this port receives it too.
 	mux.HandleFunc("/admin/me", guarded)
 	mux.HandleFunc("/admin/signout", guarded)
-	// The control plane serves the roles page; forward it so the dashboard's own port has it too.
-	mux.Handle("/agents", proxy)
+	// The console loads the roles screens' script from the control plane.
 	mux.Handle("/agents/app.js", proxy)
 	mux.HandleFunc("/dashboard-version", VersionHandler)
 	mux.HandleFunc("/dashboard-health", func(w http.ResponseWriter, _ *http.Request) {
@@ -176,6 +150,8 @@ func isAdminPath(path string) bool {
 	return path == "/admin/me" || path == "/api/v1/tenancy" || strings.HasPrefix(path, "/api/v1/tenancy/") ||
 		strings.HasPrefix(path, "/api/v1/control/") ||
 		strings.HasPrefix(path, "/api/v1/admin/") ||
+		strings.HasPrefix(path, "/api/v1/setup/") ||
+		path == "/api/v1/policy/history" || path == "/api/v1/policy/restore" ||
 		path == "/api/v1/sessions/reset" ||
 		path == "/api/v1/sessions/revoke" ||
 		path == "/api/v1/agents/pre-register" ||

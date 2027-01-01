@@ -95,7 +95,7 @@ if "!CP_IS_LOCAL!"=="1" (
         echo  [+] Local BAP Control Plane active on !CP_URL!
     ) else (
         echo  [*] Starting BAP Control Plane daemon on port 8080...
-        start "BAP Control Plane (8080)" /min "!CP_BIN!" start -port 8080 -ttl 30 -trust-domain bap.internal -mode dev
+        start "BAP Control Plane (8080)" /min "!CP_BIN!" start -port 8080 -ttl 5 -trust-domain bap.internal -mode dev
         ping -n 3 127.0.0.1 >nul
         echo  [+] Control Plane started successfully.
     )

@@ -49,7 +49,7 @@ def http_post_json(url, data, headers=None):
 
 def http_get_json(url, headers=None):
     hdrs = dict(headers or {})
-    if "/api/v1/sessions/" in url:
+    if "/api/v1/sessions/" in url or url.endswith("/api/v1/policy/bundle"):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     req = urllib.request.Request(url, headers=hdrs)
     try:

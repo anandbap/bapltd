@@ -95,6 +95,7 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         cp_env["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
         cp_env["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
         cp_env["BAP_ISSUER_URL"] = CP_URL
+        cp_env["BAP_GRANT_AUDIENCE"] = GW_URL
         cp_env["BAP_SECRET_KEY"] = "bap-test-hmac-secret-key-32bytes-len!"
 
         cls.cp_proc = subprocess.Popen(
@@ -116,7 +117,8 @@ class TestBAPEpic32AgentAuth(unittest.TestCase):
         gw_env["BAP_SECRET_KEY"] = "bap-test-hmac-secret-key-32bytes-len!"
 
         cls.gw_proc = subprocess.Popen(
-            [GATEWAY_BIN, "serve", "--port", str(GW_PORT), "--controlplane", CP_URL, "--secret", gw_env["BAP_SECRET_KEY"]],
+            [GATEWAY_BIN, "serve", "--port", str(GW_PORT), "--controlplane", CP_URL, "--secret", gw_env["BAP_SECRET_KEY"],
+             "--demo", "--host", "127.0.0.1", "--audience", GW_URL, "--public-url", GW_URL],
             cwd=cls.test_dir,
             env=gw_env,
             stdout=subprocess.DEVNULL,

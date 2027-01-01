@@ -1,0 +1,9 @@
+{
+  "id": "2r0UHYWXFIoD1YvsGKmY658KnGtHdqV6BVK2Ny6PlRc",
+  "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE28trq2Wmuqv6fNQm86rWJ3piag-nlJjH4KSp_1glNZ5lRNgS5Az4y75BUDAFWihbc0fWvFlP8U1kEkAF2KEv0Q",
+  "rp": "localhost",
+  "origin": "http://localhost:8765",
+  "transports": [
+    "internal"
+  ]
+}

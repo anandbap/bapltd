@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -34,7 +35,39 @@ type Observation struct {
 	Birth       string    `json:"birth,omitempty"`
 	OperationID string    `json:"operation_id,omitempty"`
 	Outcome     string    `json:"outcome,omitempty"`
+	// Signature identifies what is run, so that renaming an entry does not make it someone else.
+	Signature string `json:"signature,omitempty"`
 }
+
+// serverSignature is a hash of what an MCP entry starts or calls: the program and the package or
+// script it is given, or the URL without its query and credentials. Nothing else leaves the machine.
+func serverSignature(server map[string]json.RawMessage) string {
+	var address string
+	if json.Unmarshal(server["url"], &address) == nil && address != "" {
+		u, err := url.Parse(address)
+		if err != nil || u.Host == "" {
+			return ""
+		}
+		return "sig-" + ID("url", strings.ToLower(u.Scheme+"://"+u.Host), u.Path)
+	}
+	var command string
+	if json.Unmarshal(server["command"], &command) != nil || command == "" {
+		return ""
+	}
+	base := func(p string) string { return p[strings.LastIndexAny(p, `/\`)+1:] }
+	program := strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(base(command)), ".exe"), ".cmd")
+	var args []string
+	_ = json.Unmarshal(server["args"], &args)
+	target := ""
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "/c") {
+			target = base(a)
+			break
+		}
+	}
+	return "sig-" + ID("command", program, target)
+}
+
 type Report struct {
 	Version      int           `json:"version"`
 	RunID        string        `json:"run_id"`
@@ -174,7 +207,7 @@ func Collect(sources []ConfigSource, epoch int64) Report {
 						continue
 					}
 				}
-				r.Observations = append(r.Observations, Observation{Key: "mcp-" + ID(src.Path, name), Scope: scope, Kind: "mcp_config", Name: Label(name), Client: Label(src.Client), Evidence: "configured", ObservedAt: time.Now().UTC()})
+				r.Observations = append(r.Observations, Observation{Key: "mcp-" + ID(src.Path, name), Scope: scope, Kind: "mcp_config", Name: Label(name), Client: Label(src.Client), Evidence: "configured", ObservedAt: time.Now().UTC(), Signature: serverSignature(server)})
 			}
 		}
 		r.Scopes = append(r.Scopes, result)

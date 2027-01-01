@@ -232,7 +232,7 @@ func TestIntentAttestedOnOneNodeIsVerifiedOnAnother(t *testing.T) {
 		t.Fatalf("start session: %s", r)
 	}
 	if r := c.admin(t, c.nodes[0], "POST", "/api/v1/intent/attest", map[string]any{"task_id": task,
-		"session_id": sess, "goal_description": "cluster test", "permitted_envs": []string{"staging"}}); r.status >= 300 {
+		"session_id": sess, "goal_description": "cluster test", "permitted_envs": []string{"staging"}, "permitted_actions": []string{"read"}}); r.status >= 300 {
 		t.Fatalf("attest: %s", r)
 	}
 	r := c.admin(t, c.nodes[1], "POST", "/api/v1/intent/verify", map[string]any{"task_id": task, "attempted_action": "read", "target_env": "staging"})

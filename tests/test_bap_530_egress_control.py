@@ -34,6 +34,8 @@ TEST_ADMIN_TOKEN = "bap-530-admin-token-112233"
 
 def http_req(url, method="GET", data=None, headers=None, retries=3):
     hdrs = dict(headers or {})
+    if url.startswith(CP_URL + "/api/v1/pep/"):
+        hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     if "Connection" not in hdrs:
         hdrs["Connection"] = "close"
     body_bytes = None
@@ -85,6 +87,7 @@ class TestBAP530EgressControl(unittest.TestCase):
         env["BAP_GATEWAY_TOKEN"] = "bap-530-gateway-token-test-secret"
         # The DPoP htu is built from the issuer URL; it must match the address the test dials.
         env["BAP_ISSUER_URL"] = CP_URL
+        env["BAP_GRANT_AUDIENCE"] = GW_URL
 
         # 1. Start Control Plane
         cls.cp_proc = subprocess.Popen(
@@ -95,6 +98,7 @@ class TestBAP530EgressControl(unittest.TestCase):
                 "-admin-token", TEST_ADMIN_TOKEN,
                 "-allow-remote-admin",
                 "-db", cls.db_path,
+                "-demo-mode",
             ],
             env=env,
             stdout=subprocess.DEVNULL,
@@ -121,6 +125,7 @@ class TestBAP530EgressControl(unittest.TestCase):
                 GATEWAY_BIN,
                 "-port", str(GW_PORT),
                 "-controlplane", CP_URL,
+                "-host", "127.0.0.1", "-audience", GW_URL, "-public-url", GW_URL,
                 "-consume=false",
                 "-secret", "test-secret-key-egress-32-bytes!",
             ],

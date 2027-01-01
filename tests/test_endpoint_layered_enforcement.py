@@ -29,7 +29,8 @@ TEST_ADMIN_TOKEN = "endpoint-test-admin-token-12345"
 
 def http_req(url, method="GET", data=None, headers=None, retries=2):
     hdrs = dict(headers or {})
-    if "/api/v1/endpoint/compliance" in url or "/api/v1/endpoint/stepup/" in url:
+    if any(p in url for p in ("/api/v1/endpoint/compliance", "/api/v1/endpoint/stepup/",
+                              "/api/v1/endpoint/layers", "/api/v1/endpoint/mdm/")):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     if "Connection" not in hdrs:
         hdrs["Connection"] = "close"

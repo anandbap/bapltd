@@ -32,7 +32,7 @@ if !ERRORLEVEL! equ 0 (
     powershell -NoProfile -Command "$u = [System.Uri]'!BAP_SERVER_URL!'; $port = $u.Port; if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"
     if !ERRORLEVEL! neq 0 (
         echo [*] Launching local BAP Control Plane daemon on !BAP_SERVER_URL!...
-        powershell -NoProfile -Command "$u = [System.Uri]'!BAP_SERVER_URL!'; $port = $u.Port; $isHttps = $u.Scheme -eq 'https'; $args = '-port ' + $port + ' -ttl 30 -trust-domain bap.internal'; if ($isHttps) { $args += ' -https' }; $p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList $args -WindowStyle Hidden"
+        powershell -NoProfile -Command "$u = [System.Uri]'!BAP_SERVER_URL!'; $port = $u.Port; $isHttps = $u.Scheme -eq 'https'; $args = '-port ' + $port + ' -ttl 5 -trust-domain bap.internal'; if ($isHttps) { $args += ' -https' }; $p = if (Test-Path '.\dist\windows-amd64\controlplane\bapcontrolplane.exe') { '.\dist\windows-amd64\controlplane\bapcontrolplane.exe' } elseif (Test-Path '.\dist\windows-amd64\bapcontrolplane.exe') { '.\dist\windows-amd64\bapcontrolplane.exe' } else { '.\bap-controlplane\bapcontrolplane.exe' }; Start-Process -FilePath $p -ArgumentList $args -WindowStyle Hidden"
         ping -n 3 127.0.0.1 >nul
     )
 )

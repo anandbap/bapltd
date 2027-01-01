@@ -1233,7 +1233,7 @@ $ClaudeArgs = @()
 
                 $cpArgs = @(
                     '-port', [string]$serverUri.Port,
-                    '-ttl', '30',
+                    '-ttl', '5',
                     '-trust-domain', 'bap.internal'
                 )
 

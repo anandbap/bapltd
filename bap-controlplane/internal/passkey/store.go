@@ -263,6 +263,25 @@ func (s *Store) Pending(r Request, nonce []byte) error {
 	return nil
 }
 
+// ListPending returns the requests still unanswered and not expired, oldest first.
+func (s *Store) ListPending() []PendingRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []PendingRequest
+	for _, p := range s.requests {
+		if v := s.view(p); v.Status == StatusPending {
+			out = append(out, v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := out[i].Request.CreatedAt, out[j].Request.CreatedAt; a != b {
+			return a < b
+		}
+		return out[i].Request.RequestID < out[j].Request.RequestID
+	})
+	return out
+}
+
 // Get returns one request.
 func (s *Store) Get(requestID string) (PendingRequest, bool) {
 	s.mu.Lock()

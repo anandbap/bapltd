@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
@@ -28,6 +29,7 @@ import (
 	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/registry"
 	"bap-controlplane/internal/session"
+	"bap-controlplane/internal/siem"
 	"bap-controlplane/internal/tlsutil"
 	"bap-controlplane/pkg/types"
 	"bap-controlplane/pkg/version"
@@ -45,6 +47,7 @@ Available Commands:
   status    Query status, health, port, uptime, and database metrics
   restart   Restart the running Central Control Plane instance
   enable    Initialize environment, admin tokens, and state stores
+  rules-exception  Sign a dated exception that lets production run with grant rules off
   policy    Show or change the permission toggles (show | set | preset | reset | suggest)
   serve     Run server in foreground (alias for 'start')
   version   Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
@@ -62,7 +65,7 @@ Common Flags for 'start' / 'serve':
   --tls, --https             Enable HTTPS/TLS (auto-generates dev cert if none provided)
   --transport <mode>         observe (default) or require-hybrid (or $BAP_TRANSPORT); require-hybrid
                              needs --tls here, not a TLS terminator in front
-  --policy <path>            Path to authoritative Cedar policy file
+  --policy <path>            Path to authoritative Cedar policy file (required in production)
   --schema <path>            Path to authoritative Cedar schema file
   --pilot-roster <path>      Operator-assigned roster/windows JSON (or $BAP_PILOT_ROSTER)
 
@@ -126,6 +129,8 @@ func main() {
 		runPolicy(args)
 	case "enable":
 		runEnable(args)
+	case "rules-exception":
+		runRulesException(args)
 	case "serve", "run":
 		runStart(args)
 	case "version", "-v", "--version":
@@ -141,6 +146,70 @@ func main() {
 	}
 }
 
+func loadStartupPolicy(resolvedPolicy string, production bool) ([]byte, error) {
+	if production && strings.TrimSpace(resolvedPolicy) == "" {
+		return nil, fmt.Errorf("production requires an explicit --policy file")
+	}
+	if resolvedPolicy == "" {
+		candidates := []string{"bap-edge/policy.cedar", "./bap-edge/policy.cedar", "../bap-edge/policy.cedar", "../ltd-agent/policy.cedar", "./policy.cedar", "../policy.cedar"}
+		for _, c := range candidates {
+			if _, err := os.Stat(c); err == nil {
+				resolvedPolicy = c
+				break
+			}
+		}
+	}
+	cedarContent, err := os.ReadFile(resolvedPolicy)
+	if err == nil {
+		result := policy.ValidateCedar(string(cedarContent), "")
+		if !result.Valid || result.PolicyCount == 0 {
+			err = fmt.Errorf("policy must contain valid Cedar rules")
+		}
+	}
+	if err == nil {
+		return cedarContent, nil
+	}
+	if production {
+		return nil, fmt.Errorf("cannot load production policy %q: %w", resolvedPolicy, err)
+	}
+	log.Printf("[bapcontrolplane] WARNING: cannot load development policy (%v), denying all access", err)
+	return []byte("forbid(principal, action, resource);"), nil
+}
+
+func validateStartupTLS(mode, cert, key string, auto bool) error {
+	if strings.EqualFold(mode, "production") || strings.EqualFold(mode, "prod") {
+		if source := strings.TrimSpace(os.Getenv("BAP_KEY_DIR")); source != "" {
+			if err := outsideWorktree(source); err != nil {
+				return err
+			}
+			for _, name := range []string{"grant.key", "workstation.key", "svid.key", "internal.key"} {
+				if err := outsideWorktree(filepath.Join(source, name)); err != nil {
+					return err
+				}
+			}
+		}
+		if err := outsideWorktree(serviceCredentialDir()); err != nil {
+			return err
+		}
+		if key != "" {
+			if err := outsideWorktree(key); err != nil {
+				return err
+			}
+		}
+	}
+	if (cert == "") != (key == "") {
+		return fmt.Errorf("Both -tls-cert and -tls-key are required")
+	}
+	if auto && cert != "" {
+		return fmt.Errorf("Do not combine -tls-auto with certificate files")
+	}
+	return nil
+}
+
+func adminCredentialCandidates() []string {
+	return []string{adminCredentialPath()}
+}
+
 func runStart(args []string) {
 	fs := flag.NewFlagSet("bapcontrolplane start", flag.ExitOnError)
 	port := fs.Int("port", defaultPort, "Port for bapcontrolplane HTTP server")
@@ -151,8 +220,8 @@ func runStart(args []string) {
 	secretKey := fs.String("secret", "", "HMAC signing secret for tokens")
 	adminToken := fs.String("admin-token", "", "Administrative secret token for control APIs (default: auto-generated or read from BAP_ADMIN_TOKEN)")
 	allowRemoteAdmin := fs.Bool("allow-remote-admin", false, "Allow remote network callers to invoke admin APIs with valid token (default: false, localhost only)")
-	grantTTL := fs.Int("ttl", 30, "Default grant TTL in minutes")
-	policyPath := fs.String("policy", "", "Path to authoritative Cedar policy file")
+	grantTTL := fs.Int("ttl", 5, "Default grant TTL in minutes")
+	policyPath := fs.String("policy", "", "Path to authoritative Cedar policy file (required in production)")
 	schemaPath := fs.String("schema", "", "Path to authoritative Cedar schema file")
 	trustDomain := fs.String("trust-domain", "bap.internal", "SPIFFE Trust Domain for agent workload identities")
 	useTLS := fs.Bool("tls", false, "Enable HTTPS/TLS")
@@ -273,11 +342,8 @@ func runStart(args []string) {
 	if envDomains := strings.TrimSpace(os.Getenv("BAP_OIDC_ALLOWED_DOMAINS")); envDomains != "" {
 		*oidcAllowedDomains = envDomains
 	}
-	if (*certPath == "") != (*keyPath == "") {
-		log.Fatal("Both -tls-cert and -tls-key are required")
-	}
-	if *autoTLS && *certPath != "" {
-		log.Fatal("Do not combine -tls-auto with certificate files")
+	if err := validateStartupTLS(*mode, *certPath, *keyPath, *autoTLS); err != nil {
+		log.Fatal(err)
 	}
 	if *certPath != "" {
 		*useTLS = true
@@ -293,10 +359,11 @@ func runStart(args []string) {
 	if envAdmin := os.Getenv("BAP_ADMIN_TOKEN"); envAdmin != "" && *adminToken == "" {
 		*adminToken = envAdmin
 	}
+	privateDir := prepareCredentialDir()
 	operatorHoldsAdminToken := *adminToken != ""
 	// Check if an existing valid .bap-admin-token file exists on disk to persist across server restarts
 	if *adminToken == "" {
-		for _, tokenCandidate := range []string{".bap-admin-token", filepath.Join("..", ".bap-admin-token")} {
+		for _, tokenCandidate := range adminCredentialCandidates() {
 			if data, err := os.ReadFile(tokenCandidate); err == nil {
 				trimmed := strings.TrimSpace(string(data))
 				if strings.HasPrefix(trimmed, "bap_adm_") && len(trimmed) >= 16 {
@@ -304,6 +371,9 @@ func runStart(args []string) {
 					log.Printf("[bapcontrolplane] Reusing existing administrative credential from %s", tokenCandidate)
 					break
 				}
+				log.Fatal("invalid stored administrator credential")
+			} else if !os.IsNotExist(err) {
+				log.Fatal(err)
 			}
 		}
 	}
@@ -314,16 +384,16 @@ func runStart(args []string) {
 		} else {
 			log.Fatal("Unable to generate administrative credential securely")
 		}
-		log.Printf("[bapcontrolplane] Generated admin credential; retrieve it from the protected .bap-admin-token file")
+		log.Printf("[bapcontrolplane] Generated admin credential in %s", privateDir)
 	} else {
 		log.Printf("[bapcontrolplane] Administrative security enabled with configured token")
 	}
 	// A token the operator supplied is theirs to keep: only one the server made needs a file.
 	if !operatorHoldsAdminToken {
-		if err := os.WriteFile(".bap-admin-token", []byte(*adminToken), 0600); err != nil {
+		if err := os.WriteFile(adminCredentialPath(), []byte(*adminToken), 0600); err != nil {
 			log.Fatalf("Cannot write admin credential file: %v", err)
 		}
-	} else if old, err := os.ReadFile(".bap-admin-token"); err == nil && strings.TrimSpace(string(old)) != *adminToken {
+	} else if old, err := os.ReadFile(adminCredentialPath()); err == nil && strings.TrimSpace(string(old)) != *adminToken {
 		// It would be picked up again by a start without the flag or variable, undoing a rotation.
 		log.Printf("[WARN] .bap-admin-token holds a different token that is not in use: remove the file")
 	}
@@ -332,6 +402,9 @@ func runStart(args []string) {
 		*secretKey = envSecret
 	}
 	production := strings.EqualFold(*mode, "prod") || strings.EqualFold(*mode, "production")
+	if !production && !strings.EqualFold(*mode, "dev") && !strings.EqualFold(*mode, "development") {
+		log.Fatalf("unknown control plane mode %q", *mode)
+	}
 	if raw := os.Getenv("BAP_POLICY_MAX_AGE"); raw != "" {
 		parsed, err := time.ParseDuration(raw)
 		if err != nil {
@@ -411,15 +484,9 @@ func runStart(args []string) {
 	}
 	log.Printf("[bapcontrolplane] Grants are signed with %s (kid %s)", minter.GrantSignature(), minter.KeyID())
 
-	resolvedPolicy := *policyPath
-	if resolvedPolicy == "" {
-		candidates := []string{"bap-edge/policy.cedar", "./bap-edge/policy.cedar", "../bap-edge/policy.cedar", "../ltd-agent/policy.cedar", "./policy.cedar", "../policy.cedar"}
-		for _, c := range candidates {
-			if _, err := os.Stat(c); err == nil {
-				resolvedPolicy = c
-				break
-			}
-		}
+	cedarContent, policyErr := loadStartupPolicy(*policyPath, production)
+	if policyErr != nil {
+		log.Fatal(policyErr)
 	}
 	resolvedSchema := *schemaPath
 	if resolvedSchema == "" {
@@ -432,11 +499,6 @@ func runStart(args []string) {
 		}
 	}
 
-	cedarContent, _ := os.ReadFile(resolvedPolicy)
-	if len(cedarContent) == 0 {
-		cedarContent = []byte("permit(principal, action, resource);")
-		log.Print("[bapcontrolplane] WARNING: no policy file found, serving a policy that ALLOWS EVERYTHING. Pass --policy <path>.")
-	}
 	schemaContent, _ := os.ReadFile(resolvedSchema)
 	policyStore := policy.NewStore(string(cedarContent), string(schemaContent))
 	if err := policyStore.SetMaxPolicyAge(*policyMaxAge); err != nil {
@@ -467,31 +529,30 @@ func runStart(args []string) {
 		log.Fatal("Production requires an absolute --db/BAP_DB_PATH on approved persistent storage; in-memory/relative authority is refused")
 	}
 
-	// Ed25519 policy signing: the key lives beside the state database and never leaves this host.
-	signerDir := os.Getenv("BAP_STATE_DIR")
-	if signerDir == "" {
-		signerDir = filepath.Dir(resolvedDB)
+	settingsDir := os.Getenv("BAP_STATE_DIR")
+	if settingsDir == "" {
+		settingsDir = filepath.Dir(resolvedDB)
 	}
 	if resolvedDB == ":memory:" || resolvedDB == "memory" {
 		// An in-memory control plane is ephemeral by definition (dev/test): its signing key and
 		// settings live in a private temp directory, never in the working directory (which would
 		// leave a stray key file in the repo) and never in a directory shared with another instance.
 		if d, mkErr := os.MkdirTemp("", "bapcp-ephemeral-"); mkErr == nil {
-			signerDir = d
+			settingsDir = d
 		}
 	}
-	if sg, sgErr := policy.LoadOrCreateSigner(signerDir); sgErr != nil {
+	if sg, sgErr := policy.LoadOrCreateSigner(privateDir); sgErr != nil {
 		log.Fatalf("[bapcontrolplane] policy signing key unavailable (%v); refusing to serve unsigned policy", sgErr)
 	} else {
 		policyStore.SetSigner(sg)
 		log.Printf("[bapcontrolplane] Policy signing active (ed25519 key_id=%s)", sg.KeyID())
 		if os.Getenv("BAP_POLICY_SIGNING_SEED") == "" && (os.Getenv("RENDER") != "" || os.Getenv("DYNO") != "" || os.Getenv("KUBERNETES_SERVICE_HOST") != "") {
-			log.Printf("[bapcontrolplane] WARNING: hosted environment detected without BAP_POLICY_SIGNING_SEED. If this disk is ephemeral the signing key is regenerated on redeploy and enrolled machines will refuse the new key until re-enrolled. Set BAP_POLICY_SIGNING_SEED (64 hex chars) as a secret or mount persistent storage at %s.", signerDir)
+			log.Printf("[bapcontrolplane] WARNING: hosted environment detected without BAP_POLICY_SIGNING_SEED. If this disk is ephemeral the signing key is regenerated on redeploy and enrolled machines will refuse the new key until re-enrolled. Set BAP_POLICY_SIGNING_SEED (64 hex chars) as a secret or mount persistent storage at %s.", privateDir)
 		}
 	}
 	// Load the legacy settings file for compatibility/initial migration. With durable authority,
 	// its complete checkpoint is authoritative and restores both policy content and version.
-	settingsFile := filepath.Join(signerDir, "policy-settings.json")
+	settingsFile := filepath.Join(settingsDir, "policy-settings.json")
 	_, statErr := os.Stat(settingsFile)
 	// A settings file means this installation has run before, even if its authority is new.
 	neverConfigured := os.IsNotExist(statErr)
@@ -527,6 +588,7 @@ func runStart(args []string) {
 	}
 
 	server := api.NewServer(regStore, otcStore, minter, policyStore, auditStore, sessionStore)
+	server.SetEnvironmentMode(*mode)
 	// Trust bundles come from a SPIRE agent beside us when one is named (ADR-014).
 	if socket := os.Getenv("SPIFFE_ENDPOINT_SOCKET"); socket != "" && os.Getenv("BAP_SPIRE") != "off" {
 		log.Printf("[bapcontrolplane] Following SPIRE trust bundles from %s", socket)
@@ -548,17 +610,38 @@ func runStart(args []string) {
 		if production && *initializeAuthority && neverConfigured {
 			server.StartStrict()
 		}
+		// Beside the signing key, not in the database; one per database.
+		server.SetAuditHeadFile(filepath.Join(privateDir, fmt.Sprintf("audit-head-%x.json", sha256.Sum256([]byte(resolvedDB)))))
 		if err := server.EnableDurability(*initializeAuthority || ephemeralAuthority); err != nil {
 			log.Fatalf("Durable authority unavailable: %v", err)
 		}
+		go server.SignAuditHeads(context.Background(), 5*time.Minute)
 		if ephemeralAuthority {
 			log.Print("[bapcontrolplane] WARNING: EPHEMERAL AUTHORITY acknowledged (BAP_EPHEMERAL_AUTHORITY). Not for production: state is lost whenever storage is wiped, and a lost volume starts a new authority instead of refusing to start")
 		} else {
 			log.Print("Durable single-node authority enabled; keep this database on persistent storage and run one replica")
 		}
 	}
+	// Before the startup lock is released: nodes starting together would race to create its table.
+	siemConfig, err := siem.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if siemConfig != nil {
+		if !*durable {
+			log.Fatal("BAP_SIEM_URL needs durable storage (-durable): delivery resumes from the stored log after a restart")
+		}
+		sharedURL := ""
+		if shared {
+			sharedURL = resolvedDB
+		}
+		if err := startSIEM(server, sessionStore.PersistenceDB(), sharedURL, *siemConfig); err != nil {
+			log.Fatalf("SIEM delivery unavailable: %v", err)
+		}
+		log.Print("[bapcontrolplane] SIEM delivery is on")
+	}
 	unlockStartup()
-	server.SetPolicyKeyDir(signerDir)
+	server.SetPolicyKeyDir(privateDir)
 	if *pilotRoster != "" {
 		f, err := os.Open(*pilotRoster)
 		if err != nil {
@@ -574,9 +657,14 @@ func runStart(args []string) {
 	if err := server.SetTelemetrySecurity(os.Getenv("BAP_TELEMETRY_TOKEN")); err != nil {
 		log.Fatal(err)
 	}
+	if err := server.SetRequirements(os.Getenv("BAP_REQUIREMENTS_FILE")); err != nil {
+		log.Fatal(err)
+	}
 	server.SetAdminSecurity(*adminToken, *allowRemoteAdmin)
+	if err := server.StartTeams(context.Background(), os.Getenv("BAP_TEAMS_WEBHOOK_URL"), issuerURL); err != nil {
+		log.Fatal(err)
+	}
 	server.SetDemoMode(*demoMode)
-	server.SetEnvironmentMode(*mode)
 	if *minEdgeVersion != "" {
 		server.SetMinEdgeVersion(*minEdgeVersion)
 		log.Printf("[bapcontrolplane] Enforcing minimum edge client version: %s", *minEdgeVersion)
@@ -602,7 +690,8 @@ func runStart(args []string) {
 		}
 	}
 	server.SetOIDCConfig(oidcCfg)
-	if path := strings.TrimSpace(os.Getenv("BAP_MCP_CONFIG")); path != "" {
+	// Settings brought into the console win over the file, so the file is not read again.
+	if path := strings.TrimSpace(os.Getenv("BAP_MCP_CONFIG")); path != "" && !server.MCPInConsole() {
 		if oidcCfg.IssuerURL == "" || oidcCfg.ClientID == "" {
 			log.Fatal("BAP_MCP_CONFIG needs BAP_OIDC_ISSUER_URL and BAP_OIDC_CLIENT_ID")
 		}
@@ -625,7 +714,7 @@ func runStart(args []string) {
 	log.Printf("[bapcontrolplane] Trust Domain: %s (SPIFFE format: spiffe://%s/app/{app_id}/instance/{instance_id})", *trustDomain, *trustDomain)
 	log.Printf("[bapcontrolplane] Features: Agent Registry, Multi-Instance Quotas, Binary Hash Attestation, Dynamic Policy Sync, Audit Ingestion, Session Lifecycle")
 	if *adminToken != "" {
-		log.Printf("[bapcontrolplane] 📊 Web Dashboard: %s://localhost:%d/dashboard/v3/ (administrator sign-in required)", proto, *port)
+		log.Printf("[bapcontrolplane] 📊 Web Dashboard: %s://localhost:%d/dashboard/ (administrator sign-in required)", proto, *port)
 	}
 
 	srv := &http.Server{
@@ -661,16 +750,14 @@ func runStart(args []string) {
 	if *useTLS || *autoTLS || *httpsFlag {
 		// 1. Auto-discover provisioned controlplane-cert.pem if flags omitted
 		if *certPath == "" && *keyPath == "" {
-			for _, dir := range []string{".", "..", "../.."} {
-				candCert := filepath.Join(dir, "controlplane-cert.pem")
-				candKey := filepath.Join(dir, "controlplane-key.pem")
-				if _, errC := os.Stat(candCert); errC == nil {
-					if _, errK := os.Stat(candKey); errK == nil {
-						*certPath = candCert
-						*keyPath = candKey
-						break
-					}
-				}
+			cert := filepath.Join(privateDir, "controlplane-cert.pem")
+			key := filepath.Join(privateDir, "controlplane-key.pem")
+			_, certErr := os.Stat(cert)
+			_, keyErr := os.Stat(key)
+			if certErr == nil && keyErr == nil {
+				*certPath, *keyPath = cert, key
+			} else if !os.IsNotExist(certErr) || !os.IsNotExist(keyErr) {
+				log.Fatal("incomplete or unreadable service TLS pair")
 			}
 		}
 
@@ -689,8 +776,10 @@ func runStart(args []string) {
 		if err != nil {
 			log.Fatalf("[bapcontrolplane] Failed to generate self-signed cert: %v", err)
 		}
-		_ = tlsutil.SaveCertAndKey("controlplane-cert.pem", "controlplane-key.pem", certPEM, keyPEM)
-		log.Printf("[bapcontrolplane] Exported dev cert to controlplane-cert.pem for client trust verification")
+		if err := tlsutil.SaveCertAndKey(filepath.Join(privateDir, "controlplane-cert.pem"), filepath.Join(privateDir, "controlplane-key.pem"), certPEM, keyPEM); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("[bapcontrolplane] Exported dev certificate in %s", privateDir)
 		if srv.TLSConfig == nil {
 			srv.TLSConfig = &tls.Config{}
 		}
@@ -827,7 +916,7 @@ func runStatus(args []string) {
 	}
 
 	adminConfigured := false
-	if tokenData, err := os.ReadFile(".bap-admin-token"); err == nil && len(strings.TrimSpace(string(tokenData))) > 0 {
+	if tokenData, err := os.ReadFile(adminCredentialPath()); err == nil && len(strings.TrimSpace(string(tokenData))) > 0 {
 		adminConfigured = true
 	}
 	if adminConfigured {
@@ -855,18 +944,24 @@ func runEnable(args []string) {
 	fmt.Println("================================================================================")
 
 	adminToken := ""
-	if data, err := os.ReadFile(".bap-admin-token"); err == nil {
+	prepareCredentialDir()
+	if data, err := os.ReadFile(adminCredentialPath()); err == nil {
 		trimmed := strings.TrimSpace(string(data))
 		if strings.HasPrefix(trimmed, "bap_adm_") && len(trimmed) >= 16 {
 			adminToken = trimmed
 			fmt.Println("  • Admin Token:      Reusing existing credential in .bap-admin-token")
 		}
+		if adminToken == "" {
+			log.Fatal("invalid stored administrator credential")
+		}
+	} else if !os.IsNotExist(err) {
+		log.Fatal(err)
 	}
 	if adminToken == "" {
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
 		adminToken = "bap_adm_" + hex.EncodeToString(b)
-		if err := os.WriteFile(".bap-admin-token", []byte(adminToken), 0600); err != nil {
+		if err := os.WriteFile(adminCredentialPath(), []byte(adminToken), 0600); err != nil {
 			fmt.Printf("  ❌ Failed to write .bap-admin-token: %v\n", err)
 		} else {
 			fmt.Println("  • Admin Token:      Generated and saved to .bap-admin-token")

@@ -40,34 +40,11 @@ func TestDashboardServesAssetsAndProxiesAPI(t *testing.T) {
 		}
 	}
 
-	page := httptest.NewRecorder()
-	handler.ServeHTTP(page, httptest.NewRequest("GET", "/dashboard/", nil))
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "Agent Watch V3") {
-		t.Fatalf("default dashboard should be V3: %d", page.Code)
-	}
-
-	v3Page := httptest.NewRecorder()
-	handler.ServeHTTP(v3Page, httptest.NewRequest("GET", "/dashboard/v3/", nil))
-	if v3Page.Code != 200 || !strings.Contains(v3Page.Body.String(), "Agent Watch V3") {
-		t.Fatalf("v3 dashboard asset response: %d", v3Page.Code)
-	}
-
-	if !strings.Contains(v3Page.Body.String(), `href="/agents"`) {
-		t.Fatal("the admin dashboard must link to the roles page")
-	}
-	// The roles page comes from the control plane, on the dashboard's own port.
-	for _, path := range []string{"/agents", "/agents/app.js"} {
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
-		if response.Code != 200 || !strings.Contains(response.Body.String(), "upstream") {
-			t.Fatalf("%s was not forwarded: %d", path, response.Code)
-		}
-	}
-
-	v2Query := httptest.NewRecorder()
-	handler.ServeHTTP(v2Query, httptest.NewRequest("GET", "/dashboard/?v=v2", nil))
-	if v2Query.Code != 200 || !strings.Contains(v2Query.Body.String(), "Agent Watch V2") {
-		t.Fatalf("v2 must stay reachable via ?v=v2: %d", v2Query.Code)
+	// The roles script comes from the control plane, on the dashboard's own port.
+	script := httptest.NewRecorder()
+	handler.ServeHTTP(script, httptest.NewRequest("GET", "/agents/app.js", nil))
+	if script.Code != 200 || !strings.Contains(script.Body.String(), "upstream") {
+		t.Fatalf("/agents/app.js was not forwarded: %d", script.Code)
 	}
 
 	api := httptest.NewRecorder()
@@ -94,14 +71,7 @@ func TestDashboardServesAssetsAndProxiesAPI(t *testing.T) {
 		t.Fatalf("expected redirect to /dashboard/, got: %d %s", inspectorV2.Code, inspectorV2.Body.String())
 	}
 
-	// Agent Watch V2 workspace route test
-	v2Page := httptest.NewRecorder()
-	handler.ServeHTTP(v2Page, httptest.NewRequest("GET", "/dashboard/v2/", nil))
-	if v2Page.Code != 200 || !strings.Contains(v2Page.Body.String(), "Agent Watch V2") {
-		t.Fatalf("v2 dashboard asset response: %d", v2Page.Code)
-	}
-
-	// Retired v1 addresses land on the current dashboard.
+	// Retired v1 addresses land on the console.
 	for _, path := range []string{"/dashboard/v1", "/dashboard/v1/?persona=cio", "/dashboard/legacy", "/dashboard/legacy/"} {
 		old := httptest.NewRecorder()
 		handler.ServeHTTP(old, httptest.NewRequest("GET", path, nil))
@@ -111,8 +81,8 @@ func TestDashboardServesAssetsAndProxiesAPI(t *testing.T) {
 	}
 	legacy := httptest.NewRecorder()
 	handler.ServeHTTP(legacy, httptest.NewRequest("GET", "/dashboard/?v=legacy", nil))
-	if legacy.Code != 200 || !strings.Contains(legacy.Body.String(), "Agent Watch V3") {
-		t.Fatalf("?v=legacy should serve v3: %d", legacy.Code)
+	if legacy.Code != 200 || !strings.Contains(legacy.Body.String(), `id="homeWaiting"`) {
+		t.Fatalf("?v=legacy should serve the console: %d", legacy.Code)
 	}
 }
 
@@ -128,10 +98,39 @@ func TestRemoteAdministrativeProxyIsDeniedByDefault(t *testing.T) {
 	}
 }
 
-func TestV3AdminAssetAndRemoteApprovalBoundary(t *testing.T) {
+func TestDashboardServesTheOneConsole(t *testing.T) {
 	target, _ := url.Parse("http://127.0.0.1:1")
 	handler := Handler(target, http.DefaultTransport, false)
-	for _, path := range []string{"/api/v1/escalation/resolve", "/api/v1/escalation/requests", "/api/v1/policies/cedar/deploy", "/api/v1/policies/cedar/simulate"} {
+	for _, path := range []string{"/dashboard/", "/dashboard/?v=v2", "/dashboard/?persona=cio"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="homeWaiting"`) {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+	}
+}
+
+func TestOldConsoleAddressesRedirect(t *testing.T) {
+	target, _ := url.Parse("http://127.0.0.1:1")
+	handler := Handler(target, http.DefaultTransport, false)
+	for path, want := range map[string]string{
+		"/dashboard/v2": "/dashboard/", "/dashboard/v2/": "/dashboard/",
+		"/dashboard/v3": "/dashboard/", "/dashboard/v3/": "/dashboard/",
+		"/dashboard/v4": "/dashboard/", "/dashboard/v4/": "/dashboard/",
+		"/agents": "/dashboard/#agents", "/write-approvals": "/dashboard/#inbox",
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != http.StatusFound || w.Header().Get("Location") != want {
+			t.Errorf("%s: %d %q", path, w.Code, w.Header().Get("Location"))
+		}
+	}
+}
+
+func TestAdminAssetAndRemoteApprovalBoundary(t *testing.T) {
+	target, _ := url.Parse("http://127.0.0.1:1")
+	handler := Handler(target, http.DefaultTransport, false)
+	for _, path := range []string{"/api/v1/escalation/resolve", "/api/v1/escalation/requests", "/api/v1/policies/cedar/deploy", "/api/v1/policies/cedar/simulate", "/api/v1/setup/tasks", "/api/v1/setup/check", "/api/v1/policy/restore"} {
 		r := httptest.NewRequest("POST", path, strings.NewReader(`{}`))
 		r.RemoteAddr = "203.0.113.9:1234"
 		w := httptest.NewRecorder()

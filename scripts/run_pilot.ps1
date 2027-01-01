@@ -167,7 +167,9 @@ function Start-PilotServers {
     $env:BAP_ENVIRONMENT = 'development'
     $env:BAP_DEV_OVERRIDE = ''
     $env:BAP_ADMIN_TOKEN = 'admin123'
-    $cpArgs = @('-port', "$cpPort", '-admin-token', 'admin123', '-ttl', '30', '-trust-domain', 'bap.internal',
+    $env:BAP_GRANT_AUDIENCE = $gwUrl
+    $env:BAP_GATEWAY_URL = $gwUrl
+    $cpArgs = @('-port', "$cpPort", '-admin-token', 'admin123', '-ttl', '5', '-trust-domain', 'bap.internal',
         '-db', (Join-Path $serverDir 'bap-controlplane.db'),
         '-policy', (Join-Path $repoRoot 'policy.cedar'), '-schema', (Join-Path $repoRoot 'schema.json'))
     $cp = Start-Process -FilePath $cpExe -ArgumentList $cpArgs `
@@ -176,7 +178,7 @@ function Start-PilotServers {
     [void]$started.Add($cp)
     $cpOk = Wait-Http "$cpUrl/api/v1/health" 25
     if ($cpOk) { Add-Result 'servers' "control plane healthy on :$cpPort ($Label)" 'PASS' } else { Add-Result 'servers' "control plane healthy on :$cpPort ($Label)" 'FAIL' 'see logs' }
-    $gw = Start-Process -FilePath $gwExe -ArgumentList @('-port', "$gwPort", '-controlplane', $cpUrl) `
+    $gw = Start-Process -FilePath $gwExe -ArgumentList @('--demo', '--host', '127.0.0.1', '--audience', $gwUrl, '--public-url', $gwUrl, '-port', "$gwPort", '-controlplane', $cpUrl) `
         -WorkingDirectory $serverDir -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $logDir "gateway-$Label.out") -RedirectStandardError (Join-Path $logDir "gateway-$Label.err")
     [void]$started.Add($gw)
@@ -209,7 +211,7 @@ $cpExe = Resolve-Exe @('dist\windows-amd64\controlplane\bapcontrolplane.exe', 'b
 $gwExe = Resolve-Exe @('dist\windows-amd64\gateway\bapgateway.exe', 'bapgateway.exe')
 
 $savedEnv = @{}
-foreach ($k in 'BAP_ENVIRONMENT', 'BAP_DEV_OVERRIDE', 'BAP_DEV_MODE', 'BAP_ADMIN_TOKEN', 'BAP_SERVER_URL', 'BAP_CONTROL_PLANE_URL', 'BAP_CONTROLPLANE_URL', 'BAP_GATEWAY_URL', 'BAP_TEST_MODE', 'BAP_NON_INTERACTIVE', 'BAP_STATE_DIR', 'BAP_POLICY_DIR', 'BAP_CREDENTIALS') {
+foreach ($k in 'BAP_GRANT_AUDIENCE', 'BAP_ENVIRONMENT', 'BAP_DEV_OVERRIDE', 'BAP_DEV_MODE', 'BAP_ADMIN_TOKEN', 'BAP_SERVER_URL', 'BAP_CONTROL_PLANE_URL', 'BAP_CONTROLPLANE_URL', 'BAP_GATEWAY_URL', 'BAP_TEST_MODE', 'BAP_NON_INTERACTIVE', 'BAP_STATE_DIR', 'BAP_POLICY_DIR', 'BAP_CREDENTIALS') {
     $savedEnv[$k] = [Environment]::GetEnvironmentVariable($k, 'Process')
 }
 

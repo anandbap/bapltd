@@ -108,6 +108,8 @@ type Store struct {
 	grantDecider   *compiledGrantRules // grantRules compiled to Cedar; rebuilt when they change
 
 	approverKeys func(user string) []passkey.Key // the passkeys sent in a person's bundle
+
+	history []PastPolicy // oldest first
 }
 
 // SetSigner enables asset-scoped Ed25519 signing of every sync response.
@@ -187,7 +189,9 @@ func (s *Store) SetSigningKey(key []byte) {
 func (s *Store) Update(cedarCode, schema string, killSwitch bool) Bundle {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.updateLocked(cedarCode, schema, killSwitch)
+	bundle := s.updateLocked(cedarCode, schema, killSwitch)
+	s.recordLocked("", "", time.Now())
+	return bundle
 }
 
 // UpdateIfVersion prevents an editor from overwriting a newer policy or freeze decision.
@@ -197,7 +201,9 @@ func (s *Store) UpdateIfVersion(cedarCode, schema string, killSwitch bool, expec
 	if s.bundle.Version != expected {
 		return s.bundle, false
 	}
-	return s.updateLocked(cedarCode, schema, killSwitch), true
+	bundle := s.updateLocked(cedarCode, schema, killSwitch)
+	s.recordLocked("", "", time.Now())
+	return bundle, true
 }
 
 func (s *Store) updateLocked(cedarCode, schema string, killSwitch bool) Bundle {

@@ -62,7 +62,7 @@ func TestTranscriptUnlocksOnlyWithAdminToken(t *testing.T) {
 	if w := transcriptResponse(s, func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }); w.Code != 403 {
 		t.Fatalf("wrong token: %d %s", w.Code, w.Body.String())
 	}
-	if text, unlocked := transcriptText(t, s, func(r *http.Request) { r.Header.Set("Authorization", "Bearer test-admin") }); !unlocked || text != "secret prompt text" {
+	if text, unlocked := transcriptText(t, s, func(r *http.Request) { r.Header.Set("Authorization", "Bearer test-admin") }); !unlocked || text != hiddenPrompt {
 		t.Fatalf("valid token must unlock, got unlocked=%v text=%q", unlocked, text)
 	}
 	if _, unlocked := transcriptText(t, s, func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "bap_admin_token", Value: "test-admin"}) }); !unlocked {

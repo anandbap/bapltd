@@ -1,11 +1,11 @@
 {
-  "schema_version": "1.0",
   "name": "bap-copilot-plugin",
+  "displayName": "BAP Zero-Trust Policy Enforcement for GitHub Copilot",
   "version": "1.0.0",
-  "description": "BAP Zero-Trust Security & Policy Enforcement Plugin for GitHub Copilot",
-  "publisher": "bap-security",
+  "description": "BAP Zero-Trust In-Harness Extension for GitHub Copilot CLI and VS Code",
+  "entrypoint": "com.github.copilot/hooks/hooks.json",
   "capabilities": {
-    "hooks": true
-  },
-  "hooks": "./com.github.copilot/hooks/hooks.json"
+    "blocking": true,
+    "audit": true
+  }
 }

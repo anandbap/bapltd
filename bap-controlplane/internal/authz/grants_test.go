@@ -190,3 +190,15 @@ func TestDelegateAttenuatedChild_LineageAndRevocation(t *testing.T) {
 	}
 	_ = childToken
 }
+
+func TestDefaultGrantLifetimeIsFiveMinutes(t *testing.T) {
+	minter := NewTokenMinter("test-secret", 0)
+	agent := &types.RegisteredAgent{AgentID: "a", PermittedScopes: []string{"api:read"}}
+	_, expires, _, err := minter.MintWithDetails(agent, "hash", []string{"api:read"}, "s", "api:read", "r", nil, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left := time.Until(expires); left > 5*time.Minute || left <= 4*time.Minute {
+		t.Fatalf("an unused grant lasts %s, want 5 minutes", left)
+	}
+}

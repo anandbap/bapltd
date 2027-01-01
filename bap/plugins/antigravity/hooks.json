@@ -1,6 +1,6 @@
 {
   "bap-governance": {
-    "enabled": false,
+    "enabled": true,
     "SessionStart": [
       {
         "type": "command",

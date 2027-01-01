@@ -7,7 +7,7 @@ const pageStyle = `
 :root{--bg:#f6f5f1;--surface:#fff;--ink:#14181f;--ink-2:#4a5260;--ink-3:#6b7382;--line:#e4e2da;--ok:#1d7a55;--ok-bg:#e6f3ec;--bad:#b3261e;--accent:#1f4fd8}
 *{box-sizing:border-box}
 body{margin:0;padding:0 16px 32px;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,-apple-system,Arial,sans-serif}
-body::before{content:"Agent Watch";display:block;margin:0 -16px 20px;padding:13px 16px;background:var(--ink);color:#fff;font-weight:700}
+body::before{content:"BAP";display:block;margin:0 -16px 20px;padding:13px 16px;background:var(--ink);color:#fff;font-weight:700}
 body>*{max-width:1100px;margin-left:auto;margin-right:auto}
 h1{font-size:19px;margin-top:0;margin-bottom:8px}
 a{color:var(--accent)}

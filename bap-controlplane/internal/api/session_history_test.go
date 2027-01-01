@@ -98,8 +98,8 @@ func TestSessionHistoryAccessRules(t *testing.T) {
 	if admin.Code != 200 {
 		t.Fatalf("administrator reads any session: %d %s", admin.Code, admin.Body.String())
 	}
-	if !strings.Contains(admin.Body.String(), "secret roadmap") {
-		t.Error("the administrator sees prompt text that was captured")
+	if strings.Contains(admin.Body.String(), "secret roadmap") {
+		t.Error("an administrator reads prompt text only through the recorded reveal")
 	}
 	if w := settingsCall(s, http.MethodGet, path+"sess-nobody", nil, true); w.Code != 404 {
 		t.Errorf("unknown session for the administrator: %d", w.Code)

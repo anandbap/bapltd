@@ -37,6 +37,8 @@ def http_req(url, method="GET", data=None, headers=None):
         "/sessions/" in url or (method == "POST" and url.endswith("/audit/ingest"))
     ):
         hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
+    if url.startswith(CP_URL + "/api/v1/policies/cedar/"):
+        hdrs.setdefault("X-BAP-Admin-Token", TEST_ADMIN_TOKEN)
     body_bytes = None
     if data is not None:
         if isinstance(data, (dict, list)):

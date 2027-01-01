@@ -500,8 +500,8 @@ def main():
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
         LLMProxy.bundle_url = cp + "/.well-known/spiffe-bundle.json?standard=true"
         LLMProxy.expected_aud = llm_url
-        env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
-               "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
+        env = {**clean_env, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
+               "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_TELEMETRY_TOKEN": g.TELEMETRY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
 
         def start(name, cmd, child_env):
@@ -515,7 +515,7 @@ def main():
                            "-db", os.path.join(tmp, "cp.db")], env)
         g.wait_healthy(cp + "/health", proc, "control plane", path)
         # Only the gateway is given the orders API's credential.
-        proc, path = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port),
+        proc, path = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw,
                            "-controlplane", cp, "-consume=true", "-apis", apis_file],
                            {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN, "LLM_PROXY_TOKEN": "llm-proxy-backend-secret"})
         g.wait_healthy(gw + "/health", proc, "gateway", path)
@@ -572,8 +572,8 @@ def main():
 
         log("\nLive endpoints:")
         log(f"  Workstation SPIFFE ID : {reg.get('spiffe_id', '(none)')}")
-        log(f"  Control Plane UI (V3) : {cp}/dashboard/v3/")
-        log(f"  Agents / Instances UI : {cp}/agents")
+        log(f"  Console               : {cp}/dashboard/")
+        log(f"  Agents / Instances    : {cp}/dashboard/#agents")
         log(f"  Demo UI Admin Token   : {g.ADMIN_TOKEN}")
         log(f"  CP Health / Bundles   : {cp}/health  |  {cp}/.well-known/spiffe-bundle.json")
         log(f"  Gateway PEP & Health  : {gw}  |  {gw}/health")
@@ -861,7 +861,7 @@ def main():
 
         if args.keep_open:
             log("\n[--keep-open] Servers are still running for inspection:")
-            log(f"  Control Plane UI : {cp}/dashboard/v3/  (admin token: {g.ADMIN_TOKEN})")
+            log(f"  Console          : {cp}/dashboard/  (admin token: {g.ADMIN_TOKEN})")
             log(f"  Gateway Health   : curl -i {gw}/health")
             log(f"  Gateway Refusal  : curl -i {gw}/orders/1001")
             log(f"  LLM Proxy Refusal: curl -i -X POST {llm_url}/llm/chat")

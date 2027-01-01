@@ -91,17 +91,17 @@ func TestSessionApprovalCoversItsScopeInItsSession(t *testing.T) {
 	if rule.Scope != "go test in sub" || rule.ExpiresAt.Sub(rule.CreatedAt) != DefaultSessionRuleTTL {
 		t.Fatalf("unexpected rule: %+v", rule)
 	}
-	if matchRule(f.zsp, "s1", "go -C sub test -count=1 ./pkg", f.ws, "bash") == nil {
+	if matchRule(f.zsp, "s1", "claude-code", "go -C sub test -count=1 ./pkg", f.ws, "bash") == nil {
 		t.Fatal("other arguments within the scope must be covered")
 	}
 	for name, got := range map[string]*RememberedRule{
-		"another session":                   matchRule(f.zsp, "s2", f.command, f.ws, "bash"),
-		"no session":                        matchRule(f.zsp, "", f.command, f.ws, "bash"),
-		"another workspace":                 matchRule(f.zsp, "s1", f.command, t.TempDir(), "bash"),
-		"another shell":                     matchRule(f.zsp, "s1", f.command, f.ws, "cmd"),
-		"another folder":                    matchRule(f.zsp, "s1", "go -C other test ./...", f.ws, "bash"),
-		"another subcommand":                matchRule(f.zsp, "s1", "go -C sub run .", f.ws, "bash"),
-		"a dangerous flag":                  matchRule(f.zsp, "s1", "go -C sub test -exec ./evil ./...", f.ws, "bash"),
+		"another session":                   matchRule(f.zsp, "s2", "claude-code", f.command, f.ws, "bash"),
+		"no session":                        matchRule(f.zsp, "", "claude-code", f.command, f.ws, "bash"),
+		"another workspace":                 matchRule(f.zsp, "s1", "claude-code", f.command, t.TempDir(), "bash"),
+		"another shell":                     matchRule(f.zsp, "s1", "claude-code", f.command, f.ws, "cmd"),
+		"another folder":                    matchRule(f.zsp, "s1", "claude-code", "go -C other test ./...", f.ws, "bash"),
+		"another subcommand":                matchRule(f.zsp, "s1", "claude-code", "go -C sub run .", f.ws, "bash"),
+		"a dangerous flag":                  matchRule(f.zsp, "s1", "claude-code", "go -C sub test -exec ./evil ./...", f.ws, "bash"),
 		"an exact-text match from anywhere": MatchRememberedRule(f.zsp, f.command, f.ws, "bash"),
 	} {
 		if got != nil {
@@ -129,7 +129,7 @@ func TestSessionApprovalCoversItsScopeInItsSession(t *testing.T) {
 	}
 
 	f.write(t, "go.cmd", "@echo planted\n")
-	if matchRule(f.zsp, "s1", f.command, f.ws, "bash") != nil {
+	if matchRule(f.zsp, "s1", "claude-code", f.command, f.ws, "bash") != nil {
 		t.Fatal("a planted go.cmd must stop the rule")
 	}
 }
@@ -143,7 +143,7 @@ func TestSessionApprovalEnds(t *testing.T) {
 	if n, err := ForgetCommand(f.zsp, "go -C sub test -v ./pkg", f.ws); err != nil || n != 1 {
 		t.Fatalf("denying a command in the scope must end the rule: removed %d, err %v", n, err)
 	}
-	if matchRule(f.zsp, "s1", f.command, f.ws, "bash") != nil {
+	if matchRule(f.zsp, "s1", "claude-code", f.command, f.ws, "bash") != nil {
 		t.Fatal("a removed rule must not match")
 	}
 
@@ -155,7 +155,7 @@ func TestSessionApprovalEnds(t *testing.T) {
 	rule.CreatedAt = time.Now().Add(-5 * time.Hour)
 	rule.ExpiresAt = time.Now().Add(-time.Hour)
 	f.rewriteRule(t, *rule, secret)
-	if matchRule(f.zsp, "s1b", f.command, f.ws, "bash") != nil {
+	if matchRule(f.zsp, "s1b", "claude-code", f.command, f.ws, "bash") != nil {
 		t.Fatal("an expired rule must not match")
 	}
 }
@@ -186,7 +186,7 @@ func TestSessionApprovalCannotBeRetargeted(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Replace(string(original), `"s1"`, `"s2"`, 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if matchRule(f.zsp, "s2", f.command, f.ws, "bash") != nil {
+	if matchRule(f.zsp, "s2", "claude-code", f.command, f.ws, "bash") != nil {
 		t.Fatal("editing the session id in the rule file must invalidate it")
 	}
 }

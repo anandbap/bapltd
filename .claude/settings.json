@@ -1,90 +1,105 @@
 {
-    "disableAllHooks":  false,
-    "hooks":  {
-                  "SessionStart":  [
-                                       {
-                                           "hooks":  [
-                                                         {
-                                                             "type":  "command",
-                                                             "command":  "C:\\Users\\User\\bin\\interceptor.exe",
-                                                             "args":  [
-
-                                                                      ]
-                                                         }
-                                                     ]
-                                       }
-                                   ],
-                  "UserPromptSubmit":  [
-                                           {
-                                               "hooks":  [
-                                                             {
-                                                                 "type":  "command",
-                                                                 "command":  "C:\\Users\\User\\bin\\interceptor.exe",
-                                                                 "args":  [
-
-                                                                          ]
-                                                             }
-                                                         ]
-                                           }
-                                       ],
-                  "PreToolUse":  [
-                                     {
-                                         "matcher":  "*",
-                                         "hooks":  [
-                                                       {
-                                                           "type":  "command",
-                                                           "command":  "C:\\Users\\User\\bin\\interceptor.exe",
-                                                           "args":  [
-
-                                                                    ]
-                                                       }
-                                                   ]
-                                     }
-                                 ],
-                  "Stop":  [
-                               {
-                                   "hooks":  [
-                                                 {
-                                                     "type":  "command",
-                                                     "command":  "C:\\Users\\User\\bin\\interceptor.exe",
-                                                     "args":  [
-
-                                                              ]
-                                                 }
-                                             ]
-                               }
-                           ],
-                  "SessionEnd":  [
-                                     {
-                                         "hooks":  [
-                                                       {
-                                                           "type":  "command",
-                                                           "command":  "C:\\Users\\User\\bin\\interceptor.exe",
-                                                           "args":  [
-
-                                                                    ]
-                                                       }
-                                                   ]
-                                     }
-                                 ],
-                  "ConfigChange":  [
-                                       {
-                                           "matcher":  "project_settings|local_settings",
-                                           "hooks":  [
-                                                         {
-                                                             "type":  "command",
-                                                             "command":  "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-                                                             "args":  [
-                                                                          "-NoProfile",
-                                                                          "-ExecutionPolicy",
-                                                                          "Bypass",
-                                                                          "-File",
-                                                                          "C:\\Users\\User\\bin\\run_claude_bap.ps1",
-                                                                          "--bap-config-guard"
-                                                                      ]
-                                                         }
-                                                     ]
-                                       }
-                                   ]
-              }
+  "disableAllHooks": false,
+  "hooks": {
+    "ConfigChange": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              "C:\\Users\\User\\bin\\run_claude_bap.ps1",
+              "--bap-config-guard"
+            ],
+            "command": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "type": "command"
+          }
+        ],
+        "matcher": "project_settings|local_settings"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "PreToolUse"
+            ],
+            "command": "C:\\Users\\localuser\\bin\\plugins\\claude\\scripts\\bap-hook-adapter.exe",
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "SessionEnd"
+            ],
+            "command": "C:\\Users\\localuser\\bin\\plugins\\claude\\scripts\\bap-hook-adapter.exe",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "SessionStart"
+            ],
+            "command": "C:\\Users\\localuser\\bin\\plugins\\claude\\scripts\\bap-hook-adapter.exe",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "Stop"
+            ],
+            "command": "C:\\Users\\localuser\\bin\\plugins\\claude\\scripts\\bap-hook-adapter.exe",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "args": [
+              "--client",
+              "claude",
+              "--event",
+              "UserPromptSubmit"
+            ],
+            "command": "C:\\Users\\localuser\\bin\\plugins\\claude\\scripts\\bap-hook-adapter.exe",
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
 }

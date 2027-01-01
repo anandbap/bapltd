@@ -10,7 +10,9 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -73,12 +75,12 @@ func (s *Server) checkpointStores() map[string]checkpointCodec {
 		"tokens": s.minter, "otc": s.otcStore, "governance": s.govStore, "escalations": s.escalationMgr,
 		"write_approvals": s.writeApprovals, "intents": s.intentMgr, "device_sign_ins": deviceSignIns{s},
 		"saas_bindings": s.saasTokenMgr, "step_ups": s.endpointMgr, "work_categories": customWorkCategories{s}, "access": s.access, "passkeys": s.passkeys,
-		"tenancy": s.tenancy}
+		"tenancy": s.tenancy, "setup": s.setup}
 }
 
 // Stores added after checkpoints were first written. An older checkpoint lacks them, and they start
 // empty. Every other store must be present.
-var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true, "saas_bindings": true, "step_ups": true, "work_categories": true, "access": true, "passkeys": true, "tenancy": true}
+var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true, "saas_bindings": true, "step_ups": true, "work_categories": true, "access": true, "passkeys": true, "tenancy": true, "setup": true}
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.
@@ -213,19 +215,50 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	if err := s.auditStore.RestoreCheckpoint(events); err != nil {
 		return err
 	}
+	if err := s.checkAuditHead(events); err != nil {
+		if s.IsProductionMode() {
+			return err
+		}
+		log.Printf("[SECURITY] WARNING (development, not refused): %v", err)
+	}
+	if len(events) > 0 {
+		s.noteCommittedHead(len(events), events[len(events)-1].EventHash)
+	}
 	s.sessionStore.RestoreEventDetails(events)
 	d.auditCount = len(events)
 	s.auditStore.TrimCommitted(d.auditCount)
 	// Before the first checkpoint, which is what a restart restores.
-	if fresh && s.startStrict {
+	if err := s.prepareGrantRules(fresh, time.Now()); err != nil {
+		return err
+	}
+	s.durable = d
+	s.policyStore.UseCheckpointPersistence()
+	return s.commitAuthority()
+}
+
+func (s *Server) prepareGrantRules(fresh bool, now time.Time) error {
+	if fresh && (s.startStrict || s.IsProductionMode()) {
 		if _, err := s.policyStore.SetGrantRules(policy.GrantRules{Enforce: true}); err != nil {
 			return err
 		}
 		log.Print("New installation: grant rules are enforced. Add rules and approve agents on the /agents page")
 	}
-	s.durable = d
-	s.policyStore.UseCheckpointPersistence()
-	return s.commitAuthority()
+	// The way in for an installation that predates enforced rules: production will not start with
+	// them off, so its console cannot be used to turn them on.
+	if on, _ := strconv.ParseBool(os.Getenv("BAP_ENFORCE_GRANT_RULES")); on {
+		rules := s.policyStore.GrantRules()
+		if !rules.Enforce {
+			rules.Enforce = true
+			if _, err := s.policyStore.SetGrantRules(rules); err != nil {
+				return err
+			}
+			log.Print("Grant rules are now enforced (BAP_ENFORCE_GRANT_RULES): only operations a rule allows are granted")
+		}
+	}
+	if !s.policyStore.GrantDecider().Enforced() && !s.rulesOffAllowed(now) {
+		return fmt.Errorf("production requires enforced grant rules: set BAP_ENFORCE_GRANT_RULES=true, or supply a signed, dated exception (bapcontrolplane rules-exception)")
+	}
+	return nil
 }
 
 func (s *Server) commitAuthority() error { return s.commitAuthorityIn(nil, false) }
@@ -325,6 +358,9 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	s.minter.ClearChanged()
 	d.generation++
 	d.auditCount = count
+	if len(events) > 0 {
+		s.noteCommittedHead(count, events[len(events)-1].EventHash)
+	}
 	d.lastDigest = digest
 	s.auditStore.TrimCommitted(d.auditCount)
 	return nil
@@ -351,7 +387,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// MCP sign-in records used codes and audits tool calls there, and /my audits each session read, so
 	// those must be committed too. A federated workload's exchange files its approval request there.
 	// Passkeys are enrolled and approvals decided outside /api/.
-	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || strings.HasPrefix(r.URL.Path, "/my/passkeys") || strings.HasPrefix(r.URL.Path, "/approve/") || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect") ||
+	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || strings.HasPrefix(r.URL.Path, "/my/passkeys") || strings.HasPrefix(r.URL.Path, "/approve/") || (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect") && s.mcpSettings() != nil ||
 		r.URL.Path == "/oauth2/token" && len(envList("BAP_SPIFFE_GRANT_IDS")) > 0
 	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !writes {
 		s.mux.ServeHTTP(w, r)

@@ -68,7 +68,7 @@
           '<td>' + (new Date(r.until) > new Date() ? esc(new Date(r.until).toLocaleDateString()) : '<b>EXPIRED</b>') + '</td>' +
           '<td align="right"><button class="btn" data-gr-remove="' + i + '">Remove</button></td></tr>';
       }).join('') + '</tbody></table>' : '<p>No rules yet.</p>';
-    showMessage('grStatus', !grantRules.enforce ? 'Not enforced: grants follow the workstation registration only.' :
+    showMessage('grStatus', !grantRules.enforce ? 'WARNING: Not enforced. Any registered workstation can be granted anything its registration allows. Tick Enforce to turn the rules on.' :
       grantRules.rules.length ? 'Enforced: only the operations listed above can be granted.' : 'Enforced with no rules: every agent grant is refused.');
     grantControls();
   }

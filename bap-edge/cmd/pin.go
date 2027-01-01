@@ -371,15 +371,20 @@ func runPinScan(args []string, manifestPath string) error {
 		return err
 	}
 
-	if len(discovered) == 0 {
-		fmt.Println("  No unpinned skills or manifests discovered.")
-		return nil
-	}
-
 	manifest, err := pinning.LoadManifest(manifestPath)
 	if err != nil {
 		return err
 	}
+
+	if len(discovered) == 0 {
+		fmt.Println("  No unpinned skills or manifests discovered.")
+		if len(manifest.Assets) > 0 {
+			return nil
+		}
+		manifest.EmptyBaseline = true
+		return pinning.SaveManifest(manifest, manifestPath)
+	}
+	manifest.EmptyBaseline = false
 
 	root, err := filepath.Abs(workspace)
 	if err != nil {

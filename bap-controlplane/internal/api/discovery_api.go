@@ -5,11 +5,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/discovery"
+	"bap-controlplane/internal/setup"
 )
 
 // A configured SQL failure must not quietly become a successful memory ACK.
@@ -151,6 +153,51 @@ func (s *Server) handleDiscoveryFindings(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, 200, p)
 }
+
+// discoveryRegistry is the list of approved agents:
+// {"decide_within_days": 14, "approved": [{"name": "...", "kind": "mcp_config", "signature": "sig-..."}]}
+type discoveryRegistry struct {
+	DecideWithinDays int                  `json:"decide_within_days"`
+	Approved         []discovery.Approved `json:"approved"`
+}
+
+// approvedAgents reads the console's list, or else BAP_AGENT_REGISTRY_FILE.
+func (s *Server) approvedAgents() (discoveryRegistry, error) {
+	var registry discoveryRegistry
+	var raw []byte
+	var err error
+	if section, ok := s.setup.Get(setup.Agents); ok {
+		raw = section.Data
+	} else {
+		raw, err = os.ReadFile(agentRegistryFile())
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &registry)
+	}
+	if registry.DecideWithinDays <= 0 {
+		registry.DecideWithinDays = 14
+	}
+	return registry, err
+}
+
+// handleDiscoveryRegistry compares what was found with the approved agents.
+func (s *Server) handleDiscoveryRegistry(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		writeError(w, 405, "Method not allowed")
+		return
+	}
+	if !s.discoveryReady(w) {
+		return
+	}
+	registry, err := s.approvedAgents()
+	if err != nil {
+		writeError(w, 503, "The approved agent list cannot be read. Add it under Setup, Approved agents.")
+		return
+	}
+	writeJSON(w, 200, discovery.Compare(s.inventory.Assets(), registry.Approved,
+		time.Duration(registry.DecideWithinDays)*24*time.Hour, time.Now()))
+}
+
 func (s *Server) handleDiscoveryReports(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		writeError(w, 405, "Method not allowed")

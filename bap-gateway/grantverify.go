@@ -460,6 +460,9 @@ func introspectUse(cfg GatewayConfig, token string, v *verifiedGrant, method, ac
 	if requestDigest != "" {
 		form.Set("bap_request_digest", requestDigest)
 	}
+	if cfg.CallFields != "" {
+		form.Set("bap_fields", cfg.CallFields)
+	}
 	req, err := http.NewRequest(http.MethodPost, cfg.ControlPlane+"/oauth2/introspect", strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err

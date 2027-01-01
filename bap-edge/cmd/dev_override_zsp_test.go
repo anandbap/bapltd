@@ -107,6 +107,7 @@ func TestDevOverrideExecWithoutGrants(t *testing.T) {
 			} {
 				t.Setenv(key, value)
 			}
+			registerBrokerTestOwner(t, root, "sess-no-grants", "copilot")
 			// Exercise authorization independently of host sandbox availability.
 			for _, toolArgs := range [][]string{{"--decision-only", "echo override-without-grant"}, {"--tool", "Write", "--target", filepath.Join(root, "README.md"), "--consume"}} {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

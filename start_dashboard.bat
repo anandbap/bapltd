@@ -9,7 +9,7 @@ if not defined DASHBOARD_PORT set "DASHBOARD_PORT=8444"
 if not defined BAP_DB_PATH set "BAP_DB_PATH=%BAP_ROOT%bap-controlplane.db"
 if not defined BAP_CA_CERT set "BAP_CA_CERT=%BAP_ROOT%bap-root-ca.crt"
 if not defined BAP_TLS_CERT set "BAP_TLS_CERT=%BAP_ROOT%controlplane-cert.pem"
-if not defined BAP_TLS_KEY set "BAP_TLS_KEY=%BAP_ROOT%controlplane-key.pem"
+if not defined BAP_TLS_KEY set "BAP_TLS_KEY=%APPDATA%\bap\controlplane\private\controlplane-key.pem"
 
 call :resolve_binaries
 if not exist "!CP_BIN!" goto :build_required
@@ -77,7 +77,7 @@ if errorlevel 1 (
 set "REMOTE_ADMIN_ARG="
 if /i "!BAP_ALLOW_REMOTE_ADMIN!"=="1" set "REMOTE_ADMIN_ARG=-allow-remote-admin"
 echo [+] Control plane is healthy. A fresh admin token is stored in:
-echo     %BAP_ROOT%.bap-admin-token
+echo     %APPDATA%\bap\controlplane\private\.bap-admin-token
 echo [*] Starting standalone HTTPS dashboard...
 start "BAP Dashboard !DASHBOARD_PORT!" /min "!DASHBOARD_BIN!" -port !DASHBOARD_PORT! -control-plane "!CP_URL!" -ca-cert "!BAP_CA_CERT!" -tls-cert "!BAP_TLS_CERT!" -tls-key "!BAP_TLS_KEY!" !REMOTE_ADMIN_ARG! %*
 call :wait_for_url "!DASHBOARD_URL!/dashboard-health" 30

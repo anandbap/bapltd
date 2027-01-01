@@ -181,9 +181,17 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 			return err
 		}
 	}
+	// A rule is for the agent that asked unless the person widens it (backlog B16).
+	anyAgent := approve && slices.Contains(args, "--any-agent")
+	if anyAgent {
+		args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--any-agent" })
+	}
 	id, remember, ttl, err := parseDecideArgs(approve, args)
 	if err != nil {
 		return err
+	}
+	if anyAgent && !remember {
+		return errors.New(approveUsage)
 	}
 	p, err := authz.GetPendingApproval(authz.ResolveZSPDir(), id)
 	if err != nil {
@@ -220,7 +228,7 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 		}
 	}
 	if approve && !forSession {
-		note, err := coachNote(authz.ResolveZSPDir(), *p, remember, ttl)
+		note, err := coachNote(authz.ResolveZSPDir(), *p, remember, ttl, anyAgent)
 		if err != nil {
 			return err
 		}
@@ -284,7 +292,7 @@ func runZSPDecideReviewed(approve bool, args []string, reader *bufio.Reader, rev
 		fmt.Printf("[BAP ZERO-TRUST] Request %s APPROVED. Permit %s issued for session %s (%d uses, expires %s). Tell the agent to retry.\n",
 			req.ID, grant.GrantID, req.SessionID, grant.MaxUses, grant.ExpiresAt.Local().Format("15:04:05"))
 		if remember {
-			if err := rememberApproval(authz.ResolveZSPDir(), *req, ttl); err != nil {
+			if err := rememberApproval(authz.ResolveZSPDir(), *req, ttl, anyAgent); err != nil {
 				return fmt.Errorf("request %s is approved for this once, but was not remembered: %w", req.ID, err)
 			}
 		}

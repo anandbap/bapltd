@@ -4,7 +4,6 @@ package api
 // the gateway trades an agent's grant for a role token.
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -76,11 +75,12 @@ func (s *Server) handleCloudToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	want := strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN"))
-	if want == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-BAP-Gateway-Token")), []byte(want)) != 1 {
+	gateway, ok := s.gatewayFor(r.Header.Get("X-BAP-Gateway-Token"))
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "The gateway credential is required")
 		return
 	}
+	r = withGateway(r, gateway)
 	issuer := s.cloudIssuer(w)
 	if issuer == nil {
 		return
@@ -108,6 +108,13 @@ func (s *Server) handleCloudToken(w http.ResponseWriter, r *http.Request) {
 	refuse := func(layer, reason string) {
 		s.auditRefusal(layer, "CloudToken", "cloud.token "+resource+" for "+claims.Instance, reason)
 		writeError(w, http.StatusForbidden, reason)
+	}
+	if !s.gatewayServesGrant(r, req.Grant) {
+		writeError(w, http.StatusForbidden, wrongGatewayReason)
+		return
+	}
+	if gateway != nil {
+		s.auditGateway(gateway.ID, "ALLOW", "asked for a cloud token with grant "+claims.GrantID)
 	}
 	if !strings.HasPrefix(claims.Action, "aws.") {
 		refuse(layerScopes, "the grant is not for an AWS call")

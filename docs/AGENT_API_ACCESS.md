@@ -47,7 +47,8 @@ The agent makes one tool call. It never sees the grant, the signing key or the A
   `token_header` is optional; the default is `Authorization: Bearer <token>`.
 
 ```sh
-ORDERS_API_TOKEN=... bapgateway serve --apis apis.json
+# Set BAP_GRANT_AUDIENCE=urn:local:orders on the control plane.
+ORDERS_API_TOKEN=... bapgateway serve --apis apis.json --host 127.0.0.1 --audience urn:local:orders --public-url http://127.0.0.1:9090
 ```
 
 ## 2. Say which agents may do what
@@ -231,7 +232,7 @@ they should be able to do.
 
 ```sh
 bapgateway import-openapi -url http://orders.internal:9000 -token-env ORDERS_API_TOKEN -out apis.json openapi.json
-bapgateway start --apis apis.json
+bapgateway start --apis apis.json --host 127.0.0.1 --audience urn:local:orders --public-url http://127.0.0.1:9090
 ```
 
 Actions are named from the path and method: `orders.read`, `orders.create`, `orders.update`,

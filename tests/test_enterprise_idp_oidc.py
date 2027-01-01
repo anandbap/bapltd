@@ -84,6 +84,7 @@ class TestEnterpriseIdPFederation(unittest.TestCase):
             "-oidc-allowed-domains=corp.internal,enterprise.com",
             "-db=" + os.path.join(cls.temp_dir, "prod", "authority.db"),
             "--initialize-authority",
+            "-policy=" + os.path.join(WORKSPACE_ROOT, "policy.cedar"),
             "--policy-max-age=1h",
         ]
         prod_env = os.environ.copy()

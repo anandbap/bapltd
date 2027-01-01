@@ -46,7 +46,7 @@ type Event struct {
 	Decision            string                     `json:"decision"`
 	// PolicyDecision (allow | approval_required | deny) is what policy wanted, and Approval
 	// (human | session | remembered_rule | auto_approve) is how a required approval was met. Both are
-	// reported by the workstation, are not hashed, and exist so a session history can show them.
+	// reported by the workstation, are covered by hash v10, and exist so a session history can show them.
 	PolicyDecision string `json:"policy_decision,omitempty"`
 	Approval       string `json:"approval,omitempty"`
 	// ApprovalDetail names the session pattern, remembered rule or auto-approve window behind a
@@ -88,7 +88,11 @@ type Event struct {
 	NarrowingReason     string   `json:"narrowing_reason,omitempty"`
 	RequestedActions    []string `json:"requested_actions,omitempty"`
 	AllowedActions      []string `json:"allowed_actions,omitempty"`
-	ZSPConcept          string   `json:"zsp_concept,omitempty"`
+	// PolicyVersion, GrantExpires and GrantMaxUses describe a grant the control plane issued (hash v9).
+	PolicyVersion string `json:"policy_version,omitempty"`
+	GrantExpires  string `json:"grant_expires,omitempty"`
+	GrantMaxUses  int    `json:"grant_max_uses,omitempty"`
+	ZSPConcept    string `json:"zsp_concept,omitempty"`
 	// KeyExchange is the TLS key exchange of the connection the action arrived on, set by the
 	// component that terminated it: the gateway for its events, otherwise the control plane (hash v6).
 	KeyExchange string `json:"tls_key_exchange,omitempty"`
@@ -288,6 +292,15 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 			ev.Timestamp = parsed.UTC().Format(time.RFC3339Nano)
 		}
 
+		// Hash what will be stored. JSON replaces invalid UTF-8, such as a character cut in half, and
+		// an event hashed with the invalid bytes would no longer verify once it is read back.
+		if raw, err := json.Marshal(ev); err == nil {
+			var stored Event
+			if json.Unmarshal(raw, &stored) == nil {
+				ev = stored
+			}
+		}
+
 		if s.isSeenLocked(ev.EventID) {
 			continue // skip duplicate
 		}
@@ -317,6 +330,12 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		ev.LayerDecision = copyRecord(ev.LayerDecision)
 		if ev.LayerDecision != nil {
 			ev.HashVersion = 8
+		}
+		if ev.coveredByV9() {
+			ev.HashVersion = 9
+		}
+		if ev.PolicyDecision != "" || ev.Approval != "" || ev.ApprovalDetail != "" {
+			ev.HashVersion = 10
 		}
 
 		h := sha256.New()
@@ -540,6 +559,47 @@ func writeEventIdentity(h hash.Hash, ev Event) {
 		h.Write([]byte("\x00bap-layer-decision-v8\x00"))
 		h.Write(decision)
 	}
+	if ev.HashVersion >= 9 {
+		grant, _ := json.Marshal([]any{ev.Executable, ev.CanonicalAction, ev.CanonicalResource, ev.GrantID, ev.Reason,
+			ev.ApprovalDetail, ev.Lineage, ev.PolicyVersion, ev.GrantExpires, ev.GrantMaxUses, ev.ExitCode})
+		h.Write([]byte("\x00bap-grant-record-v9\x00"))
+		h.Write(grant)
+	}
+	// How an action was approved (backlog B15).
+	if ev.HashVersion >= 10 {
+		approval, _ := json.Marshal([]string{ev.PolicyDecision, ev.Approval, ev.ApprovalDetail})
+		h.Write([]byte("\x00bap-approval-v10\x00"))
+		h.Write(approval)
+	}
+}
+
+// GrantSource and GrantExecutable mark the control plane's own record of a grant decision.
+const (
+	GrantSource     = "controlplane-grants"
+	GrantExecutable = "GRANT"
+)
+
+// IsGrantRecord reports whether the event is the record of a grant decision.
+func (e Event) IsGrantRecord() bool {
+	return e.Source == GrantSource && e.Executable == GrantExecutable
+}
+
+// AssuranceSource marks the control plane's record of a verification run.
+const AssuranceSource = "controlplane-assurance"
+
+// coveredByV9 names the events a call is built from on the control plane's or a gateway's word, and
+// the verification runs the assurance page reads.
+func (e Event) coveredByV9() bool {
+	switch e.Source {
+	case "grant_consume", "resource_authorization", "bap-gateway-pep", AssuranceSource:
+		return true
+	}
+	return e.IsGrantRecord() || e.IsGrantRevocation()
+}
+
+// IsGrantRevocation reports whether the event is the record of a revoked grant.
+func (e Event) IsGrantRevocation() bool {
+	return e.Source == "controlplane-admin" && e.Executable == "grant.revoke"
 }
 
 // copyRecord keeps a caller from changing a stored, already hashed decision.

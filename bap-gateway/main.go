@@ -3,13 +3,16 @@ package main
 import (
 	"bap-gateway/internal/egress"
 	"bap-gateway/internal/httptransport"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,6 +30,7 @@ import (
 )
 
 type GatewayConfig struct {
+	Demo         bool
 	Port         int
 	ControlPlane string
 	// SecretKey is no longer used: the gateway issues no downstream credentials. It is
@@ -56,9 +60,30 @@ type GatewayConfig struct {
 	// ResourceExcludesQuery leaves the query out of the resource, for calls whose rules name something
 	// wider than one URL. The request digest still covers the query.
 	ResourceExcludesQuery bool
+	// Fields names the body fields of this route that the control plane checks; CallFields holds
+	// what one request put in them.
+	Fields     []string
+	CallFields string
 	// keyExchange is set on a per-request copy of the config, for that request's audit events: the
 	// TLS key exchange of the client's connection, empty when this process did not terminate TLS.
 	keyExchange string
+	// call is likewise per request: the grant this request presented, once its signature and
+	// presenter are verified, and the operation asked of it.
+	call *auditedCall
+}
+
+// auditedCall names the grant and operation an audit event is about.
+type auditedCall struct {
+	grantID, action, resource string
+}
+
+// forCall returns cfg naming the call, or cfg unchanged when no grant was verified.
+func (cfg GatewayConfig) forCall(claims *TokenClaims, action, resource string) GatewayConfig {
+	if claims != nil && claims.GrantID != "" {
+		resource, _, _ = strings.Cut(resource, "?")
+		cfg.call = &auditedCall{claims.GrantID, action, resource}
+	}
+	return cfg
 }
 
 // observedAt returns cfg carrying what this gateway saw on r's connection.
@@ -139,6 +164,8 @@ Available Commands:
   status    Query status, health, port, and connected control plane
   restart   Restart the running BAP Gateway instance
   enable    Validate configuration and connectivity to central control plane
+  secret set NAME
+            Save an API's secret on this machine, read from standard input
   serve     Run server in foreground (alias for 'start')
   fake-model --socket PATH --log FILE [--script FILE]
             Stand-in model gateway on a unix socket: canned replies, no credential (ADR-009)
@@ -147,10 +174,13 @@ Available Commands:
 
 Common Flags for 'start' / 'serve':
   --port <p>           Port for Gateway PEP server (default: 9090 or $BAP_GATEWAY_PORT)
+  --host <ip>          Bind address. Plain HTTP requires 127.0.0.1 or ::1
+  --mode <prod|dev>    prod (default); dev allows plain HTTP beyond loopback, for local containers
+  --demo               Enable sample financial and core banking routes
   --detach, -d         Run as detached background process
   --controlplane <url> BAP Control Plane base URL (default: http://localhost:8080)
   --audience <uri>     This gateway's resource identifier; grants for another audience are refused
-                       (default: $BAP_GATEWAY_AUDIENCE or urn:bap:gateway)
+                       (required, or $BAP_GATEWAY_AUDIENCE, unique to this gateway)
   --issuer <url>       Trusted grant issuer (default: from <controlplane>/.well-known/oauth-authorization-server)
   --issuer-jwks <src>  File or URL of the issuer's keys (default: <controlplane>/.well-known/jwks.json)
   --public-url <url>   Scheme and host clients use, for DPoP checks behind a proxy
@@ -167,10 +197,12 @@ Common Flags for 'start' / 'serve':
 
 Environment:
   BAP_GATEWAY_TOKEN    Credential for grant consumption; set the same value on the control plane
+  BAP_GATEWAY_SECRETS_DIR
+                       Folder that 'secret set' writes and the gateway reads. Without --apis the
+                       gateway asks the control plane for its list of APIs
 
 Examples:
-  bapgateway start --port 9090
-  bapgateway start --detach
+  bapgateway start --host 127.0.0.1 --port 9090 --audience urn:local:orders --public-url http://127.0.0.1:9090
   bapgateway status
   bapgateway stop
   bapgateway restart
@@ -236,6 +268,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, "import-openapi:", err)
 			os.Exit(1)
 		}
+	case "secret":
+		if err := runSecret(args, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "secret:", err)
+			os.Exit(1)
+		}
 	case "fake-model":
 		runFakeModel(args)
 	case "version", "-v", "--version":
@@ -251,9 +288,42 @@ func main() {
 	}
 }
 
+// gatewayStartupTransport refuses an unsafe start. Development mode relaxes only the need for TLS,
+// for a network of containers; it still needs an audience of its own and a public URL.
+func gatewayStartupTransport(mode, cert, key, host, audience, publicURL string, dev bool) (string, error) {
+	origin, err := url.Parse(strings.TrimSpace(publicURL))
+	local := net.ParseIP(host).IsLoopback()
+	if strings.TrimSpace(audience) == "" || strings.TrimSpace(audience) == defaultAudience ||
+		err != nil || origin.Hostname() == "" || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" ||
+		(origin.Path != "" && origin.Path != "/") || (origin.Scheme != "https" && origin.Scheme != "http") ||
+		(!dev && !local && cert == "") ||
+		(!dev && origin.Scheme == "http" && !(local && (net.ParseIP(origin.Hostname()).IsLoopback() || origin.Hostname() == "localhost"))) {
+		return "", errors.New("set a unique --audience, --public-url and --tls-cert with --tls-key (plain HTTP requires --host 127.0.0.1 or ::1, or --mode dev)")
+	}
+	if (cert == "") != (key == "") {
+		return "", errors.New("both --tls-cert and --tls-key are required")
+	}
+	transport, err := httptransport.ParseTransport(mode)
+	if err == nil {
+		err = httptransport.CheckTermination(transport, cert != "")
+	}
+	return transport, err
+}
+
+func registerGatewayDemoRoutes(mux *http.ServeMux, cfg GatewayConfig) {
+	if !cfg.Demo {
+		return
+	}
+	mux.HandleFunc("/api/v1/financial-records", pepGuard(cfg, handleFinancialRecords))
+	mux.HandleFunc("/api/v1/core-banking/", pepGuard(cfg, handleCoreBanking))
+}
+
 func runStart(args []string) {
 	defaultCP, defaultPort := resolveConfig()
 	fs := flag.NewFlagSet("bapgateway start", flag.ExitOnError)
+	mode := fs.String("mode", "prod", "prod (default) or dev; dev allows plain HTTP beyond loopback")
+	host := fs.String("host", listenHost, "Listener IP (plain HTTP requires loopback)")
+	demo := fs.Bool("demo", false, "Enable demo financial and banking routes")
 	port := fs.Int("port", defaultPort, "Port for BAP Gateway PEP HTTP server")
 	detach := fs.Bool("detach", false, "Run as detached background process")
 	fs.BoolVar(detach, "d", false, "Run as detached background process (shorthand)")
@@ -283,19 +353,26 @@ func runStart(args []string) {
 	_ = fs.Parse(args)
 
 	// Checked before detaching, so that the refusal is seen on this terminal.
-	if (*tlsCert == "") != (*tlsKey == "") {
-		log.Fatal("[bap-gateway] both --tls-cert and --tls-key are required")
+	if *host != "" && net.ParseIP(*host) == nil {
+		log.Fatal("--host must be an IP address")
 	}
-	transport, err := httptransport.ParseTransport(*transportFlag)
-	if err == nil {
-		err = httptransport.CheckTermination(transport, *tlsCert != "")
+	dev := *mode == "dev"
+	if !dev && *mode != "prod" {
+		log.Fatalf("[bap-gateway] --mode must be prod or dev, not %q", *mode)
 	}
+	if dev {
+		log.Print("[bap-gateway] WARNING: development mode allows plain HTTP on the network. Never expose it to a network you do not control")
+	}
+	transport, err := gatewayStartupTransport(*transportFlag, *tlsCert, *tlsKey, *host, *audience, *publicURL, dev)
 	if err != nil {
 		log.Fatalf("[bap-gateway] %v", err)
 	}
 	// The gateway's own calls read the variable, so the flag applies to them too.
 	if err := os.Setenv(httptransport.TransportEnv, transport); err != nil {
 		log.Fatalf("[bap-gateway] %v", err)
+	}
+	if warning := telemetryWarning(); warning != "" {
+		log.Printf("[bap-gateway] %s", warning)
 	}
 
 	if *detach && !*fg {
@@ -330,6 +407,7 @@ func runStart(args []string) {
 
 	cfg := GatewayConfig{
 		Port:          *port,
+		Demo:          *demo,
 		ControlPlane:  strings.TrimRight(*cpURL, "/"),
 		SecretKey:     *secret,
 		Issuer:        strings.TrimSpace(*issuer),
@@ -366,6 +444,16 @@ func runStart(args []string) {
 		}
 		mux.HandleFunc(cfg.BackendPrefix, protected)
 	}
+	var protectedAPIs *apiSet
+	var protectedBuckets *awsTable
+	var state *gatewayState
+	if pullsConfig(cfg, *apisFile) {
+		table := &apiTable{}
+		mux.Handle("/", table)
+		state = newGatewayState(cfg, table)
+		go state.run(context.Background(), httptransport.New(8*time.Second), gatewaySecret(os.Getenv, secretsDir()), pullEvery)
+		log.Printf("[bap-gateway] Protected APIs           : asked from the control plane every %s", pullEvery)
+	}
 	if *apisFile != "" {
 		if cfg.BackendURL != "" {
 			log.Fatal("[bap-gateway] use --apis or --backend-url, not both")
@@ -375,6 +463,7 @@ func runStart(args []string) {
 			log.Fatalf("[bap-gateway] %v", err)
 		}
 		apis.mount(mux, cfg)
+		protectedAPIs = apis
 		log.Printf("[bap-gateway] Protected APIs           : %d operations from %s", len(apis.routes), *apisFile)
 	}
 
@@ -387,12 +476,12 @@ func runStart(args []string) {
 			log.Fatal("[bap-gateway] --aws needs BAP_GATEWAY_TOKEN")
 		}
 		table.mount(mux, cfg, newAWSCreds(cfg))
+		protectedBuckets = table
 		log.Printf("[bap-gateway] AWS S3 (read only)         : %d buckets from %s", len(table.buckets), *awsFile)
 	}
 
 	// Protected Backend Endpoints (Guarded by Gateway PEP)
-	mux.HandleFunc("/api/v1/financial-records", pepGuard(cfg, handleFinancialRecords))
-	mux.HandleFunc("/api/v1/core-banking/", pepGuard(cfg, handleCoreBanking))
+	registerGatewayDemoRoutes(mux, cfg)
 
 	// Identity-Aware Egress Guard (BAP-530: PromptArmor Multi-Tenant Exfiltration Defense)
 	ghToken, err := githubToken()
@@ -402,6 +491,26 @@ func runStart(args []string) {
 	if ghToken != "" {
 		log.Printf("[bap-gateway] GitHub egress              : forwarding granted requests to api.github.com")
 	}
+	// What the report calls this gateway: its resource identifier, when it has one.
+	reportAs := cfg.Audience
+	if reportAs == "" {
+		reportAs = cfg.PublicURL
+	}
+	if reportAs == "" {
+		reportAs = fmt.Sprintf("gateway on port %d", cfg.Port)
+	}
+	report := func() map[string]any {
+		body := resourceReport(reportAs, protectedAPIs, protectedBuckets, ghToken != "")
+		if state != nil {
+			state.addTo(body)
+		}
+		return body
+	}
+	var changed <-chan struct{}
+	if state != nil {
+		changed = state.changed
+	}
+	go reportResources(context.Background(), cfg, report, reportEvery, changed)
 	egressNext := egressHandler(ghToken, "", nil)
 	mux.HandleFunc("/api/v1/egress/proxy", pepEgressGuard(cfg, egressNext))
 	mux.HandleFunc("/api/v1/egress", pepEgressGuard(cfg, egressNext))
@@ -410,7 +519,7 @@ func runStart(args []string) {
 	// Kept so a caller is told why, instead of a 404.
 	mux.HandleFunc("/api/v1/egress/exchange", handleCredentialExchange(cfg))
 
-	addr := fmt.Sprintf("%s:%d", listenHost, cfg.Port)
+	addr := net.JoinHostPort(*host, strconv.Itoa(cfg.Port))
 	log.Printf("===============================================================================")
 	log.Printf("   BAP ZERO-TRUST GATEWAY POLICY ENFORCEMENT POINT (PEP)")
 	log.Printf("   Emulating Envoy Proxy / Istio Ingress with ext_authz Semantics")
@@ -422,7 +531,7 @@ func runStart(args []string) {
 	log.Printf("[bap-gateway] Listening on %s://localhost:%d (transport: %s)", scheme, cfg.Port, transport)
 	log.Printf("[bap-gateway] Control Plane PEP Target : %s", cfg.ControlPlane)
 	log.Printf("[bap-gateway] Atomic Grant Burning    : %v", cfg.UseConsume)
-	log.Printf("[bap-gateway] Protected Endpoints      : /api/v1/financial-records, /api/v1/core-banking/*, /api/v1/egress/*")
+	log.Printf("[bap-gateway] Demo routes enabled: %v", cfg.Demo)
 
 	server := newGatewayServer(cfg, addr, mux, transport)
 
@@ -654,6 +763,21 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 
+		var checkedBody []byte
+		if len(cfg.Fields) > 0 {
+			var err error
+			if !cfg.UseConsume {
+				err = errors.New("field rules need the control plane to spend each grant use")
+			} else {
+				cfg.CallFields, checkedBody, err = readCallFields(r, cfg.Fields)
+			}
+			if err != nil {
+				emitGatewayAudit(cfg, sessID, "unauthorized-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED: "+err.Error(), time.Since(start).Milliseconds(), 403)
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "Forbidden", "gateway": "bap-gateway-pep", "pep_decision": "DENY", "message": err.Error()})
+				return
+			}
+		}
+
 		// 2. Grant Validation & Atomic Consumption (BAP-412 & BAP-417)
 		valid, claims, err := validateGrantWithDetails(cfg, r, token, action, resource, sessID, requestDigest)
 		durationMs := time.Since(start).Milliseconds()
@@ -670,7 +794,7 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			log.Printf("[BAP-GATEWAY-PEP] [BLOCKED FORBIDDEN] 403 Forbidden | Path: %s | Source: %s | Latency: %dms | Reason: %s",
 				r.URL.Path, r.RemoteAddr, durationMs, reason)
 
-			emitGatewayAudit(cfg, sessID, "unauthorized-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED FORBIDDEN: "+reason+" (HTTP 403)", durationMs, 403)
+			emitGatewayAudit(cfg.forCall(claims, action, resource), sessID, "unauthorized-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED FORBIDDEN: "+reason+" (HTTP 403)", durationMs, 403)
 
 			writeJSON(w, http.StatusForbidden, map[string]any{
 				"error":         "Forbidden",
@@ -683,8 +807,6 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// 3. Permitted Governed Request: Inject verified identity headers into request context
-		log.Printf("[BAP-GATEWAY-PEP] [PERMIT GOVERNED] 200 OK | Path: %s | Workload: %s | App: %s | Latency: %dms",
-			r.URL.Path, claims.Sub, claims.AppID, durationMs)
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
 		if claims.Instance != "" {
@@ -708,13 +830,21 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			r.Header.Set("X-BAP-Verified-Parent-Grant", claims.ParentGrantID)
 		}
 
+		if !beginGatewayCall(w, cfg.forCall(claims, action, resource), sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method) {
+			return
+		}
+		if checkedBody != nil {
+			r.Body = io.NopCloser(bytes.NewReader(checkedBody))
+			r.ContentLength = int64(len(checkedBody))
+		}
 		observed := &backendResponse{ResponseWriter: w}
 		next(observed, r)
 		status := observed.status
 		if status == 0 {
 			status = http.StatusOK
 		}
-		emitGatewayAudit(cfg, sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow",
+		log.Printf("[bap-gateway] resource handler returned HTTP %d for %s", status, r.URL.Path)
+		emitGatewayAudit(cfg.forCall(claims, action, resource), sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow",
 			fmt.Sprintf("GATEWAY PEP: DPoP presenter verified; grant=%s; resource handler returned HTTP %d (handler result, not a signed backend commit)", claims.GrantID, status), time.Since(start).Milliseconds(), status)
 	}
 }
@@ -849,7 +979,7 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			}
 			log.Printf("[BAP-GATEWAY-PEP] [EGRESS BLOCKED FORBIDDEN] 403 Forbidden | Target: %s | Reason: %s", recorded, recordedReason(reason))
 
-			emitGatewayAuditWithTenant(cfg, sessID, "unauthorized-agent", "unknown", recorded, r.Method, "deny",
+			emitGatewayAuditWithTenant(cfg.forCall(claims, action, recorded), sessID, "unauthorized-agent", "unknown", recorded, r.Method, "deny",
 				"BLOCKED FORBIDDEN: "+recordedReason(reason)+" (HTTP 403)", extraction.TenantID, recorded, durationMs, 403)
 
 			writeJSON(w, http.StatusForbidden, map[string]any{
@@ -863,8 +993,6 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// 4. Permitted Governed Egress Request: Inject verified headers into request context
-		log.Printf("[BAP-GATEWAY-PEP] [PERMIT EGRESS] 200 OK | Target: %s | Service: %s | Tenant: %s | Workload: %s",
-			recorded, extraction.Service, extraction.TenantID, claims.Sub)
 
 		// A tenant the client merely claimed is not reported as verified.
 		verifiedTenant := extraction.TenantID
@@ -872,9 +1000,10 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			verifiedTenant = ""
 		}
 
-		emitGatewayAuditWithTenant(cfg, sessID, claims.Sub, claims.AppID, recorded, r.Method, "allow",
-			"GATEWAY PEP: Verified BAP Grant for "+claims.Sub+" to tenant "+verifiedTenant+" (HTTP 200)",
-			verifiedTenant, recorded, durationMs, 200)
+		call := cfg.forCall(claims, action, recorded)
+		if !beginGatewayCall(w, call, sessID, claims.Sub, claims.AppID, recorded, r.Method) {
+			return
+		}
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
 		r.Header.Set("X-BAP-Verified-App", claims.AppID)
@@ -889,7 +1018,14 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			r.Header.Set("X-BAP-Verified-Resource", extraction.CanonicalResource)
 		}
 
-		next(w, r)
+		observed := &backendResponse{ResponseWriter: w}
+		next(observed, r)
+		status := observed.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		emitGatewayAuditWithTenant(call, sessID, claims.Sub, claims.AppID, recorded, r.Method, "allow",
+			fmt.Sprintf("Egress handler returned HTTP %d", status), verifiedTenant, recorded, time.Since(start).Milliseconds(), status)
 	}
 }
 
@@ -897,7 +1033,20 @@ func emitGatewayAudit(cfg GatewayConfig, sessionID, agentID, appID, path, method
 	emitGatewayAuditWithTenant(cfg, sessionID, agentID, appID, path, method, decision, reason, "", "", durationMs, exitCode)
 }
 
-func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, path, method, decision, reason, destinationTenantID, canonicalResource string, durationMs int64, exitCode int) {
+func beginGatewayCall(w http.ResponseWriter, cfg GatewayConfig, session, agent, app, path, method string) bool {
+	if err := emitGatewayAuditWithTenant(cfg, session, agent, app, path, method, "pending", "Verified request awaiting dispatch", "", "", 0, 0); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "audit unavailable"})
+		return false
+	}
+	return true
+}
+
+func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, path, method, decision, reason, destinationTenantID, canonicalResource string, durationMs int64, exitCode int) (err error) {
+	defer func() {
+		if err != nil {
+			log.Printf("gateway audit failed: %v", err)
+		}
+	}()
 	ev := map[string]any{
 		"event_id":              "ev-pep-" + uniqueSuffix(),
 		"session_id":            sessionID,
@@ -913,23 +1062,44 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 		"destination_tenant_id": destinationTenantID,
 		"canonical_resource":    canonicalResource,
 	}
+	if c := cfg.call; c != nil {
+		ev["grant_id"], ev["canonical_action"] = c.grantID, c.action
+		if canonicalResource == "" {
+			ev["canonical_resource"] = c.resource
+		}
+	}
 	if cfg.keyExchange != "" {
 		ev["tls_key_exchange"] = cfg.keyExchange
 	}
 
 	// The local file first: it keeps the event whatever happens to the delivery.
-	data, _ := json.Marshal(ev)
-	for _, auditFile := range []string{filepath.Join(gatewayStateDir(), "audit.jsonl"), legacyAudit} {
-		// Never create ./.bapstate in the workspace directory.
-		if f, err := os.OpenFile(auditFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
-			_, _ = f.Write(append(data[:len(data):len(data)], '\n'))
-			_ = f.Close()
-			break
-		}
+	data, err := json.Marshal(ev)
+	if err != nil {
+		return err
 	}
-	if cfg.ControlPlane != "" {
+	pathname := filepath.Join(gatewayStateDir(), "audit.jsonl")
+	if info, statErr := os.Lstat(pathname); statErr == nil && !info.Mode().IsRegular() {
+		return errors.New("audit destination is not a regular file")
+	} else if statErr != nil && !os.IsNotExist(statErr) {
+		return statErr
+	}
+	f, err := os.OpenFile(pathname, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(append(data[:len(data):len(data)], '\n'))
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && cfg.ControlPlane != "" {
 		queueAudit(cfg.ControlPlane, data)
 	}
+	return err
 }
 
 // errOfflineReplay refuses a grant this gateway has already accepted without the control plane.
@@ -973,46 +1143,46 @@ func validateGrantWithDetails(cfg GatewayConfig, r *http.Request, token, action,
 	}
 	claims := v.Claims
 	if claims.SessionID != "" && sessionID != "" && !strings.EqualFold(claims.SessionID, sessionID) {
-		return false, nil, fmt.Errorf("session mismatch: grant bound to %s, caller presented %s", claims.SessionID, sessionID)
+		return false, claims, fmt.Errorf("session mismatch: grant bound to %s, caller presented %s", claims.SessionID, sessionID)
 	}
 
 	// Mode A: the control plane matches and spends the use atomically.
 	if cfg.UseConsume {
 		used, err := introspectUse(cfg, token, v, r.Method, action, resource, sessionID, requestDigest)
 		if err != nil {
-			return false, nil, err
+			return false, claims, err
 		}
 		return true, used, nil
 	}
 
 	// Mode B: offline. Uses are counted in this process only.
 	if len(claims.Constraints) > 0 || claims.HasAncestorBudgets {
-		return false, nil, fmt.Errorf("constrained grants require central atomic consumption")
+		return false, claims, fmt.Errorf("constrained grants require central atomic consumption")
 	}
 	if claims.Action != "" && action != "" && claims.Action != "*" && !strings.EqualFold(claims.Action, action) {
-		return false, nil, fmt.Errorf("action mismatch: grant authorized %s, requested %s", claims.Action, action)
+		return false, claims, fmt.Errorf("action mismatch: grant authorized %s, requested %s", claims.Action, action)
 	}
 	if claims.Resource != "" && resource != "" && claims.Resource != "*" && !strings.EqualFold(claims.Resource, resource) {
-		return false, nil, fmt.Errorf("resource mismatch: grant authorized %s, requested %s", claims.Resource, resource)
+		return false, claims, fmt.Errorf("resource mismatch: grant authorized %s, requested %s", claims.Resource, resource)
 	}
 	if err := checkScopes(claims, action, resource); err != nil {
-		return false, nil, err
+		return false, claims, err
 	}
 	if claims.GrantID == "" {
-		return false, nil, fmt.Errorf("grant has no ID, so its use cannot be recorded")
+		return false, claims, fmt.Errorf("grant has no ID, so its use cannot be recorded")
 	}
 	if claims.StatusURI == "" {
-		return false, nil, fmt.Errorf("grant has no status list entry, so its revocation cannot be checked offline")
+		return false, claims, fmt.Errorf("grant has no status list entry, so its revocation cannot be checked offline")
 	}
 	isRevoked, err := revoked(cfg, claims.StatusURI, claims.StatusIdx)
 	if err != nil {
-		return false, nil, fmt.Errorf("revocation status unavailable: %v", err)
+		return false, claims, fmt.Errorf("revocation status unavailable: %v", err)
 	}
 	if isRevoked {
-		return false, nil, fmt.Errorf("grant %s is revoked", claims.GrantID)
+		return false, claims, fmt.Errorf("grant %s is revoked", claims.GrantID)
 	}
 	if !markOfflineGrantUsed(claims.GrantID, claims.Exp) {
-		return false, nil, fmt.Errorf("%w, grant %s was used at this gateway (offline replay blocked)", errOfflineReplay, claims.GrantID)
+		return false, claims, fmt.Errorf("%w, grant %s was used at this gateway (offline replay blocked)", errOfflineReplay, claims.GrantID)
 	}
 	return true, claims, nil
 }

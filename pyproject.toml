@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bap-ltd"
-version = "1.16.5"
+version = "2.0.0"
 description = "Bounded Authority Plane (BAP) - Zero-Trust Local Trusted Daemon & Governance for AI Developer Agents"
 readme = "README.md"
 requires-python = ">=3.8"
-license = {text = "Apache-2.0"}
+license = {text = "BUSL-1.1"}
 authors = [
     {name = "BAP Security Architecture Team", email = "security@bapltd.com"}
 ]
@@ -17,7 +17,7 @@ keywords = [
     "claude-code", "antigravity", "copilot", "spiffe", "cedar-policy"
 ]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Information Technology",
     "Intended Audience :: System Administrators",
@@ -32,9 +32,9 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-"Homepage" = "https://bap-controlplane.onrender.com"
-"Documentation" = "https://github.com/anandnomura/bapltd/blob/main/docs/ONBOARDING.md"
-"Repository" = "https://github.com/anandnomura/bapltd"
+"Homepage" = "https://github.com/anandbap/bapltd"
+"Documentation" = "https://github.com/anandbap/bapltd/blob/main/docs/ONBOARDING.md"
+"Repository" = "https://github.com/anandbap/bapltd"
 
 [project.scripts]
 bap = "bap.cli:main"

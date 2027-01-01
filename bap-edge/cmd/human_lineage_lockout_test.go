@@ -92,10 +92,15 @@ func TestWhichEvaluationsRecordTheirCaller(t *testing.T) {
 			if sid, ok := liveAgentMarker(os.Getpid()); ok {
 				t.Fatalf("caller already registered as %q", sid)
 			}
-			f.broker(t, "manual-test", tc.args(f.root)...)
+			// Test first registration. An explicit broker claim requires an existing owner.
+			const session = "00000000-0000-4000-8000-000000000001"
+			t.Setenv("CLAUDE_CODE_SESSION_ID", session)
+			resp := f.runBroker(t, "", tc.args(f.root)...)
 			sid, recorded := liveAgentMarker(os.Getpid())
-			if recorded != tc.record || (recorded && sid != "manual-test") {
-				t.Fatalf("recorded = %v %q, want %v", recorded, sid, tc.record)
+			// Run from inside an agent, the broker names the session after the agent it sees.
+			wrongSession := recorded && sid != session && !(underAgent && strings.HasPrefix(sid, "observed-"))
+			if recorded != tc.record || wrongSession {
+				t.Fatalf("recorded = %v %q, want %v for %q, broker reason = %q", recorded, sid, tc.record, session, resp.Reason)
 			}
 		})
 	}

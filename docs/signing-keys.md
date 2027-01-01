@@ -21,6 +21,18 @@ Each is at least 32 characters (`openssl rand -hex 32`), and all four must diffe
 
 If either is set and a key is missing, the control plane refuses to start.
 
+## Generated service credentials
+
+The control plane stores generated admin credentials, policy signing material and
+automatic TLS files under the service account's OS configuration directory in
+`bap/controlplane/private`. The folder is private to that account. Each portable
+install uses a separate folder. `BAP_KEY_DIR` remains a separate input for the four
+purpose-specific keys above. Production refuses key paths in Git working trees.
+
+The server no longer searches project or parent directories. Existing files are
+left in place. If a project copy may have exposed them, the operator must rotate
+the credentials and remove the old files after verifying the replacement.
+
 ## What this does not do
 
 Keys are read once at startup and held in the process's memory. This is not hardware key protection,

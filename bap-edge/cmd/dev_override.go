@@ -179,13 +179,15 @@ func devOverrideActive() (bool, string) {
 	}
 	// A machine that has a control plane needs that control plane's say-so. A developer build with
 	// none keeps the override it always had.
-	if config.DangerGate == nil {
+	// The gate records its refusals, so it is asked only when an override was actually set up.
+	on, why := configuredDevOverride()
+	if !on || config.DangerGate == nil {
 		return false, ""
 	}
 	if ok, _ := config.DangerGate(policystore.DangerDevOverride); !ok {
 		return false, ""
 	}
-	return configuredDevOverride()
+	return on, why
 }
 
 // Read-only observation is separate from the build/environment gates that

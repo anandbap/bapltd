@@ -43,7 +43,7 @@ ping -n 3 127.0.0.1 >nul
 
 :: Resolve CA cert
 set "CERT_FILE=%~dp0bap-root-ca.crt"
-if not exist "!CERT_FILE!" set "CERT_FILE=%~dp0controlplane-cert.pem"
+if not exist "!CERT_FILE!" set "CERT_FILE=%APPDATA%\bap\controlplane\private\controlplane-cert.pem"
 
 if exist "!CERT_FILE!" (
     echo [+] TLS Trust Certificate: !CERT_FILE!

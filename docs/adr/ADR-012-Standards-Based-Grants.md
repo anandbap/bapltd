@@ -279,7 +279,9 @@ It differs from the proposal's example in these ways:
 
 - The `authorization_details` type is `urn:bap:operation:v1`. The operation is
   `actions` (one) plus `identifier` (the resource). Limits are under `limits`
-  (`max_uses`, `max_amount`). `resource_limits`, `use_budgets`, `policy_version`
+  (`max_uses`). The wire format retains `max_amount` for compatibility. Under B02,
+  the issuer refuses positive values because transaction amounts are unchecked.
+  `resource_limits`, `use_budgets`, `policy_version`
   and `caveats` are optional fields of the same entry.
 - `sub` is the user the agent works for, when one is known. `act.sub` is the
   agent's SPIFFE ID, and delegation adds nested `act`. Without a user, `sub` is the

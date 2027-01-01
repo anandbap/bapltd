@@ -436,7 +436,7 @@ func EnsureSessionPrincipal(zspDir, sessionID, clientType string) (*types.Crypto
 			return nil, nil, false
 		}
 		var pp persistedPrincipal
-		if json.Unmarshal(data, &pp) != nil || minter.VerifyAgentSVID(&pp.SVID) != nil {
+		if json.Unmarshal(data, &pp) != nil || pp.SVID.SessionID != sessionID || minter.VerifyAgentSVID(&pp.SVID) != nil {
 			return nil, nil, false
 		}
 		kp := deriveAgentKeypair(pepSecret, pp.SVID.SessionID)
@@ -622,7 +622,7 @@ func submitTaskEnvelopeBound(
 	engine.SetPermissionPolicy(pol)
 	if delegationType == DelegationRememberedRule && binding != nil {
 		// Matched again here, so that naming the delegation type alone authorizes nothing.
-		engine.rememberedRule = matchRule(zspDir, sessionID, promptText, binding.WorkspaceRoot, binding.Shell)
+		engine.rememberedRule = matchRule(zspDir, sessionID, clientType, promptText, binding.WorkspaceRoot, binding.Shell)
 		if engine.rememberedRule == nil && len(actions) == 1 && strings.HasPrefix(promptText, "tool:") {
 			engine.rememberedRule = matchToolRule(zspDir, sessionID, actions[0], binding.WorkspaceRoot)
 		}
@@ -650,8 +650,20 @@ func submitTaskEnvelopeBound(
 			return err
 		}
 		for _, linkedID := range linkedSessions {
-			if linkedID != "" && linkedID != sessionID {
-				_ = saveSessionGrant(zspDir, linkedID, grant)
+			if linkedID == "" || linkedID == sessionID {
+				continue
+			}
+			recipient, _, _, _, err := EnsureSessionPrincipal(zspDir, linkedID, clientType)
+			if err != nil {
+				return err
+			}
+			child := *grant
+			child.ParentSessionID, child.ParentGrantID = sessionID, grant.GrantID
+			child.SessionID, child.PrincipalSVID = linkedID, recipient.Subject
+			child.LinkedSessionIDs = nil
+			child.ExpiresAt = grant.ExpiresAt.Add(-time.Nanosecond)
+			if err := engine.savePermit(zspDir, &child); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -1086,18 +1098,6 @@ func verifyGrantChecks(
 			return loadErr
 		}
 		if len(grants) == 0 {
-			if allG, err := CollectAllWorkstationGrants(zspDir); err == nil {
-				for _, cg := range allG {
-					if isGrantSessionMatched(cg, sessionID) && cg.RemainingUses > 0 && !cg.IsBurned && time.Now().Before(cg.ExpiresAt) {
-						if engine != nil {
-							_ = engine.LoadGrant(cg)
-						}
-						grants = append(grants, cg)
-					}
-				}
-			}
-		}
-		if len(grants) == 0 {
 			firstErr = fmt.Errorf(
 				"%w: agent principal %s has ZERO standing privileges (signed 4-tuple TaskAuthorizationEnvelope required)",
 				ErrZeroStandingPrivilegeViolation, svid.Subject,
@@ -1107,7 +1107,7 @@ func verifyGrantChecks(
 
 		checkGrantCoversAll := func(g *types.TaskGrant) (*types.TaskGrant, error) {
 			sessionMatches := isGrantSessionMatched(g, sessionID)
-			if !sessionMatches && g.PrincipalSVID != svid.Subject {
+			if !sessionMatches || g.PrincipalSVID != svid.Subject {
 				return nil, fmt.Errorf("%w: permit belongs to a different session or principal", ErrZeroStandingPrivilegeViolation)
 			}
 			var checked *types.TaskGrant
@@ -1148,16 +1148,20 @@ func verifyGrantChecks(
 			return checked, nil
 		}
 
-		// tryGrant evaluates one grant while holding a workstation-wide lock for that grant ID.
-		// A grant is replicated into every linked session directory, so the per-session lock
-		// above cannot serialize two sessions spending the same single-use grant (BAP-1097).
-		// Under the grant lock the freshest (most consumed) on-disk state, including a burn
-		// tombstone, is loaded before the check, and consumption is persisted before success
-		// is reported. It returns true when the search is finished.
-		tryGrant := func(g *types.TaskGrant) bool {
-			if fresh := freshestGrantState(zspDir, sessionID, g); fresh != nil {
-				g = fresh
-				_ = engine.LoadGrant(fresh)
+		// Reload both signed states while holding the family's spend lock.
+		tryGrant := func(candidate *types.TaskGrant) bool {
+			g, err := engine.readPermit(zspDir, sessionID, candidate.GrantID)
+			if err != nil || permitBudget(g) != permitBudget(candidate) {
+				firstErr = ErrZeroStandingPrivilegeViolation
+				if err != nil {
+					firstErr = err
+				}
+				return false
+			}
+			parent, err := engine.permitParent(zspDir, g)
+			if err != nil || engine.LoadGrant(g) != nil {
+				firstErr = ErrZeroStandingPrivilegeViolation
+				return false
 			}
 			checked, checkErr := checkGrantCoversAll(g)
 			if checkErr == nil {
@@ -1174,7 +1178,17 @@ func verifyGrantChecks(
 						if proof != nil {
 							updated.ReceiptID = proof.ProofID
 						}
-						if persistErr := persistGrantEverywhere(zspDir, sessionID, updated); persistErr != nil {
+						if parent != nil {
+							parent.RemainingUses--
+							if parent.RemainingUses == 0 {
+								parent.IsBurned, parent.BurnReason = true, "MaxUses Reached"
+							}
+							if err := engine.savePermit(zspDir, parent); err != nil {
+								firstErr = err
+								return false
+							}
+						}
+						if persistErr := engine.savePermit(zspDir, updated); persistErr != nil {
 							// An unrecorded consumption could be replayed: fail closed.
 							if firstErr == nil {
 								firstErr = fmt.Errorf("%w: could not record permit consumption: %v", ErrZeroStandingPrivilegeViolation, persistErr)
@@ -1188,7 +1202,7 @@ func verifyGrantChecks(
 				}
 				if errors.Is(consumeErr, ErrGrantExpired) {
 					if updated, ok := engine.GetGrant(g.GrantID); ok {
-						_ = persistGrantEverywhere(zspDir, sessionID, updated)
+						_ = engine.savePermit(zspDir, updated)
 					}
 				}
 				if firstErr == nil {
@@ -1200,7 +1214,7 @@ func verifyGrantChecks(
 				if updated, ok := engine.GetGrant(g.GrantID); ok {
 					updated.IsBurned = true
 					updated.BurnReason = "TTL Expired"
-					_ = persistGrantEverywhere(zspDir, sessionID, updated)
+					_ = engine.savePermit(zspDir, updated)
 				}
 			}
 			firstErr = preferredGrantDenial(firstErr, checkErr)
@@ -1209,7 +1223,7 @@ func verifyGrantChecks(
 
 		for _, g := range grants {
 			finished := false
-			if spendErr := withZSPStoreLock(zspDir, "grantspend-"+g.GrantID, func() error {
+			if spendErr := withZSPStoreLock(zspDir, "grantspend-"+permitBudget(g), func() error {
 				finished = tryGrant(g)
 				return nil
 			}); spendErr != nil {
@@ -1371,9 +1385,14 @@ func RevokeSessionZSPGrants(zspDir, sessionID, grantID string) (int, error) {
 	if zspDir == "" {
 		zspDir = ResolveZSPDir()
 	}
+	secret, err := loadOrCreatePEPSecret(zspDir)
+	if err != nil {
+		return 0, err
+	}
+	engine := NewZSPEngine(nil, secret)
 	revoked := 0
-	err := withZSPStoreLock(zspDir, "grants-"+sessionID, func() error {
-		grants, loadErr := loadSessionGrants(zspDir, sessionID, nil)
+	err = withZSPStoreLock(zspDir, "grants-"+sessionID, func() error {
+		grants, loadErr := loadSessionGrants(zspDir, sessionID, engine)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -1396,14 +1415,12 @@ func RevokeSessionZSPGrants(zspDir, sessionID, grantID string) (int, error) {
 				g.IsBurned = true
 				g.RemainingUses = 0
 				g.BurnReason = "Revoked by operator"
-				// Burn every linked replica and write the tombstone, otherwise a linked
-				// session could keep spending a grant the operator just revoked (BAP-1097).
-				_ = withZSPStoreLock(zspDir, "grantspend-"+g.GrantID, func() error {
-					if saveErr := persistGrantEverywhere(zspDir, sessionID, g); saveErr == nil {
-						revoked++
-					}
-					return nil
-				})
+				if err := withZSPStoreLock(zspDir, "grantspend-"+permitBudget(g), func() error {
+					return engine.savePermit(zspDir, g)
+				}); err != nil {
+					return err
+				}
+				revoked++
 			}
 		}
 		return nil
@@ -1504,18 +1521,7 @@ func SyncWorkstationGrants(serverURL string, zspDir string) (int, error) {
 }
 
 func isGrantSessionMatched(g *types.TaskGrant, sessionID string) bool {
-	if g == nil || sessionID == "" {
-		return false
-	}
-	if g.SessionID == sessionID || g.RequestingSessionID == sessionID {
-		return true
-	}
-	for _, l := range g.LinkedSessionIDs {
-		if l == sessionID {
-			return true
-		}
-	}
-	return false
+	return g != nil && sessionID != "" && g.SessionID == sessionID
 }
 
 func allLinkedDirs(currentSession string, g *types.TaskGrant) []string {

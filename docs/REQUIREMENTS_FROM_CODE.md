@@ -71,7 +71,8 @@ A path holds only letters, digits, `.`, `-` and `_` (SPIFFE-ID standard). Any ot
 
 A grant is a JWT access token (RFC 9068), bound to a key with DPoP (RFC 9449, `cnf.jkt`).
 
-- `authorization_details` (RFC 9396) entries of type `urn:bap:operation:v1`: `locations`, `actions`, `identifier`, `limits{max_uses,max_amount}`, `resource_limits`, `use_budgets[]{jti,max_uses}`, `policy_version`, `caveats`.
+- `authorization_details` (RFC 9396) entries of type `urn:bap:operation:v1`: `locations`, `actions`, `identifier`, `limits{max_uses}`, `resource_limits`, `use_budgets[]{jti,max_uses}`, `policy_version`, `caveats`.
+- The issuer refuses positive `limits.max_amount` values on new and delegated grants. Zero or omission means no amount limit. BAP does not enforce transaction amounts.
 - Private claim `urn:bap:claims`: `token_use`, `authority_epoch`, `agent_id`, `app_id`, `instance_id`, `spiffe_id`, `binary_hash`, `containment`, user fields, lineage (`parent_grant_id`, `root_grant_id`, `lineage[]`, `depth`), `instance`, `host`, `assurance` (`label`, `process`, `isolated`, `attested`).
 - `act` (RFC 8693) carries the delegation chain; `status` points at a Token Status List entry.
 - JOSE is implemented with the standard library only (JWS with EdDSA and ES256, HTTP message signatures).
@@ -187,6 +188,10 @@ Requirement: every shell command goes through one broker that decides first, the
 
 **Commands:** `zsp init | status | inbox | authorize | check | approvals | approve | deny | autoapprove on|off|status | coach | policy-sign | revoke | playback`. MCP is an integration surface; agents are told not to request permits through it.
 
+Edge rejects old local permits. Request a new permit after upgrade. Each permit binds its session, principal, parent, permissions and remaining uses to a signature. A child shares its parent's budget and cannot outlive it or use broader permissions. Revoking the parent stops the child.
+
+An explicit session claim requires a live owner in the caller's process tree. Restart the agent after a crash. If process listing fails, restore access first. In a plain terminal clear `BAP_SESSION_ID` and `LTD_SESSION_ID` and omit `--session-id`.
+
 **Human-only commands** (`authz.HumanOnlyBAPCommand`, refused by the hook from command text): among others `zsp authorize|request|approve|deny|inbox|policy-sign`, `zsp autoapprove on`, `pin add|update|scan|unpin|clear|reset`, `scan --fix`, `trust`, `dev-override`, `login`, `register`, and policy changes. Several also refuse to run inside an agent session (`refuseAgentContext`: the broker marker, or descent from a registered agent process): `zsp authorize`, `approve`, `deny`, `inbox`, `autoapprove on`, `heal`, the changing `pin` commands, `scan --fix`, and the policy re-pin and workspace-policy write in `doctor` and `sync`. An agent that escapes its own process tree is not covered. With `BAP_ZSP_AUTO_GRANTS=0` the developer runs `zsp authorize` for the agent. The `cchook` interceptor still lets a standalone `zsp authorize` through; the command itself refuses it.
 
 **Delegation:** `delegate mint | run | status|tree` creates child grants that only narrow, passed by environment (`BAP_GRANT_TOKEN`, `BAP_PARENT_GRANT_ID`, `BAP_DELEGATION_LINEAGE`, `BAP_DELEGATION_DEPTH`).
@@ -251,7 +256,7 @@ Tools: `bap_execute`, `bap_explain_policy`, `bap_status`, `bap_write_file`, `bap
 
 | Feature | Behaviour |
 |---|---|
-| `pinning` (`pin list|verify|update|add|scan|unpin|clear|reset`) | SHA-256 manifest of skills, prompts, MCP manifests and scripts, scoped per agent; drift of a pinned file fails closed (a missing or unreadable manifest does not, see B). `exec` never re-pins. `pin scan` adds new pins and leaves a changed one alone; `pin update <id or path>` accepts a change. Launchers run `pin scan`, then `pin update` on only the files they wrote. `doctor` and `sync` re-pin `policy.cedar` only for a person. `scan --fix` pins unpinned assets by folder name, or by path when the name is taken |
+| `pinning` (`pin list|verify|update|add|scan|unpin|clear|reset`) | SHA-256 manifest of skills, prompts, MCP manifests and scripts, scoped per agent; drift of a pinned file fails closed on enrolled machines, which also require a valid nonempty manifest. `exec` never re-pins. `pin scan` adds new pins and leaves a changed one alone; `pin update <id or path>` accepts a change. Launchers run `pin scan`, then `pin update` on only the files they wrote. `doctor` and `sync` re-pin `policy.cedar` only for a person. `scan --fix` pins unpinned assets by folder name, or by path when the name is taken |
 | `fim` | Checks hooks and managed config integrity; local quarantine marker |
 | `snapshot` (`rollback`) | Records files before a mutating action for restore |
 | `scanner` (`scan`) | Workspace findings by severity |
@@ -313,10 +318,17 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 
 - CLI: `start` (alias `serve`, `run`, or bare flags), `stop`, `status [--json]`, `restart`, `enable`, `policy (show|set|preset|reset|suggest)`, `version`. Detached mode re-executes itself with `start --fg` and writes a PID file (`.bapstate/bap-controlplane.pid`, plus `./bap-controlplane.pid`).
 - Flags include `--port` (8080, or `$PORT`/`$BAP_PORT`), `--mode prod|dev` (default prod; `--mode` wins over `$BAP_MODE`, then `$BAP_ENVIRONMENT`), `--db`, `--secret`, `--admin-token`, `--allow-remote-admin`, `--ttl` (grant minutes, 30), `--policy`, `--schema`, `--trust-domain` (`bap.internal`), `--tls`/`--https`/`--tls-auto`/`--tls-cert`/`--tls-key`, `--transport observe|require-hybrid`, `--durable`, `--initialize-authority`, `--policy-max-age`, `--min-edge-version`, `--pilot-roster`, `--allowed-origins`, `--demo-mode`, `--oidc-*`. `--enable-simulated-endpoints` is accepted and ignored.
-- Admin token: flag, `$BAP_ADMIN_TOKEN`, an existing `.bap-admin-token` (`bap_adm_` prefix), else generated (`bap_adm_` + 32 hex). Written to `.bap-admin-token` mode 0600 unless it came from the flag or the variable.
+- The control plane reads its admin credential from the flag, `BAP_ADMIN_TOKEN` or its service directory. If none exists it creates one there. It never searches the parent directory. Generated credentials and TLS files live in `bap/controlplane/private` under the service account's OS configuration directory. Portable installations use a separate directory per installation.
+- Production refuses private key paths inside Git worktrees. Re-enroll with a valid Ed25519 public key. Failed credential issuance fails enrollment. Untyped legacy credentials expire no later than 2027-01-31 00:00 UTC. New self-service workstations receive no default permissions. Assign an approved role and grant rules. Federation scopes a grant to the approved operation.
+- A fresh production install enforces grant rules. With no matching rule or approved access, requests are refused. Production refuses disabled rules unless the service verifies a signed exception. To upgrade an existing install, set `BAP_ENFORCE_GRANT_RULES=true`: the server turns enforcement on at start and keeps the stored rules, then you add what is missing in the console. The console warns while rules are off.
+- `bapcontrolplane rules-exception --key <file> --until <RFC3339>` makes the signing key if needed (outside any Git checkout) and prints the two values below.
+- For a temporary exception set `BAP_RULES_ADMIN_PUBLIC_KEY` to the standard base64 Ed25519 public key and `BAP_RULES_EXCEPTION` to `bap:rules-off:v1:<RFC3339 expiry>.<signature>`. Use whole seconds. The administrator signs the exact text before the dot. Encode the signature as unpadded base64url. Keep the private key outside the service. Expiry blocks new grants even without a restart.
+- MCP checks both user subject and email when issuing a code, exchanging it and checking a token. Revocation takes effect at the next check. Missing session authority also blocks access.
+- Policy bundle, tier reads, current Cedar, validation, governance simulation, prompt analysis, gateway status, endpoint layers and MDM profile, managed status and chain checks require an admin viewer or authenticated workstation. The tier write still requires admin access. PEP simulation also requires demo mode. PEP status checks the gateway health endpoint and reports HTTP 503 when it cannot verify health.
+- Public entry points are health probes for monitoring, discovery metadata and public verification keys for trust setup, revocations and signed status lists for checking authority, sign-in pages and static UI assets for loading the client. Enrollment, OAuth and approval exchanges validate their own proofs. The route table in `internal/api/route_access_test.go` lists the caller for each route.
 - Signing secret: `$BAP_SECRET_KEY`; random and ephemeral if unset. A published demo secret string is refused.
 - **Production rules:** durable state is forced on; an explicit offline policy age is required; `production_config.go` requires `BAP_SECRET_KEY`, `BAP_POLICY_SIGNING_SEED` and `BAP_WORKLOAD_ISSUER_KEY`; the DB path must be absolute and not in-memory. `BAP_EPHEMERAL_AUTHORITY=acknowledged` lets a host without a persistent disk start a new authority (used by the Render free tier).
-- Policy file: searched in `bap-edge/policy.cedar` and nearby paths. **If none is found the server falls back to `permit(principal, action, resource);`**, an allow-all, without failing. Worth fixing or at least stating in deployment docs.
+- Production requires an explicit `--policy` file with at least one valid Cedar rule. It refuses startup on read or parse errors. Only development searches nearby paths when the flag is omitted. Development serves a deny-all policy if loading fails.
 - TLS: uses `controlplane-cert.pem`/`-key.pem` if present, else generates a self-signed pair and writes it to the working directory. `require-hybrid` demands TLS 1.3 with a hybrid post-quantum group, refuses TLS termination in front, and audits refused handshakes.
 - HTTP read and write timeouts are 10 s.
 
@@ -348,7 +360,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
   - A block beats an approval. Role conditions are rechecked at every grant and SVID, for the instance and every instance above it, so blocking a parent's role also stops its subagents.
   - Deleting a role removes its approvals. At most 500 approval requests are kept.
   - The fingerprint is reported by the identity service, so a process holding the workstation credential can report any.
-  - **Trusted network** (`grant_rules.host_trust`: `enforce`, `networks`, `proxies`): with enforce on, enrollment (`/agents/register`, device-token) and every host call (`hostFromBearer`) are refused unless the connection comes from a listed CIDR range. The address is the real connection's; behind a load balancer only an address listed in `proxies` is believed, and then the nearest `X-Forwarded-For` hop that is not itself a proxy. A reported `ip_address` is never used. Enforce needs at least one network. Off by default, so the GitHub-OAuth test setup keeps working. Edited on `/agents`. This is the stand-in for device certificates (mTLS); the key-bound host credential (`X-BAP-Host-Proof`) already works behind a proxy. Not built: an assurance label per workstation, and refusing credentials that are not key-bound.
+  - **Trusted network** (`grant_rules.host_trust`: `enforce`, `networks`, `proxies`): with enforce on, enrollment (`/agents/register`, device-token) and every host call (`hostFromBearer`) are refused unless the connection comes from a listed CIDR range. The address is the real connection's; behind a load balancer only an address listed in `proxies` is believed, and then the nearest `X-Forwarded-For` hop that is not itself a proxy. A reported `ip_address` is never used. Enforce needs at least one network. Off by default, so the GitHub-OAuth test setup keeps working. Edited on `/agents`. This is the stand-in for device certificates (mTLS); the key-bound host credential (`X-BAP-Host-Proof`) already works behind a proxy. Not built: an assurance label per workstation.
 - **SPIFFE:** IDs `spiffe://<trust-domain>/app/{app}/instance/{instance}`. JWT-SVIDs at `/api/v1/svid/jwt` (ES256 default, also EdDSA, ML-DSA-65) with keys separate from grant keys; bundle at `/.well-known/spiffe-bundle.json`. External SPIFFE bundles (`BAP_FEDERATED_SPIFFE_BUNDLES`) allow a SPIRE JWT-SVID to be exchanged for a grant.
 
 ### 5.4 Grants (bounded authority tokens)
@@ -368,7 +380,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 
 - Holds Cedar policy + schema and serves signed bundles: `/api/v1/policy/{bundle,sync,pubkey,tier}`. Version is a monotonic counter persisted with settings; clients reject a lower version.
 - Bundles are Ed25519-signed per asset. The canonical signed payload covers kill switch, tier, strictness, ZSP read exemption, permission tiers, prompt-capture mode and the asset ID, so a bundle cannot be edited locally or replayed to another machine. It must be rebuilt byte-for-byte by `bap-edge/internal/policystore` (and `cchook` for danger grants).
-- Key: `policy-signing.key` (0600) beside the DB, or `BAP_POLICY_SIGNING_SEED`. Rotation (`/api/v1/admin/policy/rotate-key`) signs a link from old to new key; enrolled machines follow the chain.
+- Key: `policy-signing.key` (0600) in the service credential directory, or `BAP_POLICY_SIGNING_SEED`. Rotation (`/api/v1/admin/policy/rotate-key`) signs a link from old to new key; enrolled machines follow the chain.
 - Edit and deploy: `/api/v1/policies/cedar/{current,validate,simulate,deploy}`; deploy refuses to overwrite a newer version. Per-risk-tier bundles are supported.
 - Fleet and per-asset settings (`/api/v1/admin/policy/settings`): ZSP read exemption, prompt capture (`required` default), per-machine overrides keyed by hardware asset ID, only for enrolled machines.
 - **Permission toggles:** named rule groups set to `allow | approve | deny`, with presets; credential, secret, policy and governance rules are deliberately not toggleable. Encoded as sorted `id:tier` pairs. A **command deny list** travels as `cmd.<program>: deny`; presets and resets never lift it.
@@ -386,7 +398,7 @@ Go 1.27 module. Storage is SQLite through the pure-Go `modernc.org/sqlite` (buil
 - The same logical action is logged by several layers, so counts collapse them into one call with one outcome (`calls_summary.go`, `session/coverage.go` arbitration: highest-precedence layer is primary, others corroborate). Coverage shows a layer as observed or silent, never as compliant.
 - Activity API (`/api/activity/*` and identical `/api/v1/activity/*`): live, summary, intents, business-units, topology, stream (SSE), ingest, deviation, categories, lineage.
 - Two-way audit sync: `/api/v1/audit/sync/{hello,result}` and `/api/v1/admin/sync/{request,status}`; a directive can only ask a machine to upload what it already holds.
-- Exports: SIEM CEF/RFC 5424/JSON (`/api/v1/audit/export/siem`), notarization checkpoints and WORM manifests (`/api/v1/audit/{notarize,notarizations,worm/*}`).
+- Export: the hash-chained log as JSON lines or CEF (`/api/v1/audit/export`), checked offline with `bap-verify-audit`. Delivery to one SIEM (Splunk HEC or syslog over TLS), without command text or prompts.
 - Privacy: telemetry is metadata only by default; redacted content needs operator opt-in (`BAP_TELEMETRY_CONTENT`); prompt capture is controlled only by the admin policy setting.
 - **Durability:** with `--durable`, the whole authority state is checkpointed with new ledger links in one SQLite transaction before the response is released (group commit). Single replica only; a generation compare fences a second writer. The checkpoint excludes signing material.
 
@@ -424,7 +436,6 @@ A second, stricter issuer (`internal/workload`, protocol `pkg/workloadproto`) fo
 
 - `internal/attestation/tpm.go`: TPM 2.0 quote is a **simulation**, used only by its test.
 - `internal/sandbox`: "Landlock" and "eBPF" objects are in-memory models, not kernel features.
-- `internal/notary`: "RFC 3161 / Cloud KMS" notarization and "S3 Object Lock" WORM export are local signed records and manifests **[NAMES]**; no cloud SDK is in `go.mod`.
 
 ---
 
@@ -435,7 +446,8 @@ A second, stricter issuer (`internal/workload`, protocol `pkg/workloadproto`) fo
 Go, standard library only. **Depends on:** the control plane over HTTP (JWKS, RFC 8414 metadata, introspection, status list, audit ingest). Its `internal/jose` is a byte-identical copy of the control plane's and edge's.
 
 **CLI:** `start|serve`, `stop`, `status`, `restart`, `enable`, `import-openapi`, `fake-model`, `version`. PID file in `$BAP_STATE_DIR` or `~/bin/.bapstate`.
-**Flags:** `--port` (9090), `--controlplane` (`http://localhost:8080`), `--audience` (`urn:bap:gateway`), `--issuer`, `--issuer-jwks`, `--public-url`, `--tls-cert/--tls-key`, `--transport observe|require-hybrid`, `--min-assurance label|process|isolated|attested`, `--secret`, `--consume` (default true), `--apis`, `--backend-url`.
+**Flags:** `--port` (9090), `--controlplane` (`http://localhost:8080`), `--host`, `--demo`, `--audience` (required, unique), `--issuer`, `--issuer-jwks`, `--public-url` (required), `--tls-cert/--tls-key`, `--transport observe|require-hybrid`, `--min-assurance label|process|isolated|attested`, `--secret`, `--consume` (default true), `--apis`, `--backend-url`.
+Plain HTTP requires a loopback listener. Other listeners need a TLS certificate and private key. Protected calls require a local audit write before dispatch. The gateway creates the audit file with mode 0600 and records the handler status after dispatch.
 
 **Verification of each request** (`grantverify.go`):
 1. `Authorization: DPoP <grant>`; none gives 401 with `WWW-Authenticate` (RFC 9449/9728) and a "rogue agent" audit event.
@@ -455,7 +467,7 @@ Go, standard library only. **Depends on:** the control plane over HTTP (JWKS, RF
 - **Egress guard** (`/api/v1/egress[/proxy]`, `/egress/`): target from `X-BAP-Target-URL`, `?target=` or the URL. Service comes from the host and tenant from the address (GitHub owner, S3 bucket, Slack webhook workspace; Google Workspace recognised). Client headers never set the tenant, except `x-amz-expected-bucket-owner`. Tenant must be in `BAP_APPROVED_TENANTS` or the defaults. Targets that cannot be judged are refused.
 - **GitHub egress:** with `BAP_GITHUB_TOKEN[_FILE]`, the gateway calls api.github.com with its own token after spending the grant; only allow-listed headers pass; calls that create or transfer repositories under a body-named owner are refused.
 - **Credential exchange** (`/api/v1/egress/exchange`): refused with 501. BAP issues no credential for another service, and no grant is used. Planned cloud access: [ADR-018](adr/ADR-018-Cloud-Access-Through-Token-Trust.md).
-- **Demo backends:** `/api/v1/financial-records` and `/api/v1/core-banking/` are built-in mock handlers, always mounted, including in production use. See appendix A.
+- The sample financial and banking routes are available only with `--demo`.
 - `fake-model`: canned Anthropic-style `/v1/messages` and `/count_tokens` on a unix socket (no TCP, no credential), for tests of contained agents.
 
 **Config discovery:** `BAP_SERVER_URL`/`BAP_CONTROL_PLANE_URL`, `BAP_GATEWAY_PORT`/`PORT`, `$BAP_CONFIG` or `bap-config.json`.
@@ -514,7 +526,7 @@ A transactional wrapper around an agent: back up developer files next to themsel
 
 These committed files contain absolute paths under one developer's home directory, so they are not portable.
 
-The OpenCode plugin fails open: if the adapter cannot start or prints nothing parseable, the tool runs (the plugin ignores the exit status).
+Both OpenCode copies require a successful adapter exit and an explicit JSON `allowed: true` response at session start and before tool use. A failed session blocks tools until the plugin reloads. Missing, invalid or conflicting replies block the tool.
 
 ## 10. Packaging, CI and deployment
 
@@ -602,7 +614,6 @@ The Go copies are there because the modules are separate; a shared module would 
 - Control plane `sessionhistory` is a copy of edge `history`.
 - Dashboard variants v1, v2, v3 and legacy; `bap-controlplane/inspector*.html` stubs.
 - Route aliases: `/api/activity/*` and `/api/v1/activity/*`; several names for register, verify, deregister, heartbeat, tier, JWKS and token exchange.
-- The gateway always mounts mock financial and core-banking handlers, including in production.
 - Large single files that mix concerns: `cchook/interceptor.go` (about 4500 lines), `bap_install.py`, `plugin.go`, `exec.go`, `cli_tools.go`.
 
 ### A.6 Stray files at the repo root
@@ -617,7 +628,7 @@ Compared with code: the defence-layer claims in `CLAUDE.md`, `docs/capability-ma
 
 | Claim | What the code does |
 |---|---|
-| `CLAUDE.md` layer 3: any unverified drift from `.bap/pins.json` halts fail-closed | A drifted pinned file does raise `HashMismatchError`. But `checkContentPinning` passes silently when there is no manifest, and also when the manifest cannot be loaded or lists nothing |
+| `CLAUDE.md` layer 3, content pinning | Edge checks workspace pins first and uses workstation pins only when the workspace manifest is absent. Enrolled or locked machines refuse a missing, empty or unreadable manifest; in audit mode the refusal is recorded as `shadow_deny` and does not block. Enrollment and `bap pin scan` record an explicit empty baseline when there is nothing to pin, and that is accepted. A declared skill must be pinned for this agent or all agents. |
 | `CLAUDE.md` layer 5: control plane validates cryptographic attestation | TPM quotes are simulated and `GenerateTPMQuote`/`VerifyTPMQuote` have only test callers. Other attestation paths were not checked |
 | `capability-matrix.json` | Agrees: Landlock not implemented, eBPF simulation only, and the effect-level `capability.Set` is not the active grant-to-runner path (`FromTaskGrant` has no production caller) |
 
@@ -629,16 +640,14 @@ Compared with code: the defence-layer claims in `CLAUDE.md`, `docs/capability-ma
 
 **Stubs and simulations**
 
-- TPM attestation, Landlock/eBPF and notary/WORM storage in the control plane are simulations.
+- TPM attestation and Landlock/eBPF in the control plane are simulations.
 - BAP issues no credential for another service: `/api/v1/egress/exchange` answers 501.
 - `managed` contract has no provider.
 - Envoy path refuses writes because no body digest is available.
 
 **Security-relevant gaps**
 
-- The control plane falls back to `permit(principal, action, resource);` if it finds no policy file.
 - Cedar substring rules give false positives and are easy to evade (2.3).
-- The OpenCode plugin fails open (9).
 - Trust-boundary checks in the control plane are never called (A.1).
 - Token minter and used-token state are in memory, so a restart forgets them.
 - The Windows restricted token does not restrict file access (3.5).

@@ -63,6 +63,9 @@ is treated as that session.
 
 ## SEC-10 (Low): danger-zone refusals from `exec.go`, config and login only print to stderr, not to audit.
 
+**2027-01-01 (backlog B17), not yet built or tested:** SEC-8 has a table test. SEC-9: the Copilot build now
+allows developer overrides only when built to. SEC-10: a refused danger-zone option is written to the audit log.
+
 ## Process ticket: why this was missed
 Reviews checked each control (signing, pinning, grants) but not whether the *caller* was bound to the
 identity the control assumed. Add an "identity confusion" test class: for every permission type, a test
