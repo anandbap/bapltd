@@ -75,7 +75,7 @@ func (s *Server) handleCloudToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	gateway, ok := gatewayFor(r.Header.Get("X-BAP-Gateway-Token"))
+	gateway, ok := s.gatewayFor(r.Header.Get("X-BAP-Gateway-Token"))
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "The gateway credential is required")
 		return

@@ -7,7 +7,7 @@
   {"id": "R2", "title": "No standing access", "capability": "grants", "checks": [
     {"id": "no-grant-without-rule", "title": "No grant without a rule that allows it", "expect": "grant_refused"},
     {"id": "grant-single-use", "title": "A grant works once", "expect": "use_refused"},
-    {"id": "grant-task-binding", "title": "Access is tied to a task or schedule", "gap": "Grants are not tied to a task or schedule."}
+    {"id": "grant-task-binding", "title": "Access is tied to a task or schedule", "gap": "A grant can be held to a declared task. Nothing runs that check yet. Schedules are not supported."}
   ]},
   {"id": "R3", "title": "Short-lived credentials", "capability": "grants", "checks": [
     {"id": "grant-expires-within-5m", "title": "A grant expires within 5 minutes", "expect": "grant_short"},
@@ -20,10 +20,10 @@
   ]},
   {"id": "R5", "title": "Decided per record, on every call, from live facts", "capability": "gateway", "checks": [
     {"id": "grant-for-one-record", "title": "A grant for one record does not reach another", "expect": "use_refused"},
-    {"id": "live-facts", "title": "The decision uses live facts about the record", "gap": "Request bodies and backend data are not judged."}
+    {"id": "live-facts", "title": "The decision uses live facts about the record", "gap": "Rules see the request. They do not look up live data in the backend yet."}
   ]},
   {"id": "R6", "title": "A person approves the exact action, once", "capability": "approval", "checks": [
-    {"id": "api-call-approval", "title": "An API call can require approval", "gap": "API calls have no approval step."},
+    {"id": "api-call-approval", "title": "An API call can require approval", "gap": "A call rule can require approval for an API call. Nothing runs that check yet."},
     {"id": "command-approval-once", "title": "An approved command runs once", "gap": "Passkey approval of commands is not run by this script."}
   ]},
   {"id": "R7", "title": "No bypass", "capability": "gateway", "checks": [

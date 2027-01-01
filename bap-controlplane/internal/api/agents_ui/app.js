@@ -437,7 +437,7 @@ function counts() {
 }
 
 // The same menu, in the same order, as the dashboard's: its pages are links, this page's are buttons.
-const PAGES = (hash, label) => [label, "/dashboard/v3/" + hash];
+const PAGES = (hash, label) => [label, "/dashboard/" + hash];
 const MENU = [
   ["Monitor", [PAGES("", "Agent activity"), PAGES("#events", "Events")]],
   ["Fleet", [PAGES("#workstations", "Registered agents"), PAGES("#discovery", "Discovery & coverage")]],

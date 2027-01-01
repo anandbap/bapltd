@@ -164,6 +164,8 @@ Available Commands:
   status    Query status, health, port, and connected control plane
   restart   Restart the running BAP Gateway instance
   enable    Validate configuration and connectivity to central control plane
+  secret set NAME
+            Save an API's secret on this machine, read from standard input
   serve     Run server in foreground (alias for 'start')
   fake-model --socket PATH --log FILE [--script FILE]
             Stand-in model gateway on a unix socket: canned replies, no credential (ADR-009)
@@ -195,6 +197,9 @@ Common Flags for 'start' / 'serve':
 
 Environment:
   BAP_GATEWAY_TOKEN    Credential for grant consumption; set the same value on the control plane
+  BAP_GATEWAY_SECRETS_DIR
+                       Folder that 'secret set' writes and the gateway reads. Without --apis the
+                       gateway asks the control plane for its list of APIs
 
 Examples:
   bapgateway start --host 127.0.0.1 --port 9090 --audience urn:local:orders --public-url http://127.0.0.1:9090
@@ -261,6 +266,11 @@ func main() {
 	case "import-openapi":
 		if err := runImportOpenAPI(args, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "import-openapi:", err)
+			os.Exit(1)
+		}
+	case "secret":
+		if err := runSecret(args, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "secret:", err)
 			os.Exit(1)
 		}
 	case "fake-model":
@@ -434,8 +444,16 @@ func runStart(args []string) {
 		}
 		mux.HandleFunc(cfg.BackendPrefix, protected)
 	}
-	var protectedAPIs *apiTable
+	var protectedAPIs *apiSet
 	var protectedBuckets *awsTable
+	var state *gatewayState
+	if pullsConfig(cfg, *apisFile) {
+		table := &apiTable{}
+		mux.Handle("/", table)
+		state = newGatewayState(cfg, table)
+		go state.run(context.Background(), httptransport.New(8*time.Second), gatewaySecret(os.Getenv, secretsDir()), pullEvery)
+		log.Printf("[bap-gateway] Protected APIs           : asked from the control plane every %s", pullEvery)
+	}
 	if *apisFile != "" {
 		if cfg.BackendURL != "" {
 			log.Fatal("[bap-gateway] use --apis or --backend-url, not both")
@@ -481,7 +499,18 @@ func runStart(args []string) {
 	if reportAs == "" {
 		reportAs = fmt.Sprintf("gateway on port %d", cfg.Port)
 	}
-	go reportResources(context.Background(), cfg, resourceReport(reportAs, protectedAPIs, protectedBuckets, ghToken != ""), reportEvery)
+	report := func() map[string]any {
+		body := resourceReport(reportAs, protectedAPIs, protectedBuckets, ghToken != "")
+		if state != nil {
+			state.addTo(body)
+		}
+		return body
+	}
+	var changed <-chan struct{}
+	if state != nil {
+		changed = state.changed
+	}
+	go reportResources(context.Background(), cfg, report, reportEvery, changed)
 	egressNext := egressHandler(ghToken, "", nil)
 	mux.HandleFunc("/api/v1/egress/proxy", pepEgressGuard(cfg, egressNext))
 	mux.HandleFunc("/api/v1/egress", pepEgressGuard(cfg, egressNext))

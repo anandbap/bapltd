@@ -8,9 +8,47 @@ import (
 	"strings"
 	"testing"
 
+	"bap-controlplane/internal/access"
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/policy"
+	"bap-controlplane/internal/writeapproval"
 )
+
+func TestHomeNeedsMeCountsEveryWaitingThing(t *testing.T) {
+	s := setupTestServer()
+	count := func() int {
+		t.Helper()
+		var got struct {
+			NeedsMe homeList `json:"needs_me"`
+		}
+		if code := readAs(t, s, "/api/v1/home", &got); code != http.StatusOK || len(got.NeedsMe.Items) != min(got.NeedsMe.Count, 5) {
+			t.Fatalf("home: %d, %+v", code, got.NeedsMe)
+		}
+		return got.NeedsMe.Count
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("an empty server waits for %d things", n)
+	}
+	if _, err := s.writeApprovals.Open(writeapproval.Operation{Subject: "u", InstanceID: "i", SessionID: "s", Action: "refund",
+		Resource: "orders/1", Digest: "sha256:" + strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("a waiting call approval: %d", n)
+	}
+	if _, err := s.policyStore.RequestAgentApproval(policy.RoleCaller{Name: "claude", Fingerprint: "v1", Host: "wkstn-1"}, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("a waiting agent program: %d", n)
+	}
+	if _, err := s.access.Open(access.Request{InstanceID: "i", Action: "GET", Resource: "/orders/1", Purpose: "look"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("a waiting access request: %d", n)
+	}
+}
 
 type homeAnswer struct {
 	Steps     []HomeStep `json:"steps"`
@@ -101,6 +139,16 @@ func TestHomeSaysWhenOlderEventsAreLeftOut(t *testing.T) {
 	s.callReadCap = 1
 	if !readHome(t, s).Truncated {
 		t.Fatal("older events were left out without saying so")
+	}
+}
+
+func TestHomeStepsDoNotCallBuiltWorkNotBuilt(t *testing.T) {
+	raw, err := json.Marshal(homeSteps(homeFacts{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "Not built") {
+		t.Fatalf("%s", raw)
 	}
 }
 

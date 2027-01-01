@@ -6,19 +6,17 @@ import (
 	"testing"
 )
 
-// The dashboard must not credit a layer from the words in a command, or add layers nobody reported.
-func TestV3CreditsOnlyReportedLayers(t *testing.T) {
-	page, err := fs.ReadFile(AssetsFS(), "v3.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	v3 := string(page)
-	if !strings.Contains(v3, "function resolveDefenseLayer(layerStr) {") {
-		t.Error("resolveDefenseLayer must take only the reported layer")
-	}
-	for _, claim := range []string{"corrobSet['L", "[ACTIVE]", "reporting_layer || 'hook'", "reportingLayer || 'broker'"} {
-		if strings.Contains(v3, claim) {
-			t.Errorf("v3 assumes a layer: %s", claim)
+// The console must not credit a layer from the words in a command, or add layers nobody reported.
+func TestTheConsoleCreditsOnlyReportedLayers(t *testing.T) {
+	for _, name := range []string{"v4.html", "sessions.js", "defense-live.js"} {
+		page, err := fs.ReadFile(AssetsFS(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, claim := range []string{"corrobSet['L", "[ACTIVE]", "reporting_layer || 'hook'", "reportingLayer || 'broker'"} {
+			if strings.Contains(string(page), claim) {
+				t.Errorf("%s assumes a layer: %s", name, claim)
+			}
 		}
 	}
 }

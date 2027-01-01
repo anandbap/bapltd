@@ -213,7 +213,7 @@ def main():
             print(f"\nRESULT: {'PASS' if ok else 'FAIL'}   {sum(checks)}/{len(checks)} checks")
             sys.exit(0 if ok else 1)
 
-        url = cp + "/agents"
+        url = cp + "/dashboard/#agents"
         print(f"""
 Open the dashboard:   {url}
 Admin token:          {g.ADMIN_TOKEN}

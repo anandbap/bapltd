@@ -12,9 +12,10 @@ for (const [role, want] of [['realm-admin', 'admin'], ['realm-viewer', 'viewer']
 assert.equal(nav.role(null), '');
 assert.equal(nav.role({ role: 'something-new' }), '');
 
-const viewer = ['home', 'assurance', 'activity', 'activity/sessions', 'activity/review', 'agents/machines',
+const viewer = ['home', 'freeze', 'inbox', 'assurance', 'activity', 'activity/sessions', 'activity/review', 'agents/machines',
   'resources/apis', 'resources/databases', 'resources/credentials', 'access/grants', 'access/delegation', 'policies/layers', 'settings/health'];
-const admin = ['home', 'assurance', 'activity', 'activity/sessions', 'activity/review', 'activity/events',
+const admin = ['home', 'freeze', 'inbox', 'setup/add-api', 'setup/limits', 'setup/tasks', 'setup/gateways', 'setup/mcp', 'setup/agents',
+  'assurance', 'activity', 'activity/sessions', 'activity/review', 'activity/events',
   'agents/programs', 'agents/instances', 'agents/machines', 'agents/discovery',
   'resources/apis', 'resources/databases', 'resources/mcp', 'resources/credentials',
   'access/grants', 'access/delegation', 'access', 'access/approvals', 'access/tokens',
@@ -28,6 +29,8 @@ assert.equal(nav.resolve('#access', 'viewer'), 'home');
 assert.equal(nav.resolve('#nonsense', 'admin'), 'home');
 assert.equal(nav.resolve('', 'enclave'), 'policies/layers');
 assert.equal(nav.resolve('#activity', ''), '');
+assert.equal(nav.resolve('#agents', 'admin'), 'agents/programs', 'the old /agents address');
+assert.equal(nav.resolve('#inbox/call/wa-1', 'viewer'), 'inbox', 'a link to one item');
 
 // ---- the shell, run against a fake page ----
 function element() {

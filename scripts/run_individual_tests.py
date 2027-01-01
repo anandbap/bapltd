@@ -6,7 +6,6 @@ sys.path.insert(0, os.path.abspath("."))
 
 test_files = [
     "tests.test_agent_lifecycle_matrix",
-    "tests.test_agent_watch_v2",
     "tests.test_bap_530_egress_control",
     "tests.test_bap_534_535_538",
     "tests.test_bap_536_adversarial_scanner",
@@ -45,7 +44,6 @@ test_files = [
     "tests.test_scoped_pinning_and_sweep",
     "tests.test_shadow_it_discovery",
     "tests.test_stop_revoke_lifecycle",
-    "tests.test_v3_ui_live",
     "tests.test_vendor_interop",
     "tests.test_version_compatibility",
 ]

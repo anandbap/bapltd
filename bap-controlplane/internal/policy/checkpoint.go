@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // Checkpoint excludes signing material. Execution-grant epochs intentionally change on restart.
@@ -17,6 +18,8 @@ type checkpointState struct {
 	GrantRules     *GrantRules
 	AgentApprovals map[string]AgentApproval
 	AgentRoles     map[string]AgentRole
+	// History is absent in a checkpoint written before there was one.
+	History []PastPolicy
 }
 
 // UseCheckpointPersistence disables per-setting file writes once the server's atomic authority
@@ -53,6 +56,7 @@ func (s *Store) MarshalCheckpoint() ([]byte, error) {
 		GrantRules:     s.grantRules,
 		AgentApprovals: approvals,
 		AgentRoles:     roles,
+		History:        s.history,
 	})
 }
 
@@ -74,5 +78,10 @@ func (s *Store) RestoreCheckpoint(raw []byte) error {
 	s.enrolledAssets = state.Assets
 	s.writeApproval = state.WriteApproval
 	s.grantRules, s.agentApprovals, s.agentRoles = state.GrantRules, state.AgentApprovals, state.AgentRoles
+	s.history = state.History
+	if len(s.history) == 0 && s.bundle.PolicyCedar != "" {
+		at, _ := time.Parse(time.RFC3339, s.bundle.UpdatedAt)
+		s.recordLocked("", "", at)
+	}
 	return nil
 }

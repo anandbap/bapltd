@@ -29,6 +29,20 @@ assert.ok(risky.includes('Flagged') && !risky.includes('Blocked'), 'audit mode d
 const cover = sessions.coverage(sessions.merge({ sessions: [{ session_id: bad, agent_name: bad, last_active_at: at }] }, {}, now), true);
 for (const html of [history, review, risky, cover]) assert.ok(!html.includes('<img'), 'agent-controlled text is text');
 
+// What one session's evidence shows.
+const one = extra => sessions.merge({ sessions: [Object.assign({ session_id: 'claude', last_active_at: at }, extra)] }, {}, now)[0];
+const drawn = extra => sessions.coverage([one(extra)], true);
+assert.ok(drawn({}).includes('Coverage unknown'), 'no layers is not protection');
+assert.ok(drawn({ reporting_layers: ['discovery'] }).includes('Discovered'));
+assert.ok(drawn({ reporting_layers: ['discovery', 'broker'] }).includes('Evidence received'));
+assert.ok(drawn({}).includes('data-session-stop="claude"') && !drawn({}).includes(' disabled'));
+assert.ok(drawn({ last_active_at: '2026-12-30T11:00:00Z' }).includes(' disabled'), 'a session that is offline cannot be stopped');
+for (const reason of ['normal exit', 'idle_timeout']) {
+  const done = drawn({ status: 'closed', close_reason: reason });
+  assert.ok(done.includes('Ended') && !done.includes('Stopped'), 'a session that finished is Ended');
+}
+for (const status of ['closed', 'revoked']) assert.ok(drawn({ status, close_reason: 'Stopped by administrator' }).includes('Stopped'));
+
 (async () => {
   const said = [], read = [], elements = {};
   let epoch = 1, answer;
@@ -44,6 +58,16 @@ for (const html of [history, review, risky, cover]) assert.ok(!html.includes('<i
   await sessions.stop(shell, 's-1');
   assert.ok(said[0].includes('HTTP 500'));
   assert.ok(read.includes('/api/v1/sessions'), 'the state is read again');
+
+  // Risky actions are read a page at a time, against one snapshot.
+  const pages = shell.getJSON;
+  shell.getJSON = url => { read.push(url); return Promise.resolve({ snapshot: 105, total: 105, has_more: !url.includes('offset=100'), next_offset: 100, events: [] }); };
+  await sessions.loadRisky(shell, 0);
+  assert.ok(elements.riskyBody.innerHTML.includes('data-risky-more="100"'));
+  await sessions.loadRisky(shell, 100);
+  assert.ok(read.at(-1).includes('offset=100') && read.at(-1).includes('snapshot=105'));
+  assert.ok(!elements.riskyBody.innerHTML.includes('data-risky-more'));
+  shell.getJSON = pages;
 
   const pending = sessions.openHistory(shell, 's-1');
   epoch++;

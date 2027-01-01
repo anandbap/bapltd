@@ -36,7 +36,7 @@ var controlNames = map[int]string{
 // dashboardURL returns the dashboard address without any credential. The administrator token must
 // never be printed: terminal scrollback and transcripts keep it.
 func dashboardURL(serverURL string) string {
-	return strings.TrimRight(serverURL, "/") + "/dashboard/v3/"
+	return strings.TrimRight(serverURL, "/") + "/dashboard/"
 }
 
 // displayVersion renders a version with exactly one leading "v".

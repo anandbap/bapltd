@@ -5,6 +5,14 @@
   // [hash, menu, title, roles]: A administrator, V viewer, E Enclave role. The order is the menu's.
   var PAGES = [
     ['home', 'Home', 'Home', 'AV'],
+    ['freeze', 'Home', 'Freeze', 'AV'],
+    ['inbox', 'Inbox', 'Inbox', 'AV'],
+    ['setup/add-api', 'Setup', 'Add an API', 'A'],
+    ['setup/limits', 'Setup', 'Call limits', 'A'],
+    ['setup/tasks', 'Setup', 'Tasks', 'A'],
+    ['setup/gateways', 'Setup', 'Gateways', 'A'],
+    ['setup/mcp', 'Setup', 'MCP servers', 'A'],
+    ['setup/agents', 'Setup', 'Approved agents', 'A'],
     ['assurance', 'Security Assurance', 'Security Assurance', 'AV'],
     ['activity', 'Activity', 'Calls', 'AV'],
     ['activity/sessions', 'Activity', 'Sessions', 'AV'],
@@ -48,6 +56,8 @@
   // resolve is the page to show for an address: the one asked for when the role has it.
   function resolve(hash, who) {
     var asked = String(hash || '').replace(/^#/, ''), list = pages(who);
+    if (asked === 'agents') asked = 'agents/programs'; // where the old /agents page now lives
+    if (asked.indexOf('inbox/') === 0) asked = 'inbox'; // a link to one item
     if (list.some(function (p) { return p.hash === asked; })) return asked;
     return list.length ? list[0].hash : '';
   }

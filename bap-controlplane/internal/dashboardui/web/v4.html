@@ -3,135 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BAP Console v4</title>
-<style>
-  :root { --bg:#f6f5f1; --surface:#fff; --ink:#14181f; --ink-2:#4a5260; --ink-3:#6b7382; --line:#e4e2da;
-    --ok:#1d7a55; --ok-bg:#e6f3ec; --warn:#8f5608; --warn-bg:#fbf0dc; --bad:#b3261e; --bad-bg:#fbe7e5; --accent:#1f4fd8; --sel:#eaf0fd;
-    --sans:"Segoe UI", system-ui, sans-serif; --mono:ui-monospace, "Cascadia Mono", Consolas, monospace; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
-  [hidden] { display: none !important; }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 18px 24px 48px; }
-  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-  header h1 { font-size: 20px; margin: 0; flex: 1; }
-  a { color: var(--ink-2); font-size: 13px; }
-  button, input, select, textarea { font: inherit; }
-  button { cursor: pointer; }
-  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  form { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
-  form input, form select { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-  #menu, #submenu { display: flex; gap: 6px 16px; flex-wrap: wrap; }
-  #menu { margin-top: 10px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
-  #submenu { margin: 8px 0 14px; }
-  #menu a, #submenu a { text-decoration: none; }
-  #menu a[aria-current], #submenu a[aria-current] { color: var(--ink); font-weight: 700; text-decoration: underline; }
-  .notice { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
-  .call { display: grid; grid-template-columns: 180px 200px 1fr auto auto; gap: 12px; width: 100%; text-align: left; align-items: center;
-    background: var(--surface); border: 0; border-bottom: 1px solid var(--line); padding: 10px 14px; }
-  .call:hover { background: #fbfaf6; }
-  .what code { color: var(--ink-2); }
-  .what, .agent { overflow-wrap: anywhere; }
-  .badge { border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; background: #ececea; }
-  .badge.ok { background: var(--ok-bg); color: var(--ok); }
-  .badge.warn { background: var(--warn-bg); color: var(--warn); }
-  .badge.bad { background: var(--bad-bg); color: var(--bad); }
-  dialog { width: min(760px, 94vw); border: 1px solid var(--line); border-radius: 14px; padding: 20px 24px; }
-  #histDialog { width: min(1100px, 96vw); max-height: 92vh; overflow: auto; }
-  dialog h2 { font-size: 17px; overflow-wrap: anywhere; }
-  dl { display: grid; grid-template-columns: 130px 1fr; gap: 8px 14px; }
-  dt { color: var(--ink-2); font-weight: 600; }
-  dd { margin: 0; overflow-wrap: anywhere; }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 10px; border-radius: 8px; }
-  .requirement { background: var(--surface); border-bottom: 1px solid var(--line); padding: 10px 14px; }
-  .requirement ul { list-style: none; padding-left: 8px; }
-  .requirement li { margin: 10px 0; overflow-wrap: anywhere; }
-  .facts { color: var(--ink-2); font-size: 13px; }
-  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }
-  .panel h1 { font-size: 18px; margin: 0; }
-  .panel h2 { font-size: 14px; margin: 0 0 10px; }
-  .btn { border: 1px solid #c9c6bb; background: var(--surface); border-radius: 7px; font-size: 13px; font-weight: 600; padding: 6px 14px; }
-  .btn[disabled], button:disabled { opacity: .4; cursor: default; }
-  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
-  .link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-  .chip, .hist-chip { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; background: transparent; }
-  .hist-chip.bad { color: var(--bad); border-color: var(--bad); }
-  .hist-chip.ok { color: var(--ok); border-color: var(--ok); }
-  .hist-chip.warn { color: var(--warn); border-color: var(--warn); }
-  .hist-chip.on { background: var(--sel); border-color: var(--accent); }
-  .pill { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; }
-  .pill.g { background: var(--ok-bg); color: var(--ok); }
-  .pill.a { background: var(--warn-bg); color: var(--warn); }
-  .pill.r { background: var(--bad-bg); color: var(--bad); }
-  .pill.off { background: #f1f3f4; color: #5f6368; }
-  .reg-table-wrap, .scroll { overflow-x: auto; }
-  table.hist, table.cov, .scroll table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--surface); }
-  table.hist th, table.cov th, .scroll th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  table.hist td, table.cov td, .scroll td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
-  .cov-note { color: var(--ink-2); font-size: 14px; }
-  .defense-5layers { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
-  .layer-pill { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; }
-  .layer-pill.observed { background: #e6f4ea; color: #137333; }
-  .layer-pill.silent { background: #f1f3f4; color: #5f6368; }
-  .layer-pill.disabled { background: #fce8e6; color: #c5221f; }
-  .layer-pill.bypassed { background: #fef7e0; color: #b06000; }
-
-  /* The screens of /agents, shown here. */
-  #registry { font-size: 14px; }
-  #registry dl { display: block; }
-  #registry button { font-size: 13px; font-weight: 600; border-radius: 7px; padding: 5px 12px; border: 1px solid #c9c6bb; background: var(--surface); color: var(--ink); }
-  #registry button.primary { background: var(--ok); border-color: var(--ok); color: #fff; }
-  #registry button.danger { border-color: var(--bad); color: var(--bad); }
-  #registry button.link { border: 0; background: none; padding: 0; color: var(--accent); }
-  #registry input:not([type=checkbox]), #registry select, #registry textarea { font-size: 13px; padding: 5px 10px; border-radius: 7px; border: 1px solid #c9c6bb; background: var(--surface); }
-  #registry .sub { color: var(--ink-3); font-size: 12.5px; }
-  #registry h2.title { font-size: 17px; margin: 0; }
-  #registry .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 10px; }
-  #registry .head .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-  #registry .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
-  #registry .tabs { display: inline-flex; flex-wrap: wrap; border: 1px solid #c9c6bb; border-radius: 7px; overflow: hidden; }
-  #registry .tabs button { border: 0; border-radius: 0; border-right: 1px solid var(--line); }
-  #registry .tabs button[aria-selected="true"] { background: var(--sel); color: var(--accent); }
-  #registry #search { flex: 1; min-width: 200px; }
-  #registry .split { display: flex; gap: 12px; }
-  #registry .tablebox { flex: 1; min-width: 0; max-height: 60vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-  #registry table { border-collapse: collapse; width: 100%; }
-  #registry th, #registry td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  #registry th button { border: 0; background: none; padding: 0; }
-  #registry td { max-width: 340px; overflow-wrap: break-word; }
-  #registry td.act { white-space: nowrap; text-align: right; }
-  #registry td.act > * { margin-left: 6px; }
-  #registry tbody tr.open, #registry tbody tr.picked { background: var(--sel); }
-  #registry .empty { padding: 28px; text-align: center; color: var(--ink-2); }
-  #registry .pill { background: var(--bg); color: var(--ink-2); }
-  #registry .pill.ok { background: var(--ok-bg); color: var(--ok); }
-  #registry .pill.no { background: var(--bad-bg); color: var(--bad); }
-  #registry .pill.warn { background: var(--warn-bg); color: var(--warn); }
-  #registry .badge.enforce { background: var(--ok-bg); color: var(--ok); }
-  #registry .badge.watch { background: var(--warn-bg); color: var(--warn); }
-  #registry .foot { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
-  #registry #drawer { width: 360px; flex: none; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
-  #registry #drawer dt { font-size: 11.5px; color: var(--ink-3); text-transform: uppercase; margin-top: 10px; }
-  #registry #drawer .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-  #registry .panels details, #registry .panels .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
-  #registry textarea { width: 100%; }
-  #registry #scanlist label { display: flex; gap: 8px; overflow-wrap: anywhere; }
-  #errorbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--bad-bg); color: var(--bad); font-weight: 600; }
-  #errorbar span { flex: 1; }
-
-  @media (max-width: 760px) { .call { grid-template-columns: 1fr; gap: 2px; } dl { grid-template-columns: 1fr; }
-    #registry .split { flex-direction: column; } #registry #drawer { width: auto; } }
-</style>
+<title>BAP</title>
+<link rel="icon" href="/dashboard/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/dashboard/console.css">
 </head>
 <body>
-<div class="wrap">
+<div class="app">
+<div class="side" id="side">
+  <div class="brand"><img src="/dashboard/logo.svg" alt="">BAP<button type="button" class="btn" id="menuToggle" aria-controls="menu" aria-expanded="false">Menu</button></div>
+  <nav id="menu" aria-label="Sections"></nav>
+</div>
+<main class="wrap">
   <header>
     <h1 id="heading">Console</h1>
-    <a href="/dashboard/">Back to v3</a>
     <a href="/admin/signin" id="providerSignIn" hidden>Sign in with your identity provider</a>
     <button type="button" class="btn" id="signout" hidden>Sign out</button>
   </header>
-  <nav id="menu" aria-label="Sections"></nav>
   <nav id="submenu" aria-label="Pages"></nav>
   <form id="signin" hidden>
     <input type="password" id="adminToken" placeholder="Admin token" autocomplete="off" aria-label="Admin token">
@@ -139,8 +26,7 @@
   </form>
   <div class="notice" id="notice" hidden></div>
 
-  <!-- On Home this is "Needs you"; on the other pages it is the list itself. -->
-  <div id="registry" data-view="home agents/programs agents/instances access policies/roles policies/rules settings/enrollment settings/passkeys settings/network" data-admin-control hidden>
+  <div id="registry" data-view="agents/programs agents/instances access policies/roles policies/rules settings/enrollment settings/passkeys settings/network" data-admin-control hidden>
     <div id="errorbar" role="alert" hidden><span id="error"></span><button type="button" id="errorclose">Dismiss</button></div>
     <div class="head"><h2 class="title" id="title"></h2><span id="hint" class="sub"></span><span class="actions"><span id="mode" class="badge"></span><button type="button" id="toggle"></button></span></div>
     <div id="listing" style="display:contents">
@@ -249,12 +135,20 @@
   </div>
 
   <div data-view="home" hidden>
-    <div id="homeWaiting"></div>
-    <section class="panel"><h2>Fleet freeze</h2><div id="homeFreeze"></div></section>
+    <section class="panel"><h2>Needs me</h2><div id="homeWaiting"></div></section>
+    <section class="panel"><h2>Stopped</h2><div id="homeStopped"></div></section>
+    <section class="panel"><h2>Not covered</h2><div id="homeNotCovered"></div></section>
+    <p><a href="#freeze">Freeze or unfreeze agents</a></p>
     <section class="panel"><h2>Refused recently</h2><div id="homeRefusals"></div></section>
     <section class="panel"><h2>Coverage</h2><div class="scroll" id="homeCoverage"></div></section>
     <section class="panel"><h2>The six steps</h2><div id="homeSteps"></div></section>
   </div>
+
+  <section class="panel" data-view="freeze" hidden><h2>Fleet freeze</h2><div id="homeFreeze"></div></section>
+
+  <div id="inboxBody" data-view="inbox" hidden></div>
+  <div id="addApiBody" data-view="setup/add-api" hidden></div>
+  <div id="setupBody" data-view="setup/limits setup/tasks setup/gateways setup/mcp setup/agents" hidden></div>
 
   <div id="assurance" data-view="assurance" hidden></div>
 
@@ -389,7 +283,7 @@
       </section>
       <section class="panel" data-view="settings/platform" aria-labelledby="writeApprovalHeading" hidden>
         <h2 id="writeApprovalHeading">Degraded-write approval (ADR-011)</h2>
-        <p>Controls who may approve writes from uncontained sessions and whether unapproved degraded writes are refused. <a href="/write-approvals" target="_blank">Open review screen</a>.</p>
+        <p>Controls who may approve writes from uncontained sessions and whether unapproved degraded writes are refused. <a href="#inbox">Open the inbox</a>.</p>
         <label style="display:block;margin:6px 0">Approver policy
           <select id="waApprover">
             <option value="other_person">Other person (default)</option>
@@ -421,12 +315,16 @@
         <details><summary>Additional simulation scenarios</summary><p>Optional JSON array of scenarios with id, executable, full_command, args and escapes_workspace. Recorded commands are replayed separately, over the history window below.</p><label>Scenarios<textarea id="policyScenarios" rows="5" spellcheck="false" style="display:block;width:100%;font-family:var(--mono)">[]</textarea></label></details>
         <p>Simulation evaluates Cedar rules against recorded commands. It does not verify operating-system sandbox containment.</p>
         <label>History to replay <select id="policySince"><option value="7d">Last 7 days</option><option value="30d" selected>Last 30 days</option><option value="90d">Last 90 days</option></select></label>
-        <div class="btns"><button class="btn" id="policyValidate" type="button">Validate draft</button><button class="btn" id="policySimulate" type="button">Simulate impact</button></div>
+        <div class="btns"><button class="btn" id="policyValidate" type="button">Validate draft</button><button class="btn" id="policySimulate" type="button">Test against recent calls</button></div>
         <pre id="policyResult" role="status" aria-live="polite"></pre>
         <div id="policyReplay" aria-live="polite" style="overflow-wrap:anywhere"></div>
         <label>Change reason <input id="policyReason" placeholder="Explain why this policy should change" style="width:100%"></label>
-        <p>Deployment requires a validated draft and a simulation of that same draft. The fleet freeze state is preserved.</p>
-        <button class="btn" id="policyDeploy" type="button" disabled>Deploy reviewed policy</button>
+        <p>Publishing needs a validated draft and a test of that same draft. A fleet freeze stays on.</p>
+        <button class="btn btn-primary" id="policyDeploy" type="button" disabled>Publish</button>
+      </section>
+      <section class="panel" data-view="policies/cedar" aria-labelledby="historyHeading" hidden>
+        <h2 id="historyHeading">Policy history</h2>
+        <div id="policyHistory"></div>
       </section>
     </div>
   </div>
@@ -441,7 +339,7 @@
           <ul id="layTree" style="padding:0;margin:0"></ul>
           <button class="btn" id="layRefresh" type="button">Refresh</button>
         </nav>
-        <div style="flex:1 1 520px;min-width:0">
+        <div style="flex:1 1 300px;min-width:0">
           <h2 id="layHeading">Effective levels</h2>
           <p><label>Machine <input id="layMachine" placeholder="asset id (optional)"></label>
             <button class="btn" id="layMachineApply" type="button">Apply</button></p>
@@ -461,6 +359,7 @@
       </div>
     </div>
   </div>
+</main>
 </div>
 <dialog id="detail"><button type="button" id="close">Close</button><div id="panel"></div></dialog>
 <dialog id="histDialog" aria-labelledby="histTitle">
@@ -473,6 +372,7 @@
 <dialog id="discoveryDrawer"><h2 id="discoveryEvidenceTitle"></h2><pre id="discoveryEvidenceBody"></pre><p>Acknowledgment or exception records a review decision; it does not enroll or protect a tool.</p><button type="button" id="discoveryAcknowledge" data-admin-control>Acknowledge</button><button type="button" id="discoveryException" data-admin-control>Time-limited exception</button><button type="button" id="discoveryReopen" data-admin-control>Reopen</button><button type="button" id="discoveryClose">Close</button></dialog>
 
 <script src="/dashboard/nav.js"></script>
+<script src="/dashboard/ui.js"></script>
 <script src="/dashboard/calls.js"></script>
 <script src="/dashboard/assurance.js"></script>
 <script src="/dashboard/sessions.js"></script>
@@ -482,6 +382,11 @@
 <script src="/dashboard/grants.js"></script>
 <script src="/dashboard/health.js"></script>
 <script src="/dashboard/home.js"></script>
+<script src="/dashboard/freeze.js"></script>
+<script src="/dashboard/inbox.js"></script>
+<script src="/dashboard/setup.js"></script>
+<script src="/dashboard/add-api.js"></script>
+<script src="/dashboard/policy.js"></script>
 <script src="/dashboard/defense-live.js"></script>
 <script src="/dashboard/admin.js"></script>
 <script src="/dashboard/layers.js"></script>

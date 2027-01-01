@@ -418,7 +418,7 @@ def main():
         if args.publish:
             publish(args.publish, token, run)
         if args.keep_open:
-            print(f"\nSecurity Assurance: {rig.cp}/dashboard/v4/#assurance   (admin token: {g.ADMIN_TOKEN})")
+            print(f"\nSecurity Assurance: {rig.cp}/dashboard/#assurance   (admin token: {g.ADMIN_TOKEN})")
             try:
                 input("Press Enter (or Ctrl+C) to shut down...")
             except (EOFError, KeyboardInterrupt):

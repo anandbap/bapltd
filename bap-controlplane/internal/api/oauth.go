@@ -58,13 +58,13 @@ func (s *Server) handleASMetadata(w http.ResponseWriter, r *http.Request) {
 		"bap_status_list_uri":                           s.minter.StatusListURI(),
 		"bap_access_evaluation_endpoint":                iss + "/access/v1/evaluation",
 	}
-	if s.mcp != nil {
+	if mcp := s.mcpSettings(); mcp != nil {
 		meta["authorization_endpoint"] = iss + "/oauth2/authorize"
 		meta["response_types_supported"] = []string{"code"}
 		meta["grant_types_supported"] = []string{"authorization_code", types.RFC8693GrantTypeTokenExchange}
 		meta["code_challenge_methods_supported"] = []string{"S256"}
 		meta["token_endpoint_auth_methods_supported"] = []string{"none", "private_key_jwt"}
-		meta["client_id_metadata_document_supported"] = len(s.mcp.ClientMetadataHosts) > 0
+		meta["client_id_metadata_document_supported"] = len(mcp.ClientMetadataHosts) > 0
 		meta["authorization_response_iss_parameter_supported"] = true
 	}
 	writeJSON(w, http.StatusOK, meta)
@@ -73,7 +73,7 @@ func (s *Server) handleASMetadata(w http.ResponseWriter, r *http.Request) {
 // ifMCP hides a route until MCP sign-in is configured.
 func (s *Server) ifMCP(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.mcp == nil {
+		if s.mcpSettings() == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -182,7 +182,7 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 	gateway := callingGateway(r)
 	if strings.HasPrefix(token, mcpTokenPrefix) {
 		var who mcpGrant
-		if gateway != nil && s.mcp != nil && s.open("token", strings.TrimPrefix(token, mcpTokenPrefix), &who) && !gateway.serves(who.Resource) {
+		if gateway != nil && s.mcpSettings() != nil && s.open("token", strings.TrimPrefix(token, mcpTokenPrefix), &who) && !gateway.serves(who.Resource) {
 			s.auditGateway(gateway.ID, "DENY", "MCP token is for another server ("+who.Resource+")")
 			writeJSON(w, http.StatusOK, map[string]any{"active": false, "bap_reason": wrongGatewayReason})
 			return
@@ -348,7 +348,7 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", "Failed to parse form: "+err.Error())
 		return
 	}
-	if s.mcp != nil && r.PostForm.Get("grant_type") == "authorization_code" {
+	if r.PostForm.Get("grant_type") == "authorization_code" && s.mcpSettings() != nil {
 		s.handleMCPToken(w, r)
 		return
 	}

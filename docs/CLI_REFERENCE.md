@@ -803,7 +803,12 @@ bapgateway serve [flags]       # Run in foreground (alias for 'start --foregroun
 bapgateway version             # Display version and build info
 bapgateway import-openapi -url URL -token-env VAR [-name NAME] [-out apis.json] openapi.json
                                # Write an --apis file from an OpenAPI or Swagger 2 JSON document
+bapgateway secret set NAME     # Save an API's secret on this machine; the value is read from standard input
 ```
+
+Run `secret set` as the account the gateway runs as. The folder is `BAP_GATEWAY_SECRETS_DIR`, or `secrets`
+in the gateway's state folder, and only that account can read it. An environment variable named `NAME`
+wins over the saved file.
 
 ### 5.2 Flags & Options for `start` / `serve`
 

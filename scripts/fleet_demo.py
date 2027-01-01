@@ -208,8 +208,8 @@ def main():
         held = "" if args.auto else f"""
   FIRST: the {HELD}s wait for you. Open the roles page, "Needs decision", and press Approve."""
         print(f"""
-Roles page:   {cp}/agents
-Dashboard:    {cp}/dashboard/
+Agents:       {cp}/dashboard/#agents
+Console:      {cp}/dashboard/
 Admin token:  {admin_token}
 {held}
 What you will see
@@ -223,7 +223,7 @@ What you will see
 Press Enter at any time to stop everything{"" if args.keep else " and delete the portable install"}.
 """, flush=True)
         if not args.no_browser:
-            webbrowser.open(cp + "/agents")
+            webbrowser.open(cp + "/dashboard/#agents")
         threading.Thread(target=lambda: (sys.stdin.readline(), stop.set()), daemon=True).start()
 
         seed = args.seed or secrets.token_hex(3)

@@ -1,5 +1,6 @@
 // Run with: node tests/test_console_parity.cjs (no packages required).
-// Every API the v3 dashboard and /agents use is used by v4, or is named here with the reason it is not.
+// Every API the old screens' scripts use is used by the console, or is named here with the reason it is not.
+// The last four entries are what the old dashboard could do that the console does not.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,6 +20,6 @@ const loaded = [...page.matchAll(/<script src="([^"]+)"/g)].map(m => m[1].starts
   ? 'api/agents_ui/' + m[1].slice('/agents/'.length) : 'dashboardui/web/' + m[1].slice('/dashboard/'.length));
 const used = new Set(loaded.flatMap(file => apis(read(file))));
 
-const old = ['dashboardui/web/v3.html', 'dashboardui/web/admin.js', 'dashboardui/web/layers.js',
+const old = ['dashboardui/web/admin.js', 'dashboardui/web/layers.js',
   'dashboardui/web/discovery.js', 'api/agents_ui/app.js'].flatMap(file => apis(read(file)));
 assert.deepEqual([...new Set(old)].filter(api => !used.has(api) && !DROPPED[api]).sort(), []);

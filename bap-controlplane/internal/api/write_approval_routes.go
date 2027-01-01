@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -372,7 +371,7 @@ func (s *Server) handleApproverOIDCCallback(w http.ResponseWriter, r *http.Reque
 		MaxAge:   int(maxAge.Seconds()),
 	})
 	http.SetCookie(w, &http.Cookie{Name: approverStateCookie, Path: approverAuthPath, MaxAge: -1})
-	http.Redirect(w, r, "/write-approvals", http.StatusSeeOther)
+	http.Redirect(w, r, "/dashboard/#inbox", http.StatusSeeOther)
 }
 
 type oidcIDClaims struct {
@@ -626,44 +625,5 @@ func (s *Server) handleWriteApprovalUI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
-	approver, err := s.parseApproverCookie(r)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	var b strings.Builder
-	b.WriteString(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>BAP Degraded-Write Approvals</title>
-<style>` + pageStyle + `body>*{max-width:none}</style></head><body>`)
-	b.WriteString(`<h1>Degraded-Write Approvals (ADR-011)</h1>`)
-	if err != nil {
-		b.WriteString(`<p>Not signed in as an approver. <a class="btn" href="/api/v1/write-approvals/auth/start">Sign in with OIDC</a></p></body></html>`)
-		_, _ = w.Write([]byte(b.String()))
-		return
-	}
-	b.WriteString(fmt.Sprintf(`<p>Signed in as <strong>%s</strong></p>`, html.EscapeString(approver.Email)))
-	b.WriteString(`<table><thead><tr><th>ID</th><th>Requester</th><th>Session</th><th>Action</th><th>Resource</th><th>Request Digest</th><th>Status</th><th>Expires</th><th>Decision</th></tr></thead><tbody>`)
-	for _, req := range s.writeApprovals.List() {
-		b.WriteString(fmt.Sprintf(`<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td><code>%s</code></td><td>%s</td><td>%s</td><td>`,
-			html.EscapeString(req.ID),
-			html.EscapeString(req.Operation.UserEmail),
-			html.EscapeString(req.Operation.SessionID),
-			html.EscapeString(req.Operation.Action),
-			html.EscapeString(strings.TrimSpace(req.Operation.Resource+" "+req.Operation.Detail)),
-			html.EscapeString(req.Operation.Digest),
-			html.EscapeString(string(req.Status)),
-			html.EscapeString(req.ExpiresAt.Format(time.RFC3339)),
-		))
-		if req.Status == writeapproval.Pending {
-			idEsc := html.EscapeString(req.ID)
-			b.WriteString(fmt.Sprintf(`<button class="app" onclick="decide('%s',true)">Approve</button><button class="den" onclick="decide('%s',false)">Deny</button>`, idEsc, idEsc))
-		} else {
-			b.WriteString(html.EscapeString(req.DecidedBy))
-		}
-		b.WriteString(`</td></tr>`)
-	}
-	b.WriteString(`</tbody></table><script>
-async function decide(id, approve){
-  const res = await fetch('/api/v1/write-approvals/'+encodeURIComponent(id)+'/decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approve})});
-  if(!res.ok){alert(await res.text());return;}
-  location.reload();
-}
-</script></body></html>`)
-	_, _ = w.Write([]byte(b.String()))
+	http.Redirect(w, r, "/dashboard/#inbox", http.StatusFound)
 }

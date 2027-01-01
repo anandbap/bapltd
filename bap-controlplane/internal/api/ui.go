@@ -12,74 +12,16 @@ import (
 )
 
 func (s *Server) registerControlPlaneRoutes() {
-	// BAP-210 & Agent Watch V2/V3: Mount Mission Control, Trust Command & Capability Atlas
+	// There is one console. Its old addresses lead to it.
 	webFS := dashboardui.AssetsFS()
 	files := http.StripPrefix("/dashboard/", http.FileServer(http.FS(webFS)))
 
-	serveV3 := func(w http.ResponseWriter, r *http.Request) {
-		v3Data, err := fs.ReadFile(webFS, "v3.html")
-		if err != nil {
-			http.Error(w, "v3 asset unavailable", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(v3Data)
+	for _, path := range []string{"/dashboard/v2", "/dashboard/v2/", "/dashboard/v3", "/dashboard/v3/", "/dashboard/v4", "/dashboard/v4/"} {
+		s.mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/dashboard/", http.StatusFound)
+		})
 	}
-
-	serveV4 := func(w http.ResponseWriter, r *http.Request) {
-		v4Data, err := fs.ReadFile(webFS, "v4.html")
-		if err != nil {
-			http.Error(w, "v4 asset unavailable", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(v4Data)
-	}
-
-	serveV2 := func(w http.ResponseWriter, r *http.Request) {
-		v2Data, err := fs.ReadFile(webFS, "v2.html")
-		if err != nil {
-			http.Error(w, "v2 asset unavailable", http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(v2Data)
-	}
-
-	s.mux.HandleFunc("/dashboard/v3", func(w http.ResponseWriter, r *http.Request) {
-		target := "/dashboard/v3/"
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-	})
-	s.mux.HandleFunc("/dashboard/v3/", func(w http.ResponseWriter, r *http.Request) {
-		serveV3(w, r)
-	})
-	s.mux.HandleFunc("/dashboard/v4", func(w http.ResponseWriter, r *http.Request) {
-		target := "/dashboard/v4/"
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-	})
-	s.mux.HandleFunc("/dashboard/v4/", func(w http.ResponseWriter, r *http.Request) {
-		serveV4(w, r)
-	})
-	s.mux.HandleFunc("/dashboard/v2", func(w http.ResponseWriter, r *http.Request) {
-		target := "/dashboard/v2/"
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
-		}
-		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
-	})
-	s.mux.HandleFunc("/dashboard/v2/", func(w http.ResponseWriter, r *http.Request) {
-		serveV2(w, r)
-	})
-	// The retired v1 addresses land on the current dashboard. The query is dropped: ?persona= would serve v2.
+	// The retired v1 addresses land on the console too.
 	for _, path := range []string{"/dashboard/v1", "/dashboard/v1/", "/dashboard/legacy", "/dashboard/legacy/"} {
 		s.mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/dashboard/", http.StatusTemporaryRedirect)
@@ -88,11 +30,13 @@ func (s *Server) registerControlPlaneRoutes() {
 
 	s.mux.HandleFunc("/dashboard/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/dashboard/" {
-			if r.URL.Query().Get("persona") != "" || r.URL.Query().Get("v") == "v2" {
-				serveV2(w, r)
+			page, err := fs.ReadFile(webFS, "v4.html")
+			if err != nil {
+				http.Error(w, "console unavailable", http.StatusNotFound)
 				return
 			}
-			serveV3(w, r)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(page)
 			return
 		}
 		files.ServeHTTP(w, r)

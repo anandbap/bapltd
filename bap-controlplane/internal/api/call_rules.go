@@ -13,8 +13,8 @@ package api
 // For an MCP tool the action is "mcp:<tool>" and the resource is the MCP server's URL. "key_bound_only"
 // keeps a tool away from MCP clients that can only hold a bearer token.
 //
-// The file is read for each call, so a change takes effect at once, and a file that cannot be read
-// refuses the call.
+// The rules are read for each call, so a change takes effect at once, and rules that cannot be read
+// refuse the call. An administrator can move the file's rules into the console; the console's then win.
 
 import (
 	"bytes"
@@ -29,6 +29,7 @@ import (
 	"sort"
 	"strings"
 
+	"bap-controlplane/internal/setup"
 	"bap-controlplane/internal/writeapproval"
 	"bap-controlplane/pkg/types"
 )
@@ -53,16 +54,8 @@ var amountPattern = regexp.MustCompile(`^[0-9]{1,15}(\.[0-9]{1,8})?$`)
 
 func callRulesFile() string { return strings.TrimSpace(os.Getenv("BAP_CALL_RULES_FILE")) }
 
-// matchingCallRules returns the rules for one operation. A query string is not part of the resource.
-func matchingCallRules(action, resource string) ([]callRule, error) {
-	file := callRulesFile()
-	if file == "" {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		return nil, fmt.Errorf("call rules cannot be read: %w", err)
-	}
+// parseCallRules reads rules from the file or from the console. Both are checked the same way.
+func parseCallRules(raw []byte) ([]callRule, error) {
 	var doc struct {
 		Rules []callRule `json:"rules"`
 	}
@@ -71,8 +64,6 @@ func matchingCallRules(action, resource string) ([]callRule, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("call rules are not valid: %w", err)
 	}
-	resource, _, _ = strings.Cut(resource, "?")
-	var out []callRule
 	for _, rule := range doc.Rules {
 		for name, f := range rule.Fields {
 			if f.Type != "string" && (f.Type != "number" || !amountPattern.MatchString(f.Max.String())) {
@@ -82,6 +73,35 @@ func matchingCallRules(action, resource string) ([]callRule, error) {
 		if _, err := path.Match(rule.Resource, ""); err != nil {
 			return nil, fmt.Errorf("call rules: bad resource pattern %q", rule.Resource)
 		}
+	}
+	return doc.Rules, nil
+}
+
+// callRules returns every rule in force: the console's, or else the file's.
+func (s *Server) callRules() ([]callRule, error) {
+	switch source, file := s.setupSource(setup.CallRules); source {
+	case "console":
+		section, _ := s.setup.Get(setup.CallRules)
+		return parseCallRules(section.Data)
+	case "file":
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("call rules cannot be read: %w", err)
+		}
+		return parseCallRules(raw)
+	}
+	return nil, nil
+}
+
+// matchingCallRules returns the rules for one operation. A query string is not part of the resource.
+func (s *Server) matchingCallRules(action, resource string) ([]callRule, error) {
+	rules, err := s.callRules()
+	if err != nil {
+		return nil, err
+	}
+	resource, _, _ = strings.Cut(resource, "?")
+	var out []callRule
+	for _, rule := range rules {
 		if !strings.EqualFold(rule.Action, action) {
 			continue
 		}
@@ -170,7 +190,7 @@ func (s *Server) approvedOrAsked(w http.ResponseWriter, op writeapproval.Operati
 		"error":             "write_approval_required",
 		"write_approval_id": pending.ID,
 		"status":            pending.Status,
-		"review_url":        "/write-approvals",
+		"review_url":        "/dashboard/#inbox",
 		"message":           "A person must approve this call before it runs",
 	})
 	return false
@@ -181,7 +201,8 @@ func (s *Server) approvedOrAsked(w http.ResponseWriter, op writeapproval.Operati
 // use failed: the approval and the grant use are spent together, or neither is.
 func (s *Server) gateCall(w http.ResponseWriter, token, action, resource, digest, fields string) (done func(grantID string), ok bool) {
 	nothing := func(string) {}
-	rulesOn, degradedOn := callRulesFile() != "", s.degradedWriteEnforced()
+	source, _ := s.setupSource(setup.CallRules)
+	rulesOn, degradedOn := source != "none", s.degradedWriteEnforced()
 	if !rulesOn && !degradedOn {
 		return nothing, true
 	}
@@ -191,7 +212,7 @@ func (s *Server) gateCall(w http.ResponseWriter, token, action, resource, digest
 	}
 	effAction, effResource := firstNonEmpty(action, claims.Action), firstNonEmpty(resource, claims.Resource)
 
-	rules, err := matchingCallRules(effAction, effResource)
+	rules, err := s.matchingCallRules(effAction, effResource)
 	if err != nil {
 		writeCallRefusal(w, err.Error())
 		return nil, false

@@ -175,6 +175,10 @@ func (s *Store) EnablePersistence(path string) error {
 	s.agentRoles = ps.AgentRoles
 	if ps.Version >= s.bundle.Version {
 		s.bundle.Version = ps.Version + 1
+		// The policy this server started with now has this version number.
+		if n := len(s.history); n > 0 {
+			s.history[n-1].Version = s.bundle.Version
+		}
 	}
 	s.bundle.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	return s.saveSettingsLocked()

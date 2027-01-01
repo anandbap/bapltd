@@ -15,7 +15,7 @@ import (
 
 func TestDashboardURLNeverCarriesToken(t *testing.T) {
 	got := dashboardURL("https://cp.example.com/")
-	if strings.Contains(got, "token") || got != "https://cp.example.com/dashboard/v3/" {
+	if strings.Contains(got, "token") || got != "https://cp.example.com/dashboard/" {
 		t.Fatalf("dashboard URL must not carry a credential: %q", got)
 	}
 }

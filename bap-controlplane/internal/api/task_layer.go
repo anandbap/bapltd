@@ -13,11 +13,17 @@ import (
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/intent"
+	"bap-controlplane/internal/setup"
 )
 
 const layerTask = "task"
 
-func taskRequired() bool {
+// taskRequired is the console's switch, or else BAP_REQUIRE_TASK. A switch that cannot be read is on.
+func (s *Server) taskRequired() bool {
+	if section, ok := s.setup.Get(setup.Tasks); ok {
+		set, err := parseTasks(section.Data)
+		return err != nil || set.Required
+	}
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("BAP_REQUIRE_TASK")), "true")
 }
 
@@ -28,8 +34,9 @@ func (s *Server) taskRefusal(sessionID, action, env string) (taskID, reason stri
 	if sessionID != "" {
 		tasks = s.intentMgr.ForSession(sessionID)
 	}
+	required := s.taskRequired()
 	if len(tasks) == 0 {
-		if taskRequired() {
+		if required {
 			return "", "a declared task is required, and this session has none"
 		}
 		return "", ""
@@ -57,7 +64,7 @@ func (s *Server) taskRefusal(sessionID, action, env string) (taskID, reason stri
 		return "", "the session's declared task has expired"
 	case operator != "":
 		return operator, ""
-	case taskRequired():
+	case required:
 		return "", "a task declared by an operator is required; the agent's own declaration is not enough"
 	}
 	return taskID, ""

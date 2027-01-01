@@ -30,7 +30,7 @@ func setCallRules(t *testing.T, rules string) {
 func refuseFields(t *testing.T, fields, want string) {
 	t.Helper()
 	setCallRules(t, refundRules)
-	rules, err := matchingCallRules("orders.refund", "/orders/7/refund")
+	rules, err := setupTestServer().matchingCallRules("orders.refund", "/orders/7/refund")
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("rules: %v %d", err, len(rules))
 	}

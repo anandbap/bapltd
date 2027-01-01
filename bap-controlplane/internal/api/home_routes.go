@@ -51,7 +51,7 @@ func homeSteps(f homeFacts) []HomeStep {
 		{Title: "Every agent gets its own identity", Counts: []HomeCount{count("agent instances running", f.instances),
 			count("recent API calls by a known instance", f.knownAPI), count("recent commands with a session label only", f.labelOnly)},
 			Missing: []string{"Sessions seen only by hooks have a label, not a verified instance."}},
-		{Title: "Every task states its intent", Missing: []string{"Not built: a task can be attested, but nothing requires it."}},
+		{Title: "Every task states its intent", Missing: []string{"Agents state a task before they act. You can require this in Setup."}},
 		{Title: "Policy allows or denies", Counts: []HomeCount{count("recent calls allowed", f.allowed),
 			count("recent calls refused", f.refused), count("recent calls run in audit mode", f.auditOnly)}},
 		{Title: "A grant follows", Counts: []HomeCount{count("recent grants issued", f.grants)},
@@ -149,5 +149,6 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 			f.grants++
 		}
 	}
-	s.writeTelemetry(w, r, map[string]any{"steps": homeSteps(f), "truncated": truncated})
+	s.writeTelemetry(w, r, map[string]any{"steps": homeSteps(f), "truncated": truncated,
+		"needs_me": s.homeNeedsMe(r), "stopped": s.homeStopped(), "not_covered": s.homeNotCovered(f)})
 }

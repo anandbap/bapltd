@@ -10,7 +10,7 @@ import (
 
 // The console must not offer what the server no longer has.
 func TestTheConsoleNoLongerCallsTheOldSettings(t *testing.T) {
-	for _, file := range []string{"../dashboardui/web/admin.js", "../dashboardui/web/v3.html", "agents_ui/app.js", "agents_ui/index.html"} {
+	for _, file := range []string{"../dashboardui/web/admin.js", "../dashboardui/web/v4.html", "agents_ui/app.js"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

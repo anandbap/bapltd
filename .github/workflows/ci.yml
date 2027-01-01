@@ -114,11 +114,10 @@ jobs:
 
       - name: Test dashboard controls and discovery
         run: |
-          node tests/test_v3_controls.cjs
-          node tests/test_v3_discovery.cjs
-          node tests/test_activity_metrics.cjs
-          node tests/test_v3_admin.cjs
-          node tests/test_console_assurance.cjs
+          for f in tests/test_console_*.cjs tests/test_defense_showcase.cjs tests/test_live_defense.cjs tests/test_v3_discovery.cjs; do
+            echo "== $f"
+            node "$f" || exit 1
+          done
 
   # Agent identity on Linux, against real processes, and the protected-API demo with a scripted agent.
   test-linux-identity:

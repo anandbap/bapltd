@@ -1,4 +1,4 @@
-// Run with node tests/test_v3_admin.cjs; no external packages required.
+// Run with node tests/test_console_admin.cjs; no external packages required.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -6,10 +6,9 @@ const path = require('node:path');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 async function main() {
-  const html = fs.readFileSync(path.join(__dirname, '../bap-controlplane/internal/dashboardui/web/v3.html'), 'utf8');
-  assert.match(html, /id="navAdmin"/);
+  const html = fs.readFileSync(path.join(__dirname, '../bap-controlplane/internal/dashboardui/web/v4.html'), 'utf8');
+  assert.match(html, /id="viewAdmin"/);
   assert.match(html, /src="\/dashboard\/admin.js"/);
-  new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]);
   const elements = new Map();
   const el = id => {
     if (!elements.has(id)) elements.set(id, {value:'', textContent:'', innerHTML:'', disabled:false, hidden:false, checked:false, events:{},
@@ -192,6 +191,6 @@ async function main() {
   assert.equal(el('policyDraft').value, '');
   assert.equal(el('approvalList').innerHTML, '');
   assert.equal(el('adminWorkspace').hidden, true);
-  console.log('V3 admin policies and HITL approvals: passed');
+  console.log('Console admin policies and approvals: passed');
 }
 main().catch(err=>{console.error(err);process.exitCode=1;});

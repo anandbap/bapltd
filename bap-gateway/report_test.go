@@ -59,7 +59,7 @@ func TestAFailedReportDoesNotStopTheGateway(t *testing.T) {
 	defer cp.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	reportResources(ctx, GatewayConfig{ControlPlane: cp.URL, GatewayToken: "gw-token"}, map[string]any{}, 20*time.Millisecond)
+	reportResources(ctx, GatewayConfig{ControlPlane: cp.URL, GatewayToken: "gw-token"}, func() map[string]any { return map[string]any{} }, 20*time.Millisecond, nil)
 	if sent.Load() < 2 || ctx.Err() == nil {
 		t.Fatalf("sent %d times, context %v", sent.Load(), ctx.Err())
 	}

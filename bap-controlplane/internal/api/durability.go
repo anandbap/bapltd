@@ -75,12 +75,12 @@ func (s *Server) checkpointStores() map[string]checkpointCodec {
 		"tokens": s.minter, "otc": s.otcStore, "governance": s.govStore, "escalations": s.escalationMgr,
 		"write_approvals": s.writeApprovals, "intents": s.intentMgr, "device_sign_ins": deviceSignIns{s},
 		"saas_bindings": s.saasTokenMgr, "step_ups": s.endpointMgr, "work_categories": customWorkCategories{s}, "access": s.access, "passkeys": s.passkeys,
-		"tenancy": s.tenancy}
+		"tenancy": s.tenancy, "setup": s.setup}
 }
 
 // Stores added after checkpoints were first written. An older checkpoint lacks them, and they start
 // empty. Every other store must be present.
-var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true, "saas_bindings": true, "step_ups": true, "work_categories": true, "access": true, "passkeys": true, "tenancy": true}
+var addedStores = map[string]bool{"write_approvals": true, "intents": true, "device_sign_ins": true, "saas_bindings": true, "step_ups": true, "work_categories": true, "access": true, "passkeys": true, "tenancy": true, "setup": true}
 
 // EnableDurability must run before serving. Existing standalone session tables are retained for
 // compatibility; once enabled, the complete checkpoint is authoritative on restart.
@@ -387,7 +387,7 @@ func (s *Server) serveDurably(w http.ResponseWriter, r *http.Request) {
 	// MCP sign-in records used codes and audits tool calls there, and /my audits each session read, so
 	// those must be committed too. A federated workload's exchange files its approval request there.
 	// Passkeys are enrolled and approvals decided outside /api/.
-	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || strings.HasPrefix(r.URL.Path, "/my/passkeys") || strings.HasPrefix(r.URL.Path, "/approve/") || s.mcp != nil && (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect") ||
+	writes := r.URL.Path == "/my" || r.URL.Path == "/my/machine" || strings.HasPrefix(r.URL.Path, "/my/passkeys") || strings.HasPrefix(r.URL.Path, "/approve/") || (r.URL.Path == "/oauth2/token" || r.URL.Path == "/oauth2/introspect") && s.mcpSettings() != nil ||
 		r.URL.Path == "/oauth2/token" && len(envList("BAP_SPIFFE_GRANT_IDS")) > 0
 	if !s.shared && !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/health" && !writes {
 		s.mux.ServeHTTP(w, r)

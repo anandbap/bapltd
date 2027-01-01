@@ -661,6 +661,9 @@ func runStart(args []string) {
 		log.Fatal(err)
 	}
 	server.SetAdminSecurity(*adminToken, *allowRemoteAdmin)
+	if err := server.StartTeams(context.Background(), os.Getenv("BAP_TEAMS_WEBHOOK_URL"), issuerURL); err != nil {
+		log.Fatal(err)
+	}
 	server.SetDemoMode(*demoMode)
 	if *minEdgeVersion != "" {
 		server.SetMinEdgeVersion(*minEdgeVersion)
@@ -687,7 +690,8 @@ func runStart(args []string) {
 		}
 	}
 	server.SetOIDCConfig(oidcCfg)
-	if path := strings.TrimSpace(os.Getenv("BAP_MCP_CONFIG")); path != "" {
+	// Settings brought into the console win over the file, so the file is not read again.
+	if path := strings.TrimSpace(os.Getenv("BAP_MCP_CONFIG")); path != "" && !server.MCPInConsole() {
 		if oidcCfg.IssuerURL == "" || oidcCfg.ClientID == "" {
 			log.Fatal("BAP_MCP_CONFIG needs BAP_OIDC_ISSUER_URL and BAP_OIDC_CLIENT_ID")
 		}
@@ -710,7 +714,7 @@ func runStart(args []string) {
 	log.Printf("[bapcontrolplane] Trust Domain: %s (SPIFFE format: spiffe://%s/app/{app_id}/instance/{instance_id})", *trustDomain, *trustDomain)
 	log.Printf("[bapcontrolplane] Features: Agent Registry, Multi-Instance Quotas, Binary Hash Attestation, Dynamic Policy Sync, Audit Ingestion, Session Lifecycle")
 	if *adminToken != "" {
-		log.Printf("[bapcontrolplane] 📊 Web Dashboard: %s://localhost:%d/dashboard/v3/ (administrator sign-in required)", proto, *port)
+		log.Printf("[bapcontrolplane] 📊 Web Dashboard: %s://localhost:%d/dashboard/ (administrator sign-in required)", proto, *port)
 	}
 
 	srv := &http.Server{

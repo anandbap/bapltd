@@ -19,17 +19,23 @@ import (
 
 const reportEvery = time.Minute
 
-func resourceReport(audience string, apis *apiTable, aws *awsTable, github bool) map[string]any {
+func listedAPIs(configs []apiConfig) []map[string]any {
+	listed := []map[string]any{}
+	for _, a := range configs {
+		header := a.TokenHeader
+		if header == "" {
+			header = "Authorization"
+		}
+		listed = append(listed, map[string]any{"name": a.Name, "origin": strings.TrimSuffix(a.URL, "/"),
+			"credential_env": a.TokenEnv, "credential_header": header, "actions": a.Actions})
+	}
+	return listed
+}
+
+func resourceReport(audience string, apis *apiSet, aws *awsTable, github bool) map[string]any {
 	listed := []map[string]any{}
 	if apis != nil {
-		for _, a := range apis.configs {
-			header := a.TokenHeader
-			if header == "" {
-				header = "Authorization"
-			}
-			listed = append(listed, map[string]any{"name": a.Name, "origin": strings.TrimSuffix(a.URL, "/"),
-				"credential_env": a.TokenEnv, "credential_header": header, "actions": a.Actions})
-		}
+		listed = listedAPIs(apis.configs)
 	}
 	buckets := []awsBucket{}
 	if aws != nil {
@@ -41,23 +47,21 @@ func resourceReport(audience string, apis *apiTable, aws *awsTable, github bool)
 	return map[string]any{"gateway": audience, "apis": listed, "buckets": buckets, "github": github}
 }
 
-// reportResources sends the report now and then every period, until ctx ends. A failure is logged
-// when it starts and does not affect what the gateway serves.
-func reportResources(ctx context.Context, cfg GatewayConfig, body map[string]any, every time.Duration) {
+// reportResources sends the report now, then every period and whenever changed is signalled, until
+// ctx ends. A failure is logged when it starts and does not affect what the gateway serves.
+func reportResources(ctx context.Context, cfg GatewayConfig, body func() map[string]any, every time.Duration, changed <-chan struct{}) {
 	if cfg.ControlPlane == "" || cfg.GatewayToken == "" {
 		log.Print("[bap-gateway] Protected resources are not reported: a control plane and BAP_GATEWAY_TOKEN are needed")
-		return
-	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		log.Printf("[bap-gateway] resource report: %v", err)
 		return
 	}
 	failing := false
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
-		err := sendReport(ctx, cfg, data)
+		data, err := json.Marshal(body())
+		if err == nil {
+			err = sendReport(ctx, cfg, data)
+		}
 		if err != nil && !failing {
 			log.Printf("[bap-gateway] resource report not accepted: %v", err)
 		}
@@ -66,6 +70,7 @@ func reportResources(ctx context.Context, cfg GatewayConfig, body map[string]any
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-changed:
 		}
 	}
 }

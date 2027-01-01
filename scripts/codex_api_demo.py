@@ -572,8 +572,8 @@ def main():
 
         log("\nLive endpoints:")
         log(f"  Workstation SPIFFE ID : {reg.get('spiffe_id', '(none)')}")
-        log(f"  Control Plane UI (V3) : {cp}/dashboard/v3/")
-        log(f"  Agents / Instances UI : {cp}/agents")
+        log(f"  Console               : {cp}/dashboard/")
+        log(f"  Agents / Instances    : {cp}/dashboard/#agents")
         log(f"  Demo UI Admin Token   : {g.ADMIN_TOKEN}")
         log(f"  CP Health / Bundles   : {cp}/health  |  {cp}/.well-known/spiffe-bundle.json")
         log(f"  Gateway PEP & Health  : {gw}  |  {gw}/health")
@@ -861,7 +861,7 @@ def main():
 
         if args.keep_open:
             log("\n[--keep-open] Servers are still running for inspection:")
-            log(f"  Control Plane UI : {cp}/dashboard/v3/  (admin token: {g.ADMIN_TOKEN})")
+            log(f"  Console          : {cp}/dashboard/  (admin token: {g.ADMIN_TOKEN})")
             log(f"  Gateway Health   : curl -i {gw}/health")
             log(f"  Gateway Refusal  : curl -i {gw}/orders/1001")
             log(f"  LLM Proxy Refusal: curl -i -X POST {llm_url}/llm/chat")

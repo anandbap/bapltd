@@ -45,6 +45,7 @@ import (
 	"bap-controlplane/internal/registry"
 	"bap-controlplane/internal/sandbox"
 	"bap-controlplane/internal/session"
+	"bap-controlplane/internal/setup"
 	"bap-controlplane/internal/syncstate"
 	"bap-controlplane/internal/tenancy"
 	"bap-controlplane/internal/workload"
@@ -146,8 +147,11 @@ type Server struct {
 	workloadIssuer *workload.Issuer
 	// passkeys holds enrolled passkeys and the approvals waiting on them.
 	passkeys *passkey.Store
+	teamsSet atomic.Bool // a Teams address is set; the address itself is a secret
 	// tenancy is the Realm, its Enclaves and which one every machine belongs to.
 	tenancy *tenancy.Store
+	// setup holds the settings changed in the console.
+	setup *setup.Store
 	// callReadCap overrides how many events the call views read; 0 means defaultCallReadCap.
 	callReadCap int
 	// requirements is the list the assurance page reports on.
@@ -248,6 +252,7 @@ func NewServer(reg *registry.Store, otcStore *otc.Store, minter *authz.TokenMint
 		mux:         http.NewServeMux(),
 		serverEpoch: session.GenerateSessionID("cp"),
 		tenancy:     tenancy.New(),
+		setup:       setup.NewStore(),
 	}
 	auditStore.Stamp = s.stampTenancy
 	if err := s.SetRequirements(""); err != nil {
@@ -428,6 +433,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/cloud/jwks", s.handleCloudJWKS)
 	s.mux.HandleFunc("/api/v1/cloud/token", s.handleCloudToken)
 	s.mux.HandleFunc("/api/v1/gateway/resources", s.handleGatewayResources)
+	s.mux.HandleFunc("/api/v1/gateway/config", s.requireGatewayOrAdmin(s.handleGatewayConfig))
 	s.mux.HandleFunc("/api/v1/resources", s.requireAdminViewer(s.handleResources))
 	s.mux.HandleFunc("/api/v1/access/grants", s.requireAdminViewer(s.handleGrantLives))
 	s.registerOAuthRoutes()
@@ -457,6 +463,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/admin/agents/overview", s.requireAdminAuth(s.handleAgentOverview))
 	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
 	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)
+	s.mux.HandleFunc(setupPath, s.setupRoute)
+	s.mux.HandleFunc("/api/v1/setup/apis/preview", s.requireAdminAuth(s.handleAPIPreview))
+	s.mux.HandleFunc("/api/v1/setup/check", s.requireAdminAuth(s.handleCallCheck))
 	s.mux.HandleFunc("/api/v1/instances/grants", s.handleInstanceGrant)
 	s.mux.HandleFunc("/api/v1/instances/access-requests", s.handleAccessRequest)
 	s.mux.HandleFunc("/api/v1/access-requests", s.requireAdminViewer(s.handleListAccess))
@@ -480,6 +489,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/audit/ingest", s.handleAuditIngest)
 	s.mux.HandleFunc("/api/v1/audit/events", s.requireAdminViewer(s.handleListAuditEvents))
 	s.mux.HandleFunc("/api/v1/home", s.requireAdminViewer(s.handleHome))
+	s.mux.HandleFunc("/api/v1/inbox", s.requireAdminViewer(s.handleInbox))
 	s.mux.HandleFunc("/api/v1/calls", s.requireAdminViewer(s.handleCalls))
 	s.mux.HandleFunc("/api/v1/calls/", s.requireAdminViewer(s.handleCallDetail))
 	s.mux.HandleFunc("/api/v1/assurance", s.requireAdminViewer(s.handleAssurance))
@@ -572,6 +582,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/policies/cedar/current", s.viewerOrWorkstation(s.handleGetCurrentCedarPolicy))
 	s.mux.HandleFunc("/api/v1/policies/cedar/deploy", s.requireAdminAuth(s.handleDeployCedarPolicy))
 	s.mux.HandleFunc("/api/v1/policies/cedar/simulate", s.requireAdminAuth(s.handleSimulateCedarPolicy))
+	s.mux.HandleFunc("/api/v1/policy/history", s.requireAdminViewer(s.handlePolicyHistory))
+	s.mux.HandleFunc("/api/v1/policy/restore", s.requireAdminAuth(s.handlePolicyRestore))
 
 	// Epic 14: LLM Prompt Injection & Semantic Heuristic Detection (BAP-1401)
 	s.mux.HandleFunc("/api/v1/sessions/prompt/analyze", s.viewerOrWorkstation(s.handleAnalyzePrompt))
@@ -5151,7 +5163,7 @@ func drainSmallRequestBody(r *http.Request) {
 // PEP or administrator can spend a grant's use and record its request digest (Gap #6).
 func (s *Server) requireGatewayOrAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.adminToken == "" && strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")) == "" && gatewaysFile() == "" {
+		if s.adminToken == "" && strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")) == "" && !s.gatewaysRegistered() {
 			drainSmallRequestBody(r)
 			writeError(w, http.StatusServiceUnavailable, "Gateway or administrative authentication is not configured")
 			return
@@ -5166,7 +5178,7 @@ func (s *Server) requireGatewayOrAdmin(next http.HandlerFunc) http.HandlerFunc {
 		if presented == "" {
 			presented = adminCredential(r)
 		}
-		if gateway, ok := gatewayFor(presented); ok {
+		if gateway, ok := s.gatewayFor(presented); ok {
 			next(w, withGateway(r, gateway))
 			return
 		}
@@ -5693,29 +5705,13 @@ func (s *Server) handleDeployCedarPolicy(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
-	var bundle policy.Bundle
-	if req.ExpectedVersion != nil {
-		var updated bool
-		bundle, updated = s.policyStore.UpdateIfVersion(req.PolicyCedar, req.SchemaJSON, req.KillSwitch, *req.ExpectedVersion)
-		if !updated {
-			writeError(w, http.StatusConflict, "Policy changed since it was loaded. Reload, validate and simulate again before deploying.")
-			return
-		}
-	} else {
-		bundle = s.policyStore.Update(req.PolicyCedar, req.SchemaJSON, req.KillSwitch)
+	bundle, updated := s.policyStore.Publish(req.PolicyCedar, req.SchemaJSON, req.KillSwitch, req.ExpectedVersion,
+		s.adminName(r), req.Reason, time.Now())
+	if !updated {
+		writeError(w, http.StatusConflict, "Policy changed since it was loaded. Reload, validate and simulate again before deploying.")
+		return
 	}
-	if s.govStore != nil {
-		_ = s.govStore.ExecuteAdminAction(types.AdminActionRequest{
-			AdminID: "system-admin",
-			Role:    types.RolePolicyAdmin,
-			Action:  "DEPLOY_POLICY",
-			Target:  fmt.Sprintf("bundle:v%d", bundle.Version),
-			Details: map[string]any{
-				"digest": bundle.Digest,
-				"reason": req.Reason,
-			},
-		})
-	}
+	s.auditPolicyChange(r, "DEPLOY_POLICY", bundle, map[string]any{"reason": req.Reason})
 	writeJSON(w, http.StatusOK, bundle)
 }
 

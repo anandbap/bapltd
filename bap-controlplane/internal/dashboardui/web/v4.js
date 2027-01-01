@@ -134,7 +134,7 @@
     $('submenu').innerHTML = subs.length > 1 ? subs.map(function (p) { return link(p, p.title, p.hash === hash); }).join('') : '';
     var title = page ? (page.title === 'Calls' ? 'Activity' : page.title) : 'Console';
     $('heading').textContent = title;
-    document.title = 'BAP Console v4 - ' + title;
+    document.title = 'BAP - ' + title;
     $('signout').hidden = !role;
     $('signin').hidden = !!role;
   }
@@ -260,7 +260,7 @@
 
   // Which /agents view each v4 page shows.
   var VIEW = {
-    home: 'attention', 'agents/programs': 'programs', 'agents/instances': 'agents', access: 'access', 'policies/roles': 'roles',
+    'agents/programs': 'programs', 'agents/instances': 'agents', access: 'access', 'policies/roles': 'roles',
     'policies/rules': 'rules', 'settings/enrollment': 'enroll', 'settings/passkeys': 'passkeys', 'settings/network': 'settings'
   };
   root.BapHost = {
@@ -282,8 +282,19 @@
   shell.start = function () {
     register('assurance', { show: loadAssurance });
     register('activity', { show: loadCalls });
-    ['BapSessions', 'BapMachines', 'BapTokens', 'BapHome', 'BapResources', 'BapGrants', 'BapHealth'].forEach(function (name) { if (root[name]) root[name].mount(shell); });
+    ['BapSessions', 'BapMachines', 'BapTokens', 'BapHome', 'BapResources', 'BapGrants', 'BapHealth',
+      'BapFreeze', 'BapInbox', 'BapSetup', 'BapAddApi', 'BapPolicy'].forEach(function (name) { if (root[name]) root[name].mount(shell); });
     hostShared();
+
+    $('menuToggle').addEventListener('click', function () {
+      var open = String($('side').className).indexOf('open') === -1;
+      $('side').className = open ? 'side open' : 'side';
+    });
+    $('menu').addEventListener('click', function () { $('side').className = 'side'; });
+    // A provider sign-in leaves this page, so the item asked for is kept for the way back.
+    $('providerSignIn').addEventListener('click', function () {
+      try { sessionStorage.setItem('bap_return', location.hash || ''); } catch (_) {}
+    });
 
     $('list').addEventListener('click', function (e) {
       var row = e.target.closest('[data-call]');
@@ -312,7 +323,17 @@
     root.addEventListener('hashchange', route);
     fetch('/dashboard-config').then(function (r) { return r.json(); }).then(function (c) { $('providerSignIn').hidden = !c.admin_signin; }).catch(function () {});
     draw('');
-    return resolveRole().then(function (now) { if (!now) say('Sign in to use the console.'); });
+    return resolveRole().then(function (now) {
+      var back = '';
+      try { back = sessionStorage.getItem('bap_return') || ''; sessionStorage.removeItem('bap_return'); } catch (_) {}
+      if (!now) {
+        // A person who may only approve has no console role, but must still reach a waiting call.
+        var asked = back || location.hash;
+        if (asked.indexOf('#inbox') === 0 && root.BapInbox) root.BapInbox.approverOnly(root.fetch.bind(root));
+        return say('Sign in to use the console.');
+      }
+      if (back.indexOf('#inbox') === 0 && back !== location.hash) location.hash = back;
+    });
   };
 
   root.BapShell = shell;

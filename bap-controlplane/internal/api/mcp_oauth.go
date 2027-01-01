@@ -11,7 +11,7 @@ package api
 //	POST     /oauth2/token       grant_type=authorization_code with PKCE
 //	POST     /oauth2/introspect  what the gateway asks
 //
-// Nothing here exists unless BAP_MCP_CONFIG is set. These tokens are bearer tokens: they are not
+// Nothing here exists until the console or BAP_MCP_CONFIG sets it up. These tokens are bearer tokens: they are not
 // grants, no other endpoint accepts them, and they are short-lived.
 
 import (
@@ -37,6 +37,7 @@ import (
 
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/authz"
+	"bap-controlplane/internal/setup"
 	"bap-controlplane/internal/writeapproval"
 	"bap-controlplane/pkg/jose"
 )
@@ -62,6 +63,9 @@ type mcpResource struct {
 	Name         string    `json:"name"`
 	TokenMinutes int       `json:"token_minutes"`
 	Allow        []mcpRule `json:"allow"`
+	// Gateway and Backend are set for a server that a gateway takes from the console.
+	Gateway string `json:"gateway,omitempty"`
+	Backend string `json:"backend,omitempty"`
 }
 
 type mcpClient struct {
@@ -118,10 +122,8 @@ func (s *Server) LoadMCPConfig(path string) error {
 	if err != nil {
 		return err
 	}
-	var cfg mcpConfig
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
+	cfg, err := parseMCPConfig(raw)
+	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	if s.durable == nil {
@@ -130,21 +132,60 @@ func (s *Server) LoadMCPConfig(path string) error {
 	if len(cfg.Resources) == 0 {
 		return errors.New("MCP sign-in needs at least one resource")
 	}
+	s.mcp = cfg
+	return nil
+}
+
+// parseMCPConfig checks MCP settings, from the file or the console.
+func parseMCPConfig(raw []byte) (*mcpConfig, error) {
+	var cfg mcpConfig
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, err
+	}
 	for _, res := range cfg.Resources {
 		u, err := url.Parse(res.Resource)
 		if err != nil || u.Host == "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && loopbackHost(u.Hostname()))) {
-			return fmt.Errorf("MCP resource %q must be an https URL (http only on localhost)", res.Resource)
+			return nil, fmt.Errorf("MCP resource %q must be an https URL (http only on localhost)", res.Resource)
+		}
+		if res.Backend != "" {
+			// The server behind the gateway often has no certificate of its own, so http is allowed.
+			b, err := url.Parse(res.Backend)
+			if err != nil || b.Host == "" || b.User != nil || (b.Scheme != "https" && b.Scheme != "http") {
+				return nil, fmt.Errorf("MCP server %q: the backend must be an http or https URL without a password", res.Resource)
+			}
 		}
 	}
 	for _, c := range cfg.Clients {
 		for _, uri := range c.RedirectURIs {
 			if !validRedirectURI(uri) {
-				return fmt.Errorf("MCP client %q: redirect URI %q must be https, or http on localhost", c.ClientID, uri)
+				return nil, fmt.Errorf("MCP client %q: redirect URI %q must be https, or http on localhost", c.ClientID, uri)
 			}
 		}
 	}
-	s.mcp = &cfg
-	return nil
+	return &cfg, nil
+}
+
+// mcpSettings is the console's MCP settings, or else the file's, or nil. Read it once per request,
+// so one request never sees two versions. Settings that cannot be read serve no MCP server.
+func (s *Server) mcpSettings() *mcpConfig {
+	section, ok := s.setup.Get(setup.MCP)
+	if !ok {
+		return s.mcp
+	}
+	cfg, err := parseMCPConfig(section.Data)
+	if err != nil {
+		log.Printf("[SECURITY] the MCP settings cannot be used, so every MCP server is refused: %v", err)
+		return &mcpConfig{}
+	}
+	return cfg
+}
+
+// MCPInConsole reports that the console holds the MCP settings, so BAP_MCP_CONFIG is not read.
+func (s *Server) MCPInConsole() bool {
+	_, ok := s.setup.Get(setup.MCP)
+	return ok
 }
 
 func loopbackHost(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
@@ -307,7 +348,8 @@ func (s *Server) mcpRedirect(w http.ResponseWriter, r *http.Request, redirectURI
 
 func (s *Server) mcpConsent(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	client, err := s.mcp.client(q.Get("client_id"))
+	settings := s.mcpSettings()
+	client, err := settings.client(q.Get("client_id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -329,7 +371,7 @@ func (s *Server) mcpConsent(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_request", "PKCE with S256 is required")
 		return
 	}
-	res, ok := s.mcp.resource(q.Get("resource"))
+	res, ok := settings.resource(q.Get("resource"))
 	if !ok {
 		fail("invalid_target", "resource must name an MCP server this control plane protects")
 		return
@@ -383,7 +425,7 @@ func (s *Server) mcpToIdentityProvider(w http.ResponseWriter, r *http.Request) {
 	state := s.seal("upstream-state", req)
 	s.mcpCookie(w, r, state)
 	challenge := sha256.Sum256([]byte(s.mcpVerifier(state)))
-	scopes := s.mcp.Scopes
+	scopes := s.mcpSettings().Scopes
 	if scopes == "" {
 		scopes = "openid profile email"
 	}
@@ -428,14 +470,15 @@ func (s *Server) handleMCPCallback(w http.ResponseWriter, r *http.Request) {
 		fail("access_denied", "MCP user authority unavailable or revoked")
 		return
 	}
-	res, ok := s.mcp.resource(req.Resource)
+	settings := s.mcpSettings()
+	res, ok := settings.resource(req.Resource)
 	if !ok || len(res.tools(who.Email, who.Groups)) == 0 {
 		fail("access_denied", "no access rule allows this account to use this server")
 		return
 	}
 	// The code and token carry only the groups a rule reads, so they stay small.
 	named := map[string]bool{}
-	for _, one := range s.mcp.Resources {
+	for _, one := range settings.Resources {
 		for _, rule := range one.Allow {
 			for _, g := range rule.Groups {
 				named[g] = true
@@ -537,7 +580,7 @@ func (s *Server) handleMCPToken(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusForbidden, "access_denied", "Fleet is frozen")
 		return
 	}
-	res, ok := s.mcp.resource(who.Resource)
+	res, ok := s.mcpSettings().resource(who.Resource)
 	tools := res.tools(who.Email, who.Groups)
 	if !ok || len(tools) == 0 {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "no access rule allows this account any longer")
@@ -594,7 +637,8 @@ func (s *Server) introspectMCP(w http.ResponseWriter, token, tool string, calls 
 		writeJSON(w, http.StatusOK, map[string]any{"active": false, "bap_reason": reason})
 	}
 	var who mcpGrant
-	if s.mcp == nil || !s.open("token", strings.TrimPrefix(token, mcpTokenPrefix), &who) || time.Now().Unix() > who.Expires {
+	settings := s.mcpSettings()
+	if settings == nil || !s.open("token", strings.TrimPrefix(token, mcpTokenPrefix), &who) || time.Now().Unix() > who.Expires {
 		inactive("token is invalid or expired")
 		return
 	}
@@ -606,7 +650,7 @@ func (s *Server) introspectMCP(w http.ResponseWriter, token, tool string, calls 
 		inactive("Fleet is frozen")
 		return
 	}
-	res, ok := s.mcp.resource(who.Resource)
+	res, ok := settings.resource(who.Resource)
 	tools := res.tools(who.Email, who.Groups)
 	if !ok || len(tools) == 0 {
 		inactive("no access rule allows this account any longer")
@@ -666,7 +710,7 @@ func auditName(v string) string {
 // mcpCallRefusal applies the call rules to one tool call, and spends the person's approval of it
 // when the rules ask for one.
 func (s *Server) mcpCallRefusal(who mcpGrant, tool string, call mcpCall) string {
-	rules, err := matchingCallRules("mcp:"+tool, who.Resource)
+	rules, err := s.matchingCallRules("mcp:"+tool, who.Resource)
 	if err != nil {
 		return err.Error()
 	}
@@ -699,7 +743,7 @@ func (s *Server) mcpCallRefusal(who mcpGrant, tool string, call mcpCall) string 
 	if err != nil {
 		return "approval unavailable: " + err.Error()
 	}
-	return "a person must approve this call at /write-approvals, request " + pending.ID
+	return "a person must approve this call at /dashboard/#inbox, request " + pending.ID
 }
 
 func (s *Server) auditMCP(who mcpGrant, tool, decision, what string, callID ...string) {

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestV3HasAPolicyLayersView(t *testing.T) {
+func TestTheConsoleHasAPolicyLayersView(t *testing.T) {
 	up, _ := url.Parse("http://127.0.0.1:1")
 	handler := Handler(up, http.DefaultTransport, false)
 	get := func(path string) string {
@@ -20,7 +20,7 @@ func TestV3HasAPolicyLayersView(t *testing.T) {
 		return w.Body.String()
 	}
 	for path, markers := range map[string][]string{
-		"/dashboard/": {`id="navLayers"`, `id="viewLayers"`, `src="/dashboard/layers.js"`,
+		"/dashboard/": {`data-view="policies/layers"`, `src="/dashboard/layers.js"`,
 			`id="layTree"`, `id="layLevels"`, `id="layExceptions"`, `id="layWhatIf"`},
 		"/dashboard/layers.js": {"/api/v1/tenancy", "/api/v1/tenancy/layer?node=", "/api/v1/tenancy/what-if"},
 	} {

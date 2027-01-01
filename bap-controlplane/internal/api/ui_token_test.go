@@ -11,7 +11,7 @@ import (
 func TestDashboardPagesDoNotCarryTheAdminToken(t *testing.T) {
 	s := setupTestServer()
 	s.adminToken = "admin-token-that-must-stay-private"
-	for _, page := range []string{"/dashboard/", "/dashboard/?v=v2", "/dashboard/?v=legacy", "/dashboard/v2/", "/dashboard/v3/", "/dashboard/v4/"} {
+	for _, page := range []string{"/dashboard/", "/dashboard/?v=v2", "/dashboard/?v=legacy"} {
 		w := serve(s, "GET", page, nil, nil) // serve() calls from loopback
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", page, w.Code)
@@ -27,18 +27,34 @@ func TestDashboardPagesDoNotCarryTheAdminToken(t *testing.T) {
 	}
 }
 
-func TestV4IsServedAndV3IsStillTheDefault(t *testing.T) {
+func TestDashboardServesTheOneConsole(t *testing.T) {
 	s := setupTestServer()
-	for path, title := range map[string]string{"/dashboard/v4/": "BAP Console v4", "/dashboard/": "Agent Watch V3", "/dashboard/calls.js": "BapCalls", "/dashboard/assurance.js": "BapAssurance",
-		"/dashboard/nav.js": "BapNav", "/dashboard/v4.js": "BapShell", "/dashboard/home.js": "BapHome", "/dashboard/sessions.js": "BapSessions",
+	for path, marker := range map[string]string{"/dashboard/": `id="homeWaiting"`, "/dashboard/calls.js": "BapCalls", "/dashboard/assurance.js": "BapAssurance",
+		"/dashboard/nav.js": "BapNav", "/dashboard/v4.js": "BapShell", "/dashboard/home.js": "BapHome", "/dashboard/freeze.js": "BapFreeze", "/dashboard/setup.js": "BapSetup", "/dashboard/policy.js": "BapPolicy",
+		"/dashboard/add-api.js": "BapAddApi", "/dashboard/inbox.js": "BapInbox", "/dashboard/sessions.js": "BapSessions",
 		"/dashboard/machines.js": "BapMachines", "/dashboard/tokens.js": "BapTokens",
 		"/dashboard/resources.js": "BapResources", "/dashboard/grants.js": "BapGrants",
-		"/dashboard/health.js": "BapHealth"} {
-		if w := get(t, s, path); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), title) {
+		"/dashboard/health.js": "BapHealth", "/dashboard/ui.js": "BapUI", "/dashboard/console.css": ".side"} {
+		if w := get(t, s, path); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), marker) {
 			t.Errorf("%s: %d", path, w.Code)
 		}
 	}
-	if w := get(t, s, "/dashboard/v4?session=a"); w.Code != http.StatusTemporaryRedirect || w.Header().Get("Location") != "/dashboard/v4/?session=a" {
-		t.Errorf("/dashboard/v4: %d %s", w.Code, w.Header().Get("Location"))
+}
+
+func TestOldConsoleAddressesRedirect(t *testing.T) {
+	s := setupTestServer()
+	for _, path := range []string{"/dashboard/v2", "/dashboard/v2/", "/dashboard/v3", "/dashboard/v3/", "/dashboard/v4", "/dashboard/v4/"} {
+		if w := get(t, s, path); w.Code != http.StatusFound || w.Header().Get("Location") != "/dashboard/" {
+			t.Errorf("%s: %d %s", path, w.Code, w.Header().Get("Location"))
+		}
+	}
+}
+
+func TestOldPagesRedirectIntoTheConsole(t *testing.T) {
+	s := setupTestServer()
+	for path, want := range map[string]string{"/agents": "/dashboard/#agents", "/write-approvals": "/dashboard/#inbox"} {
+		if w := get(t, s, path); w.Code != http.StatusFound || w.Header().Get("Location") != want {
+			t.Errorf("%s: %d %s", path, w.Code, w.Header().Get("Location"))
+		}
 	}
 }

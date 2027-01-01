@@ -22,7 +22,7 @@ func TestDashboardTranslatesOnlyItsOwnOrigin(t *testing.T) {
 		"null":                      "null",
 		"":                          "",
 	} {
-		for _, path := range []string{"/api/v1/tenancy/what-if", "/agents"} {
+		for _, path := range []string{"/api/v1/tenancy/what-if", "/agents/app.js"} {
 			got = "not forwarded"
 			r := httptest.NewRequest("POST", own+path, nil)
 			r.RemoteAddr = "127.0.0.1:40000"

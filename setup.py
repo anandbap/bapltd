@@ -30,13 +30,13 @@ if os.path.isdir(bap_plugins_dir):
 
 setup(
     name="bap-ltd",
-    version="1.16.6",
+    version="2.0.0",
     description="Bounded Authority Plane (BAP) - Zero-Trust Local Trusted Daemon & Governance for AI Developer Agents",
     long_description=long_description,
     long_description_content_type="text/markdown",
     author="BAP Security Architecture Team",
     author_email="security@bapltd.com",
-    url="https://bap-controlplane.onrender.com",
+    url="https://github.com/anandbap/bapltd",
     packages=find_packages(include=["bap", "bap.*", "bap_sdk", "bap_sdk.*"]),
     package_data={
         "bap": [
@@ -67,7 +67,7 @@ setup(
         ]
     },
     classifiers=[
-        "Development Status :: 5 - Production/Stable",
+        "Development Status :: 4 - Beta",
         "Intended Audience :: Developers",
         "Intended Audience :: Information Technology",
         "Topic :: Security",

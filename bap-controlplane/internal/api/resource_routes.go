@@ -19,6 +19,14 @@ type GatewayResources struct {
 	APIs    []GatewayAPI    `json:"apis"`
 	Buckets []GatewayBucket `json:"buckets"`
 	GitHub  bool            `json:"github"` // it adds its GitHub credential to granted requests
+	// APIStatus says which settings from the console this gateway can serve.
+	APIStatus []GatewayAPIStatus `json:"api_status,omitempty"`
+}
+
+type GatewayAPIStatus struct {
+	Name              string `json:"name"`
+	CredentialPresent bool   `json:"credential_present"`
+	Problem           string `json:"problem,omitempty"`
 }
 
 type GatewayAPI struct {
@@ -51,7 +59,7 @@ func (s *Server) handleGatewayResources(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Only the gateway says what it protects: an administrator's credential is not accepted.
-	gateway, ok := gatewayFor(r.Header.Get("X-BAP-Gateway-Token"))
+	gateway, ok := s.gatewayFor(r.Header.Get("X-BAP-Gateway-Token"))
 	if !ok {
 		drainSmallRequestBody(r)
 		writeError(w, http.StatusUnauthorized, "The gateway credential is required")
@@ -97,6 +105,8 @@ type listedGateway struct {
 	GitHub     bool            `json:"github"`
 	ReportedAt string          `json:"reported_at"`
 	Stale      bool            `json:"stale"`
+
+	APIStatus []GatewayAPIStatus `json:"api_status,omitempty"`
 }
 
 type listedDatabase struct {
@@ -124,7 +134,7 @@ func (s *Server) handleResources(w http.ResponseWriter, r *http.Request) {
 	for _, stored := range s.gatewayReports {
 		g := listedGateway{Gateway: stored.report.Gateway, APIs: []listedAPI{}, Buckets: stored.report.Buckets,
 			GitHub: stored.report.GitHub, ReportedAt: stored.at.UTC().Format(time.RFC3339),
-			Stale: time.Since(stored.at) > gatewayStaleAfter}
+			Stale: time.Since(stored.at) > gatewayStaleAfter, APIStatus: stored.report.APIStatus}
 		if g.Buckets == nil {
 			g.Buckets = []GatewayBucket{}
 		}

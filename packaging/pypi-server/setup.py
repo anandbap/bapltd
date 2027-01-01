@@ -11,7 +11,7 @@ setup(
     long_description="The BAP control plane (`bapcontrolplane`) and gateway (`bapgateway`), "
                      "with the load test used to measure them (`bap-loadtest`). Clients: see the bap-ltd package.",
     long_description_content_type="text/markdown",
-    license="Apache-2.0",
+    license="BUSL-1.1",
     url="https://github.com/anandbap/bapltd",
     packages=["bap_ltd_server"],
     package_data={"bap_ltd_server": ["bin/*", "perf/*"]},

@@ -93,6 +93,8 @@ if os.environ.get("BAP_TEST_REAL_STATE") != "1":
     # Never inherit an explicit policy/credential location pointing at a real install.
     os.environ.pop("BAP_POLICY_DIR", None)
     os.environ.pop("BAP_CREDENTIALS", None)
+    os.environ["BAP_GLOBAL_PERMISSIONS"] = os.path.join(_ISOLATED_DIR, "global_permissions.json")
+    os.environ["BAP_CONTROL_PLANE_URL"] = "http://127.0.0.1:1"
     os.environ["BAP_ENFORCEMENT_MODE"] = "enforce"
     # The control plane starts in production mode, which needs a policy file and stable signing
     # secrets. Tests of the production checks set BAP_MODE or --mode themselves.
