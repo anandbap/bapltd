@@ -325,12 +325,11 @@ jobs:
           # Legacy integration fixtures explicitly qualify content-enabled capture. Default
           # metadata privacy has separate Go transport, spool, replay and ingress regressions.
           BAP_TELEMETRY_CONTENT: redacted
-          # `unittest discover` does not load tests/conftest.py (only pytest does), so give the whole
-          # suite its own state directory here. Without it the tests share one policy cache / pinned
-          # key / audit log, and one test's enrollment fails the next test's bapedge closed.
-          BAP_STATE_DIR: ${{ runner.temp }}\bap-ci-state
+        # pytest, not unittest: only pytest loads tests/conftest.py, which gives each module its own
+        # state folder and registers the sessions the tests name. The two ignored files need a
+        # running control plane; scripts/test_portable.ps1 leaves them out too.
         run: |
-          python -X faulthandler -m unittest discover -v tests
+          python -X faulthandler -m pytest tests -v --ignore=tests/test_python_agent.py --ignore=tests/test_gateway_pep.py
 
       - name: Restore shipped binaries (no headless step-up)
         if: always()
