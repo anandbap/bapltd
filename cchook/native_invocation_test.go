@@ -46,6 +46,7 @@ func TestNativeWritePluginAndStandaloneShareSingleUse(t *testing.T) {
 	if out, err := grant.CombinedOutput(); err != nil {
 		t.Fatalf("grant: %v %s", err, out)
 	}
+	ownTestSession(t, session) // after the grant, which only a non-agent may issue
 	run := func(plugin bool, event, id, content string) map[string]any {
 		t.Helper()
 		hostSession := "host-session-overridden-by-launcher"

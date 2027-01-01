@@ -1,6 +1,6 @@
 module bap-edge
 
-go 1.27.0
+go 1.27.5
 
 replace bap-layers => ../bap-layers
 

@@ -14,7 +14,7 @@ try {
     $env:GOSUMDB = 'off'
     $env:GOTOOLCHAIN = 'local'
     $taskSystemGo = (Get-Command go -ErrorAction Stop).Source
-    $taskControlGo = Join-Path $env:USERPROFILE 'go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.0.windows-amd64/bin/go.exe'
+    $taskControlGo = Join-Path $env:USERPROFILE 'go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.5.windows-amd64/bin/go.exe'
     if (-not (Test-Path -LiteralPath $taskControlGo)) {
         $taskControlGo = $taskSystemGo
     }
