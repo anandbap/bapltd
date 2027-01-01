@@ -10,6 +10,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,10 +43,15 @@ type mcpAnswer struct {
 	Reason  string `json:"bap_reason"`
 }
 
-func askAboutMCPToken(cfg GatewayConfig, token, tool string) (*mcpAnswer, error) {
+func askAboutMCPToken(cfg GatewayConfig, token, tool string, about ...url.Values) (*mcpAnswer, error) {
 	form := url.Values{"token": {token}}
 	if tool != "" {
 		form.Set("bap_action", tool)
+	}
+	for _, values := range about {
+		for name := range values {
+			form.Set(name, values.Get(name))
+		}
 	}
 	req, err := http.NewRequest(http.MethodPost, cfg.ControlPlane+"/oauth2/introspect", strings.NewReader(form.Encode()))
 	if err != nil {
@@ -117,6 +124,47 @@ func checkMCPBody(raw []byte, everyTool bool) ([]byte, []string, error) {
 	return out, tools, err
 }
 
+type mcpCallKey struct{}
+
+func newCallID() (string, error) {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "call-" + hex.EncodeToString(b), nil
+}
+
+func callNote(id string) string {
+	if id == "" {
+		return ""
+	}
+	return " call_id=" + id
+}
+
+// toolArguments returns the arguments of each tools/call, in the order checkMCPBody names the tools.
+// The body is the rebuilt one, so this reads what the tool server will read.
+func toolArguments(body []byte) []string {
+	var decoded any
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	_ = dec.Decode(&decoded)
+	messages, batch := decoded.([]any)
+	if !batch {
+		messages = []any{decoded}
+	}
+	var out []string
+	for _, m := range messages {
+		msg, _ := m.(map[string]any)
+		if msg["method"] != "tools/call" {
+			continue
+		}
+		params, _ := msg["params"].(map[string]any)
+		args, _ := json.Marshal(params["arguments"])
+		out = append(out, string(args))
+	}
+	return out
+}
+
 type mcpCaller struct{}
 
 func contextWithCaller(r *http.Request, who *mcpAnswer) context.Context {
@@ -168,6 +216,10 @@ func mcpRoutes(mux *http.ServeMux, cfg GatewayConfig, resource, backend string) 
 				p.Out.Header.Set("X-BAP-Subject", who.Subject)
 				p.Out.Header.Set("X-BAP-Client", who.Client)
 			}
+			if id, ok := p.In.Context().Value(mcpCallKey{}).(string); ok {
+				p.Out.Header.Set("X-BAP-Call-ID", id)
+			}
+			p.Out.Header.Del("DPoP")
 			if cfg.BackendToken != "" {
 				p.Out.Header.Set("X-BAP-Backend-Token", cfg.BackendToken)
 			}
@@ -187,11 +239,13 @@ func mcpRoutes(mux *http.ServeMux, cfg GatewayConfig, resource, backend string) 
 			writeJSON(w, status, map[string]string{"error": description})
 		}
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		if !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(token, mcpTokenPrefix) {
+		if !(strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "DPoP")) || !strings.HasPrefix(token, mcpTokenPrefix) {
 			refuse(http.StatusUnauthorized, "", "sign in required")
 			return
 		}
-		who, err := askAboutMCPToken(cfg, token, "")
+		// For a key-bound token the control plane checks the client's proof of this request.
+		proof := url.Values{"bap_dpop": {r.Header.Get("DPoP")}, "bap_htm": {r.Method}}
+		who, err := askAboutMCPToken(cfg, token, "", proof)
 		if err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the token could not be checked; access denied"})
 			return
@@ -201,6 +255,7 @@ func mcpRoutes(mux *http.ServeMux, cfg GatewayConfig, resource, backend string) 
 			refuse(http.StatusUnauthorized, "invalid_token", "token is not valid here")
 			return
 		}
+		callID := ""
 		everyTool := false
 		for _, t := range strings.Fields(who.Scope) {
 			everyTool = everyTool || t == "*"
@@ -222,8 +277,22 @@ func mcpRoutes(mux *http.ServeMux, cfg GatewayConfig, resource, backend string) 
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 				return
 			}
-			for _, tool := range tools {
-				call, err := askAboutMCPToken(cfg, token, tool)
+			callDigest := ""
+			if len(tools) > 0 {
+				// One ID ties this request's entry in the log to what the tool server receives.
+				if callID, err = newCallID(); err != nil {
+					writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the call could not be checked; access denied"})
+					return
+				}
+				callDigest = operationDigest([]byte(resource), body)
+			}
+			args := toolArguments(body)
+			for i, tool := range tools {
+				about := url.Values{"bap_call_id": {callID}, "bap_fields": {args[i]}, "bap_request_digest": {callDigest}}
+				if len(tools) > 1 {
+					about.Set("bap_batched", "true")
+				}
+				call, err := askAboutMCPToken(cfg, token, tool, proof, about)
 				if err != nil {
 					writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the call could not be checked; access denied"})
 					return
@@ -249,13 +318,22 @@ func mcpRoutes(mux *http.ServeMux, cfg GatewayConfig, resource, backend string) 
 		}
 		started := time.Now()
 		observed := &backendResponse{ResponseWriter: w}
-		proxy.ServeHTTP(observed, r.WithContext(contextWithCaller(r, who)))
-		status := observed.status
-		if status == 0 {
-			status = http.StatusOK
+		if callID != "" {
+			// A client's own x-bap- headers are dropped by the proxy, which then sets this one.
+			r = r.WithContext(context.WithValue(r.Context(), mcpCallKey{}, callID))
 		}
-		emitGatewayAudit(cfg, "", who.Subject, who.Client, r.URL.Path, r.Method, "allow",
-			fmt.Sprintf("MCP handler returned HTTP %d", status), time.Since(started).Milliseconds(), status)
+		// Deferred: cutting a stream ends the proxy with a panic that the server recovers.
+		defer func() {
+			status := observed.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			emitGatewayAudit(cfg, "", who.Subject, who.Client, r.URL.Path, r.Method, "allow",
+				fmt.Sprintf("MCP handler returned HTTP %d%s", status, callNote(callID)), time.Since(started).Milliseconds(), status)
+		}()
+		watched, stop := watchMCPCall(contextWithCaller(r, who), cfg, token, resource)
+		defer stop()
+		proxy.ServeHTTP(observed, r.WithContext(watched))
 	})
 	return nil
 }

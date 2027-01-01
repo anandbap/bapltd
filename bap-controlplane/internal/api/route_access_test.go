@@ -124,6 +124,7 @@ func TestEveryRouteDeclaresItsAccess(t *testing.T) {
 		"/api/v1/discovery/shadow-it/disposition":  "AdminAuth",
 		"/api/v1/discovery/shadow-it/findings":     "AdminAuth",
 		"/api/v1/discovery/shadow-it/reports":      "AdminAuth",
+		"/api/v1/discovery/shadow-it/registry":     "AdminAuth",
 		"/api/v1/discovery/shadow-it/scan":         "SessionIdentity",
 		"/api/v1/discovery/shadow-it/scan/trigger": "AdminAuth",
 		"/api/v1/discovery/shadow-it/summary":      "AdminAuth",

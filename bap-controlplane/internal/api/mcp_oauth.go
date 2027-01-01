@@ -36,6 +36,9 @@ import (
 	"time"
 
 	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/authz"
+	"bap-controlplane/internal/writeapproval"
+	"bap-controlplane/pkg/jose"
 )
 
 const (
@@ -45,6 +48,7 @@ const (
 	mcpCodeTime     = time.Minute
 	mcpDefaultToken = 15 * time.Minute
 	mcpMaxToken     = time.Hour
+	mcpBearerToken  = 5 * time.Minute
 )
 
 type mcpRule struct {
@@ -94,6 +98,17 @@ type mcpGrant struct {
 	Email   string   `json:"e,omitempty"`
 	Groups  []string `json:"g,omitempty"`
 	ID      string   `json:"i"`
+	// JKT is the thumbprint of the client's key when the token is bound to one (DPoP).
+	JKT string `json:"k,omitempty"`
+}
+
+// mcpCall is what the gateway says about the request that presented the token.
+type mcpCall struct {
+	ID, Fields, Digest string
+	Batched            bool // the request holds more than one tool call
+	// Recheck asks whether a stream the gateway already admitted may stay open.
+	Recheck      bool
+	DPoP, Method string
 }
 
 // LoadMCPConfig turns on sign-in for MCP clients. It needs a database (a code is used once) and a
@@ -543,17 +558,38 @@ func (s *Server) handleMCPToken(w http.ResponseWriter, r *http.Request) {
 	if res.TokenMinutes > 0 {
 		ttl = min(time.Duration(res.TokenMinutes)*time.Minute, mcpMaxToken)
 	}
+	// A client that proves a key gets a token only that key can use. A bearer token works for whoever
+	// copies it, so it lives at most five minutes.
+	tokenType := "Bearer"
+	who.JKT = ""
+	if proof := r.Header.Get("DPoP"); proof != "" {
+		dpop, err := jose.VerifyDPoP(proof, http.MethodPost, s.minter.Issuer()+"/oauth2/token", "", "", time.Now(), authz.DPoPWindow)
+		if err == nil {
+			err = s.minter.MarkDPoPUsed(dpop.JKT, dpop.Claims.Jti, dpop.Claims.Iat)
+		}
+		if err != nil {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_dpop_proof", err.Error())
+			return
+		}
+		who.JKT, tokenType = dpop.JKT, "DPoP"
+	} else {
+		ttl = min(ttl, mcpBearerToken)
+	}
 	who.Expires, who.ID = time.Now().Add(ttl).Unix(), randomURLToken(18)
 	who.Challenge, who.State, who.Nonce = "", "", ""
 	s.auditMCP(who, "", "allowed", "Signed in")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"access_token": mcpTokenPrefix + s.seal("token", who), "token_type": "Bearer", "expires_in": int(ttl.Seconds()),
+		"access_token": mcpTokenPrefix + s.seal("token", who), "token_type": tokenType, "expires_in": int(ttl.Seconds()),
 	})
 }
 
 // introspectMCP answers the gateway. With bap_action it says whether this token may call that tool.
 // The rules are read again each time, so removing a rule takes effect at once.
-func (s *Server) introspectMCP(w http.ResponseWriter, token, tool string) {
+func (s *Server) introspectMCP(w http.ResponseWriter, token, tool string, calls ...mcpCall) {
+	var call mcpCall
+	if len(calls) > 0 {
+		call = calls[0]
+	}
 	inactive := func(reason string) {
 		writeJSON(w, http.StatusOK, map[string]any{"active": false, "bap_reason": reason})
 	}
@@ -576,18 +612,44 @@ func (s *Server) introspectMCP(w http.ResponseWriter, token, tool string) {
 		inactive("no access rule allows this account any longer")
 		return
 	}
-	if tool != "" {
-		if !slices.Contains(tools, "*") && !slices.Contains(tools, tool) {
-			s.auditMCP(who, tool, "denied", "No access rule allows this tool")
-			writeJSON(w, http.StatusOK, map[string]any{"active": true, "aud": who.Resource, "bap_allowed": false, "bap_reason": "no access rule allows this tool"})
+	// A key-bound token works only with a fresh proof by that key for this request. The gateway asks
+	// once without a tool, which is where the proof is used up, and then once for each tool.
+	if who.JKT != "" && !(call.Recheck && tool == "") {
+		dpop, err := jose.VerifyDPoP(call.DPoP, call.Method, who.Resource, mcpTokenPrefix+strings.TrimPrefix(token, mcpTokenPrefix), who.JKT, time.Now(), authz.DPoPWindow)
+		if err == nil && tool == "" {
+			err = s.minter.MarkDPoPUsed(dpop.JKT, dpop.Claims.Jti, dpop.Claims.Iat)
+		}
+		if err != nil {
+			inactive("this token is bound to a key, and the request does not prove it")
 			return
 		}
-		s.auditMCP(who, tool, "allowed", "Tool call")
+	}
+	if tool != "" {
+		refused := func(reason string) {
+			s.auditMCP(who, tool, "denied", reason, call.ID)
+			writeJSON(w, http.StatusOK, map[string]any{"active": true, "aud": who.Resource, "bap_allowed": false, "bap_reason": reason})
+		}
+		if !slices.Contains(tools, "*") && !slices.Contains(tools, tool) {
+			refused("no access rule allows this tool")
+			return
+		}
+		if reason := s.mcpCallRefusal(who, tool, call); reason != "" {
+			refused(reason)
+			return
+		}
+		s.auditMCP(who, tool, "allowed", "Tool call", call.ID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"active": true, "aud": who.Resource, "sub": who.Subject, "username": who.Email, "client_id": who.ClientID,
 		"exp": who.Expires, "iss": s.minter.Issuer(), "scope": strings.Join(tools, " "), "bap_allowed": true,
 	})
+}
+
+func callSuffix(ids []string) string {
+	if len(ids) == 0 || ids[0] == "" {
+		return ""
+	}
+	return " call_id=" + auditName(ids[0])
 }
 
 // auditName keeps a tool name, which the client chooses, short and free of control characters.
@@ -601,7 +663,46 @@ func auditName(v string) string {
 	return v[:min(len(v), 100)]
 }
 
-func (s *Server) auditMCP(who mcpGrant, tool, decision, what string) {
+// mcpCallRefusal applies the call rules to one tool call, and spends the person's approval of it
+// when the rules ask for one.
+func (s *Server) mcpCallRefusal(who mcpGrant, tool string, call mcpCall) string {
+	rules, err := matchingCallRules("mcp:"+tool, who.Resource)
+	if err != nil {
+		return err.Error()
+	}
+	for _, rule := range rules {
+		if rule.KeyBoundOnly && who.JKT == "" {
+			return "this tool needs a token bound to the client's key; a bearer token may not call it"
+		}
+	}
+	detail, err := checkCallFields(rules, call.Fields)
+	if err != nil {
+		return err.Error()
+	}
+	each, otherPerson := approvesEachTime(rules)
+	if !each {
+		return ""
+	}
+	if call.Batched {
+		return "a tool that needs approval must be the only tool call in its request"
+	}
+	op := writeapproval.Operation{
+		Subject: who.Subject, InstanceID: "mcp:" + who.ClientID, SessionID: "mcp:" + who.Subject, UserEmail: who.Email,
+		Action: "mcp:" + auditName(tool), Resource: who.Resource, Digest: call.Digest, Detail: detail, OtherPerson: otherPerson,
+	}
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	if _, err := s.writeApprovals.Use(op, "mcp-call:"+firstNonEmpty(call.ID, who.ID)); err == nil {
+		return ""
+	}
+	pending, err := s.writeApprovals.Open(op)
+	if err != nil {
+		return "approval unavailable: " + err.Error()
+	}
+	return "a person must approve this call at /write-approvals, request " + pending.ID
+}
+
+func (s *Server) auditMCP(who mcpGrant, tool, decision, what string, callID ...string) {
 	if s.auditStore == nil {
 		return
 	}
@@ -612,6 +713,6 @@ func (s *Server) auditMCP(who mcpGrant, tool, decision, what string) {
 	_, _ = s.auditStore.Ingest([]audit.Event{{
 		EventID: "mcp-" + randomURLToken(12), Timestamp: time.Now().UTC().Format(time.RFC3339Nano), Source: "controlplane-mcp",
 		UserID: who.Subject, UserEmail: who.Email, AgentID: who.ClientID, Executable: action, Decision: decision,
-		FullCommand: what + ": " + action + " on " + who.Resource,
+		FullCommand: what + ": " + action + " on " + who.Resource + callSuffix(callID),
 	}})
 }

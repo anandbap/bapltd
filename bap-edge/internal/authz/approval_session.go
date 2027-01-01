@@ -234,6 +234,7 @@ func ApproveForSession(zspDir string, p PendingApproval, ttl time.Duration, by s
 		Shell:   batchShell([]string{p.Shell}),
 		Actions: uniqueSorted(p.Actions), Resources: uniqueSorted(p.Resources),
 		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID, Approval: p.Approval,
+		Owner: p.ClientType, ControlPlane: currentPin(),
 	}
 	if !ruleApproved(rule) {
 		return nil, fmt.Errorf("%w: the request was not approved with a passkey for this session", ErrPasskeyRequired)
@@ -265,7 +266,7 @@ func matchSessionRule(zspDir, sessionID, command, workspace string, shell ...str
 	ws := canonicalBatchWorkspace(workspace)
 	for _, r := range rules {
 		if r.Session != sessionID || r.Scope != scope || !IsSessionRuleID(r.ID) || r.Workspace != ws || r.Shell != batchShell(shell) ||
-			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL || !ruleApproved(r) {
+			!time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxSessionRuleTTL || r.ControlPlane != currentPin() || !ruleApproved(r) {
 			continue
 		}
 		rule := r
@@ -276,8 +277,8 @@ func matchSessionRule(zspDir, sessionID, command, workspace string, shell ...str
 
 // matchRule finds the rule that covers command for this session: an exact remembered command first,
 // then a session scope.
-func matchRule(zspDir, sessionID, command, workspace string, shell ...string) *RememberedRule {
-	if rule := MatchRememberedRule(zspDir, command, workspace, shell...); rule != nil {
+func matchRule(zspDir, sessionID, agent, command, workspace string, shell ...string) *RememberedRule {
+	if rule := matchRememberedRuleFor(zspDir, agent, command, workspace, shell...); rule != nil {
 		return rule
 	}
 	return matchSessionRule(zspDir, sessionID, command, workspace, shell...)

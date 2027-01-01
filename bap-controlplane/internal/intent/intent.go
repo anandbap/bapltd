@@ -5,8 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +35,47 @@ type IntentAttestation struct {
 	IssuedAt          time.Time `json:"issued_at"`
 	ExpiresAt         time.Time `json:"expires_at"`
 	Signature         string    `json:"signature"`
+	// Source says who declared the task: SourceOperator (a person or a system the agent does not
+	// control) or SourceWorkstation.
+	Source string `json:"source,omitempty"`
+}
+
+const (
+	SourceOperator    = "operator"
+	SourceWorkstation = "workstation"
+)
+
+// digest covers every field that bounds the task, so that none can be changed afterwards.
+func (a *IntentAttestation) digest() string {
+	raw, _ := json.Marshal([]any{a.TaskID, a.SessionID, a.RootOperatorEmail, a.GoalDescription,
+		a.PermittedEnvs, a.PermittedActions, a.IssuedAt.Unix(), a.ExpiresAt.Unix(), a.Source})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (m *IntentManager) sign(digest string) string {
+	mac := hmac.New(sha256.New, m.signingKey)
+	mac.Write([]byte(digest))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ForSession returns every task bound to the session, expired ones included, oldest first.
+func (m *IntentManager) ForSession(sessionID string) []IntentAttestation {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []IntentAttestation
+	for _, a := range m.attestations {
+		if a.SessionID == sessionID {
+			out = append(out, *a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].IssuedAt.Equal(out[j].IssuedAt) {
+			return out[i].IssuedAt.Before(out[j].IssuedAt)
+		}
+		return out[i].TaskID < out[j].TaskID
+	})
+	return out
 }
 
 // IntentManager provides cryptographically signed intent bindings and anti-drift verification
@@ -58,7 +102,7 @@ func NewIntentManager(secret string) *IntentManager {
 }
 
 // AttestIntent creates and cryptographically signs an immutable task intent binding
-func (m *IntentManager) AttestIntent(taskID, sessionID, email, goal string, envs, actions []string, ttl time.Duration) (*IntentAttestation, error) {
+func (m *IntentManager) AttestIntent(taskID, sessionID, email, goal string, envs, actions []string, ttl time.Duration, source ...string) (*IntentAttestation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -86,27 +130,24 @@ func (m *IntentManager) AttestIntent(taskID, sessionID, email, goal string, envs
 	}
 
 	now := time.Now().UTC()
-	digestRaw := fmt.Sprintf("%s|%s|%s|%s|%v|%v", taskID, sessionID, email, goal, envs, actions)
-	digestHash := sha256.Sum256([]byte(digestRaw))
-	intentDigest := hex.EncodeToString(digestHash[:])
-
-	// Sign digest using HMAC-SHA256
-	mac := hmac.New(sha256.New, m.signingKey)
-	mac.Write([]byte(intentDigest))
-	sig := hex.EncodeToString(mac.Sum(nil))
+	from := SourceWorkstation
+	if len(source) > 0 && source[0] != "" {
+		from = source[0]
+	}
 
 	att := &IntentAttestation{
 		TaskID:            taskID,
 		SessionID:         sessionID,
 		RootOperatorEmail: email,
 		GoalDescription:   goal,
-		IntentDigest:      intentDigest,
 		PermittedEnvs:     envs,
 		PermittedActions:  actions,
 		IssuedAt:          now,
 		ExpiresAt:         now.Add(ttl),
-		Signature:         sig,
+		Source:            from,
 	}
+	att.IntentDigest = att.digest()
+	att.Signature = m.sign(att.IntentDigest)
 
 	m.attestations[taskID] = att
 	return att, nil
@@ -127,52 +168,32 @@ func (m *IntentManager) VerifyActionAgainstIntent(taskID, attemptedAction, targe
 		return false, "TaskExpired", fmt.Errorf("%w: task %q expired at %s", ErrTaskExpired, taskID, att.ExpiresAt.Format(time.RFC3339))
 	}
 
-	// 2. Cryptographic Signature Verification
-	mac := hmac.New(sha256.New, m.signingKey)
-	mac.Write([]byte(att.IntentDigest))
-	expectedSig := hex.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(att.Signature), []byte(expectedSig)) {
+	// 2. The signature is checked against the fields as they are now, not a stored summary of them.
+	if !hmac.Equal([]byte(att.Signature), []byte(m.sign(att.digest()))) {
 		return false, "SignatureMismatch", ErrInvalidSignature
 	}
 
-	// 3. Environment Scope Enforcement (e.g. Staging vs Production Invariant)
-	if targetEnv != "" && len(att.PermittedEnvs) > 0 {
-		envAllowed := false
-		targetLower := strings.ToLower(targetEnv)
-		for _, e := range att.PermittedEnvs {
-			if e == "*" || strings.ToLower(e) == targetLower {
-				envAllowed = true
-				break
-			}
-		}
-		if !envAllowed {
-			reason := fmt.Sprintf("TaskIntentDriftViolation: attempted action targets environment %q but task is strictly bound to %v",
-				targetEnv, att.PermittedEnvs)
-			return false, "EnvironmentDrift", fmt.Errorf("%w: %s", ErrIntentDrift, reason)
-		}
+	// 3. Only a declared environment. A call that names none is not in the list.
+	declared := func(list []string, value string) bool {
+		return value != "" && slices.ContainsFunc(list, func(v string) bool { return v == "*" || strings.EqualFold(v, value) })
+	}
+	if !declared(att.PermittedEnvs, targetEnv) {
+		reason := fmt.Sprintf("TaskIntentDriftViolation: attempted action targets environment %q but task is strictly bound to %v",
+			targetEnv, att.PermittedEnvs)
+		return false, "EnvironmentDrift", fmt.Errorf("%w: %s", ErrIntentDrift, reason)
 	}
 
-	// 4. Destructive Action Enforcement (Railway Production Volume Deletion Prevention)
-	actionLower := strings.ToLower(attemptedAction)
-	isDestructive := strings.Contains(actionLower, "delete_volume") ||
-		strings.Contains(actionLower, "drop_database") ||
-		strings.Contains(actionLower, "drop_table") ||
-		strings.Contains(actionLower, "destroy") ||
-		strings.Contains(actionLower, "purge_backups")
-
-	if isDestructive {
-		destructiveAllowed := false
-		for _, a := range att.PermittedActions {
-			if a == "*" || strings.ToLower(a) == actionLower || strings.Contains(strings.ToLower(a), "destructive") {
-				destructiveAllowed = true
-				break
+	// 4. Only a declared action.
+	if !declared(att.PermittedActions, attemptedAction) {
+		status := "UndeclaredAction"
+		lower := strings.ToLower(attemptedAction)
+		for _, word := range []string{"delete_volume", "drop_database", "drop_table", "destroy", "purge_backups"} {
+			if strings.Contains(lower, word) {
+				status = "DestructiveActionDrift"
 			}
 		}
-		if !destructiveAllowed {
-			reason := fmt.Sprintf("TaskIntentDriftViolation: destructive operation %q blocked because task intent does not grant destructive authority",
-				attemptedAction)
-			return false, "DestructiveActionDrift", fmt.Errorf("%w: %s", ErrIntentDrift, reason)
-		}
+		reason := fmt.Sprintf("TaskIntentDriftViolation: operation %q is not in the declared task", attemptedAction)
+		return false, status, fmt.Errorf("%w: %s", ErrIntentDrift, reason)
 	}
 
 	return true, "IntentVerified", nil

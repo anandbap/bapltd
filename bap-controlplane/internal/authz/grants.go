@@ -178,6 +178,7 @@ type GrantClaims struct {
 	AuthorityEpoch string                  `json:"authority_epoch,omitempty"`
 	AgentID        string                  `json:"agent_id,omitempty"`
 	GrantID        string                  `json:"jti"`
+	TaskID         string                  `json:"bap_task_id,omitempty"`
 	Sub            string                  `json:"sub"`
 	AppID          string                  `json:"app_id"`
 	InstanceID     string                  `json:"instance_id,omitempty"`
@@ -311,6 +312,11 @@ func NotAfter(t time.Time) ClaimMod {
 			c.Exp = t.Unix()
 		}
 	}
+}
+
+// ForTask names the declared task a grant was issued under.
+func ForTask(taskID string) ClaimMod {
+	return func(c *GrantClaims) { c.TaskID = taskID }
 }
 
 // ForInstance binds a grant to an agent instance. The instance's key, not the host's, is the one
@@ -873,6 +879,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 
 	claims := GrantClaims{
 		GrantID:  childGrantID,
+		TaskID:   parentClaims.TaskID,
 		TokenUse: "grant", AuthorityEpoch: tm.authorityEpoch,
 		Sub:             sub,
 		AppID:           childAgent.AppID,

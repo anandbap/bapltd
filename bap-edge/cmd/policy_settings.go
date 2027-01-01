@@ -124,6 +124,10 @@ func machineLayers() layers.Stack {
 
 func init() {
 	authz.PolicyLayers = machineLayers
+	authz.ControlPlanePin = func() string {
+		pin, _ := policystore.New(policystore.DefaultPolicyDir()).LoadPin()
+		return pin.KeyID
+	}
 	authz.PermissionTierOverrides = managedPermissionTiers
 	authz.CompanySensitivePaths = managedSensitivePaths
 	authz.HandoffEnabled = func() bool { return config.ResolveEndpoints().Handoff() }
@@ -132,7 +136,7 @@ func init() {
 	// Options that loosen enforcement exist only while this machine's control plane has switched them
 	// on (see policystore/danger.go). The administrator's locked domain, when there is one, decides
 	// which control plane that may be.
-	config.DangerGate = policystore.DangerAllowed
+	config.DangerGate = auditedDangerGate(policystore.DangerAllowed)
 	policystore.LockedServerProvider = config.LockedControlPlaneURL
 	// Policy sync is authenticated with the enrolled workstation credential (OTC or OIDC).
 	policystore.CredentialProvider = func() string {

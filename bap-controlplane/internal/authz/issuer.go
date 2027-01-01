@@ -414,7 +414,7 @@ func (c *GrantClaims) wire() *jose.GrantToken {
 	ctx := &jose.BAPContext{
 		TokenUse: c.TokenUse, AuthorityEpoch: c.AuthorityEpoch, AgentID: c.AgentID, AppID: c.AppID,
 		InstanceID: c.InstanceID, SPIFFEID: c.SPIFFEID, AgentName: c.AgentName, EnvProfile: c.EnvProfile,
-		BinaryHash: c.BinaryHash, Department: c.Department, Groups: c.Groups,
+		BinaryHash: c.BinaryHash, Department: c.Department, Groups: c.Groups, TaskID: c.TaskID,
 		AuthMode: c.AuthMode, IdPProvider: c.IdPProvider,
 		ParentGrantID: c.ParentGrantID, ParentSessionID: c.ParentSessionID, RootGrantID: c.RootGrantID,
 		RootAgentID: c.RootAgentID, ParentAgentID: c.ParentAgentID, Lineage: c.Lineage,
@@ -486,7 +486,7 @@ func fromWire(w *jose.GrantToken) *GrantClaims {
 		c.AuthMode, c.IdPProvider = ctx.AuthMode, ctx.IdPProvider
 		c.ParentGrantID, c.ParentSessionID, c.RootGrantID = ctx.ParentGrantID, ctx.ParentSessionID, ctx.RootGrantID
 		c.RootAgentID, c.ParentAgentID, c.Lineage = ctx.RootAgentID, ctx.ParentAgentID, ctx.Lineage
-		c.LineageTree, c.Depth = ctx.LineageTree, ctx.Depth
+		c.LineageTree, c.Depth, c.TaskID = ctx.LineageTree, ctx.Depth, ctx.TaskID
 		c.Instance, c.ParentInstance, c.Assurance = ctx.Instance, ctx.ParentInstance, ctx.Assurance
 		if len(ctx.Containment) > 0 {
 			var containment types.Containment

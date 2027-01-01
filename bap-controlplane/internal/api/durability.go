@@ -215,6 +215,15 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	if err := s.auditStore.RestoreCheckpoint(events); err != nil {
 		return err
 	}
+	if err := s.checkAuditHead(events); err != nil {
+		if s.IsProductionMode() {
+			return err
+		}
+		log.Printf("[SECURITY] WARNING (development, not refused): %v", err)
+	}
+	if len(events) > 0 {
+		s.noteCommittedHead(len(events), events[len(events)-1].EventHash)
+	}
 	s.sessionStore.RestoreEventDetails(events)
 	d.auditCount = len(events)
 	s.auditStore.TrimCommitted(d.auditCount)
@@ -349,6 +358,9 @@ func (s *Server) commitAuthorityIn(tx *sql.Tx, mutated bool) error {
 	s.minter.ClearChanged()
 	d.generation++
 	d.auditCount = count
+	if len(events) > 0 {
+		s.noteCommittedHead(count, events[len(events)-1].EventHash)
+	}
 	d.lastDigest = digest
 	s.auditStore.TrimCommitted(d.auditCount)
 	return nil

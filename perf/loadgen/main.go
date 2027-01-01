@@ -450,7 +450,7 @@ func realAgents(ws workstation, bin string, n int) check {
 	if found, err := exec.LookPath(bin); err == nil {
 		bin = found
 	}
-	write :=func(name string, v any) string {
+	write := func(name string, v any) string {
 		p := filepath.Join(dir, name)
 		raw, _ := json.Marshal(v)
 		if werr := os.WriteFile(p, raw, 0o600); werr != nil && err == nil {

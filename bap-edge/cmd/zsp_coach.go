@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os/user"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ import (
 // Approval Coach on the command line: what BAP shows when a request is approved, and
 // `bapedge zsp coach` to see and forget what it has been asked to remember.
 
-const approveUsage = "usage: bapedge zsp approve <request-id> [--once | --session] [--hours 1-12] | --remember [--days 1-30]"
+const approveUsage = "usage: bapedge zsp approve <request-id> [--once | --session] [--hours 1-12] | --remember [--days 1-30] [--any-agent]"
 
 // parseSessionFlags takes --once, --session and --hours out of the arguments of `zsp approve`. Approval
 // covers the session unless --once or --remember says otherwise; only go test and go vet have a session
@@ -84,7 +85,7 @@ func parseDecideArgs(approve bool, args []string) (id string, remember bool, ttl
 
 // coachNote is what the developer sees before deciding. With remember, a request that can never be
 // remembered is an error, raised before anything is approved.
-func coachNote(zspDir string, p authz.PendingApproval, remember bool, ttl time.Duration) (string, error) {
+func coachNote(zspDir string, p authz.PendingApproval, remember bool, ttl time.Duration, anyAgent ...bool) (string, error) {
 	if p.Command == "" {
 		if remember {
 			return "", fmt.Errorf("%w: only a shell command can be remembered. Approve it without --remember", authz.ErrNotRememberable)
@@ -102,6 +103,11 @@ func coachNote(zspDir string, p authz.PendingApproval, remember bool, ttl time.D
 		fmt.Fprintf(&b, "  %v\n", err)
 	case remember:
 		fmt.Fprintf(&b, "  BAP will permit it again without asking for %d day(s) in %s.\n", int(ttl.Hours()/24), p.Workspace)
+		if slices.Contains(anyAgent, true) {
+			fmt.Fprintln(&b, "  For ANY agent that runs it there.")
+		} else {
+			fmt.Fprintf(&b, "  For %s only. Add --any-agent to include other agents.\n", p.ClientType)
+		}
 		if len(files) == 0 {
 			fmt.Fprintln(&b, "  No file is pinned: the rule trusts the command text, whatever the code it runs contains by then.")
 		} else {
@@ -118,12 +124,12 @@ func coachNote(zspDir string, p authz.PendingApproval, remember bool, ttl time.D
 	return b.String(), nil
 }
 
-func rememberApproval(zspDir string, p authz.PendingApproval, ttl time.Duration) error {
+func rememberApproval(zspDir string, p authz.PendingApproval, ttl time.Duration, anyAgent ...bool) error {
 	by := "developer"
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		by = u.Username
 	}
-	rule, err := authz.RememberApproved(zspDir, p, ttl, by)
+	rule, err := authz.RememberApproved(zspDir, p, ttl, by, anyAgent...)
 	if err != nil {
 		return err
 	}

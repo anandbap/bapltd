@@ -46,7 +46,7 @@ type Event struct {
 	Decision            string                     `json:"decision"`
 	// PolicyDecision (allow | approval_required | deny) is what policy wanted, and Approval
 	// (human | session | remembered_rule | auto_approve) is how a required approval was met. Both are
-	// reported by the workstation, are not hashed, and exist so a session history can show them.
+	// reported by the workstation, are covered by hash v10, and exist so a session history can show them.
 	PolicyDecision string `json:"policy_decision,omitempty"`
 	Approval       string `json:"approval,omitempty"`
 	// ApprovalDetail names the session pattern, remembered rule or auto-approve window behind a
@@ -334,6 +334,9 @@ func (s *Store) IngestAccepted(incoming []Event) ([]Event, error) {
 		if ev.coveredByV9() {
 			ev.HashVersion = 9
 		}
+		if ev.PolicyDecision != "" || ev.Approval != "" || ev.ApprovalDetail != "" {
+			ev.HashVersion = 10
+		}
 
 		h := sha256.New()
 		h.Write([]byte(ev.PreviousHash))
@@ -561,6 +564,12 @@ func writeEventIdentity(h hash.Hash, ev Event) {
 			ev.ApprovalDetail, ev.Lineage, ev.PolicyVersion, ev.GrantExpires, ev.GrantMaxUses, ev.ExitCode})
 		h.Write([]byte("\x00bap-grant-record-v9\x00"))
 		h.Write(grant)
+	}
+	// How an action was approved (backlog B15).
+	if ev.HashVersion >= 10 {
+		approval, _ := json.Marshal([]string{ev.PolicyDecision, ev.Approval, ev.ApprovalDetail})
+		h.Write([]byte("\x00bap-approval-v10\x00"))
+		h.Write(approval)
 	}
 }
 

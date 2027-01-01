@@ -5,7 +5,6 @@ package api
 // held in memory: a gateway sends again within a minute of a restart.
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -52,8 +51,8 @@ func (s *Server) handleGatewayResources(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Only the gateway says what it protects: an administrator's credential is not accepted.
-	want := strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN"))
-	if want == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-BAP-Gateway-Token")), []byte(want)) != 1 {
+	gateway, ok := gatewayFor(r.Header.Get("X-BAP-Gateway-Token"))
+	if !ok {
 		drainSmallRequestBody(r)
 		writeError(w, http.StatusUnauthorized, "The gateway credential is required")
 		return
@@ -67,6 +66,10 @@ func (s *Server) handleGatewayResources(w http.ResponseWriter, r *http.Request) 
 	}
 	if report.Gateway == "" {
 		writeError(w, http.StatusBadRequest, "A report names its gateway")
+		return
+	}
+	if gateway != nil && !gateway.serves(report.Gateway) {
+		writeError(w, http.StatusForbidden, "A gateway reports only its own resources")
 		return
 	}
 	s.gatewayMu.Lock()

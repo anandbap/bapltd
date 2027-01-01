@@ -126,7 +126,6 @@ func TestARevealNotRecordedReturnsNothing(t *testing.T) {
 	}
 }
 
-
 func TestAViewerSeesNoOneElsesPrompt(t *testing.T) {
 	s, cookie := promptFixture(t)
 	for _, e := range s.auditStore.List(100) {

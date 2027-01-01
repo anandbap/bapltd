@@ -28,6 +28,10 @@ type permissionQuery struct {
 	notEnforced      string   // if set, grant rules must be enforced, and this is the refusal when they are not
 
 	skipKillSwitch, skipRoleTrust, skipRules, skipScopes bool
+
+	// The task layer is asked for by the paths that issue a grant to a session.
+	checkTask      bool
+	sessionID, env string
 }
 
 // permissionRefusal returns the layer that refuses and why, or "", "". It records nothing: the caller
@@ -67,6 +71,12 @@ func (s *Server) permissionRefusal(q permissionQuery) (layer, reason string) {
 	if !q.skipScopes {
 		if err := authz.CheckBoundedTarget(q.scopes, q.action, q.resource); err != nil {
 			return layerScopes, err.Error()
+		}
+	}
+	// Last, so that a task can only take away from what the layers above allow.
+	if q.checkTask {
+		if _, reason := s.taskRefusal(q.sessionID, q.action, q.env); reason != "" {
+			return layerTask, reason
 		}
 	}
 	return "", ""

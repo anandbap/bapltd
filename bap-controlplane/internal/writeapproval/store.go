@@ -63,6 +63,10 @@ type Operation struct {
 	Action     string `json:"action"`
 	Resource   string `json:"resource"`
 	Digest     string `json:"request_digest"`
+	// Detail is the fields of the call an approver decides on, such as the amount and the record.
+	Detail string `json:"detail,omitempty"`
+	// OtherPerson means the requester may not approve this one, whatever the organization's default.
+	OtherPerson bool `json:"other_person,omitempty"`
 }
 
 func (op Operation) complete() bool {
@@ -181,6 +185,19 @@ func (s *Store) Decide(id string, approve bool, approver string, lifetime time.D
 	}
 	r.DecidedBy, r.DecidedAt = approver, &now
 	return snapshot(r, now), nil
+}
+
+// Approved reports whether an unused approval matches this write. It spends nothing.
+func (s *Store) Approved(op Operation) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	for _, r := range s.requests {
+		if r.Operation == op && snapshot(r, now).Status == Approved {
+			return true
+		}
+	}
+	return false
 }
 
 // Use spends the approval of exactly this write, once.

@@ -44,6 +44,20 @@ const (
 	maxPinnedFileBytes = 10 << 20
 )
 
+// AnyAgent is the owner of a rule its person widened to every agent.
+const AnyAgent = "*"
+
+// ControlPlanePin returns the key ID of the control plane this machine is pinned to, or "". cmd
+// registers it. A rule made under one pin does not survive a move to another.
+var ControlPlanePin func() string
+
+func currentPin() string {
+	if ControlPlanePin == nil {
+		return ""
+	}
+	return ControlPlanePin()
+}
+
 // ErrNotRememberable says why a request can only ever be approved one at a time.
 var ErrNotRememberable = errors.New("this request cannot be remembered")
 
@@ -63,6 +77,10 @@ type RememberedRule struct {
 	// Session and Scope are set only on approve-for-this-session rules (see approval_session.go).
 	Session string `json:"session,omitempty"`
 	Scope   string `json:"scope,omitempty"`
+	// Owner is the agent (client type) the rule is for, or AnyAgent. ControlPlane is the pinned
+	// control plane's key ID when the rule was made.
+	Owner        string `json:"owner,omitempty"`
+	ControlPlane string `json:"control_plane,omitempty"`
 	// Approval is the passkey record the rule was made from, which passkey mode requires.
 	Approval  *passkey.Record `json:"approval,omitempty"`
 	Signature string          `json:"signature"`
@@ -230,7 +248,7 @@ func CheckRememberable(zspDir string, p PendingApproval) (map[string]string, err
 
 // RememberApproved stores a rule for a request a human has just approved. Callers must have verified
 // the human (terminal one-time code); an agent must never reach this function.
-func RememberApproved(zspDir string, p PendingApproval, ttl time.Duration, by string) (*RememberedRule, error) {
+func RememberApproved(zspDir string, p PendingApproval, ttl time.Duration, by string, anyAgent ...bool) (*RememberedRule, error) {
 	if zspDir == "" {
 		zspDir = ResolveZSPDir()
 	}
@@ -261,6 +279,10 @@ func RememberApproved(zspDir string, p PendingApproval, ttl time.Duration, by st
 		Shell:   batchShell([]string{p.Shell}),
 		Actions: uniqueSorted(p.Actions), Resources: uniqueSorted(p.Resources), Files: files,
 		CreatedAt: now, ExpiresAt: now.Add(ttl), CreatedBy: by, RequestID: p.ID, Approval: p.Approval,
+		Owner: p.ClientType, ControlPlane: currentPin(),
+	}
+	if len(anyAgent) > 0 && anyAgent[0] {
+		rule.Owner = AnyAgent
 	}
 	if len(rule.Files) == 0 {
 		rule.Files = nil
@@ -320,8 +342,14 @@ func ListRememberedRules(zspDir string) ([]RememberedRule, error) {
 }
 
 // MatchRememberedRule returns the live rule for exactly this command, shell and workspace, or nil. A
-// missing, expired, tampered or outdated rule means the developer is asked again.
+// missing, expired, tampered or outdated rule means the developer is asked again. It does not ask
+// who is running: permitting goes through matchRememberedRuleFor.
 func MatchRememberedRule(zspDir, command, workspace string, shell ...string) *RememberedRule {
+	return matchRememberedRuleFor(zspDir, "", command, workspace, shell...)
+}
+
+// matchRememberedRuleFor also needs the rule to be this agent's. An empty agent skips that check.
+func matchRememberedRuleFor(zspDir, agent, command, workspace string, shell ...string) *RememberedRule {
 	command = strings.TrimSpace(command)
 	if workspace == "" || !plainCommand(command) {
 		return nil
@@ -332,6 +360,9 @@ func MatchRememberedRule(zspDir, command, workspace string, shell ...string) *Re
 	}
 	ws := canonicalBatchWorkspace(workspace)
 	for _, r := range rules {
+		if r.ControlPlane != currentPin() || agent != "" && r.Owner != agent && r.Owner != AnyAgent {
+			continue
+		}
 		if r.Session != "" || r.Command != command || r.Workspace != ws || r.Shell != batchShell(shell) || !time.Now().Before(r.ExpiresAt) || r.ExpiresAt.Sub(r.CreatedAt) > MaxRememberTTL || !ruleApproved(r) {
 			continue
 		}
@@ -429,7 +460,7 @@ func allIn(values, allowed []string) bool {
 // authorizeRememberedRule mints and spends a single-use permit when a remembered rule covers exactly
 // this command and its effects. matched is false when there is no such rule.
 func authorizeRememberedRule(zspDir, sessionID, clientType, command, workspace string, checks []ZSPActionCheck, consume bool, ancestry []string, shell ...string) (svid *types.CryptographicAgentSVID, grant *types.TaskGrant, proof *types.AuditLineageProof, matched bool, err error) {
-	rule := matchRule(zspDir, sessionID, command, workspace, shell...)
+	rule := matchRule(zspDir, sessionID, clientType, command, workspace, shell...)
 	if rule == nil || len(checks) == 0 {
 		return nil, nil, nil, false, nil
 	}

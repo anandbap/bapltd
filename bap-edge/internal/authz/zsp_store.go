@@ -622,7 +622,7 @@ func submitTaskEnvelopeBound(
 	engine.SetPermissionPolicy(pol)
 	if delegationType == DelegationRememberedRule && binding != nil {
 		// Matched again here, so that naming the delegation type alone authorizes nothing.
-		engine.rememberedRule = matchRule(zspDir, sessionID, promptText, binding.WorkspaceRoot, binding.Shell)
+		engine.rememberedRule = matchRule(zspDir, sessionID, clientType, promptText, binding.WorkspaceRoot, binding.Shell)
 		if engine.rememberedRule == nil && len(actions) == 1 && strings.HasPrefix(promptText, "tool:") {
 			engine.rememberedRule = matchToolRule(zspDir, sessionID, actions[0], binding.WorkspaceRoot)
 		}

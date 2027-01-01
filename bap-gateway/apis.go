@@ -36,6 +36,8 @@ type apiConfig struct {
 	// TokenHeader is the header it is sent in. Default: Authorization, as "Bearer <token>".
 	TokenHeader string              `json:"token_header,omitempty"`
 	Actions     map[string][]string `json:"actions"`
+	// Fields names, per action, the body fields the control plane compares with its call rules.
+	Fields map[string][]string `json:"fields,omitempty"`
 }
 
 type apiRoute struct {
@@ -44,6 +46,7 @@ type apiRoute struct {
 	method   string
 	segments []string
 	proxy    http.Handler
+	fields   []string
 }
 
 type apiTable struct {
@@ -89,6 +92,11 @@ func loadAPIs(file string, getenv func(string) string) (*apiTable, error) {
 		if header == "" || strings.EqualFold(header, "Authorization") {
 			header, value = "Authorization", "Bearer "+token
 		}
+		for action, names := range a.Fields {
+			if len(a.Actions[action]) == 0 || len(names) == 0 {
+				return nil, fmt.Errorf("apis: %s: fields must name an action of this API and at least one field", a.Name)
+			}
+		}
 		proxy := apiProxy(target, header, value)
 		actions := make([]string, 0, len(a.Actions))
 		for action := range a.Actions {
@@ -104,7 +112,7 @@ func loadAPIs(file string, getenv func(string) string) (*apiTable, error) {
 				if err != nil {
 					return nil, fmt.Errorf("apis: %s: %s: %w", a.Name, action, err)
 				}
-				route.api, route.action, route.proxy = a.Name, action, proxy
+				route.api, route.action, route.proxy, route.fields = a.Name, action, proxy, a.Fields[action]
 				// Two patterns that can match one request would make the action depend on their order.
 				for _, other := range t.routes {
 					if route.overlaps(other) {
@@ -220,6 +228,7 @@ func (t *apiTable) mount(mux *http.ServeMux, cfg GatewayConfig) {
 		}
 		routed := cfg
 		routed.Derive = func(string, string) (string, string) { return route.action, r.URL.EscapedPath() }
+		routed.Fields = route.fields
 		pepGuard(routed, route.proxy.ServeHTTP)(w, r)
 	})
 }

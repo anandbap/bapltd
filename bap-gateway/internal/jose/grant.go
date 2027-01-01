@@ -74,6 +74,7 @@ type OperationDetail struct {
 
 // BAPContext is the private BAPClaim object.
 type BAPContext struct {
+	TaskID         string          `json:"task_id,omitempty"` // the declared task the grant was issued under
 	TokenUse       string          `json:"token_use,omitempty"`
 	AuthorityEpoch string          `json:"authority_epoch,omitempty"`
 	AgentID        string          `json:"agent_id,omitempty"`

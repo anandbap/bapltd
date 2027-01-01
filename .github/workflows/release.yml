@@ -294,6 +294,26 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: 'bap-controlplane/go.mod'
+          cache: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Generate SBOMs (CycloneDX)
+        shell: bash
+        run: |
+          go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@${{ vars.BAP_CYCLONEDX_VERSION || 'latest' }}
+          for module in bap-edge bap-controlplane bap-gateway cchook copilot; do
+            "$(go env GOPATH)/bin/cyclonedx-gomod" mod -licenses -json -output "release-assets/sbom-$module.cdx.json" "$module"
+          done
+          python -m pip install pip-audit
+          # The Python check has its own job; here only the list of packages is wanted.
+          pip-audit . --format cyclonedx-json --output release-assets/sbom-python.cdx.json || test -s release-assets/sbom-python.cdx.json
+
       - name: Generate Checksums (SHA256SUMS.txt)
         shell: bash
         run: |

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"bap-controlplane/internal/audit"
@@ -151,6 +153,36 @@ func (s *Server) handleDiscoveryFindings(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, 200, p)
 }
+
+// handleDiscoveryRegistry compares what was found with BAP_AGENT_REGISTRY_FILE:
+// {"decide_within_days": 14, "approved": [{"name": "...", "kind": "mcp_config", "signature": "sig-..."}]}
+func (s *Server) handleDiscoveryRegistry(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		writeError(w, 405, "Method not allowed")
+		return
+	}
+	if !s.discoveryReady(w) {
+		return
+	}
+	var registry struct {
+		DecideWithinDays int                  `json:"decide_within_days"`
+		Approved         []discovery.Approved `json:"approved"`
+	}
+	raw, err := os.ReadFile(strings.TrimSpace(os.Getenv("BAP_AGENT_REGISTRY_FILE")))
+	if err == nil {
+		err = json.Unmarshal(raw, &registry)
+	}
+	if err != nil {
+		writeError(w, 503, "BAP_AGENT_REGISTRY_FILE must name a readable agent registry")
+		return
+	}
+	if registry.DecideWithinDays <= 0 {
+		registry.DecideWithinDays = 14
+	}
+	writeJSON(w, 200, discovery.Compare(s.inventory.Assets(), registry.Approved,
+		time.Duration(registry.DecideWithinDays)*24*time.Hour, time.Now()))
+}
+
 func (s *Server) handleDiscoveryReports(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		writeError(w, 405, "Method not allowed")

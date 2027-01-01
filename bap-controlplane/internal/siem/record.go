@@ -50,7 +50,7 @@ func NewRecord(sequence int, ev audit.Event) Record {
 		Executable: cut(bareExecutable(ev.Source, ev.Executable)), Action: cut(ev.CanonicalAction), Resource: cut(resource),
 		Decision: cut(ev.Decision), PolicyDecision: oneOf(ev.PolicyDecision, "allow", "approval_required", "deny"),
 		Approval: oneOf(ev.Approval, "human", "session", "remembered_rule", "auto_approve"),
-		AgentID: cut(ev.AgentID), InstanceID: cut(ev.InstanceID), SessionID: cut(ev.SessionID),
+		AgentID:  cut(ev.AgentID), InstanceID: cut(ev.InstanceID), SessionID: cut(ev.SessionID),
 		UserID: cut(ev.UserID), UserEmail: cut(ev.UserEmail), SPIFFEID: cut(ev.SPIFFEID),
 		GrantID: cut(ev.GrantID), PolicyVersion: cut(ev.PolicyVersion), ExitCode: ev.ExitCode,
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
@@ -609,9 +610,12 @@ func runStart(args []string) {
 		if production && *initializeAuthority && neverConfigured {
 			server.StartStrict()
 		}
+		// Beside the signing key, not in the database; one per database.
+		server.SetAuditHeadFile(filepath.Join(privateDir, fmt.Sprintf("audit-head-%x.json", sha256.Sum256([]byte(resolvedDB)))))
 		if err := server.EnableDurability(*initializeAuthority || ephemeralAuthority); err != nil {
 			log.Fatalf("Durable authority unavailable: %v", err)
 		}
+		go server.SignAuditHeads(context.Background(), 5*time.Minute)
 		if ephemeralAuthority {
 			log.Print("[bapcontrolplane] WARNING: EPHEMERAL AUTHORITY acknowledged (BAP_EPHEMERAL_AUTHORITY). Not for production: state is lost whenever storage is wiped, and a lost volume starts a new authority instead of refusing to start")
 		} else {

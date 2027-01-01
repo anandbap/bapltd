@@ -76,7 +76,6 @@ func (s *Server) allowPromptRead(w http.ResponseWriter, r *http.Request, session
 	return ok
 }
 
-
 func (s *Server) handleRevealPrompts(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")

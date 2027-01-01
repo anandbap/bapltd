@@ -70,6 +70,7 @@ const demoIntentClassifierVersion = "bap-intent-rules-v1"
 type Server struct {
 	dbCA                dbAuthority
 	durable             *durableState
+	head                auditHead
 	startStrict         bool
 	shared              bool       // several nodes share one PostgreSQL database (cluster.go)
 	mcp                 *mcpConfig // sign-in for MCP clients; nil unless configured
@@ -138,6 +139,8 @@ type Server struct {
 	telemetryToken   string
 	// writeApprovals holds approvals of degraded writes (ADR-011).
 	writeApprovals *writeapproval.Store
+	// callMu holds an approval between finding it and spending it with the grant use.
+	callMu sync.Mutex
 	// access holds time-limited, approved exceptions to the grant rules.
 	access         *access.Store
 	workloadIssuer *workload.Issuer
@@ -573,12 +576,12 @@ func (s *Server) registerRoutes() {
 	// Epic 14: LLM Prompt Injection & Semantic Heuristic Detection (BAP-1401)
 	s.mux.HandleFunc("/api/v1/sessions/prompt/analyze", s.viewerOrWorkstation(s.handleAnalyzePrompt))
 
-
 	// Shadow IT & Unmanaged Asset Discovery (Rogue MCP Servers & Environment Variables)
 	s.mux.HandleFunc("/api/v1/discovery/shadow-it/scan", s.handleShadowITScan)
 	s.mux.HandleFunc("/api/v1/discovery/shadow-it/scan/trigger", s.requireAdminAuth(s.handleShadowITScanTrigger))
 	s.mux.HandleFunc("/api/v1/discovery/shadow-it/findings", s.requireAdminAuth(s.handleShadowITFindings))
 	s.mux.HandleFunc("/api/v1/discovery/shadow-it/reports", s.requireAdminAuth(s.handleShadowITReports))
+	s.mux.HandleFunc("/api/v1/discovery/shadow-it/registry", s.requireAdminAuth(s.handleDiscoveryRegistry))
 	s.mux.HandleFunc("/api/v1/discovery/shadow-it/summary", s.requireAdminAuth(s.handleDiscoverySummary))
 	s.mux.HandleFunc("/api/v1/discovery/shadow-it/disposition", s.requireAdminAuth(s.handleDiscoveryDisposition))
 	s.mux.HandleFunc("/api/v1/onboarding/probe", s.handleOnboardingProbe)
@@ -645,7 +648,6 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
-
 
 func (s *Server) handlePreRegister(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -1952,9 +1954,14 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 	}
 	// Only the scopes here: the callers ask about the instance's role and rules.
 	if layer, reason := s.permissionRefusal(permissionQuery{action: req.Action, resource: req.Resource, scopes: agent.PermittedScopes,
-		skipKillSwitch: true, skipRoleTrust: true, skipRules: true}); layer != "" {
+		skipKillSwitch: true, skipRoleTrust: true, skipRules: true,
+		checkTask: true, sessionID: req.SessionID, env: string(agent.EnvProfile)}); layer != "" {
 		s.auditRefusal(layer, "ISSUE_GRANT", "grant for "+agent.AgentID, reason)
 		return types.AcquireGrantResponse{}, http.StatusForbidden, "Failed to mint authority token: " + reason
+	}
+	taskID, _ := s.taskRefusal(req.SessionID, req.Action, string(agent.EnvProfile))
+	if taskID != "" {
+		mods = append(mods, authz.ForTask(taskID))
 	}
 	token, expiresAt, grantID, err := s.minter.MintGrant(
 		agent,
@@ -1980,6 +1987,7 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 	}
 
 	s.registry.RecordGrant(agent.AgentID)
+	s.auditTaskGrant(taskID, grantID, req.SessionID)
 
 	resp := types.AcquireGrantResponse{
 		Token:         token,
@@ -2120,6 +2128,18 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 		s.recordAgentCall(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource), req.SessionID, reason, nil)
 		writeError(w, http.StatusForbidden, "Delegation rejected: "+reason)
 		return
+	}
+	// The parent's task binds the subagent too, as does one declared for the subagent's own session.
+	taskSessions := []string{parentClaims.SessionID}
+	if req.SessionID != "" && req.SessionID != parentClaims.SessionID && len(s.intentMgr.ForSession(req.SessionID)) > 0 {
+		taskSessions = append(taskSessions, req.SessionID)
+	}
+	for _, sessionID := range taskSessions {
+		if _, reason := s.taskRefusal(sessionID, firstNonEmpty(req.Action, parentClaims.Action), parentClaims.EnvProfile); reason != "" {
+			s.auditRefusal(layerTask, "DELEGATE", "delegate to "+childInst.ID, reason)
+			writeError(w, http.StatusForbidden, "Delegation rejected: "+reason)
+			return
+		}
 	}
 	delegateOpts = append(delegateOpts, authz.WithChildInstance(childInst.ID, childInst.Parent, childInst.Assurance))
 	use := s.accessFor(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource))
@@ -2498,13 +2518,21 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Envoy ext_authz sends no request digest, so degraded writes are refused when enforced (ADR-011 Step 5).
-	if !s.checkDegradedWriteApproval(w, token, action, resource, "") {
+	// It sends no call fields either, so an operation with field rules is refused here.
+	done, ok := s.gateCall(w, token, action, resource, "", "")
+	if !ok {
 		return
 	}
+	defer done("")
 
 	scheme := r.Header.Get("X-Forwarded-Proto")
 	if scheme == "" {
 		scheme = "http"
+	}
+	if !s.gatewayServesGrant(r, token) {
+		w.Header().Set("X-BAP-Decision", "DENY")
+		writeError(w, http.StatusForbidden, "BAP Grant authorization failed: "+wrongGatewayReason)
+		return
 	}
 	claims, err := s.consumePresentedGrant(token, authz.PresentedRequest{DPoP: r.Header.Get("DPoP"), Method: action, URI: scheme + "://" + host + resource}, action, resource, sessionID, digest, keyExchange(r))
 	if err != nil {
@@ -2513,6 +2541,9 @@ func (s *Server) handleEnvoyExtAuthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if g := callingGateway(r); g != nil {
+		s.auditGateway(g.ID, "ALLOW", "used grant "+claims.GrantID)
+	}
 	w.Header().Set("X-BAP-Decision", "ALLOW")
 	w.Header().Set("X-BAP-Verified-Workload", claims.Workload())
 	// Always set, so a client cannot supply its own.
@@ -5120,14 +5151,14 @@ func drainSmallRequestBody(r *http.Request) {
 // PEP or administrator can spend a grant's use and record its request digest (Gap #6).
 func (s *Server) requireGatewayOrAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		gwToken := strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN"))
-		if s.adminToken == "" && gwToken == "" {
+		if s.adminToken == "" && strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")) == "" && gatewaysFile() == "" {
 			drainSmallRequestBody(r)
 			writeError(w, http.StatusServiceUnavailable, "Gateway or administrative authentication is not configured")
 			return
 		}
 		if s.isAdminCaller(r) {
 			s.adminThrottle().reset(clientAddress(r))
+			s.auditAdminOnGatewayRoute(r)
 			next(w, r)
 			return
 		}
@@ -5135,8 +5166,8 @@ func (s *Server) requireGatewayOrAdmin(next http.HandlerFunc) http.HandlerFunc {
 		if presented == "" {
 			presented = adminCredential(r)
 		}
-		if gwToken != "" && presented != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(gwToken)) == 1 {
-			next(w, r)
+		if gateway, ok := gatewayFor(presented); ok {
+			next(w, withGateway(r, gateway))
 			return
 		}
 		drainSmallRequestBody(r)
@@ -6344,7 +6375,11 @@ func (s *Server) handleAttestIntent(w http.ResponseWriter, r *http.Request) {
 		req.RootOperatorEmail = claims.UserEmail
 	}
 
-	att, err := s.intentMgr.AttestIntent(req.TaskID, req.SessionID, req.RootOperatorEmail, req.GoalDescription, req.PermittedEnvs, req.PermittedActions, ttl)
+	source := intent.SourceOperator
+	if claims != nil {
+		source = intent.SourceWorkstation
+	}
+	att, err := s.intentMgr.AttestIntent(req.TaskID, req.SessionID, req.RootOperatorEmail, req.GoalDescription, req.PermittedEnvs, req.PermittedActions, ttl, source)
 	if errors.Is(err, intent.ErrTaskAttested) {
 		writeError(w, http.StatusConflict, err.Error())
 		return

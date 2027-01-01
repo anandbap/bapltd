@@ -3,12 +3,14 @@ package main
 import (
 	"bap-gateway/internal/egress"
 	"bap-gateway/internal/httptransport"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -58,6 +60,10 @@ type GatewayConfig struct {
 	// ResourceExcludesQuery leaves the query out of the resource, for calls whose rules name something
 	// wider than one URL. The request digest still covers the query.
 	ResourceExcludesQuery bool
+	// Fields names the body fields of this route that the control plane checks; CallFields holds
+	// what one request put in them.
+	Fields     []string
+	CallFields string
 	// keyExchange is set on a per-request copy of the config, for that request's audit events: the
 	// TLS key exchange of the client's connection, empty when this process did not terminate TLS.
 	keyExchange string
@@ -728,6 +734,21 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 
+		var checkedBody []byte
+		if len(cfg.Fields) > 0 {
+			var err error
+			if !cfg.UseConsume {
+				err = errors.New("field rules need the control plane to spend each grant use")
+			} else {
+				cfg.CallFields, checkedBody, err = readCallFields(r, cfg.Fields)
+			}
+			if err != nil {
+				emitGatewayAudit(cfg, sessID, "unauthorized-agent", "unknown", r.URL.Path, r.Method, "deny", "BLOCKED: "+err.Error(), time.Since(start).Milliseconds(), 403)
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "Forbidden", "gateway": "bap-gateway-pep", "pep_decision": "DENY", "message": err.Error()})
+				return
+			}
+		}
+
 		// 2. Grant Validation & Atomic Consumption (BAP-412 & BAP-417)
 		valid, claims, err := validateGrantWithDetails(cfg, r, token, action, resource, sessID, requestDigest)
 		durationMs := time.Since(start).Milliseconds()
@@ -782,6 +803,10 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 
 		if !beginGatewayCall(w, cfg.forCall(claims, action, resource), sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method) {
 			return
+		}
+		if checkedBody != nil {
+			r.Body = io.NopCloser(bytes.NewReader(checkedBody))
+			r.ContentLength = int64(len(checkedBody))
 		}
 		observed := &backendResponse{ResponseWriter: w}
 		next(observed, r)

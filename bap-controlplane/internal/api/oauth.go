@@ -119,6 +119,8 @@ type presentation struct {
 	Resource      string
 	SessionID     string
 	RequestDigest string
+	// Fields is the JSON object of the call's fields that call rules compare.
+	Fields string
 	// KeyExchange is that of the resource server's connection to this process, not of its client's.
 	KeyExchange string
 }
@@ -130,13 +132,16 @@ func (s *Server) authorizePresented(w http.ResponseWriter, p presentation) (*aut
 	if p.RequestDigest != "" && !requestDigestPattern.MatchString(p.RequestDigest) {
 		return nil, false, errors.New("request digest must be sha256: followed by 64 lowercase hex digits")
 	}
-	if !s.checkDegradedWriteApproval(w, p.Token, p.Action, p.Resource, p.RequestDigest) {
+	done, ok := s.gateCall(w, p.Token, p.Action, p.Resource, p.RequestDigest, p.Fields)
+	if !ok {
 		return nil, true, nil
 	}
 	claims, err := s.consumePresentedGrant(p.Token, authz.PresentedRequest{DPoP: p.DPoP, Method: p.Method, URI: p.URI}, p.Action, p.Resource, p.SessionID, p.RequestDigest, p.KeyExchange)
 	if err != nil {
+		done("")
 		return nil, false, err
 	}
+	done(claims.GrantID)
 	if p.RequestDigest != "" {
 		s.recordConsumedRequest(claims, p.Action, p.Resource, p.RequestDigest)
 	}
@@ -174,8 +179,22 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 	}
 	f := r.PostForm
 	token := f.Get("token")
+	gateway := callingGateway(r)
 	if strings.HasPrefix(token, mcpTokenPrefix) {
-		s.introspectMCP(w, token, f.Get("bap_action"))
+		var who mcpGrant
+		if gateway != nil && s.mcp != nil && s.open("token", strings.TrimPrefix(token, mcpTokenPrefix), &who) && !gateway.serves(who.Resource) {
+			s.auditGateway(gateway.ID, "DENY", "MCP token is for another server ("+who.Resource+")")
+			writeJSON(w, http.StatusOK, map[string]any{"active": false, "bap_reason": wrongGatewayReason})
+			return
+		}
+		s.introspectMCP(w, token, f.Get("bap_action"), mcpCall{
+			ID: f.Get("bap_call_id"), Fields: f.Get("bap_fields"), Digest: f.Get("bap_request_digest"), Batched: f.Get("bap_batched") == "true",
+			DPoP: f.Get("bap_dpop"), Method: f.Get("bap_htm"), Recheck: f.Get("bap_recheck") == "true",
+		})
+		return
+	}
+	if !s.gatewayServesGrant(r, token) {
+		writeJSON(w, http.StatusOK, map[string]any{"active": false, "bap_reason": wrongGatewayReason})
 		return
 	}
 	if f.Get("bap_use") != "true" {
@@ -194,7 +213,7 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 	claims, handled, err := s.authorizePresented(w, presentation{
 		Token: token, DPoP: f.Get("bap_dpop"), Method: f.Get("bap_htm"), URI: f.Get("bap_htu"),
 		Action: f.Get("bap_action"), Resource: f.Get("bap_resource"), SessionID: f.Get("bap_session_id"),
-		RequestDigest: f.Get("bap_request_digest"), KeyExchange: keyExchange(r),
+		RequestDigest: f.Get("bap_request_digest"), Fields: f.Get("bap_fields"), KeyExchange: keyExchange(r),
 	})
 	if handled {
 		return
@@ -204,6 +223,9 @@ func (s *Server) handleIntrospect(w http.ResponseWriter, r *http.Request) {
 		// authenticated resource server, so it also gets the reason to log.
 		writeJSON(w, http.StatusOK, map[string]any{"active": false, "bap_reason": err.Error()})
 		return
+	}
+	if gateway != nil {
+		s.auditGateway(gateway.ID, "ALLOW", "used grant "+claims.GrantID)
 	}
 	resp := s.introspection(claims, token)
 	resp["bap_used"] = true
@@ -241,6 +263,8 @@ type authzenRequest struct {
 		SessionID     string `json:"session_id"`
 		RequestDigest string `json:"request_digest"`
 		Use           bool   `json:"use"`
+		// Fields holds the call's fields that call rules compare.
+		Fields json.RawMessage `json:"fields"`
 	} `json:"context"`
 }
 
@@ -263,6 +287,10 @@ func (s *Server) handleAuthZENEvaluation(w http.ResponseWriter, r *http.Request)
 	}
 	if req.Context.AccessToken == "" {
 		deny("context.access_token is required")
+		return
+	}
+	if !s.gatewayServesGrant(r, req.Context.AccessToken) {
+		deny(wrongGatewayReason)
 		return
 	}
 	claims, err := s.activeGrantClaims(req.Context.AccessToken)
@@ -293,7 +321,7 @@ func (s *Server) handleAuthZENEvaluation(w http.ResponseWriter, r *http.Request)
 	claims, handled, err := s.authorizePresented(w, presentation{
 		Token: req.Context.AccessToken, DPoP: req.Context.DPoP, Method: req.Context.Method, URI: req.Context.URI,
 		Action: req.Action.Name, Resource: req.Resource.ID, SessionID: req.Context.SessionID, RequestDigest: req.Context.RequestDigest,
-		KeyExchange: keyExchange(r),
+		Fields: string(req.Context.Fields), KeyExchange: keyExchange(r),
 	})
 	if handled {
 		return
@@ -301,6 +329,9 @@ func (s *Server) handleAuthZENEvaluation(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		deny(err.Error())
 		return
+	}
+	if g := callingGateway(r); g != nil {
+		s.auditGateway(g.ID, "ALLOW", "used grant "+claims.GrantID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"decision": true, "context": map[string]any{"grant_id": claims.GrantID, "used": true}})
 }

@@ -63,7 +63,7 @@ func TestGatewayRefusesGrantsThatAreNotStandardAndBound(t *testing.T) {
 		"unbound grant": {token: grant("std-nocnf", func(c *TokenClaims) { c.CnfJKT = "none" }), want: "not bound"},
 		// Bound to the shared workstation key, not to an agent instance.
 		"no instance": {token: grant("std-noinst", func(c *TokenClaims) { c.Instance = "none" }), want: "agent instance"},
-		"expired":       {token: grant("std-exp", func(c *TokenClaims) { c.Exp = time.Now().Add(-time.Minute).Unix() }), want: "expired"},
+		"expired":     {token: grant("std-exp", func(c *TokenClaims) { c.Exp = time.Now().Add(-time.Minute).Unix() }), want: "expired"},
 	} {
 		err := use(tc.token, tc.prepare)
 		if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.want)) {

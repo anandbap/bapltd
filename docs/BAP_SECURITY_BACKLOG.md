@@ -12,6 +12,21 @@ Date: 2026-12-31. 26 items. Branch `develop`, commit `910ca2ab`.
 - B10: `BAP_ENFORCE_GRANT_RULES=true` turns rules on for an existing install, and `bapcontrolplane rules-exception` signs an exception.
 - Left open: an older signed permit file put back on disk restores its uses (for B12). `packaging/pypi-server/.../perf/docker-compose.yml` runs the published wheels; give its gateway the new flags when the next wheel is released.
 
+**2027-01-01 · B11 and B14–B23 written and tested.** The developer reported that the Go tests of all four modules pass, and the Python suite passed apart from one duplicate test, since removed. The new CI workflow has not run yet.
+
+- B11: `.github/workflows/security.yml` (govulncheck, pip-audit, gitleaks), SBOMs at release. `tests/test_jose_copies_match.py` already checks that the `jose` copies match.
+- B14: `BAP_GATEWAYS_FILE` gives each gateway its own key, its resources and a revoke switch. Without the file the shared token still works.
+- B15: approval fields are in the log's hash, and a signed head beside the policy key catches a rewritten or cut log.
+- B16: a remembered approval belongs to one agent and one control plane (`--any-agent` to widen). The agent's name is not proven until B12.
+- B17: release builds of the Copilot hook ignore developer overrides; refused danger-zone options are logged.
+- B18: undeclared actions and environments are refused, the whole task is signed, and grants name it. `BAP_REQUIRE_TASK=true` requires a task declared with the administrator's credential. No ticket or schedule connector yet.
+- B19, B20: `BAP_CALL_RULES_FILE` (field limits, `approve_each_time`, `other_person`); the gateway's `apis` file names the `fields` to read. An approval is spent with the grant use.
+- B21: call ID in the log and in `X-BAP-Call-ID`, the same rules for tool arguments (the gateway sends all of a tool's arguments to the control plane), DPoP-bound tokens, 5-minute bearer tokens, `key_bound_only` tools.
+- B22: `GET /api/v1/discovery/shadow-it/registry` with `BAP_AGENT_REGISTRY_FILE`. Renamed MCP entries are matched by what they run. A renamed agent *process* is still missed: processes are found by name.
+- B23: longest time from revoke to stop, by the configured timers: HTTP API, the next call; MCP open stream, 10 s with the control plane reachable and 30 s without; database session, about 7 s and 21 s. The 5-second online target is met for MCP only when the control plane answers promptly.
+
+**Not done:** B12 (needs a separate OS account and service); B13 (waits for B12: until then every program of the user can read the key that would renew the credential); B24 (needs real pilot resources); B25 (only if AgentCore is chosen); B26 (manual acceptance tests and an outside reviewer).
+
 **How this was made.** I read the code. I ran nothing: no tests, no attacks. "Found" means I saw it in the code. Each item starts with a test that should fail today. If that test passes, the finding is wrong, so close the item.
 
 **What I did not read fully:** the Windows sandbox, the cloud sign-in and database proxy code, the person sign-in checks, the Python SDK, the installers, and most of the hook file. This list is not complete, and it does not replace an independent review.

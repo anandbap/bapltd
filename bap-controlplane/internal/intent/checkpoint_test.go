@@ -7,7 +7,7 @@ import (
 
 func TestAttestationSurvivesACheckpointWithTheSameKey(t *testing.T) {
 	first := NewIntentManager("shared key")
-	if _, err := first.AttestIntent("task", "session", "a@example.test", "goal", []string{"staging"}, nil, time.Minute); err != nil {
+	if _, err := first.AttestIntent("task", "session", "a@example.test", "goal", []string{"staging"}, []string{"read"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := first.MarshalCheckpoint()

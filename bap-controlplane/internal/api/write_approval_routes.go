@@ -25,7 +25,6 @@ import (
 	"bap-controlplane/internal/audit"
 	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/writeapproval"
-	"bap-controlplane/pkg/types"
 )
 
 const (
@@ -585,7 +584,7 @@ func (s *Server) handleWriteApprovalDecision(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusNotFound, writeapproval.ErrNotFound.Error())
 		return
 	}
-	if body.Approve && setting.Approver == policy.ApproverOtherPerson {
+	if body.Approve && (setting.Approver == policy.ApproverOtherPerson || target.Operation.OtherPerson) {
 		if strings.TrimSpace(target.Operation.UserEmail) == "" {
 			writeError(w, http.StatusForbidden, "Organization policy (other_person) cannot be checked: the request names no requesting person")
 			return
@@ -646,7 +645,7 @@ func (s *Server) handleWriteApprovalUI(w http.ResponseWriter, r *http.Request) {
 			html.EscapeString(req.Operation.UserEmail),
 			html.EscapeString(req.Operation.SessionID),
 			html.EscapeString(req.Operation.Action),
-			html.EscapeString(req.Operation.Resource),
+			html.EscapeString(strings.TrimSpace(req.Operation.Resource+" "+req.Operation.Detail)),
 			html.EscapeString(req.Operation.Digest),
 			html.EscapeString(string(req.Status)),
 			html.EscapeString(req.ExpiresAt.Format(time.RFC3339)),
@@ -667,72 +666,4 @@ async function decide(id, approve){
 }
 </script></body></html>`)
 	_, _ = w.Write([]byte(b.String()))
-}
-
-// checkDegradedWriteApproval enforces ADR-011 Step 5 when enabled: unapproved degraded writes
-// require a request_digest and a matching single-use approval before the grant is consumed.
-func (s *Server) checkDegradedWriteApproval(w http.ResponseWriter, token, action, resource, digest string) bool {
-	if !s.degradedWriteEnforced() {
-		return true
-	}
-	claims, err := s.minter.Verify(token)
-	if err != nil || claims == nil {
-		return true // let consumeActiveGrantWithDetails return the normal token error
-	}
-	if claims.Containment.Effective() != types.ContainmentNone {
-		return true
-	}
-	if !isWriteAction(action, claims.Action) {
-		return true
-	}
-	if digest == "" {
-		writeJSON(w, http.StatusForbidden, map[string]any{
-			"error":   "write_approval_required",
-			"message": "Degraded write requires a request_digest",
-		})
-		return false
-	}
-	effAction := action
-	if effAction == "" {
-		effAction = claims.Action
-	}
-	effRes := recordedResource(resource)
-	if effRes == "" {
-		effRes = recordedResource(claims.Resource)
-	}
-	// A grant without an instance or session still needs an approvable identity. The prefixes keep
-	// these apart from real IDs; a sessionless approval holds only for the grant that asked.
-	instanceID := claims.InstanceID
-	if instanceID == "" {
-		instanceID = "agent:" + claims.Sub
-	}
-	sessionID := claims.SessionID
-	if sessionID == "" {
-		sessionID = "grant:" + claims.GrantID
-	}
-	op := writeapproval.Operation{
-		Subject:    claims.Sub,
-		InstanceID: instanceID,
-		SessionID:  sessionID,
-		UserEmail:  claims.UserEmail,
-		Action:     effAction,
-		Resource:   effRes,
-		Digest:     digest,
-	}
-	if _, err := s.writeApprovals.Use(op, claims.GrantID); err == nil {
-		return true
-	}
-	pending, openErr := s.writeApprovals.Open(op)
-	if openErr != nil {
-		writeError(w, http.StatusForbidden, "Degraded write approval unavailable: "+openErr.Error())
-		return false
-	}
-	writeJSON(w, http.StatusForbidden, map[string]any{
-		"error":             "write_approval_required",
-		"write_approval_id": pending.ID,
-		"status":            pending.Status,
-		"review_url":        "/write-approvals",
-		"message":           "Degraded write requires human approval before execution",
-	})
-	return false
 }

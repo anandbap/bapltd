@@ -34,6 +34,7 @@ type Observation struct {
 	Birth       string    `json:"birth,omitempty"`
 	OperationID string    `json:"operation_id,omitempty"`
 	Outcome     string    `json:"outcome,omitempty"`
+	Signature   string    `json:"signature,omitempty"`
 }
 type Report struct {
 	Version      int           `json:"version"`
@@ -370,6 +371,9 @@ func ValidateReport(r Report) error {
 	}
 	keys := map[string]bool{}
 	for _, o := range r.Observations {
+		if o.Signature != "" && !validID(o.Signature) {
+			return errors.New("invalid discovery signature")
+		}
 		if !validID(o.Key) || scopes[o.Scope] == "" || keys[o.Key] || !safeField(o.Name, 120) || o.Name == "" || !safeField(o.Client, 40) || o.ObservedAt.IsZero() || o.ObservedAt.After(r.CompletedAt.Add(time.Second)) || o.ObservedAt.Before(r.StartedAt.Add(-time.Second)) {
 			return errors.New("invalid discovery observation")
 		}

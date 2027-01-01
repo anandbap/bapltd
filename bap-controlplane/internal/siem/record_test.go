@@ -11,7 +11,7 @@ import (
 func TestRecordCarriesNoSensitiveContent(t *testing.T) {
 	const s = "SECRET"
 	raw, err := json.Marshal(NewRecord(1, audit.Event{
-		Source: "resource_authorization",
+		Source:      "resource_authorization",
 		FullCommand: s, Arguments: s, UserPrompt: s, AgentResponse: s, ErrorMessage: s, Reason: s,
 		ApprovalDetail: s, PrimaryIntent: s, SecondaryIntents: []string{s}, LineageTree: s,
 		ProcessTree: []string{s}, CallerBinary: s,
