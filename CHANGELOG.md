@@ -2,7 +2,7 @@
 
 One entry for each minor version. Taken from the git history.
 
-## Unreleased (Release 1: one product)
+## 2.0.0 (Release 1: one product)
 
 - The packages are marked Beta. Product links point to the real repository.
 - One console. The older console pages are gone, and `/write-approvals` opens the inbox.
