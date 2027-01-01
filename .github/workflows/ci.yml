@@ -113,6 +113,7 @@ jobs:
           node-version: '22'
 
       - name: Test dashboard controls and discovery
+        shell: bash
         run: |
           for f in tests/test_console_*.cjs tests/test_defense_showcase.cjs tests/test_live_defense.cjs tests/test_v3_discovery.cjs; do
             echo "== $f"
