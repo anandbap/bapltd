@@ -18,6 +18,8 @@ import unittest
 import urllib.request
 import urllib.error
 
+from _presenter import host_proof_headers, new_presenter_key
+
 
 # These exercise grant policy through the legacy host-key flow, which a production-mode control plane
 # now refuses by default. Opt in explicitly; identity behaviour is covered by scripts/identity_demo.py.
@@ -51,7 +53,7 @@ def http_req(url, method="GET", data=None, headers=None, retries=2):
             body_bytes = data
 
     for attempt in range(retries):
-        req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method)
+        req = urllib.request.Request(url, data=body_bytes, headers=host_proof_headers(method, url, hdrs), method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 raw = resp.read()
@@ -218,7 +220,7 @@ class TestBAP537TamperAndQuarantine(unittest.TestCase):
             "agent_name": "SilenceAgent",
             "hostname": "silence-workstation",
             "binary_hash": "294ab8c000000000000000000000000000000000000000000000000000000000",
-            "public_key": "pubkey-silence-test",
+            "public_key": new_presenter_key()[1],
             "instance_id": "silence-inst-01"
         }
         st_reg, reg_res, _ = http_req(f"{CP_URL}/api/v1/agents/register", method="POST", data=reg)

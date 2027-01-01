@@ -26,6 +26,8 @@ import tempfile
 import time
 import unittest
 
+from session_owner import own_session
+
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 BAPEDGE_BIN = os.environ.get("BAP_EDGE_TEST_BIN", os.path.join(WORKSPACE_ROOT, "bapedge.exe"))
 INTERCEPTOR_BIN = os.environ.get("BAP_INTERCEPTOR_TEST_BIN", os.path.join(WORKSPACE_ROOT, "cchook", "interceptor.exe"))
@@ -81,6 +83,8 @@ def run_interceptor(payload: dict, env=None) -> dict:
     test_env.setdefault("LTD_SOURCE", "claude")
     if env:
         test_env.update(env)
+    if test_env.get("BAP_SESSION_ID") and test_env.get("BAP_STATE_DIR"):
+        own_session(test_env["BAP_SESSION_ID"], test_env["BAP_STATE_DIR"])
 
     proc = subprocess.Popen(
         [INTERCEPTOR_BIN],
@@ -106,6 +110,10 @@ def run_bapedge(args: list, env=None) -> tuple[int, dict, str]:
     test_env["BAP_DEV_MODE"] = ""
     if env:
         test_env.update(env)
+    # --session-id on the command line wins over the environment.
+    session = args[args.index("--session-id") + 1] if "--session-id" in args else test_env.get("BAP_SESSION_ID")
+    if session and test_env.get("BAP_STATE_DIR"):
+        own_session(session, test_env["BAP_STATE_DIR"])
 
     cmd = [BAPEDGE_BIN] + args
     proc = subprocess.Popen(
@@ -113,7 +121,7 @@ def run_bapedge(args: list, env=None) -> tuple[int, dict, str]:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        cwd=WORKSPACE_ROOT,
+        cwd=test_env["BAP_WORKSPACE_ROOT"],
         env=test_env,
     )
     stdout, stderr = proc.communicate()
@@ -127,6 +135,20 @@ def run_bapedge(args: list, env=None) -> tuple[int, dict, str]:
 
 
 class TestBAP200SoleExecutor(unittest.TestCase):
+
+    def run_outside_write(self, command, escaped_name):
+        """Run a command that writes to the parent folder, in a throwaway workspace.
+
+        The checkout will not do: a developer may have trusted its parent folder (`bapedge trust`),
+        and the write is then allowed.
+        """
+        with tempfile.TemporaryDirectory(prefix="bap200-escape-") as parent:
+            workspace = os.path.join(parent, "ws")
+            os.mkdir(workspace)
+            shutil.copy(os.path.join(WORKSPACE_ROOT, "policy.cedar"), workspace)
+            rc, data, _ = run_bapedge(["exec", "--json", command], env={"BAP_WORKSPACE_ROOT": workspace})
+            self.assertFalse(os.path.exists(os.path.join(parent, escaped_name)), "the refused write happened")
+        return rc, data
 
     @classmethod
     def setUpClass(cls):
@@ -250,7 +272,7 @@ class TestBAP200SoleExecutor(unittest.TestCase):
 
         # 2. Shell redirection write escaping workspace
         shell_cmd = "echo secret > ../escaped_file.txt"
-        rc, data, _ = run_bapedge(["exec", "--json", shell_cmd])
+        rc, data = self.run_outside_write(shell_cmd, "escaped_file.txt")
         self.assertNotEqual(rc, 0)
         self.assertFalse(data.get("allowed", True))
         # Cedar denies via policy1 (forbid escapes_workspace) or suggestion informs workspace boundary
@@ -523,7 +545,7 @@ class TestBAP200SoleExecutor(unittest.TestCase):
 
             # 4. Blocked directory traversal redirection (escaping workspace)
             escape_cmd = f"echo leaked_data > ../escaped_leak.txt"
-            rc4, data4, _ = run_bapedge(["exec", "--json", escape_cmd])
+            rc4, data4 = self.run_outside_write(escape_cmd, "escaped_leak.txt")
             self.assertNotEqual(rc4, 0)
             self.assertFalse(data4.get("allowed", True))
 
@@ -582,7 +604,7 @@ class TestBAP200SoleExecutor(unittest.TestCase):
 
         # 4. Blocked chained command escaping workspace
         escape_chain = 'echo step1 && echo step2 > ../outside_ws.txt'
-        rc, data, _ = run_bapedge(["exec", "--json", escape_chain])
+        rc, data = self.run_outside_write(escape_chain, "outside_ws.txt")
         self.assertNotEqual(rc, 0)
         self.assertFalse(data.get("allowed", True))
 

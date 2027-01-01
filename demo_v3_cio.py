@@ -35,6 +35,8 @@ from typing import Dict, List, Optional, Tuple
 
 WORKSPACE_ROOT = os.path.abspath(os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "python-agent"))
+sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "scripts"))
+from admin_token import read_admin_token  # noqa: E402
 
 # Configure UTF-8 stdout on Windows
 if hasattr(sys.stdout, "reconfigure"):
@@ -54,17 +56,6 @@ if not os.path.isfile(BAPEDGE_BIN):
     alt_bin = os.path.join(WORKSPACE_ROOT, "dist", "windows-amd64", "bapedge.exe")
     if os.path.isfile(alt_bin):
         BAPEDGE_BIN = alt_bin
-
-
-def read_admin_token() -> str:
-    token_file = os.path.join(WORKSPACE_ROOT, ".bap-admin-token")
-    if os.path.isfile(token_file):
-        try:
-            with open(token_file, "r", encoding="utf-8") as f:
-                return f.read().strip()
-        except Exception:
-            pass
-    return os.getenv("BAP_ADMIN_TOKEN", "")
 
 
 def is_remote_url(url: str) -> bool:

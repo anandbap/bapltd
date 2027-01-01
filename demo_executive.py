@@ -46,6 +46,10 @@ from typing import Dict, Any, Optional
 
 WORKSPACE_ROOT = os.path.abspath(os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "python-agent"))
+sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "scripts"))
+from admin_token import read_admin_token  # noqa: E402
+sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "tests"))
+from session_owner import own_session, record_empty_pin_baseline  # noqa: E402
 
 # Configure UTF-8 stdout if possible on Windows
 if hasattr(sys.stdout, "reconfigure"):
@@ -75,20 +79,6 @@ def open_control_plane(req):
     return opener.open(req, timeout=5)
 
 BAPEDGE_BIN = os.getenv("BAPEDGE_BIN", os.path.join(WORKSPACE_ROOT, "bapedge.exe"))
-
-
-def read_admin_token() -> str:
-    """Reads administrative bearer token from .bap-admin-token if present."""
-    if os.getenv("BAP_ADMIN_TOKEN"):
-        return os.environ["BAP_ADMIN_TOKEN"]
-    token_file = os.path.join(WORKSPACE_ROOT, ".bap-admin-token")
-    if os.path.isfile(token_file):
-        try:
-            with open(token_file, "r", encoding="utf-8") as f:
-                return f.read().strip()
-        except Exception:
-            pass
-    return os.getenv("BAP_ADMIN_TOKEN", "")
 
 
 def resolve_server_url(cli_override: str = "") -> str:
@@ -206,6 +196,10 @@ def run_bapedge_exec(session_id: str, source: str, cmd_text: str, server_url: st
     agent = next((a for a in _ALL_AGENTS if a.session_id == session_id), None)
     if agent is not None and agent.credentials_path:
         test_env["BAP_CREDENTIALS"] = agent.credentials_path
+    # bapedge refuses a named session that no live parent registered. The demo plays the agent, so it
+    # registers itself, in its own scratch state folder only.
+    own_session(session_id, _DEMO_STATE.name)
+    record_empty_pin_baseline(_DEMO_STATE.name)  # its agents are enrolled, so a pin record is required
 
     proc = subprocess.Popen(
         args,
@@ -293,7 +287,7 @@ class ManagedAgent:
             "one_time_code": registration["one_time_code"],
             "agent_name": self.agent_name, "instance_id": self.session_id,
             "hostname": os.getenv("COMPUTERNAME", "DEVHOST-EXEC"),
-            "binary_hash": binary_hash, "public_key": "executive-demo-workstation",
+            "binary_hash": binary_hash,
         })
         if status != 200 or not enrollment.get("session_token"):
             raise RuntimeError(f"Demo workstation enrollment failed (HTTP {status})")

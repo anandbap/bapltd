@@ -206,10 +206,12 @@ def main():
                    "--initialize-authority", "--policy-max-age", "1h", "--ttl", "1",
                    "--policy", str(root / "bap-edge/policy.cedar"), "--schema", str(root / "bap-edge/schema.json")]
         report["controlplane_command"] = cp_args
+        env["BAP_GRANT_AUDIENCE"] = gw
         cp_process = launch("bapcontrolplane", cp_args)
         wait_for(cp, "/api/v1/health", cp_process)
         orders = start_http(Orders)
-        gw_args = ["serve", "--port", str(gw_port), "--controlplane", cp, "--consume=true"]
+        gw_args = ["serve", "--port", str(gw_port), "--controlplane", cp, "--consume=true",
+                   "--host", "127.0.0.1", "--audience", gw, "--public-url", gw]
         if args.presenter:
             env["BAP_BACKEND_TOKEN"] = backend_key
             gw_args += ["--backend-url", orders, "--backend-prefix", "/orders/"]

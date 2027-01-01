@@ -4,6 +4,14 @@ Date: 2026-12-31. 26 items. Branch `develop`, commit `910ca2ab`.
 
 **2026-12-31 · B01–B10 done.** The developer reported that all tests passed after the fixes. The findings below describe the original review.
 
+**2026-12-31 · Follow-up after a review of that commit. Not yet built or tested.**
+
+- B01: both OpenCode copies register their hooks by name, and the shell adapter refuses when `bapedge` is missing. Enrollment records an empty pin baseline so a machine with nothing to pin is not locked out. Audit mode records a pin failure and does not block.
+- B05: the gateway has `--mode prod|dev`. The Dockerfile names a policy, and the compose files, tests and scripts pass an audience and public URL.
+- B06: `ensure_certs.ps1`, the build script, the dashboard and the token readers use the private folder. **You do by hand:** delete `bap-root-ca.key`, `controlplane-key.pem`, `policy-signing.key` and `.bap-admin-token` from the checkout if they are still there, and make new keys if the folder was ever shared.
+- B10: `BAP_ENFORCE_GRANT_RULES=true` turns rules on for an existing install, and `bapcontrolplane rules-exception` signs an exception.
+- Left open: an older signed permit file put back on disk restores its uses (for B12). `packaging/pypi-server/.../perf/docker-compose.yml` runs the published wheels; give its gateway the new flags when the next wheel is released.
+
 **How this was made.** I read the code. I ran nothing: no tests, no attacks. "Found" means I saw it in the code. Each item starts with a test that should fail today. If that test passes, the finding is wrong, so close the item.
 
 **What I did not read fully:** the Windows sandbox, the cloud sign-in and database proxy code, the person sign-in checks, the Python SDK, the installers, and most of the hook file. This list is not complete, and it does not replace an independent review.

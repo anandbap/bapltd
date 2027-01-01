@@ -17,6 +17,8 @@ import unittest
 import urllib.request
 import urllib.error
 
+from _presenter import host_proof_headers, new_presenter_key
+
 WORKSPACE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CONTROL_PLANE_DIR = os.path.join(WORKSPACE_ROOT, "bap-controlplane")
 CP_PORT = 19399
@@ -37,7 +39,7 @@ def http_req(url, method="GET", data=None, headers=None):
             hdrs["Content-Type"] = "application/json"
         elif isinstance(data, str):
             body = data.encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+    req = urllib.request.Request(url, data=body, headers=host_proof_headers(method, url, hdrs), method=method)
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
             raw = resp.read()
@@ -203,7 +205,7 @@ class TestV3UILive(unittest.TestCase):
             "agent_name": "LogoutTestAgent",
             "hostname": "logout-workstation",
             "binary_hash": "294ab8c000000000000000000000000000000000000000000000000000000000",
-            "public_key": "pubkey-logout-test",
+            "public_key": new_presenter_key()[1],
             "instance_id": "inst-logout-01"
         }
         st_reg, reg_res, _ = http_req(f"{CP_URL}/api/v1/agents/register", method="POST", data=reg)

@@ -39,6 +39,7 @@ GATEWAY_TOKEN = "standard-grants-gateway-token-0123456789"
 SECRET = "standard-grants-signing-secret-0123456789"
 TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
 RECORDS = "/api/v1/financial-records"
+AUDIENCE = "urn:bap:test-standard-grants"  # a gateway refuses the shared default name
 
 
 def free_port():
@@ -93,7 +94,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         cls.cp, cls.gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
         env = {**os.environ, "BAP_SECRET_KEY": SECRET, "BAP_ADMIN_TOKEN": ADMIN_TOKEN,
                "BAP_GATEWAY_TOKEN": GATEWAY_TOKEN, "BAP_STATE_DIR": os.path.join(cls.tmp, "state"),
-               "BAP_ISSUER_URL": cls.cp}
+               "BAP_ISSUER_URL": cls.cp, "BAP_GRANT_AUDIENCE": AUDIENCE}
         cls.procs = []
         cls.procs.append(subprocess.Popen(
             [CONTROL_PLANE_BIN, "-port", str(cp_port), "-mode", "dev", "-secret", SECRET,
@@ -103,7 +104,8 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         # Central mode: the gateway verifies the grant locally (JWKS, iss, aud, DPoP) and spends
         # each use through RFC 7662 introspection.
         cls.procs.append(subprocess.Popen(
-            [GATEWAY_BIN, "-port", str(gw_port), "-controlplane", cls.cp, "-consume=true"],
+            [GATEWAY_BIN, "-port", str(gw_port), "-controlplane", cls.cp, "-consume=true",
+             "-demo", "-host", "127.0.0.1", "-audience", AUDIENCE, "-public-url", cls.gw],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=WORKSPACE_ROOT))
         wait_healthy(cls.gw + "/health", cls.procs[1])
 
@@ -139,7 +141,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         self.assertEqual(status, 200, meta)
         return meta
 
-    def exchange(self, resource="urn:bap:gateway", max_uses=1, key=None):
+    def exchange(self, resource=AUDIENCE,max_uses=1, key=None):
         """RFC 8693 token exchange for one operation, with a DPoP proof (RFC 9449)."""
         meta = self.metadata()
         details = [{"type": "urn:bap:operation:v1", "actions": ["financial.records.read"],
@@ -151,7 +153,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
             "authorization_details": json.dumps(details), "session_id": "sess-std-grants"})
         return status, out
 
-    def grant(self, resource="urn:bap:gateway", max_uses=1):
+    def grant(self, resource=AUDIENCE,max_uses=1):
         """A grant issued to a freshly registered agent instance (the only way grants are issued)."""
         status, out, key = acquire(
             self.cp, self.credential, action="financial.records.read", resource=RECORDS,
@@ -179,7 +181,7 @@ class TestStandardGrantsEndToEnd(unittest.TestCase):
         header, claims = verify_jws(token, jwks)
         self.assertEqual(header["typ"], "at+jwt")                       # RFC 9068
         self.assertEqual(claims["iss"], meta["issuer"])
-        self.assertEqual(claims["aud"], "urn:bap:gateway")              # RFC 8707
+        self.assertEqual(claims["aud"], AUDIENCE)           # RFC 8707
         self.assertGreater(claims["exp"], time.time())
         self.assertEqual(claims["cnf"]["jkt"], jwk_thumbprint(public_jwk(self.key_for(token))))  # RFC 9449
         self.assertEqual(claims["sub"], "alice@corp.test")              # the user the agent acts for

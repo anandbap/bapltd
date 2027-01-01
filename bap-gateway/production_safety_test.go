@@ -12,24 +12,36 @@ import (
 )
 
 func TestProductionGatewayRefusesPlainHTTP(t *testing.T) {
-	if _, err := gatewayStartupTransport("", "", "", "", "urn:test:g1", "https://gw.test"); err == nil {
+	if _, err := gatewayStartupTransport("", "", "", "", "urn:test:g1", "https://gw.test", false); err == nil {
 		t.Fatal("plaintext wildcard listener accepted")
 	}
-	if _, err := gatewayStartupTransport("", "", "", "127.0.0.1", "urn:test:g1", "http://127.0.0.1"); err != nil {
+	if _, err := gatewayStartupTransport("", "", "", "127.0.0.1", "urn:test:g1", "http://127.0.0.1", false); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDevelopmentGatewayRelaxesOnlyTLS(t *testing.T) {
+	if _, err := gatewayStartupTransport("", "", "", "", "urn:test:g1", "http://gateway:8081", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gatewayStartupTransport("", "", "", "", defaultAudience, "http://gateway:8081", true); err == nil {
+		t.Fatal("development mode accepted the shared audience")
+	}
+	if _, err := gatewayStartupTransport("", "", "", "", "urn:test:g1", "", true); err == nil {
+		t.Fatal("development mode accepted a missing public URL")
 	}
 }
 
 func TestProductionGatewayRefusesDefaultAudience(t *testing.T) {
 	for _, audience := range []string{"", defaultAudience} {
-		if _, err := gatewayStartupTransport("", "cert", "key", "", audience, "https://gw.test"); err == nil {
+		if _, err := gatewayStartupTransport("", "cert", "key", "", audience, "https://gw.test", false); err == nil {
 			t.Errorf("accepted audience %q", audience)
 		}
 	}
 }
 
 func TestProductionGatewayRefusesMissingPublicURL(t *testing.T) {
-	if _, err := gatewayStartupTransport("", "cert", "key", "", "urn:test:g1", ""); err == nil {
+	if _, err := gatewayStartupTransport("", "cert", "key", "", "urn:test:g1", "", false); err == nil {
 		t.Fatal("accepted missing public URL")
 	}
 }

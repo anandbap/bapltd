@@ -75,9 +75,15 @@ func main() {
 	tlsutil.ApplyTransport(tlsClient, mode)
 	transport.TLSClientConfig = tlsClient
 
+	// Private keys are kept outside any project folder: the control plane's pair, else our own.
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if *certPath == "" {
-		*certPath = firstExisting("controlplane-cert.pem", "../controlplane-cert.pem", "../../controlplane-cert.pem")
-		*keyPath = firstExisting("controlplane-key.pem", "../controlplane-key.pem", "../../controlplane-key.pem")
+		private := filepath.Join(configDir, "bap", "controlplane", "private")
+		*certPath = firstExisting(filepath.Join(private, "controlplane-cert.pem"))
+		*keyPath = firstExisting(filepath.Join(private, "controlplane-key.pem"))
 	}
 	if *certPath == "" || *keyPath == "" {
 		cert, certPEM, keyPEM, err := tlsutil.GenerateSelfSignedCert([]string{"localhost", "127.0.0.1", "::1"}, 365*24*time.Hour)
@@ -85,7 +91,11 @@ func main() {
 			log.Fatal(err)
 		}
 		_ = cert
-		*certPath, *keyPath = "dashboard-cert.pem", "dashboard-key.pem"
+		dir := filepath.Join(configDir, "bap", "dashboard")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			log.Fatal(err)
+		}
+		*certPath, *keyPath = filepath.Join(dir, "dashboard-cert.pem"), filepath.Join(dir, "dashboard-key.pem")
 		if err := tlsutil.SaveCertAndKey(*certPath, *keyPath, certPEM, keyPEM); err != nil {
 			log.Fatal(err)
 		}

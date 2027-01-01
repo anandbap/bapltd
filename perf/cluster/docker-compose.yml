@@ -27,6 +27,7 @@ x-node: &node
     BAP_SECRET_KEY: ${CLUSTER_SECRET}
     BAP_ADMIN_TOKEN: ${CLUSTER_ADMIN_TOKEN}
     BAP_GATEWAY_TOKEN: ${CLUSTER_GATEWAY_TOKEN}
+    BAP_GRANT_AUDIENCE: urn:bap:cluster-gateway
     BAP_POLICY_SIGNING_SEED: ${CLUSTER_POLICY_SEED}
     BAP_WORKLOAD_ISSUER_KEY: ${CLUSTER_WORKLOAD_KEY}
     BAP_STATE_DIR: /tmp/state
@@ -97,8 +98,8 @@ services:
     image: bap-cluster:local
     pull_policy: never
     command: >
-      bapgateway -port 8081 -controlplane ${CLUSTER_GATEWAY_CP:-http://lb:8080} -consume=true
-      -apis /perf/apis.json -public-url http://gateway:8081
+      bapgateway -mode dev -port 8081 -controlplane ${CLUSTER_GATEWAY_CP:-http://lb:8080} -consume=true
+      -apis /perf/apis.json -public-url http://gateway:8081 -audience urn:bap:cluster-gateway
     volumes:
       - ../../packaging/pypi-server/bap_ltd_server/perf/apis.json:/perf/apis.json:ro
     environment:
@@ -119,6 +120,7 @@ services:
     environment:
       BAP_ADMIN_TOKEN: ${CLUSTER_ADMIN_TOKEN}
       BAP_GATEWAY_TOKEN: ${CLUSTER_GATEWAY_TOKEN}
+      BAP_GRANT_AUDIENCE: urn:bap:cluster-gateway
       BAP_NODES: http://cp1:8080,http://cp2:8080,http://cp3:8080
       BAP_LB: http://lb:8080
       BAP_ISSUER_URL: ${CLUSTER_ISSUER:-http://lb:8080}

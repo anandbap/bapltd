@@ -2148,29 +2148,3 @@ func EnsureEnrolledOrAutoFix() error {
 	}
 	return nil
 }
-
-// resolveAdminToken looks for a local admin token in .bap-admin-token or environment.
-func resolveAdminToken() string {
-	if tok := strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")); tok != "" {
-		return tok
-	}
-	for _, p := range []string{".bap-admin-token", filepath.Join("..", ".bap-admin-token")} {
-		if data, err := os.ReadFile(p); err == nil {
-			t := strings.TrimSpace(string(data))
-			if len(t) >= 8 {
-				return t
-			}
-		}
-	}
-	if home, err := state.ProfileHome(); err == nil && home != "" {
-		for _, p := range []string{filepath.Join(home, ".bap-admin-token"), filepath.Join(home, ".ltd", ".bap-admin-token")} {
-			if data, err := os.ReadFile(p); err == nil {
-				t := strings.TrimSpace(string(data))
-				if len(t) >= 8 {
-					return t
-				}
-			}
-		}
-	}
-	return ""
-}

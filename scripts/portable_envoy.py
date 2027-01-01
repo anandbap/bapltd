@@ -3,6 +3,7 @@
 start, demo and stop are Envoy and need Docker or Podman. gateway uses the sandbox's own gateway.
 Both demos need the Python package `cryptography`.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -23,6 +24,17 @@ RECORDS = "/api/v1/financial-records"
 
 def read_token(root, name):
     with open(os.path.join(root, "server", name), encoding="utf-8") as stream:
+        return stream.read().strip()
+
+
+def read_admin_token(root):
+    """The portable server keeps its admin token outside the folder, named after the folder (as enroll.py reads it)."""
+    config = (os.environ["APPDATA"] if os.name == "nt" else
+              os.path.expanduser("~/Library/Application Support") if sys.platform == "darwin" else
+              os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"))
+    instance = hashlib.sha256(os.path.join(os.path.abspath(root), "server").encode()).hexdigest()
+    with open(os.path.join(config, "bap", "controlplane", "portable-" + instance, ".bap-admin-token"),
+              encoding="utf-8") as stream:
         return stream.read().strip()
 
 
@@ -77,14 +89,14 @@ def stop(root):
 
 
 def demo(root):
-    three_calls(SERVER, read_token(root, ".bap-admin-token"), ENVOY, "GET")
+    three_calls(SERVER, read_admin_token(root), ENVOY, "GET")
 
 
 def gateway_demo(root):
     if not answers(GATEWAY + "/health"):
         sys.exit("The sandbox gateway is not running. Run start-gateway first.")
     # The gateway names the operation itself.
-    three_calls(SERVER, read_token(root, ".bap-admin-token"), GATEWAY, "financial.records.read")
+    three_calls(SERVER, read_admin_token(root), GATEWAY, "financial.records.read")
 
 
 def three_calls(server, admin_token, front, action):

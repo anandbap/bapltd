@@ -34,6 +34,40 @@ func TestPinningRefusesMissingManifestWhenEnrolled(t *testing.T) {
 	}
 }
 
+func TestPinningAllowsEnrolmentBaseline(t *testing.T) {
+	enrolledPinFixture(t)
+	if err := ensurePinBaseline(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkContentPinning(&execContext{source: "codex"}, ""); err != nil {
+		t.Fatalf("enrolled machine with a recorded baseline was refused: %v", err)
+	}
+	if err := os.Remove(pinning.DefaultManifestPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkContentPinning(&execContext{source: "codex"}, ""); err == nil {
+		t.Fatal("accepted a removed baseline")
+	}
+}
+
+func TestPinScanWithNothingToPinRecordsBaseline(t *testing.T) {
+	enrolledPinFixture(t)
+	if err := runPinScan([]string{"--dir", t.TempDir()}, pinning.DefaultManifestPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkContentPinning(&execContext{source: "codex"}, ""); err != nil {
+		t.Fatalf("refused after a scan with nothing to pin: %v", err)
+	}
+}
+
+func TestPinningDoesNotBlockInAuditMode(t *testing.T) {
+	enrolledPinFixture(t)
+	ec := &execContext{source: "codex", enforcementMode: "audit", requirePins: true}
+	if !ec.verifyContentPins("") {
+		t.Fatal("audit mode blocked a pin refusal")
+	}
+}
+
 func TestPinningRefusesOtherAgentsSkill(t *testing.T) {
 	enrolledPinFixture(t)
 	if err := os.WriteFile("skill.md", []byte("private"), 0600); err != nil {

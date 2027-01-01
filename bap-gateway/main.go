@@ -167,6 +167,7 @@ Available Commands:
 Common Flags for 'start' / 'serve':
   --port <p>           Port for Gateway PEP server (default: 9090 or $BAP_GATEWAY_PORT)
   --host <ip>          Bind address. Plain HTTP requires 127.0.0.1 or ::1
+  --mode <prod|dev>    prod (default); dev allows plain HTTP beyond loopback, for local containers
   --demo               Enable sample financial and core banking routes
   --detach, -d         Run as detached background process
   --controlplane <url> BAP Control Plane base URL (default: http://localhost:8080)
@@ -271,14 +272,17 @@ func main() {
 	}
 }
 
-func gatewayStartupTransport(mode, cert, key, host, audience, publicURL string) (string, error) {
+// gatewayStartupTransport refuses an unsafe start. Development mode relaxes only the need for TLS,
+// for a network of containers; it still needs an audience of its own and a public URL.
+func gatewayStartupTransport(mode, cert, key, host, audience, publicURL string, dev bool) (string, error) {
 	origin, err := url.Parse(strings.TrimSpace(publicURL))
 	local := net.ParseIP(host).IsLoopback()
 	if strings.TrimSpace(audience) == "" || strings.TrimSpace(audience) == defaultAudience ||
 		err != nil || origin.Hostname() == "" || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" ||
-		(origin.Path != "" && origin.Path != "/") || (!local && cert == "") ||
-		(origin.Scheme != "https" && !(local && origin.Scheme == "http" && (net.ParseIP(origin.Hostname()).IsLoopback() || origin.Hostname() == "localhost"))) {
-		return "", errors.New("set a unique --audience, --public-url and --tls-cert with --tls-key (plain HTTP requires --host 127.0.0.1 or ::1)")
+		(origin.Path != "" && origin.Path != "/") || (origin.Scheme != "https" && origin.Scheme != "http") ||
+		(!dev && !local && cert == "") ||
+		(!dev && origin.Scheme == "http" && !(local && (net.ParseIP(origin.Hostname()).IsLoopback() || origin.Hostname() == "localhost"))) {
+		return "", errors.New("set a unique --audience, --public-url and --tls-cert with --tls-key (plain HTTP requires --host 127.0.0.1 or ::1, or --mode dev)")
 	}
 	if (cert == "") != (key == "") {
 		return "", errors.New("both --tls-cert and --tls-key are required")
@@ -301,6 +305,7 @@ func registerGatewayDemoRoutes(mux *http.ServeMux, cfg GatewayConfig) {
 func runStart(args []string) {
 	defaultCP, defaultPort := resolveConfig()
 	fs := flag.NewFlagSet("bapgateway start", flag.ExitOnError)
+	mode := fs.String("mode", "prod", "prod (default) or dev; dev allows plain HTTP beyond loopback")
 	host := fs.String("host", listenHost, "Listener IP (plain HTTP requires loopback)")
 	demo := fs.Bool("demo", false, "Enable demo financial and banking routes")
 	port := fs.Int("port", defaultPort, "Port for BAP Gateway PEP HTTP server")
@@ -335,7 +340,14 @@ func runStart(args []string) {
 	if *host != "" && net.ParseIP(*host) == nil {
 		log.Fatal("--host must be an IP address")
 	}
-	transport, err := gatewayStartupTransport(*transportFlag, *tlsCert, *tlsKey, *host, *audience, *publicURL)
+	dev := *mode == "dev"
+	if !dev && *mode != "prod" {
+		log.Fatalf("[bap-gateway] --mode must be prod or dev, not %q", *mode)
+	}
+	if dev {
+		log.Print("[bap-gateway] WARNING: development mode allows plain HTTP on the network. Never expose it to a network you do not control")
+	}
+	transport, err := gatewayStartupTransport(*transportFlag, *tlsCert, *tlsKey, *host, *audience, *publicURL, dev)
 	if err != nil {
 		log.Fatalf("[bap-gateway] %v", err)
 	}

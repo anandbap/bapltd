@@ -744,11 +744,12 @@ func generateExecutionReceipt(ec *execContext, result string, exitCode int) *typ
 			}
 		}
 	}
-	if len(pBytes) == 0 {
-		pBytes = []byte("permit(principal, action, resource);")
+	// A receipt must not name a policy that was never read.
+	policyHash = "sha256:unavailable"
+	if len(pBytes) > 0 {
+		ph := sha256.Sum256(pBytes)
+		policyHash = fmt.Sprintf("sha256:%x", ph[:16])
 	}
-	ph := sha256.Sum256(pBytes)
-	policyHash = fmt.Sprintf("sha256:%x", ph[:16])
 
 	uID, _, spiffeID := resolveLocalIdentity()
 	identity := spiffeID
@@ -1380,20 +1381,7 @@ func RunExec(args []string) {
 
 	cmdArgs := fs.Args()
 	ec.requirePins = epCfg.Locked || epCfg.ConfigSource == "workstation_enrollment" || pinsRequired()
-	verifyContent := func() bool {
-		hash, err := checkContentPinning(ec, *skillFlag)
-		ec.contentHash = hash
-		if err == nil {
-			return true
-		}
-		reason := fmt.Sprintf("HashMismatchError: %v", err)
-		if !ec.requirePins && authz.IsShadowMode(ec.enforcementMode) {
-			ec.recordShadow(reason)
-			return true
-		}
-		ec.exit(types.ExecResponse{Allowed: false, Reason: reason, Mode: ec.enforcementMode}, 1)
-		return false
-	}
+	verifyContent := func() bool { return ec.verifyContentPins(*skillFlag) }
 	var fullCommand string
 
 	if *cmdB64Flag != "" {
@@ -2272,6 +2260,22 @@ func syncRevocationsFast(serverURL, policyPath string) {
 	_ = writeRevocationCache(statePath, data, targets)
 }
 
+// verifyContentPins reports whether the call may go on. Audit mode records the refusal and goes on.
+func (ec *execContext) verifyContentPins(skill string) bool {
+	hash, err := checkContentPinning(ec, skill)
+	ec.contentHash = hash
+	if err == nil {
+		return true
+	}
+	reason := fmt.Sprintf("HashMismatchError: %v", err)
+	if authz.IsShadowMode(ec.enforcementMode) {
+		ec.recordShadow(reason)
+		return true
+	}
+	ec.exit(types.ExecResponse{Allowed: false, Reason: reason, Mode: ec.enforcementMode}, 1)
+	return false
+}
+
 func pinsRequired() bool {
 	// A damaged enrollment record must not turn an enrolled host into a fresh install.
 	_, err := os.Lstat(state.CredentialsPath())
@@ -2293,7 +2297,7 @@ func checkContentPinning(ec *execContext, skillName string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot read pin manifest: %w", err)
 	}
-	if manifest == nil || len(manifest.Assets) == 0 {
+	if manifest == nil || (len(manifest.Assets) == 0 && !manifest.EmptyBaseline) {
 		return "", fmt.Errorf("missing or empty pin manifest %s", manifestPath)
 	}
 	if manifest.Version != 1 {

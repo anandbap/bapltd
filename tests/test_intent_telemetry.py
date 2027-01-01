@@ -47,14 +47,9 @@ def get_control_plane_url() -> str:
 def read_admin_token() -> str:
     if os.getenv("BAP_TEST_REMOTE_CP") != "1":
         return "intent-telemetry-test-token"
-    token_file = os.path.join(WORKSPACE_ROOT, ".bap-admin-token")
-    if os.path.isfile(token_file):
-        try:
-            with open(token_file, "r", encoding="utf-8") as f:
-                return f.read().strip()
-        except Exception:
-            pass
-    return os.getenv("BAP_ADMIN_TOKEN", "")
+    sys.path.insert(0, os.path.join(WORKSPACE_ROOT, "scripts"))
+    from admin_token import read_admin_token as saved_token
+    return saved_token()
 
 
 class TestIntentTelemetry(unittest.TestCase):

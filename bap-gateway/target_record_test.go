@@ -77,11 +77,19 @@ func TestEgressLogsAndAuditLeaveSecretsOut(t *testing.T) {
 		if w.Code != tc.status {
 			t.Fatalf("%s: status %d, want %d: %s", tc.name, w.Code, tc.status, w.Body.String())
 		}
+		// A dispatched call is recorded twice, before and after, and the two may arrive in either order.
+		want := 1
+		if tc.status == http.StatusOK {
+			want = 2
+		}
 		var event string
-		select {
-		case event = <-events:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: no audit event", tc.name)
+		for range want {
+			select {
+			case one := <-events:
+				event += one
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s: no audit event", tc.name)
+			}
 		}
 		for sink, text := range map[string]string{"log": logged.String(), "audit event": event} {
 			for _, secret := range targetSecrets {

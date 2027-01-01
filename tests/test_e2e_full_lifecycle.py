@@ -24,6 +24,9 @@ import unittest
 import urllib.error
 import urllib.request
 
+from _presenter import host_proof_headers, new_presenter_key
+from session_owner import record_empty_pin_baseline
+
 
 # These exercise grant policy through the legacy host-key flow, which a production-mode control plane
 # now refuses by default. Opt in explicitly; identity behaviour is covered by scripts/identity_demo.py.
@@ -41,6 +44,7 @@ CP_URL = f"http://127.0.0.1:{CP_PORT}"
 
 ADMIN_ONLY_PATHS = (
     "/api/v1/audit/export",
+    "/api/v1/policies/cedar/validate",
 )
 
 
@@ -67,7 +71,7 @@ def http_req(url, method="GET", data=None, headers=None, retries=2):
             body_bytes = data
 
     for attempt in range(retries):
-        req = urllib.request.Request(url, data=body_bytes, headers=hdrs, method=method)
+        req = urllib.request.Request(url, data=body_bytes, headers=host_proof_headers(method, url, hdrs), method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 raw = resp.read()
@@ -110,6 +114,8 @@ class TestE2EFullMissionLifecycle(unittest.TestCase):
             os.path.expanduser("~/.bapstate/policy"),
         ) if not os.path.exists(p)]
         cls.tmp_dir = tempfile.mkdtemp(prefix="bap_e2e_")
+        # Syncing the server's policy makes this a managed machine, which must have a pin record.
+        record_empty_pin_baseline(os.environ["BAP_STATE_DIR"])
         cls._prev_zsp = os.environ.get("BAP_ZSP")
         os.environ["BAP_ZSP"] = "off"
         db_path = os.path.join(cls.tmp_dir, "e2e-lifecycle.db")
@@ -202,7 +208,7 @@ class TestE2EFullMissionLifecycle(unittest.TestCase):
             "agent_name": "E2EFinancialReconciler",
             "hostname": "workstation-alice",
             "binary_hash": self.binary_hash,
-            "public_key": "e2e-ed25519-public-key-sample",
+            "public_key": new_presenter_key()[1],
             "spiffe_id": f"spiffe://bap.internal/agent/{TestE2EFullMissionLifecycle.agent_id}",
         }
         status, reg_resp, _ = http_req(
@@ -475,7 +481,7 @@ when {
         fake_token = "ghp_77776666555544443333222211110000aaaa"
         cmd_redact = f'"{BAPEDGE_BIN}" exec --server {CP_URL} --source e2e-agent --session-id {session_id} --json "echo Secret: {fake_token}"'
         proc_redact = subprocess.run(cmd_redact, shell=True, capture_output=True, text=True, cwd=WORKSPACE_ROOT)
-        self.assertEqual(proc_redact.returncode, 0)
+        self.assertEqual(proc_redact.returncode, 0, proc_redact.stdout + proc_redact.stderr)
         res_redact = json.loads(proc_redact.stdout)
         self.assertIn("[BAP_REDACTED_GITHUB_TOKEN]", res_redact.get("output", ""))
         self.assertNotIn(fake_token, res_redact.get("output", ""))
@@ -487,7 +493,7 @@ when {
         # 1. Verify process tree ancestry in execution receipt
         cmd_proc = f'"{BAPEDGE_BIN}" exec --server {CP_URL} --source e2e-agent --session-id {session_id} --json "git --version"'
         proc_proc = subprocess.run(cmd_proc, shell=True, capture_output=True, text=True, cwd=WORKSPACE_ROOT)
-        self.assertEqual(proc_proc.returncode, 0)
+        self.assertEqual(proc_proc.returncode, 0, proc_proc.stdout + proc_proc.stderr)
         res_proc = json.loads(proc_proc.stdout)
         receipt = res_proc.get("receipt", {})
         self.assertIsNotNone(receipt)

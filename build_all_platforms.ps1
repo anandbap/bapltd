@@ -7,7 +7,7 @@ param(
     [switch]$Archive = $true,
     [switch]$ForceRegenCerts = $false,
     [string]$Domain = "a.b.com",
-    [string]$Version = "v1.16.4",
+    [string]$Version = "v1.16.6",
     [string]$AllowDevOverrides = "false"  # distributions never include dev-override; pass "true" explicitly for a local developer build
 )
 
@@ -242,8 +242,6 @@ foreach ($p in $platforms) {
     if (Test-Path (Join-Path $rootDir "inspector.html")) { Safe-CopyItem (Join-Path $rootDir "inspector.html") (Join-Path $cpDir "inspector.html") -Force }
     if (Test-Path (Join-Path $rootDir "inspector_v2.html")) { Safe-CopyItem (Join-Path $rootDir "inspector_v2.html") (Join-Path $cpDir "inspector_v2.html") -Force }
     Safe-CopyItem (Join-Path $rootDir "bap-config.json") (Join-Path $cpDir "bap-config.json") -Force
-    if (Test-Path (Join-Path $rootDir "controlplane-cert.pem")) { Safe-CopyItem (Join-Path $rootDir "controlplane-cert.pem") (Join-Path $cpDir "controlplane-cert.pem") -Force }
-    if (Test-Path (Join-Path $rootDir "controlplane-key.pem")) { Safe-CopyItem (Join-Path $rootDir "controlplane-key.pem") (Join-Path $cpDir "controlplane-key.pem") -Force }
     if (Test-Path (Join-Path $rootDir "bap-root-ca.crt")) { Safe-CopyItem (Join-Path $rootDir "bap-root-ca.crt") (Join-Path $cpDir "bap-root-ca.crt") -Force }
 
     if ($p.OS -eq "windows") {
@@ -304,8 +302,6 @@ Persistence:
     Safe-CopyItem (Join-Path $platformDir "bapdashboard$($p.Ext)") (Join-Path $dashDir "bapdashboard$($p.Ext)") -Force
     if (Test-Path (Join-Path $rootDir "inspector.html")) { Safe-CopyItem (Join-Path $rootDir "inspector.html") (Join-Path $dashDir "inspector.html") -Force }
     if (Test-Path (Join-Path $rootDir "inspector_v2.html")) { Safe-CopyItem (Join-Path $rootDir "inspector_v2.html") (Join-Path $dashDir "inspector_v2.html") -Force }
-    if (Test-Path (Join-Path $rootDir "controlplane-cert.pem")) { Safe-CopyItem (Join-Path $rootDir "controlplane-cert.pem") (Join-Path $dashDir "controlplane-cert.pem") -Force }
-    if (Test-Path (Join-Path $rootDir "controlplane-key.pem")) { Safe-CopyItem (Join-Path $rootDir "controlplane-key.pem") (Join-Path $dashDir "controlplane-key.pem") -Force }
     if (Test-Path (Join-Path $rootDir "bap-root-ca.crt")) { Safe-CopyItem (Join-Path $rootDir "bap-root-ca.crt") (Join-Path $dashDir "bap-root-ca.crt") -Force }
     if ($p.OS -eq "windows") {
         Set-Content -Path (Join-Path $dashDir "start_dashboard.bat") -Encoding ASCII -Value '@echo off

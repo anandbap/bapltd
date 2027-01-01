@@ -78,7 +78,7 @@ The demo shows three calls through Envoy:
 ## Files
 
 * `.bapstate` - the client's settings, keys and audit log.
-* `server` - the server's database, keys, `.bap-admin-token` and `.bap-gateway-token`. Treat both as secrets.
+* `server` - the server's database and `.bap-gateway-token`. Treat them as secrets. The server's admin token and keys are kept outside this folder, in `bap/controlplane/portable-<hash>` under your OS configuration directory.
 
 ## Good to know
 

@@ -125,6 +125,22 @@ func TestChildPermitCannotExceedParent(t *testing.T) {
 	}
 }
 
+// The store copies the parent to make a child, so both carry the same grant ID.
+func TestChildSharingParentGrantIDFollowsParent(t *testing.T) {
+	dir, e, parent, child := permitPair(t)
+	child.GrantID = parent.GrantID
+	child.AuthoritySignature = e.signGrant(child)
+	if err := checkStoredPermit(t, dir, child); err != nil {
+		t.Fatalf("valid child refused: %v", err)
+	}
+	if _, err := RevokeSessionZSPGrants(dir, parent.SessionID, parent.GrantID); err != nil {
+		t.Fatal(err)
+	}
+	if checkStoredPermit(t, dir, child) == nil {
+		t.Fatal("child survived parent revocation")
+	}
+}
+
 func TestRevokedParentStopsChild(t *testing.T) {
 	dir, _, parent, child := permitPair(t)
 	if err := checkStoredPermit(t, dir, child); err != nil {

@@ -10,7 +10,9 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -232,8 +234,20 @@ func (s *Server) prepareGrantRules(fresh bool, now time.Time) error {
 		}
 		log.Print("New installation: grant rules are enforced. Add rules and approve agents on the /agents page")
 	}
+	// The way in for an installation that predates enforced rules: production will not start with
+	// them off, so its console cannot be used to turn them on.
+	if on, _ := strconv.ParseBool(os.Getenv("BAP_ENFORCE_GRANT_RULES")); on {
+		rules := s.policyStore.GrantRules()
+		if !rules.Enforce {
+			rules.Enforce = true
+			if _, err := s.policyStore.SetGrantRules(rules); err != nil {
+				return err
+			}
+			log.Print("Grant rules are now enforced (BAP_ENFORCE_GRANT_RULES): only operations a rule allows are granted")
+		}
+	}
 	if !s.policyStore.GrantDecider().Enforced() && !s.rulesOffAllowed(now) {
-		return fmt.Errorf("production requires enforced grant rules or a valid signed, dated admin exception")
+		return fmt.Errorf("production requires enforced grant rules: set BAP_ENFORCE_GRANT_RULES=true, or supply a signed, dated exception (bapcontrolplane rules-exception)")
 	}
 	return nil
 }

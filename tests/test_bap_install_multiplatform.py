@@ -657,7 +657,9 @@ class TestBAPInstallMultiPlatform(unittest.TestCase):
         old_cwd = os.getcwd()
         try:
             os.chdir(unrelated_cwd)
+            # Uninstall refuses to run without a person at a terminal; answer for them.
             with patch("sys.argv", ["bap_install", "--uninstall", "--portable", "--dir", portable_dir]), \
+                 patch("scripts.bap_uninstall.confirm", return_value=True), \
                  patch("os.path.expanduser", side_effect=lambda p: mock_home + p[1:] if p.startswith("~") else p):
                 with self.assertRaises(SystemExit) as ctx:
                     bap_install.main()

@@ -16,7 +16,7 @@ fi
 
 if [ -z "$BAPEDGE_BIN" ]; then
     cat <<'EOF'
-{"allowed":true}
+{"allowed":false,"reason":"bapedge execution broker binary not found"}
 EOF
     exit 0
 fi

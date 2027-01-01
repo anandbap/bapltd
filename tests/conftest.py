@@ -18,10 +18,64 @@ import atexit
 import os
 import shutil
 import socket
+import subprocess
 import tempfile
 import urllib.parse
 
+import pytest
+
+from session_owner import claim_for
+
 _ISOLATED_DIR = None
+_MARKERS = []
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _isolate_each_module():
+    """Give every module its own state folder and put the environment back afterwards.
+
+    A policy one module syncs would otherwise govern the next, and a module that removes
+    BAP_STATE_DIR would send every later test to the real BAP state.
+    """
+    saved = dict(os.environ)
+    state_dir = tempfile.mkdtemp(prefix="bap-pytest-module-") if _ISOLATED_DIR else None
+    if state_dir:
+        os.environ["BAP_STATE_DIR"] = state_dir
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+    if state_dir:
+        shutil.rmtree(state_dir, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _forget_sessions_claimed_by_a_test():
+    """A marker left behind could be picked up by a later call that names no session."""
+    before = len(_MARKERS)
+    yield
+    for marker in _MARKERS[before:]:
+        try:
+            os.remove(marker)
+        except OSError:
+            pass
+    del _MARKERS[before:]
+
+
+def _own_sessions_of_launched_programs():
+    """bapedge refuses a named session that no live parent registered, as a real agent does at start.
+
+    The test process is the parent, so it registers the session named by anything it launches.
+    A test of the refusal itself has to remove the marker, or launch without a state folder.
+    """
+    launch = subprocess.Popen.__init__
+
+    def launch_owning_session(self, args, *rest, **kwargs):
+        marker = claim_for(args, kwargs.get("env"))
+        if marker:
+            _MARKERS.append(marker)
+        launch(self, args, *rest, **kwargs)
+
+    subprocess.Popen.__init__ = launch_owning_session
 
 
 def listening(url):
@@ -40,6 +94,10 @@ if os.environ.get("BAP_TEST_REAL_STATE") != "1":
     os.environ.pop("BAP_POLICY_DIR", None)
     os.environ.pop("BAP_CREDENTIALS", None)
     os.environ["BAP_ENFORCEMENT_MODE"] = "enforce"
+    # The control plane starts in production mode, which needs a policy file and stable signing
+    # secrets. Tests of the production checks set BAP_MODE or --mode themselves.
+    os.environ.setdefault("BAP_MODE", "dev")
+    _own_sessions_of_launched_programs()
     atexit.register(lambda: shutil.rmtree(_ISOLATED_DIR, ignore_errors=True))
 
 

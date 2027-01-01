@@ -2628,9 +2628,12 @@ def write_portable_files(target_dir: str):
             return f"{script}.cmd", f'@"%~dp0{program}.exe" {arguments}\n'
         return f"{script}.sh", f'#!/bin/sh\nexec "$(dirname "$0")/{program}" {arguments}\n'
 
+    # The installed policy, wherever the script is started from: a server with none denies everything.
+    policy = '"%~dp0policy.cedar"' if sys.platform == "win32" else '"$(dirname "$0")/policy.cedar"'
     kept = [
         # A reinstall keeps the secrets, or what has already been signed stops verifying.
-        start_script("start-server", "bapcontrolplane", f"start --mode dev --secret {secrets.token_hex(32)}"),
+        start_script("start-server", "bapcontrolplane",
+                     f"start --mode dev --policy {policy} --secret {secrets.token_hex(32)}"),
         start_script("start-gateway", "bapgateway", f"start --demo --host 127.0.0.1 --audience {PORTABLE_GATEWAY} --public-url {PORTABLE_GATEWAY} --secret {secrets.token_hex(32)}"),
         # Read by the server and the gateway; a script would be skipped on reinstall and never get it.
         (os.path.join("server", ".bap-gateway-token"), secrets.token_hex(32) + "\n"),
@@ -2786,8 +2789,11 @@ def main():
     parser.add_argument("--mode", choices=("enforce", "audit"), default="enforce", help="Enforcement mode written to the config. audit is only allowed with --portable (a sandbox install), so it can be tested without changing the global install")
     parser.add_argument("--non-interactive", action="store_true", help="Bypass interactive prompts and use defaults")
     parser.add_argument("--uninstall", action="store_true", help="Cleanly uninstall BAP binaries and restore original agent hooks")
+    parser.add_argument("--dry-run", action="store_true", help="With --uninstall: only list")
     parser.add_argument("--debug", action="store_true", help="Install diagnostic, profiling, and debugging scripts (bap review, watch_session, verify_sts, check_stale_copies, etc.)")
     args = parser.parse_args()
+    if args.dry_run and not args.uninstall:
+        parser.error("--dry-run only works with --uninstall")
 
     if args.mode == "audit" and not args.portable:
         print(f"{TermColor.RED}[!] --mode audit requires --portable --dir <path>: audit is for sandbox installs only, the global install stays enforce.{TermColor.RESET}")
@@ -2809,8 +2815,11 @@ def main():
     explicit_workspace = any(arg == "--workspace" or arg.startswith("--workspace=") for arg in sys.argv)
     if args.uninstall:
         uninstall_ws = args.workspace if (not args.portable or explicit_workspace) else None
-        uninstall(target_dir, uninstall_ws, portable=args.portable)
-        sys.exit(0)
+        try:
+            from .bap_uninstall import run
+        except ImportError:
+            from bap_uninstall import run
+        sys.exit(run(sys.modules[__name__], target_dir, uninstall_ws, args.portable, args.dry_run))
 
     if args.clean_workspace:
         clean_workspace_clutter(args.workspace)

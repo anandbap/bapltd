@@ -39,41 +39,38 @@ module.exports = async function bapPlugin(context) {
     startError = err;
   }
 
+  // OpenCode calls hooks by these flat names. A `tool` key would declare custom tools instead.
   return {
-    tool: {
-      execute: {
-        before: async (input, output) => {
-          if (startError) throw startError;
-          const toolName = input?.tool || input?.name || '';
-          const args = output?.args || input?.args || {};
-          const command = args?.command || args?.CommandLine || args?.cmd || '';
-          const filePath = args?.path || args?.file || args?.filePath || '';
+    'tool.execute.before': async (input, output) => {
+      if (startError) throw startError;
+      const toolName = input?.tool || input?.name || '';
+      const args = output?.args || input?.args || {};
+      const command = args?.command || args?.CommandLine || args?.cmd || '';
+      const filePath = args?.path || args?.file || args?.filePath || '';
 
-          // Intercept shell and file commands
-          const payload = JSON.stringify({
-            tool_name: toolName,
-            command: command,
-            file_path: filePath,
-            tool_input: args,
-            session_id: sessionId
-          });
+      // Intercept shell and file commands
+      const payload = JSON.stringify({
+        tool_name: toolName,
+        command: command,
+        file_path: filePath,
+        tool_input: args,
+        session_id: sessionId
+      });
 
-          requireApproval('PreToolUse', payload);
-        },
-        after: async (input, output) => {
-          const payload = JSON.stringify({
-            tool_name: input?.tool || input?.name || '',
-            tool_input: output?.args || input?.args || {},
-            session_id: sessionId
-          });
+      requireApproval('PreToolUse', payload);
+    },
+    'tool.execute.after': async (input, output) => {
+      const payload = JSON.stringify({
+        tool_name: input?.tool || input?.name || '',
+        tool_input: output?.args || input?.args || {},
+        session_id: sessionId
+      });
 
-          spawnSync(adapterPath, ['--client', 'opencode', '--event', 'PostToolUse'], {
-            input: payload,
-            encoding: 'utf8',
-            shell: isWindows
-          });
-        }
-      }
+      spawnSync(adapterPath, ['--client', 'opencode', '--event', 'PostToolUse'], {
+        input: payload,
+        encoding: 'utf8',
+        shell: isWindows
+      });
     }
   };
 };

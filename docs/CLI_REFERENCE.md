@@ -810,7 +810,8 @@ bapgateway import-openapi -url URL -token-env VAR [-name NAME] [-out apis.json] 
 | Flag | Default | Description |
 |---|---|---|
 | `--port <p>` | `9090` / `$BAP_GATEWAY_PORT` | Port for Gateway PEP server. |
-| `--host <ip>` | All interfaces | Plain HTTP requires a loopback IP. Other listeners need `--tls-cert` and `--tls-key`. |
+| `--mode prod\|dev` | `prod` | `dev` relaxes only the TLS rules, for container networks on a test machine: plain HTTP on any listener and public URL. Audience and public URL are still required. |
+| `--host <ip>` | All interfaces | In `prod`, plain HTTP requires a loopback IP. Other listeners need `--tls-cert` and `--tls-key`. |
 | `--audience <id>` | `$BAP_GATEWAY_AUDIENCE` | Required and unique to the gateway. Set the same `BAP_GRANT_AUDIENCE` on the control plane. The shared default is refused. |
 | `--public-url <origin>` | `$BAP_GATEWAY_PUBLIC_URL` | Required. Use HTTPS except for local loopback HTTP. |
 | `--demo` | Off | Mount the sample finance and banking handlers. |
@@ -820,6 +821,8 @@ bapgateway import-openapi -url URL -token-env VAR [-name NAME] [-out apis.json] 
 | `--secret <key>` | *(empty)* | HMAC secret key for offline JWT verification. |
 | `--consume` | `true` | Atomically consume single-use task grants via control plane on egress. With `false`, each gateway process accepts a grant once. |
 | `--apis <file>` | `$BAP_GATEWAY_APIS` | JSON file of APIs to protect: backend URL, the env var holding its token, and which method and path patterns are which action. Unmatched requests are refused. Cannot be combined with `--backend-url`. See [AGENT_API_ACCESS.md](AGENT_API_ACCESS.md). |
+
+The control plane keeps its admin token (`.bap-admin-token`), policy signing key and TLS pair in `bap/controlplane/private` under the OS configuration directory (`%APPDATA%` on Windows), never in the working folder. To turn grant rules on for an existing production install, set `BAP_ENFORCE_GRANT_RULES=true`. To run with them off for a while, sign an exception with `bapcontrolplane rules-exception --key <file> --until <RFC3339>`.
 
 Set `BAP_GATEWAY_TOKEN` to the same value on the gateway and the control plane. Without it, or the administrator token, every grant consumption is refused.
 

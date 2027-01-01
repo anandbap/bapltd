@@ -163,7 +163,7 @@ STAGED_TOOLS = (
     "watch_session.ps1", "watch_session.bat", "watch_session.sh",
     "verify_sts_obo_exchange.py", "verify_sts.bat", "verify_sts.sh",
     "check_stale_copies.ps1", "check_stale_copies.bat", "check_stale_copies.sh",
-    "supervise_controlplane.ps1", "supervise_controlplane.sh",
+    "supervise_controlplane.ps1", "supervise_controlplane.sh", "bap_uninstall.py",
 )
 STAGED_LAUNCHERS = tuple(
     f"run_{agent}_bap.{ext}"

@@ -97,7 +97,9 @@ func TestWhichEvaluationsRecordTheirCaller(t *testing.T) {
 			t.Setenv("CLAUDE_CODE_SESSION_ID", session)
 			resp := f.runBroker(t, "", tc.args(f.root)...)
 			sid, recorded := liveAgentMarker(os.Getpid())
-			if recorded != tc.record || (recorded && sid != session) {
+			// Run from inside an agent, the broker names the session after the agent it sees.
+			wrongSession := recorded && sid != session && !(underAgent && strings.HasPrefix(sid, "observed-"))
+			if recorded != tc.record || wrongSession {
 				t.Fatalf("recorded = %v %q, want %v for %q, broker reason = %q", recorded, sid, tc.record, session, resp.Reason)
 			}
 		})

@@ -46,6 +46,8 @@ type PinManifest struct {
 	Version   int                    `json:"version"`
 	UpdatedAt time.Time              `json:"updated_at"`
 	Assets    map[string]PinnedAsset `json:"assets"`
+	// EmptyBaseline says that having no assets was recorded on purpose, at enrolment or by a scan.
+	EmptyBaseline bool `json:"empty_baseline,omitempty"`
 }
 
 // NewManifest initializes an empty pin manifest.

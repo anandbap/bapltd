@@ -46,6 +46,7 @@ Available Commands:
   status    Query status, health, port, uptime, and database metrics
   restart   Restart the running Central Control Plane instance
   enable    Initialize environment, admin tokens, and state stores
+  rules-exception  Sign a dated exception that lets production run with grant rules off
   policy    Show or change the permission toggles (show | set | preset | reset | suggest)
   serve     Run server in foreground (alias for 'start')
   version   Display semantic version, git commit, build date, and platform metadata (-v, --version, --json)
@@ -127,6 +128,8 @@ func main() {
 		runPolicy(args)
 	case "enable":
 		runEnable(args)
+	case "rules-exception":
+		runRulesException(args)
 	case "serve", "run":
 		runStart(args)
 	case "version", "-v", "--version":

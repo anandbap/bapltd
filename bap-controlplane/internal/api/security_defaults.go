@@ -24,6 +24,15 @@ func (s *Server) viewerOrWorkstation(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+const rulesExceptionPrefix = "bap:rules-off:v1:"
+
+// SignRulesException is the BAP_RULES_EXCEPTION value that lets production run with grant rules off
+// until the given time. The server accepts it only with the matching BAP_RULES_ADMIN_PUBLIC_KEY.
+func SignRulesException(key ed25519.PrivateKey, until time.Time) string {
+	payload := rulesExceptionPrefix + until.UTC().Format(time.RFC3339)
+	return payload + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(payload)))
+}
+
 // The trusted public key comes from service configuration, never from the exception.
 func rulesExceptionValid(now time.Time) bool {
 	pub, err := base64.StdEncoding.Strict().DecodeString(os.Getenv("BAP_RULES_ADMIN_PUBLIC_KEY"))
@@ -31,7 +40,7 @@ func rulesExceptionValid(now time.Time) bool {
 		return false
 	}
 	payload, encoded, ok := strings.Cut(os.Getenv("BAP_RULES_EXCEPTION"), ".")
-	date, hasPrefix := strings.CutPrefix(payload, "bap:rules-off:v1:")
+	date, hasPrefix := strings.CutPrefix(payload, rulesExceptionPrefix)
 	if !ok || !hasPrefix {
 		return false
 	}

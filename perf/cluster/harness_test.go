@@ -277,7 +277,7 @@ func (c cluster) request(t *testing.T, node string, ws workstation, uses int) (g
 		"grant_type":            {"urn:ietf:params:oauth:grant-type:token-exchange"},
 		"subject_token":         {ws.credential},
 		"subject_token_type":    {"urn:ietf:params:oauth:token-type:jwt"},
-		"resource":              {"urn:bap:gateway"},
+		"resource":              {"urn:bap:cluster-gateway"},
 		"authorization_details": {fmt.Sprintf(`[{"type":"urn:bap:operation:v1","actions":[%q],"identifier":%q,"limits":{"max_uses":%d}}]`, action, resource, uses)},
 		"session_id":            {g.session},
 	}

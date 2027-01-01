@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Passkey trial</title></head>
+<body>
+<h1>Passkey trial (throwaway)</h1>
+<p>Choose <b>Windows Hello</b> ("this device") if the browser offers somewhere else to save it.</p>
+<button id="go">Enroll a passkey</button>
+<pre id="out"></pre>
+<script>
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const out = text => document.getElementById("out").textContent += text + "\n";
+
+document.getElementById("go").onclick = async () => {
+  try {
+    const cred = await navigator.credentials.create({ publicKey: {
+      rp: { id: location.hostname, name: "BAP passkey trial" },
+      user: { id: crypto.getRandomValues(new Uint8Array(32)), name: "trial", displayName: "BAP trial" },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" },
+      timeout: 60000
+    }});
+    const saved = await fetch("/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      id: b64(cred.rawId),
+      publicKey: b64(cred.response.getPublicKey()),
+      rp: location.hostname,
+      origin: location.origin,
+      transports: cred.response.getTransports()
+    })});
+    if (!saved.ok) throw new Error(await saved.text());
+    out("Enrolled. Transports: " + cred.response.getTransports().join(", "));
+    out("Now run in a second terminal: go run . assert");
+  } catch (e) {
+    out("FAILED: " + e.name + ": " + e.message);
+  }
+};
+</script>
+</body>
+</html>

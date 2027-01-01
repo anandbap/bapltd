@@ -19,6 +19,9 @@ import urllib.request
 import hashlib
 import tempfile
 
+from _presenter import new_presenter_key, save_proof_key
+from session_owner import record_empty_pin_baseline
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BAPEDGE_BIN = os.path.join(REPO_ROOT, "dist", "windows-amd64", "bapedge.exe")
 BAPMCP_BIN = os.path.join(REPO_ROOT, "bapmcp.exe")
@@ -87,10 +90,15 @@ class TestMultiLayerDefense(unittest.TestCase):
         }, admin=True)
         with open(BAPEDGE_BIN, "rb") as binary:
             binary_hash = hashlib.sha256(binary.read()).hexdigest()
+        # A throwaway key: bapedge reads it from the fixture's state folder, which is removed afterwards.
+        key, public_key = new_presenter_key()
+        os.makedirs(cls.env["BAP_STATE_DIR"], exist_ok=True)
+        save_proof_key(key, os.path.join(cls.env["BAP_STATE_DIR"], "proof_key.json"))
+        record_empty_pin_baseline(cls.env["BAP_STATE_DIR"])
         enrollment = post("/api/v1/agents/register-edge", {
             "one_time_code": registration["one_time_code"], "instance_id": "multilayer-test-workstation",
             "agent_name": "Layer4Fixture", "hostname": "ci-fixture", "binary_hash": binary_hash,
-            "public_key": "multilayer-test-public-key",
+            "public_key": public_key,
         })
         with open(cls.env["BAP_CREDENTIALS"], "w", encoding="utf-8") as handle:
             json.dump({"server_url": cls.server_url, "session_token": enrollment["session_token"],

@@ -120,6 +120,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
         env_cp["BAP_ADMIN_TOKEN"] = TEST_ADMIN_TOKEN
         env_cp["BAP_GATEWAY_TOKEN"] = TEST_GATEWAY_TOKEN
         env_cp["BAP_ISSUER_URL"] = CP_URL
+        env_cp["BAP_GRANT_AUDIENCE"] = GW_URL
         cls.cp_proc = subprocess.Popen(
             [
                 CONTROL_PLANE_BIN,
@@ -158,6 +159,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
                 GATEWAY_BIN,
                 "-port", str(GW_PORT),
                 "-controlplane", CP_URL,
+                "-demo", "-host", "127.0.0.1", "-audience", GW_URL, "-public-url", GW_URL,
                 "-secret", TEST_SECRET,
                 "-consume=true",
             ],
