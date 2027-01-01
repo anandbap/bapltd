@@ -24,6 +24,7 @@ func TestEnforcementTierAPI(t *testing.T) {
 
 	// 1. Initial state must be Tier 1 Standard (StrictToolEnforcement = false)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/control/tier", nil)
+	req.Header.Set("Authorization", "Bearer admin-secret-test")
 	req.RemoteAddr = "127.0.0.1:1234"
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, req)
@@ -83,6 +84,7 @@ func TestEnforcementTierAPI(t *testing.T) {
 
 	// 4. Verify GET /api/v1/policy/tier reflects new state
 	getReq2 := httptest.NewRequest(http.MethodGet, "/api/v1/policy/tier", nil)
+	getReq2.Header.Set("Authorization", "Bearer admin-secret-test")
 	getReq2.RemoteAddr = "127.0.0.1:1234"
 	w2 := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w2, getReq2)

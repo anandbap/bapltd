@@ -362,7 +362,7 @@ def start_deployment(tmp, procs):
     cp_port, gw_port = g.free_port(), g.free_port()
     cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
     clean = {k: v for k, v in os.environ.items() if not k.upper().startswith("BAP_")}
-    env = {**clean, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN, "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN,
+    env = {**clean, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN, "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN,
            "BAP_TELEMETRY_TOKEN": g.TELEMETRY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
            "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
 
@@ -375,7 +375,7 @@ def start_deployment(tmp, procs):
     start("controlplane", cp, [os.path.join(bin_dir, "bapcontrolplane" + g.EXE), "-port", str(cp_port), "-mode", "dev",
                                "-secret", g.SECRET, "-admin-token", g.ADMIN_TOKEN, "-db", os.path.join(tmp, "cp.db")], env)
     # Only the gateway is given the orders API's credential.
-    start("gateway", gw, [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port), "-controlplane", cp,
+    start("gateway", gw, [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw, "-controlplane", cp,
                           "-consume=true", "-apis", apis_file], {**env, "ORDERS_API_TOKEN": cx.BACKEND_TOKEN})
 
     admin = {"X-BAP-Admin-Token": g.ADMIN_TOKEN}

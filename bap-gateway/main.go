@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,6 +28,7 @@ import (
 )
 
 type GatewayConfig struct {
+	Demo         bool
 	Port         int
 	ControlPlane string
 	// SecretKey is no longer used: the gateway issues no downstream credentials. It is
@@ -164,10 +166,12 @@ Available Commands:
 
 Common Flags for 'start' / 'serve':
   --port <p>           Port for Gateway PEP server (default: 9090 or $BAP_GATEWAY_PORT)
+  --host <ip>          Bind address. Plain HTTP requires 127.0.0.1 or ::1
+  --demo               Enable sample financial and core banking routes
   --detach, -d         Run as detached background process
   --controlplane <url> BAP Control Plane base URL (default: http://localhost:8080)
   --audience <uri>     This gateway's resource identifier; grants for another audience are refused
-                       (default: $BAP_GATEWAY_AUDIENCE or urn:bap:gateway)
+                       (required, or $BAP_GATEWAY_AUDIENCE, unique to this gateway)
   --issuer <url>       Trusted grant issuer (default: from <controlplane>/.well-known/oauth-authorization-server)
   --issuer-jwks <src>  File or URL of the issuer's keys (default: <controlplane>/.well-known/jwks.json)
   --public-url <url>   Scheme and host clients use, for DPoP checks behind a proxy
@@ -186,8 +190,7 @@ Environment:
   BAP_GATEWAY_TOKEN    Credential for grant consumption; set the same value on the control plane
 
 Examples:
-  bapgateway start --port 9090
-  bapgateway start --detach
+  bapgateway start --host 127.0.0.1 --port 9090 --audience urn:local:orders --public-url http://127.0.0.1:9090
   bapgateway status
   bapgateway stop
   bapgateway restart
@@ -268,9 +271,38 @@ func main() {
 	}
 }
 
+func gatewayStartupTransport(mode, cert, key, host, audience, publicURL string) (string, error) {
+	origin, err := url.Parse(strings.TrimSpace(publicURL))
+	local := net.ParseIP(host).IsLoopback()
+	if strings.TrimSpace(audience) == "" || strings.TrimSpace(audience) == defaultAudience ||
+		err != nil || origin.Hostname() == "" || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" ||
+		(origin.Path != "" && origin.Path != "/") || (!local && cert == "") ||
+		(origin.Scheme != "https" && !(local && origin.Scheme == "http" && (net.ParseIP(origin.Hostname()).IsLoopback() || origin.Hostname() == "localhost"))) {
+		return "", errors.New("set a unique --audience, --public-url and --tls-cert with --tls-key (plain HTTP requires --host 127.0.0.1 or ::1)")
+	}
+	if (cert == "") != (key == "") {
+		return "", errors.New("both --tls-cert and --tls-key are required")
+	}
+	transport, err := httptransport.ParseTransport(mode)
+	if err == nil {
+		err = httptransport.CheckTermination(transport, cert != "")
+	}
+	return transport, err
+}
+
+func registerGatewayDemoRoutes(mux *http.ServeMux, cfg GatewayConfig) {
+	if !cfg.Demo {
+		return
+	}
+	mux.HandleFunc("/api/v1/financial-records", pepGuard(cfg, handleFinancialRecords))
+	mux.HandleFunc("/api/v1/core-banking/", pepGuard(cfg, handleCoreBanking))
+}
+
 func runStart(args []string) {
 	defaultCP, defaultPort := resolveConfig()
 	fs := flag.NewFlagSet("bapgateway start", flag.ExitOnError)
+	host := fs.String("host", listenHost, "Listener IP (plain HTTP requires loopback)")
+	demo := fs.Bool("demo", false, "Enable demo financial and banking routes")
 	port := fs.Int("port", defaultPort, "Port for BAP Gateway PEP HTTP server")
 	detach := fs.Bool("detach", false, "Run as detached background process")
 	fs.BoolVar(detach, "d", false, "Run as detached background process (shorthand)")
@@ -300,13 +332,10 @@ func runStart(args []string) {
 	_ = fs.Parse(args)
 
 	// Checked before detaching, so that the refusal is seen on this terminal.
-	if (*tlsCert == "") != (*tlsKey == "") {
-		log.Fatal("[bap-gateway] both --tls-cert and --tls-key are required")
+	if *host != "" && net.ParseIP(*host) == nil {
+		log.Fatal("--host must be an IP address")
 	}
-	transport, err := httptransport.ParseTransport(*transportFlag)
-	if err == nil {
-		err = httptransport.CheckTermination(transport, *tlsCert != "")
-	}
+	transport, err := gatewayStartupTransport(*transportFlag, *tlsCert, *tlsKey, *host, *audience, *publicURL)
 	if err != nil {
 		log.Fatalf("[bap-gateway] %v", err)
 	}
@@ -350,6 +379,7 @@ func runStart(args []string) {
 
 	cfg := GatewayConfig{
 		Port:          *port,
+		Demo:          *demo,
 		ControlPlane:  strings.TrimRight(*cpURL, "/"),
 		SecretKey:     *secret,
 		Issuer:        strings.TrimSpace(*issuer),
@@ -415,8 +445,7 @@ func runStart(args []string) {
 	}
 
 	// Protected Backend Endpoints (Guarded by Gateway PEP)
-	mux.HandleFunc("/api/v1/financial-records", pepGuard(cfg, handleFinancialRecords))
-	mux.HandleFunc("/api/v1/core-banking/", pepGuard(cfg, handleCoreBanking))
+	registerGatewayDemoRoutes(mux, cfg)
 
 	// Identity-Aware Egress Guard (BAP-530: PromptArmor Multi-Tenant Exfiltration Defense)
 	ghToken, err := githubToken()
@@ -443,7 +472,7 @@ func runStart(args []string) {
 	// Kept so a caller is told why, instead of a 404.
 	mux.HandleFunc("/api/v1/egress/exchange", handleCredentialExchange(cfg))
 
-	addr := fmt.Sprintf("%s:%d", listenHost, cfg.Port)
+	addr := net.JoinHostPort(*host, strconv.Itoa(cfg.Port))
 	log.Printf("===============================================================================")
 	log.Printf("   BAP ZERO-TRUST GATEWAY POLICY ENFORCEMENT POINT (PEP)")
 	log.Printf("   Emulating Envoy Proxy / Istio Ingress with ext_authz Semantics")
@@ -455,7 +484,7 @@ func runStart(args []string) {
 	log.Printf("[bap-gateway] Listening on %s://localhost:%d (transport: %s)", scheme, cfg.Port, transport)
 	log.Printf("[bap-gateway] Control Plane PEP Target : %s", cfg.ControlPlane)
 	log.Printf("[bap-gateway] Atomic Grant Burning    : %v", cfg.UseConsume)
-	log.Printf("[bap-gateway] Protected Endpoints      : /api/v1/financial-records, /api/v1/core-banking/*, /api/v1/egress/*")
+	log.Printf("[bap-gateway] Demo routes enabled: %v", cfg.Demo)
 
 	server := newGatewayServer(cfg, addr, mux, transport)
 
@@ -716,8 +745,6 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// 3. Permitted Governed Request: Inject verified identity headers into request context
-		log.Printf("[BAP-GATEWAY-PEP] [PERMIT GOVERNED] 200 OK | Path: %s | Workload: %s | App: %s | Latency: %dms",
-			r.URL.Path, claims.Sub, claims.AppID, durationMs)
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
 		if claims.Instance != "" {
@@ -741,12 +768,16 @@ func pepGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			r.Header.Set("X-BAP-Verified-Parent-Grant", claims.ParentGrantID)
 		}
 
+		if !beginGatewayCall(w, cfg.forCall(claims, action, resource), sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method) {
+			return
+		}
 		observed := &backendResponse{ResponseWriter: w}
 		next(observed, r)
 		status := observed.status
 		if status == 0 {
 			status = http.StatusOK
 		}
+		log.Printf("[bap-gateway] resource handler returned HTTP %d for %s", status, r.URL.Path)
 		emitGatewayAudit(cfg.forCall(claims, action, resource), sessID, claims.Sub, claims.AppID, r.URL.Path, r.Method, "allow",
 			fmt.Sprintf("GATEWAY PEP: DPoP presenter verified; grant=%s; resource handler returned HTTP %d (handler result, not a signed backend commit)", claims.GrantID, status), time.Since(start).Milliseconds(), status)
 	}
@@ -896,8 +927,6 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// 4. Permitted Governed Egress Request: Inject verified headers into request context
-		log.Printf("[BAP-GATEWAY-PEP] [PERMIT EGRESS] 200 OK | Target: %s | Service: %s | Tenant: %s | Workload: %s",
-			recorded, extraction.Service, extraction.TenantID, claims.Sub)
 
 		// A tenant the client merely claimed is not reported as verified.
 		verifiedTenant := extraction.TenantID
@@ -905,9 +934,10 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			verifiedTenant = ""
 		}
 
-		emitGatewayAuditWithTenant(cfg.forCall(claims, action, recorded), sessID, claims.Sub, claims.AppID, recorded, r.Method, "allow",
-			"GATEWAY PEP: Verified BAP Grant for "+claims.Sub+" to tenant "+verifiedTenant+" (HTTP 200)",
-			verifiedTenant, recorded, durationMs, 200)
+		call := cfg.forCall(claims, action, recorded)
+		if !beginGatewayCall(w, call, sessID, claims.Sub, claims.AppID, recorded, r.Method) {
+			return
+		}
 
 		r.Header.Set("X-BAP-Verified-Workload", claims.Sub)
 		r.Header.Set("X-BAP-Verified-App", claims.AppID)
@@ -922,7 +952,14 @@ func pepEgressGuard(cfg GatewayConfig, next http.HandlerFunc) http.HandlerFunc {
 			r.Header.Set("X-BAP-Verified-Resource", extraction.CanonicalResource)
 		}
 
-		next(w, r)
+		observed := &backendResponse{ResponseWriter: w}
+		next(observed, r)
+		status := observed.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		emitGatewayAuditWithTenant(call, sessID, claims.Sub, claims.AppID, recorded, r.Method, "allow",
+			fmt.Sprintf("Egress handler returned HTTP %d", status), verifiedTenant, recorded, time.Since(start).Milliseconds(), status)
 	}
 }
 
@@ -930,7 +967,20 @@ func emitGatewayAudit(cfg GatewayConfig, sessionID, agentID, appID, path, method
 	emitGatewayAuditWithTenant(cfg, sessionID, agentID, appID, path, method, decision, reason, "", "", durationMs, exitCode)
 }
 
-func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, path, method, decision, reason, destinationTenantID, canonicalResource string, durationMs int64, exitCode int) {
+func beginGatewayCall(w http.ResponseWriter, cfg GatewayConfig, session, agent, app, path, method string) bool {
+	if err := emitGatewayAuditWithTenant(cfg, session, agent, app, path, method, "pending", "Verified request awaiting dispatch", "", "", 0, 0); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "audit unavailable"})
+		return false
+	}
+	return true
+}
+
+func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, path, method, decision, reason, destinationTenantID, canonicalResource string, durationMs int64, exitCode int) (err error) {
+	defer func() {
+		if err != nil {
+			log.Printf("gateway audit failed: %v", err)
+		}
+	}()
 	ev := map[string]any{
 		"event_id":              "ev-pep-" + uniqueSuffix(),
 		"session_id":            sessionID,
@@ -957,18 +1007,33 @@ func emitGatewayAuditWithTenant(cfg GatewayConfig, sessionID, agentID, appID, pa
 	}
 
 	// The local file first: it keeps the event whatever happens to the delivery.
-	data, _ := json.Marshal(ev)
-	for _, auditFile := range []string{filepath.Join(gatewayStateDir(), "audit.jsonl"), legacyAudit} {
-		// Never create ./.bapstate in the workspace directory.
-		if f, err := os.OpenFile(auditFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
-			_, _ = f.Write(append(data[:len(data):len(data)], '\n'))
-			_ = f.Close()
-			break
-		}
+	data, err := json.Marshal(ev)
+	if err != nil {
+		return err
 	}
-	if cfg.ControlPlane != "" {
+	pathname := filepath.Join(gatewayStateDir(), "audit.jsonl")
+	if info, statErr := os.Lstat(pathname); statErr == nil && !info.Mode().IsRegular() {
+		return errors.New("audit destination is not a regular file")
+	} else if statErr != nil && !os.IsNotExist(statErr) {
+		return statErr
+	}
+	f, err := os.OpenFile(pathname, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(append(data[:len(data):len(data)], '\n'))
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && cfg.ControlPlane != "" {
 		queueAudit(cfg.ControlPlane, data)
 	}
+	return err
 }
 
 // errOfflineReplay refuses a grant this gateway has already accepted without the control plane.

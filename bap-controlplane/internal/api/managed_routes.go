@@ -87,7 +87,7 @@ func (s *Server) registerManagedRoutes() {
 	s.mux.HandleFunc("/api/v1/managed/approvals", s.requireAdminAuth(s.handleManagedApproveDecision))
 	s.mux.HandleFunc("/api/v1/managed/instances/end", s.requireAdminAuth(s.handleManagedEndInstance))
 	s.mux.HandleFunc("/api/v1/managed/grants/revoke", s.requireAdminAuth(s.handleManagedRevokeGrant))
-	s.mux.HandleFunc("/api/v1/managed/status", s.handleManagedStatus)
+	s.mux.HandleFunc("/api/v1/managed/status", s.viewerOrWorkstation(s.handleManagedStatus))
 	s.mux.HandleFunc("/api/v1/managed/events", s.requireAdminViewer(s.handleManagedEvents))
 	s.mux.HandleFunc("/api/v1/managed/evidence/reconcile", s.requireAdminViewer(limitBody(16<<20, s.handleManagedEvidenceReconcile)))
 }

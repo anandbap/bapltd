@@ -258,6 +258,7 @@ func (e *ZSPEngine) ConsumeTaskGrant(
 	if now.After(grant.ExpiresAt) {
 		grant.IsBurned = true
 		grant.BurnReason = "TTL Expired"
+		grant.AuthoritySignature = e.signGrant(grant)
 		return nil, ErrGrantExpired
 	}
 
@@ -296,6 +297,8 @@ func (e *ZSPEngine) ConsumeTaskGrant(
 		grant.BurnReason = "MaxUses Reached"
 	}
 
+	grant.AuthoritySignature = e.signGrant(grant)
+
 	// Generate Non-Repudiation Audit Lineage Proof (BAP-918)
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
@@ -325,11 +328,11 @@ func (e *ZSPEngine) ConsumeTaskGrant(
 
 // LoadGrant verifies a persisted TaskGrant's PEP HMAC signature and registers it in memory.
 func (e *ZSPEngine) LoadGrant(g *types.TaskGrant) error {
-	if g == nil || g.GrantID == "" {
+	if g == nil || g.GrantID == "" || len(e.pepSecret) == 0 {
 		return ErrZeroStandingPrivilegeViolation
 	}
 	expected := e.signGrant(g)
-	if !hmac.Equal([]byte(expected), []byte(g.AuthoritySignature)) {
+	if expected == "" || !hmac.Equal([]byte(expected), []byte(g.AuthoritySignature)) {
 		return fmt.Errorf("%w: forged or tampered task permit %s", ErrZeroStandingPrivilegeViolation, g.GrantID)
 	}
 	e.mu.Lock()
@@ -461,20 +464,15 @@ func (e *ZSPEngine) GetGrant(grantID string) (*types.TaskGrant, bool) {
 }
 
 func (e *ZSPEngine) signGrant(g *types.TaskGrant) string {
-	raw := fmt.Sprintf("%s|%s|%s|%s|%v|%v|%d|%d",
-		g.GrantID, g.EnvelopeID, g.SessionID, g.PrincipalSVID,
-		g.AllowedActions, g.AllowedResources, g.MaxUses, g.ExpiresAt.Unix())
+	state := *g
+	state.AuthoritySignature = ""
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return ""
+	}
 	mac := hmac.New(sha256.New, e.pepSecret)
-	mac.Write([]byte(raw))
-	if g.CommandHash != "" || g.WorkspaceRoot != "" || g.PolicyHash != "" {
-		binding, _ := json.Marshal([]string{g.CommandHash, g.WorkspaceRoot, g.PolicyHash})
-		mac.Write([]byte("\x00batch-binding\x00"))
-		mac.Write(binding)
-	}
-	if g.Shell != "" {
-		mac.Write([]byte("\x00batch-shell\x00"))
-		mac.Write([]byte(g.Shell))
-	}
+	mac.Write([]byte("bap/task-permit/v2\x00"))
+	mac.Write(raw)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 

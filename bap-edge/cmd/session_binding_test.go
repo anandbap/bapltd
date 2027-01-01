@@ -49,7 +49,7 @@ func TestSessionBindingTheOwnerIsNeverRefused(t *testing.T) {
 	}
 }
 
-func TestSessionBindingOnlyPositiveEvidenceRefuses(t *testing.T) {
+func TestSessionBindingRequiresLiveOwner(t *testing.T) {
 	dir := t.TempDir()
 	pid, birth := agentA()
 	if birth == "" {
@@ -57,19 +57,18 @@ func TestSessionBindingOnlyPositiveEvidenceRefuses(t *testing.T) {
 	}
 	other := []int{pid + 100000}
 
-	// Nobody owns the claimed session: left as it is today.
-	if c, _ := sessionBindingConflict([]string{dir}, "sess-new", other, true); c {
-		t.Fatal("a session no live process owns was refused")
+	if c, _ := sessionBindingConflict([]string{dir}, "sess-new", other, true); !c {
+		t.Fatal("a session no live process owns was accepted")
 	}
 	// An owner that has gone (the start time no longer matches): the id may have been reused.
 	mark(t, dir, "sess-old", "claude", pid, birth+"-stale")
-	if c, _ := sessionBindingConflict([]string{dir}, "sess-old", other, true); c {
-		t.Fatal("a session whose owner has exited was refused")
+	if c, _ := sessionBindingConflict([]string{dir}, "sess-old", other, true); !c {
+		t.Fatal("a session whose owner has exited was accepted")
 	}
 	// The process table could not be read: the caller's ancestry is unknown.
 	mark(t, dir, "sess-A", "claude", pid, birth)
-	if c, _ := sessionBindingConflict([]string{dir}, "sess-A", other, false); c {
-		t.Fatal("refused without knowing the caller's ancestry")
+	if c, _ := sessionBindingConflict([]string{dir}, "sess-A", other, false); !c {
+		t.Fatal("accepted without knowing the caller's ancestry")
 	}
 	// No claim at all.
 	if c, _ := sessionBindingConflict([]string{dir}, "  ", other, true); c {
@@ -132,7 +131,7 @@ func TestSessionBindingASharedTerminalDoesNotOwnASession(t *testing.T) {
 		t.Skip("no process start time")
 	}
 	mark(t, dir, "sess-tab", "WindowsTerminal", pid, birth)
-	if c, _ := sessionBindingConflict([]string{dir}, "sess-tab", []int{pid + 100000}, true); c {
-		t.Fatal("a terminal host was treated as an agent")
+	if c, _ := sessionBindingConflict([]string{dir}, "sess-tab", []int{pid + 100000}, true); !c {
+		t.Fatal("shared terminal alone authorized a claimed session")
 	}
 }

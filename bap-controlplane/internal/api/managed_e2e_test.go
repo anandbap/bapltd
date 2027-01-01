@@ -345,7 +345,7 @@ func TestManagedWorkloadEndToEnd(t *testing.T) {
 		Key:       rgPriv,
 		DB:        rgDB,
 		Status: func(ctx context.Context) (string, error) {
-			c, body := doManagedReq(t, ts, http.MethodGet, "/api/v1/managed/status", "", nil)
+			c, body := doManagedReq(t, ts, http.MethodGet, "/api/v1/managed/status", "managed-admin-secret", nil)
 			if c != http.StatusOK {
 				return "", http.ErrHandlerTimeout
 			}

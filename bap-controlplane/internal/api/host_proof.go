@@ -32,7 +32,13 @@ func (s *Server) checkHostProof(r *http.Request, token string) error {
 		return nil
 	}
 	claims, err := s.minter.Verify(token)
-	if err != nil || !authz.IsWorkstationCredential(claims) || claims.CnfJKT == "" {
+	if err != nil || !authz.IsWorkstationCredential(claims) {
+		return nil
+	}
+	if claims.CnfJKT == "" {
+		if s.IsProductionMode() {
+			return errWorkstationProof
+		}
 		return nil
 	}
 	uri := requestURI(r)

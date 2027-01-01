@@ -60,6 +60,7 @@ func applyPortable(root string) error {
 	_ = os.Setenv("BAP_ISSUER_URL", "http://127.0.0.1:18080")
 	// The folder's gateway: its address for status, and the token it presents to spend a grant.
 	_ = os.Setenv("BAP_GATEWAY_URL", "http://127.0.0.1:19090")
+	_ = os.Setenv("BAP_GRANT_AUDIENCE", "http://127.0.0.1:19090")
 	if token, err := os.ReadFile(filepath.Join(dir, ".bap-gateway-token")); err == nil {
 		_ = os.Setenv("BAP_GATEWAY_TOKEN", strings.TrimSpace(string(token)))
 	}

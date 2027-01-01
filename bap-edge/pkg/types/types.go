@@ -253,6 +253,8 @@ type TaskGrant struct {
 	PolicyHash          string    `json:"policy_hash,omitempty"`
 	GrantID             string    `json:"grant_id"`
 	EnvelopeID          string    `json:"envelope_id"`
+	ParentGrantID       string    `json:"parent_grant_id,omitempty"`
+	ParentSessionID     string    `json:"parent_session_id,omitempty"`
 	SessionID           string    `json:"session_id"`
 	RequestingSessionID string    `json:"requesting_session_id,omitempty"`
 	LinkedSessionIDs    []string  `json:"linked_session_ids,omitempty"`

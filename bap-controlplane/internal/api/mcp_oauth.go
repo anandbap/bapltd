@@ -409,6 +409,10 @@ func (s *Server) handleMCPCallback(w http.ResponseWriter, r *http.Request) {
 		fail("access_denied", "the sign-in could not be verified")
 		return
 	}
+	if !s.mcpUserActive(who) {
+		fail("access_denied", "MCP user authority unavailable or revoked")
+		return
+	}
 	res, ok := s.mcp.resource(req.Resource)
 	if !ok || len(res.tools(who.Email, who.Groups)) == 0 {
 		fail("access_denied", "no access rule allows this account to use this server")
@@ -486,6 +490,12 @@ func (s *Server) oidcUser(code, redirectURI, verifier, nonce string) (mcpGrant, 
 }
 
 // handleMCPToken redeems a code. It runs on the locked path, so the code is used once across nodes.
+func (s *Server) mcpUserActive(who mcpGrant) bool {
+	return s.sessionStore != nil && strings.TrimSpace(who.Subject) != "" &&
+		!s.sessionStore.IsUserRevoked(who.Subject) &&
+		(who.Email == "" || !s.sessionStore.IsUserRevoked(who.Email))
+}
+
 func (s *Server) handleMCPToken(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	f := r.PostForm
@@ -498,6 +508,10 @@ func (s *Server) handleMCPToken(w http.ResponseWriter, r *http.Request) {
 	if f.Get("client_id") != who.ClientID || f.Get("redirect_uri") != who.RedirectURI ||
 		subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(verifier[:])), []byte(who.Challenge)) != 1 {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_grant", "client_id, redirect_uri or code_verifier does not match the code")
+		return
+	}
+	if !s.mcpUserActive(who) {
+		writeOAuthError(w, http.StatusForbidden, "access_denied", "MCP user authority unavailable or revoked")
 		return
 	}
 	if f.Get("resource") != who.Resource {
@@ -546,6 +560,10 @@ func (s *Server) introspectMCP(w http.ResponseWriter, token, tool string) {
 	var who mcpGrant
 	if s.mcp == nil || !s.open("token", strings.TrimPrefix(token, mcpTokenPrefix), &who) || time.Now().Unix() > who.Expires {
 		inactive("token is invalid or expired")
+		return
+	}
+	if !s.mcpUserActive(who) {
+		inactive("MCP user authority unavailable or revoked")
 		return
 	}
 	if s.policyStore.GetBundle().KillSwitch {

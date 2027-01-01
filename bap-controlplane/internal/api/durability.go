@@ -217,15 +217,25 @@ func (s *Server) EnableDurability(allowInitialize bool) error {
 	d.auditCount = len(events)
 	s.auditStore.TrimCommitted(d.auditCount)
 	// Before the first checkpoint, which is what a restart restores.
-	if fresh && s.startStrict {
+	if err := s.prepareGrantRules(fresh, time.Now()); err != nil {
+		return err
+	}
+	s.durable = d
+	s.policyStore.UseCheckpointPersistence()
+	return s.commitAuthority()
+}
+
+func (s *Server) prepareGrantRules(fresh bool, now time.Time) error {
+	if fresh && (s.startStrict || s.IsProductionMode()) {
 		if _, err := s.policyStore.SetGrantRules(policy.GrantRules{Enforce: true}); err != nil {
 			return err
 		}
 		log.Print("New installation: grant rules are enforced. Add rules and approve agents on the /agents page")
 	}
-	s.durable = d
-	s.policyStore.UseCheckpointPersistence()
-	return s.commitAuthority()
+	if !s.policyStore.GrantDecider().Enforced() && !s.rulesOffAllowed(now) {
+		return fmt.Errorf("production requires enforced grant rules or a valid signed, dated admin exception")
+	}
+	return nil
 }
 
 func (s *Server) commitAuthority() error { return s.commitAuthorityIn(nil, false) }

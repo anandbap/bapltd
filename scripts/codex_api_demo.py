@@ -500,7 +500,7 @@ def main():
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
         LLMProxy.bundle_url = cp + "/.well-known/spiffe-bundle.json?standard=true"
         LLMProxy.expected_aud = llm_url
-        env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
+        env = {**clean_env, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
                "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_TELEMETRY_TOKEN": g.TELEMETRY_TOKEN, "BAP_STATE_DIR": os.path.join(tmp, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
 
@@ -515,7 +515,7 @@ def main():
                            "-db", os.path.join(tmp, "cp.db")], env)
         g.wait_healthy(cp + "/health", proc, "control plane", path)
         # Only the gateway is given the orders API's credential.
-        proc, path = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port),
+        proc, path = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw,
                            "-controlplane", cp, "-consume=true", "-apis", apis_file],
                            {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN, "LLM_PROXY_TOKEN": "llm-proxy-backend-secret"})
         g.wait_healthy(gw + "/health", proc, "gateway", path)

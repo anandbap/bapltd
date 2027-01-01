@@ -157,7 +157,7 @@ def main():
 
         cp_port, gw_port = g.free_port(), g.free_port()
         cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
-        env = {**clean, "BAP_SECRET_KEY": secret, "BAP_ADMIN_TOKEN": admin_token,
+        env = {**clean, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": secret, "BAP_ADMIN_TOKEN": admin_token,
                "BAP_GATEWAY_TOKEN": secrets.token_hex(16), "BAP_STATE_DIR": os.path.join(root, "state"),
                "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
 
@@ -170,7 +170,7 @@ def main():
         proc, log = start("controlplane", [cp_bin, "-port", str(cp_port), "-mode", "dev", "-secret", secret,
                                            "-admin-token", admin_token, "-db", os.path.join(root, "cp.db")], env)
         g.wait_healthy(cp + "/health", proc, "control plane", log)
-        proc, log = start("gateway", [gw_bin, "-port", str(gw_port), "-controlplane", cp, "-consume=true",
+        proc, log = start("gateway", [gw_bin, "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw, "-controlplane", cp, "-consume=true",
                                       "-apis", apis_file], {**env, "BUSINESS_API_TOKEN": api_token})
         g.wait_healthy(gw + "/health", proc, "gateway", log)
 

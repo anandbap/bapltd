@@ -233,7 +233,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		AgentName:       "federated-spiffe-workload",
 		PublicKey:       b64Pub,
 		Status:          types.StatusActive,
-		PermittedScopes: []string{"*"},
+		PermittedScopes: []string{action, "resource:" + d.Identifier},
 	}
 	bundlePolicy := s.policyStore.GetBundle()
 	policyVersion := "v0"

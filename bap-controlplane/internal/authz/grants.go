@@ -346,8 +346,8 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	now := time.Now()
 
 	scopes := agent.PermittedScopes
-	if len(scopes) == 0 {
-		scopes = []string{"cli:exec", "zero-trust"}
+	if len(scopes) == 0 && tokenUse != "workstation" {
+		return "", time.Time{}, "", fmt.Errorf("no scopes assigned to this workstation")
 	}
 	registered := scopes
 	if len(requestedScopes) > 0 {
@@ -431,13 +431,8 @@ func (tm *TokenMinter) mintWithCustomTTL(
 	if tokenUse == "workstation" {
 		// Enrollment authenticates the agent to this control plane only.
 		claims.Aud = claims.Iss
-	} else {
-		if claims.Aud == "" {
-			claims.Aud = tm.DefaultAudience()
-		}
-		tm.mu.Lock()
-		tm.assignStatusLocked(&claims)
-		tm.mu.Unlock()
+	} else if claims.Aud == "" {
+		claims.Aud = tm.DefaultAudience()
 	}
 	jwtToken, err := tm.sign(&claims)
 	if err != nil {
@@ -917,9 +912,6 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		Iat:             now.Unix(),
 		Exp:             expiresAt.Unix(),
 	}
-	tm.mu.Lock()
-	tm.assignStatusLocked(&claims)
-	tm.mu.Unlock()
 	jwtToken, err := tm.sign(&claims)
 	if err != nil {
 		return "", time.Time{}, "", nil, fmt.Errorf("failed to sign token: %w", err)

@@ -181,6 +181,10 @@ tool's `command` argument, which only adds refusals no approval lifts), and
 and enterprise policy can prohibit changing enforcement, pin verification or audit
 settings; documenting a parser option does not authorize bypassing those rules.
 
+Enrolled or locked machines require a readable, nonempty pin manifest for commands
+and native tool requests. Neither audit mode nor `--verify-pins=false` waives this
+check. A named skill must be pinned for the caller or for all agents.
+
 ### 2.4a Quoting rules for `bap exec`
 
 The command is one string. On Windows, PowerShell parses that string first, so the escape character is the
@@ -680,10 +684,10 @@ without `BAP_SECRET_KEY` it signs with a new key at every start.
 | `--enable-simulated-endpoints` | *(no-op)* | **Deprecated.** The simulated SPIFFE, TPM, Landlock (not implemented) and eBPF (simulation only) endpoints were removed; the flag is accepted so old launch scripts still start. |
 | `--db <path>` | `bap-controlplane.db` | Path to persistent SQLite database (`memory` for in-memory). |
 | `--durable` | `false` | Commit authority and audit history to disk before acknowledging API calls (mandatory in prod). |
-| `--admin-token <token>` | auto-generated | Administrative secret token for control APIs (`$BAP_ADMIN_TOKEN`). |
+| `--admin-token <token>` | service credential directory | Administrative secret token for control APIs (`$BAP_ADMIN_TOKEN`). Generated credentials live under the service account’s OS configuration directory in `bap/controlplane/private`. |
 | `--allow-remote-admin` | `false` | Allow non-localhost callers with valid admin token to execute admin APIs. |
 | `--secret <key>` | auto-generated | HMAC signing secret for session tokens (`$BAP_SECRET_KEY`). |
-| `--policy <path>` | *(embedded)* | Path to authoritative Cedar policy file. |
+| `--policy <path>` | Required in production | Production reads only this file and refuses startup if it is missing, unreadable, invalid or contains no rules. Development searches nearby paths when the flag is omitted and denies all access if no usable policy loads. |
 | `--schema <path>` | *(embedded)* | Path to authoritative Cedar schema file. |
 | `--trust-domain <dom>` | `bap.internal` | SPIFFE Trust Domain for agent workload identities. |
 | `--ttl <minutes>` | `30` | Default grant TTL in minutes. |
@@ -806,6 +810,10 @@ bapgateway import-openapi -url URL -token-env VAR [-name NAME] [-out apis.json] 
 | Flag | Default | Description |
 |---|---|---|
 | `--port <p>` | `9090` / `$BAP_GATEWAY_PORT` | Port for Gateway PEP server. |
+| `--host <ip>` | All interfaces | Plain HTTP requires a loopback IP. Other listeners need `--tls-cert` and `--tls-key`. |
+| `--audience <id>` | `$BAP_GATEWAY_AUDIENCE` | Required and unique to the gateway. Set the same `BAP_GRANT_AUDIENCE` on the control plane. The shared default is refused. |
+| `--public-url <origin>` | `$BAP_GATEWAY_PUBLIC_URL` | Required. Use HTTPS except for local loopback HTTP. |
+| `--demo` | Off | Mount the sample finance and banking handlers. |
 | `--detach`, `-d` | `false` | Run as detached background daemon. |
 | `--foreground`, `--fg` | `false` | Run the gateway in the foreground. |
 | `--controlplane <url>` | `http://localhost:8080` | BAP Control Plane base URL. |

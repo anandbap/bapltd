@@ -74,8 +74,9 @@ from a bare `*`.
   of `*` and `/`, unless the registered scopes include `*`. Named actions and
   resources are **not** yet checked against scopes.
 - A workstation credential cannot be a delegation parent. A child cannot exceed
-  the parent's `max_uses` (1 when unset) or `max_amount`. Parent and child count
-  uses separately.
+  the parent's `max_uses` (1 when unset). Parent and child count uses separately.
+- Amount limits are unsupported. The issuer refuses a positive `max_amount`,
+  including one inherited from an older grant. BAP does not check transaction amounts.
 
 Typed intent narrowing (BAP-1504) exists as
 [decision logic](../bap-controlplane/internal/authority/authority.go) used by the

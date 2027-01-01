@@ -251,6 +251,15 @@ func (tm *TokenMinter) StatusListURI() string {
 // sign serializes and signs claims as an RFC 9068 access token. Grants are
 // signed with the grant algorithm; workstation credentials with their own.
 func (tm *TokenMinter) sign(c *GrantClaims) (string, error) {
+	// Check final claims, including inherited limits, before reserving a status entry.
+	if c.Constraints != nil && c.Constraints.MaxAmount > 0 {
+		return "", errors.New("amount limits are not supported yet (max_amount)")
+	}
+	if c.TokenUse != "workstation" {
+		tm.mu.Lock()
+		tm.assignStatusLocked(c)
+		tm.mu.Unlock()
+	}
 	key, kid := tm.grantSigner()
 	if c.TokenUse == "workstation" {
 		key, kid = tm.issuerKey, tm.publicJWK.Kid

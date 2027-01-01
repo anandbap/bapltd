@@ -87,13 +87,17 @@ func TestGrantActionMustBeWithinPermittedScopes(t *testing.T) {
 			t.Errorf("action %q was granted with narrowed scopes", action)
 		}
 	}
-	// An agent registered without scopes holds the defaults only.
+	// An unassigned workstation has no implicit execution rights.
 	bare := &types.RegisteredAgent{AgentID: "b"}
-	if err := mint(bare, nil, "cli:exec"); err != nil {
-		t.Errorf("default scope refused: %v", err)
+	if err := mint(bare, nil, "cli:exec"); err == nil {
+		t.Error("agent without scopes was granted cli:exec")
 	}
 	if err := mint(bare, nil, "git:read"); err == nil {
 		t.Error("agent without scopes was granted git:read")
+	}
+	bare.PermittedScopes = []string{"cli:exec"}
+	if err := mint(bare, nil, "cli:exec"); err != nil {
+		t.Errorf("explicitly assigned scope refused: %v", err)
 	}
 }
 
@@ -147,19 +151,35 @@ func TestDelegationCannotWidenParent(t *testing.T) {
 		t.Error("single-use parent delegated a multi-use child")
 	}
 
-	capped, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "item.read", "/api/x", &types.GrantConstraints{MaxUses: 3, MaxAmount: 50}, "v1")
+	// Older parents can carry amount limits. Preserve narrowing, but never sign the result.
+	legacy := &types.GrantConstraints{MaxUses: 3, MaxAmount: 50}
+	if tok, _, id, err := minter.MintWithDetails(parent, "hash", nil, "p", "item.read", "/api/x", legacy, "v1"); err == nil || tok != "" || id != "" {
+		t.Fatal("issued a grant with an unsupported amount limit")
+	}
+	if _, err := attenuateConstraints(legacy, &types.GrantConstraints{MaxAmount: 51}); err == nil {
+		t.Error("child exceeded parent max_amount")
+	}
+	inherited, err := attenuateConstraints(legacy, &types.GrantConstraints{MaxUses: 2})
+	if err != nil || inherited == nil || inherited.MaxUses != 2 || inherited.MaxAmount != 50 {
+		t.Fatalf("child constraints = %+v, want 2 uses and inherited amount 50, err = %v", inherited, err)
+	}
+	if tok, err := minter.sign(&GrantClaims{TokenUse: "grant", Constraints: inherited}); err == nil || tok != "" {
+		t.Fatal("signed an inherited amount limit")
+	}
+
+	capped, _, _, err := minter.MintWithDetails(parent, "hash", nil, "p", "item.read", "/api/x", &types.GrantConstraints{MaxUses: 3}, "v1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := delegate(capped, "", "", &types.GrantConstraints{MaxAmount: 51}); err == nil {
-		t.Error("child exceeded parent max_amount")
+		t.Error("child acquired an unsupported amount limit")
 	}
 	claims, err := delegate(capped, "", "", &types.GrantConstraints{MaxUses: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claims.Constraints == nil || claims.Constraints.MaxUses != 2 || claims.Constraints.MaxAmount != 50 {
-		t.Fatalf("child constraints = %+v, want 2 uses and inherited amount 50", claims.Constraints)
+	if claims.Constraints == nil || claims.Constraints.MaxUses != 2 || claims.Constraints.MaxAmount != 0 {
+		t.Fatalf("child constraints = %+v, want 2 uses and no amount limit", claims.Constraints)
 	}
 
 	workstation, _, err := minter.MintWorkstationSession(parent, "hash")

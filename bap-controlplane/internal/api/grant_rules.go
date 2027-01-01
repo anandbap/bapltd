@@ -2,6 +2,7 @@ package api
 
 import (
 	"strings"
+	"time"
 
 	"bap-controlplane/internal/access"
 	"bap-controlplane/internal/instances"
@@ -39,7 +40,13 @@ func (s *Server) lineage(inst *instances.Instance) ([]*instances.Instance, bool)
 // whatever any other type is allowed. Where no rule permits a level, an approved access held at that
 // level or above may; used is the access relied on that ends first.
 func (s *Server) lineageRefusal(d *policy.GrantDecider, inst *instances.Instance, action, resource string) (refusal string, used *access.Request) {
+	if d == nil {
+		return "grant rules unavailable", nil
+	}
 	if !d.Enforced() {
+		if !s.rulesOffAllowed(time.Now()) {
+			return "grant rules are off and the admin exception is missing, invalid or expired", nil
+		}
 		return "", nil
 	}
 	chain, ok := s.lineage(inst)

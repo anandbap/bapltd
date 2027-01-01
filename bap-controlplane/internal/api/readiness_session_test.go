@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bap-controlplane/internal/policy"
 	"bap-controlplane/internal/session"
 	"bap-controlplane/pkg/jose"
 	"bap-controlplane/pkg/types"
@@ -24,6 +25,15 @@ func readinessSessionFixture(t *testing.T) (*Server, readinessAgent, readinessAg
 	s := setupTestServer()
 	s.SetAdminSecurity("readiness-admin", true)
 	s.SetEnvironmentMode("prod")
+	// Both agents may request the same operation. Only run ownership should distinguish them.
+	if _, err := s.policyStore.SetGrantRules(policy.GrantRules{
+		Enforce: true,
+		Rules: []policy.GrantRule{{
+			AgentType: "test", Action: "HTTP:GET", Resource: "/orders/101/shipment-status", Months: 1,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	enroll := func(label string) readinessAgent {
 		pub, key := testPresenterKey(t)
 		pending, err := s.registry.PreRegister(types.PreRegisterRequest{AppID: "readiness-" + label, AgentName: label, OwnerEmail: label + "@example.test", PermittedScopes: []string{"HTTP:GET", "/orders/101/shipment-status"}})
@@ -77,6 +87,9 @@ func TestReadinessGrantCannotClaimAnotherRun(t *testing.T) {
 	s, a, b := readinessSessionFixture(t)
 	if w := readinessAcquire(t, s, a, "run-A"); w.Code != 200 {
 		t.Fatalf("legitimate run: %d %s", w.Code, w.Body.String())
+	}
+	if w := readinessAcquire(t, s, b, "run-B"); w.Code != http.StatusOK {
+		t.Fatalf("agent B's own run: %d %s", w.Code, w.Body.String())
 	}
 	for _, run := range []string{"run-A", "invented-run", ""} {
 		w := readinessAcquire(t, s, b, run)

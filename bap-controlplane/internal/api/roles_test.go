@@ -234,7 +234,8 @@ func routes(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registration := regexp.MustCompile(`HandleFunc\(([^,]+),`)
+	// Match method calls, not the routeMux interface declaration.
+	registration := regexp.MustCompile(`\.HandleFunc\(([^,]+),`)
 	var out []string
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
@@ -261,6 +262,14 @@ func routes(t *testing.T) []string {
 			}
 			out = append(out, path)
 		}
+	}
+	// Include paths registered through loops and Handle as well as source-only routes.
+	s := setupTestServer()
+	m := &accessInventory{http.NewServeMux(), make(map[string]bool)}
+	s.mux = m
+	s.registerRoutes()
+	for path := range m.seen {
+		out = append(out, path)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

@@ -64,6 +64,7 @@ type execContext struct {
 	forceRaw            bool
 	userPrompt          string
 	skillName           string
+	requirePins         bool
 	contentHash         string
 	stepUpDecision      string
 	parentPID           int
@@ -1378,6 +1379,21 @@ func RunExec(args []string) {
 	}
 
 	cmdArgs := fs.Args()
+	ec.requirePins = epCfg.Locked || epCfg.ConfigSource == "workstation_enrollment" || pinsRequired()
+	verifyContent := func() bool {
+		hash, err := checkContentPinning(ec, *skillFlag)
+		ec.contentHash = hash
+		if err == nil {
+			return true
+		}
+		reason := fmt.Sprintf("HashMismatchError: %v", err)
+		if !ec.requirePins && authz.IsShadowMode(ec.enforcementMode) {
+			ec.recordShadow(reason)
+			return true
+		}
+		ec.exit(types.ExecResponse{Allowed: false, Reason: reason, Mode: ec.enforcementMode}, 1)
+		return false
+	}
 	var fullCommand string
 
 	if *cmdB64Flag != "" {
@@ -1415,6 +1431,9 @@ func RunExec(args []string) {
 				}
 			}
 			ec.setNativeTool(*toolNameFlag, *targetFlag)
+			if ec.requirePins && !verifyContent() {
+				return
+			}
 			action, res, escapes := authz.ResolveZSPActionAndResource("", "", "", *toolNameFlag, *targetFlag, wsRoot)
 
 			if *argumentCommand != "" && authz.IsConnectorTool(*toolNameFlag) {
@@ -1599,24 +1618,8 @@ func RunExec(args []string) {
 
 	// Pre-flight AIR Content Pinning check (BAP-531):
 	// Re-verify that declaring skill, prompt, or referenced scripts haven't drifted from pinned hashes
-	if *verifyPinsFlag {
-		matchedHash, pinErr := checkContentPinning(ec, *skillFlag)
-		if pinErr != nil {
-			ec.contentHash = matchedHash
-			if strings.EqualFold(ec.enforcementMode, "audit") || strings.EqualFold(ec.enforcementMode, "shadow") {
-				ec.recordShadow(fmt.Sprintf("HashMismatchError: %v", pinErr))
-			} else {
-				resp := types.ExecResponse{
-					Allowed: false,
-					Reason:  fmt.Sprintf("HashMismatchError: %v", pinErr),
-					Mode:    ec.enforcementMode,
-				}
-				ec.exit(resp, 1)
-				return
-			}
-		} else {
-			ec.contentHash = matchedHash
-		}
+	if (ec.requirePins || *verifyPinsFlag) && !verifyContent() {
+		return
 	}
 
 	workspaceRoot, _ := os.Getwd()
@@ -2269,18 +2272,37 @@ func syncRevocationsFast(serverURL, policyPath string) {
 	_ = writeRevocationCache(statePath, data, targets)
 }
 
+func pinsRequired() bool {
+	// A damaged enrollment record must not turn an enrolled host into a fresh install.
+	_, err := os.Lstat(state.CredentialsPath())
+	return !os.IsNotExist(err) || policystore.New("").Managed()
+}
+
 func checkContentPinning(ec *execContext, skillName string) (string, error) {
 	manifestPath := pinning.LocalManifestPath()
-	if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
+	if _, err := os.Lstat(manifestPath); os.IsNotExist(err) {
 		manifestPath = pinning.DefaultManifestPath()
-		if _, err := os.Stat(manifestPath); os.IsNotExist(err) {
-			return "", nil // No pinning manifest installed on workstation yet
+		if _, err := os.Lstat(manifestPath); os.IsNotExist(err) && !ec.requirePins && skillName == "" && !pinsRequired() {
+			return "", nil
 		}
+	} else if err != nil {
+		return "", fmt.Errorf("cannot inspect pin manifest: %w", err)
 	}
 
 	manifest, err := pinning.LoadManifest(manifestPath)
-	if err != nil || manifest == nil || len(manifest.Assets) == 0 {
-		return "", nil
+	if err != nil {
+		return "", fmt.Errorf("cannot read pin manifest: %w", err)
+	}
+	if manifest == nil || len(manifest.Assets) == 0 {
+		return "", fmt.Errorf("missing or empty pin manifest %s", manifestPath)
+	}
+	if manifest.Version != 1 {
+		return "", fmt.Errorf("unsupported pin manifest version %d", manifest.Version)
+	}
+	for id, asset := range manifest.Assets {
+		if id == "" || asset.ID != id || asset.Path == "" || asset.AssetType == "" || asset.ExpectedHash == "" {
+			return "", fmt.Errorf("invalid pin entry %q", id)
+		}
 	}
 
 	// 1. If explicit skill was declared, verify it if within agent scope
@@ -2289,14 +2311,18 @@ func checkContentPinning(ec *execContext, skillName string) (string, error) {
 		if !strings.HasPrefix(skillKey, "skill:") {
 			skillKey = "skill:" + skillName
 		}
-		res := manifest.VerifyAsset(skillKey)
-		if res.Asset.ID != "" && pinning.IsAssetInAgentScope(res.Asset.AgentScope, ec.source) {
-			ec.observeDefense(3, "edge/content-pinning", pinDecision(res.Matches), res.Error)
-			if !res.Matches {
-				return res.CurrentHash, fmt.Errorf("declaring skill %q failed content attestation: %s", skillName, res.Error)
-			}
-			return res.Asset.ExpectedHash, nil
+		asset, ok := manifest.Assets[skillKey]
+		scope := pinning.NormalizeAgentName(asset.AgentScope)
+		if !ok || asset.AssetType != "skill" || scope == "" ||
+			(scope != "all" && scope != pinning.NormalizeAgentName(ec.source)) {
+			return "", fmt.Errorf("skill %q is not pinned for this agent", skillName)
 		}
+		res := manifest.VerifyAsset(skillKey)
+		ec.observeDefense(3, "edge/content-pinning", pinDecision(res.Matches), res.Error)
+		if !res.Matches {
+			return res.CurrentHash, fmt.Errorf("declaring skill %q failed content attestation: %s", skillName, res.Error)
+		}
+		return res.Asset.ExpectedHash, nil
 	}
 
 	// 2. Check if the executed command directly references any pinned file scoped to this agent

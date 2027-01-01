@@ -2586,7 +2586,13 @@ import urllib.request
 
 root = os.path.dirname(os.path.abspath(__file__))
 server = "{url}"
-with open(os.path.join(root, "server", ".bap-admin-token"), encoding="utf-8") as stream:
+import hashlib
+import sys
+config = (os.environ["APPDATA"] if os.name == "nt" else
+          os.path.expanduser("~/Library/Application Support") if sys.platform == "darwin" else
+          os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"))
+instance = hashlib.sha256(os.path.join(root, "server").encode()).hexdigest()
+with open(os.path.join(config, "bap", "controlplane", "portable-" + instance, ".bap-admin-token"), encoding="utf-8") as stream:
     token = stream.read().strip()
 body = {{"app_id": "portable", "owner_email": "me@example.test", "agent_name": "Portable",
         "env_profile": "test", "permitted_scopes": ["GET"]}}
@@ -2625,7 +2631,7 @@ def write_portable_files(target_dir: str):
     kept = [
         # A reinstall keeps the secrets, or what has already been signed stops verifying.
         start_script("start-server", "bapcontrolplane", f"start --mode dev --secret {secrets.token_hex(32)}"),
-        start_script("start-gateway", "bapgateway", f"start --secret {secrets.token_hex(32)}"),
+        start_script("start-gateway", "bapgateway", f"start --demo --host 127.0.0.1 --audience {PORTABLE_GATEWAY} --public-url {PORTABLE_GATEWAY} --secret {secrets.token_hex(32)}"),
         # Read by the server and the gateway; a script would be skipped on reinstall and never get it.
         (os.path.join("server", ".bap-gateway-token"), secrets.token_hex(32) + "\n"),
     ]

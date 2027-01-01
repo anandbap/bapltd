@@ -64,8 +64,32 @@ func newRetryFixture(t *testing.T) retryFixture {
 	return f
 }
 
+func registerBrokerTestOwner(t *testing.T, root, session, client string) {
+	t.Helper()
+	// The test process owns the session and launches the broker as its child.
+	// Use the child's isolated state directory, not the parent's cached state path.
+	if session != "" {
+		dir := filepath.Join(root, "state", "sessions")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		pid, birth := agentA()
+		if birth == "" {
+			t.Fatal("cannot establish the broker test parent's process start time")
+		}
+		mark(t, dir, session, client, pid, birth)
+	}
+}
+
 // broker runs the real `bapedge exec` entry point in a child process.
 func (f retryFixture) broker(t *testing.T, session string, args ...string) types.ExecResponse {
+	t.Helper()
+	registerBrokerTestOwner(t, f.root, session, "claude-code")
+	return f.runBroker(t, session, args...)
+}
+
+// runBroker leaves caller registration to the child process.
+func (f retryFixture) runBroker(t *testing.T, session string, args ...string) types.ExecResponse {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {

@@ -16,6 +16,9 @@ import (
 var errWorkstationProof = errors.New("invalid workstation credential")
 
 func (s *Server) workstationIdentity(r *http.Request) (*authz.GrantClaims, error) {
+	if s.minter == nil || s.sessionStore == nil || s.registry == nil {
+		return nil, errWorkstationProof
+	}
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		return nil, errWorkstationProof
 	}
@@ -24,9 +27,8 @@ func (s *Server) workstationIdentity(r *http.Request) (*authz.GrantClaims, error
 	if err != nil {
 		return nil, err
 	}
-	// Legacy enrollment tokens were minted for one year without token_use.
-	legacy := claims.TokenUse == "" && claims.Iat > 0 && claims.Exp-claims.Iat >= 300*24*60*60
-	if claims.Iss != s.minter.Issuer() || claims.InstanceID == "" || claims.Sub == "" || (claims.TokenUse != "workstation" && !legacy) || claims.SessionID != "" || claims.Action != "" || claims.Resource != "" {
+	if claims.Iss != s.minter.Issuer() || claims.InstanceID == "" || claims.Sub == "" ||
+		!authz.IsWorkstationCredential(claims) || (s.IsProductionMode() && claims.CnfJKT == "") {
 		return nil, errWorkstationProof
 	}
 	if s.sessionStore.IsUserRevoked(claims.UserEmail) {

@@ -17,11 +17,7 @@ import (
 // process that owns it, and a caller is inside that session only if that process is one of its
 // ancestors.
 //
-// The rule is positive evidence only, like the human-only lineage gate:
-//   - a claimed session that no live registered process owns is left as it is today;
-//   - a claimed session owned by a live registered process, where the caller is not inside that
-//     process's tree, is somebody else's session and is refused;
-//   - if the process table could not be read the caller's ancestry is unknown, so nothing is refused.
+// Every explicit claim needs a live owner in the caller’s process tree.
 //
 // It does not stop an agent that escapes its own process tree, or one on a machine where the broker
 // and the agent are the same operating-system user and the agent reads BAP's state. Both are the
@@ -40,12 +36,14 @@ func sessionMarkerDirs() []string {
 	return dirs
 }
 
-// sessionBindingConflict reports whether claimed names a session owned by a live registered process
-// that the caller (whose ancestors are given) is not inside.
+// An explicit claim needs a verified live agent ancestor.
 func sessionBindingConflict(dirs []string, claimed string, ancestors []int, ancestryKnown bool) (bool, string) {
 	claimed = strings.TrimSpace(claimed)
-	if claimed == "" || !ancestryKnown {
+	if claimed == "" {
 		return false, ""
+	}
+	if !ancestryKnown {
+		return true, fmt.Sprintf("cannot verify session %q: process list unavailable. Restore process access and restart the agent", claimed)
 	}
 	inside := make(map[int]struct{}, len(ancestors))
 	for _, pid := range ancestors {
@@ -72,7 +70,7 @@ func sessionBindingConflict(dirs []string, claimed string, ancestors []int, ance
 		}
 	}
 	if !owned {
-		return false, ""
+		return true, fmt.Sprintf("session %q has no live agent owner. Restart the agent for a new session. In a plain terminal clear BAP_SESSION_ID and LTD_SESSION_ID and omit --session-id", claimed)
 	}
 	return true, fmt.Sprintf("session %q belongs to another running agent, and this caller is not inside it. "+
 		"A session id is a name, not an identity: it cannot be used to spend another session's permissions", claimed)

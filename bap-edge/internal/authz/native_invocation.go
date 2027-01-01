@@ -124,6 +124,11 @@ func nativeProtectedTarget(target string) bool {
 // post-tool callback closes it. It does not execute or certify a native write.
 // Callers must still run their current session/revocation and invariant checks.
 func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace string, invocation NativeToolInvocation) (*types.CryptographicAgentSVID, *types.TaskGrant, *types.AuditLineageProof, error) {
+	if SessionOwnership != nil {
+		if err := SessionOwnership(session); err != nil {
+			return nil, nil, nil, fmt.Errorf("%w: %v", ErrSessionNotOwned, err)
+		}
+	}
 	if dir == "" {
 		dir = ResolveZSPDir()
 	}
@@ -201,7 +206,7 @@ func AuthorizeNativeToolInvocation(dir, session, client, tool, target, workspace
 				return err
 			}
 			for _, g := range grants {
-				if g.GrantID == d.GrantID && g.AuthoritySignature == d.GrantSignature && time.Now().Before(g.ExpiresAt) &&
+				if g.SessionID == session && g.PrincipalSVID == svid.Subject && g.GrantID == d.GrantID && g.AuthoritySignature == d.GrantSignature && time.Now().Before(g.ExpiresAt) &&
 					(!g.IsBurned || g.BurnReason == "MaxUses Reached") && d.Proof != nil {
 					grant, proof = freshestGrantState(dir, session, g), d.Proof
 					if grant.IsBurned && grant.BurnReason != "MaxUses Reached" {

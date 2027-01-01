@@ -93,7 +93,7 @@ type Server struct {
 	inventory           *discovery.Inventory
 	inventoryErr        error
 	endpointMgr         *endpoint.Manager
-	mux                 *http.ServeMux
+	mux                 routeMux
 	allowedOrigins      map[string]bool
 	adminToken          string
 	allowRemoteAdmin    bool
@@ -400,6 +400,13 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+type routeMux interface {
+	http.Handler
+	Handler(*http.Request) (http.Handler, string)
+	Handle(string, http.Handler)
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
 func (s *Server) registerRoutes() {
 	s.registerControlPlaneRoutes()
 	s.registerWriteApprovalRoutes()
@@ -460,13 +467,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/instances/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/control/heartbeat", s.requireSessionIdentity(s.handleHeartbeat))
 	s.mux.HandleFunc("/api/v1/agents", s.requireAdminViewer(s.handleListAgents))
-	s.mux.HandleFunc("/api/v1/policy/bundle", s.handleGetPolicyBundle)
+	s.mux.HandleFunc("/api/v1/policy/bundle", s.viewerOrWorkstation(s.handleGetPolicyBundle))
 	s.mux.HandleFunc("/api/v1/policy/sync", s.handlePolicySync)
 	s.mux.HandleFunc("/api/v1/policy/pubkey", s.handlePolicyPubKey)
 	s.mux.HandleFunc("/api/v1/admin/policy/settings", s.handlePolicySettings)
 	s.mux.HandleFunc("/api/v1/admin/policy/rotate-key", s.handlePolicyRotateKey)
-	s.mux.HandleFunc("/api/v1/policy/tier", s.handleEnforcementTier)
-	s.mux.HandleFunc("/api/v1/control/tier", s.handleEnforcementTier)
+	s.mux.HandleFunc("/api/v1/policy/tier", s.viewerOrWorkstation(s.handleEnforcementTier))
+	s.mux.HandleFunc("/api/v1/control/tier", s.viewerOrWorkstation(s.handleEnforcementTier))
 	s.mux.HandleFunc("/api/v1/audit/ingest", s.handleAuditIngest)
 	s.mux.HandleFunc("/api/v1/audit/events", s.requireAdminViewer(s.handleListAuditEvents))
 	s.mux.HandleFunc("/api/v1/home", s.requireAdminViewer(s.handleHome))
@@ -496,7 +503,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/financial-records", s.requireGatewayOrAdmin(s.handleFinancialRecords))
 	s.mux.HandleFunc("/api/v1/inspector/data", s.requireAdminViewer(s.handleInspectorData))
 	s.mux.HandleFunc("/api/v1/control/revocations", s.handleGetRevocations)
-	s.mux.HandleFunc("/api/v1/control/chain/verify", s.handleVerifyChain)
+	s.mux.HandleFunc("/api/v1/control/chain/verify", s.viewerOrWorkstation(s.handleVerifyChain))
 	s.mux.HandleFunc("/api/v1/control/sweep", s.handleControlSweep)
 	s.mux.HandleFunc("/api/v1/control/quarantine", s.handleControlQuarantine)
 	s.mux.HandleFunc("/api/v1/saas/tokens/bind", s.handleBindSaaSToken)
@@ -554,17 +561,17 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/governance/proposals/", s.handleProposalRoutes)
 	s.mux.HandleFunc("/api/v1/governance/admin/action", s.requireAdminAuth(s.handleAdminAction))
 	s.mux.HandleFunc("/api/v1/governance/reconciliation", s.requireAdminAuth(s.handleReconcileOrphans))
-	s.mux.HandleFunc("/api/v1/governance/simulate", s.handleSimulateGovernance)
+	s.mux.HandleFunc("/api/v1/governance/simulate", s.viewerOrWorkstation(s.handleSimulateGovernance))
 	s.mux.HandleFunc("/api/v1/governance/timeline/", s.requireAdminViewer(s.handleGetTimeline))
 
 	// Epic 10: Dynamic Cedar Policy Authoring & Simulation (BAP-1001, BAP-1002)
-	s.mux.HandleFunc("/api/v1/policies/cedar/validate", s.handleValidateCedarPolicy)
-	s.mux.HandleFunc("/api/v1/policies/cedar/current", s.handleGetCurrentCedarPolicy)
+	s.mux.HandleFunc("/api/v1/policies/cedar/validate", s.viewerOrWorkstation(s.handleValidateCedarPolicy))
+	s.mux.HandleFunc("/api/v1/policies/cedar/current", s.viewerOrWorkstation(s.handleGetCurrentCedarPolicy))
 	s.mux.HandleFunc("/api/v1/policies/cedar/deploy", s.requireAdminAuth(s.handleDeployCedarPolicy))
 	s.mux.HandleFunc("/api/v1/policies/cedar/simulate", s.requireAdminAuth(s.handleSimulateCedarPolicy))
 
 	// Epic 14: LLM Prompt Injection & Semantic Heuristic Detection (BAP-1401)
-	s.mux.HandleFunc("/api/v1/sessions/prompt/analyze", s.handleAnalyzePrompt)
+	s.mux.HandleFunc("/api/v1/sessions/prompt/analyze", s.viewerOrWorkstation(s.handleAnalyzePrompt))
 
 
 	// Shadow IT & Unmanaged Asset Discovery (Rogue MCP Servers & Environment Variables)
@@ -578,13 +585,13 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/pilot/coverage", s.requireAdminAuth(s.handlePilotCoverage))
 
 	// Gateway PEP: Zero-Trust Resource-Side Policy Enforcement & Anti-Spoofing
-	s.mux.HandleFunc("/api/v1/pep/status", s.handlePEPStatus)
-	s.mux.HandleFunc("/api/v1/pep/simulate", s.handlePEPSimulate)
+	s.mux.HandleFunc("/api/v1/pep/status", s.viewerOrWorkstation(s.handlePEPStatus))
+	s.mux.HandleFunc("/api/v1/pep/simulate", s.viewerOrWorkstation(s.handlePEPSimulate))
 
 	// Epic 23: Layered Endpoint Enforcement, MDM Profiles, Biometric Step-Up & Offline Capabilities
-	s.mux.HandleFunc("/api/v1/endpoint/layers", s.handleEndpointLayers)
+	s.mux.HandleFunc("/api/v1/endpoint/layers", s.viewerOrWorkstation(s.handleEndpointLayers))
 	s.mux.HandleFunc("/api/v1/endpoint/compliance", s.handleEndpointCompliance)
-	s.mux.HandleFunc("/api/v1/endpoint/mdm/profile", s.handleEndpointMDMProfile)
+	s.mux.HandleFunc("/api/v1/endpoint/mdm/profile", s.viewerOrWorkstation(s.handleEndpointMDMProfile))
 	// No biometric signature is verified yet, so a step-up token carries only the administrator's word.
 	s.mux.HandleFunc("/api/v1/endpoint/stepup/challenge", s.requireAdminAuth(s.handleEndpointStepUpChallenge))
 	s.mux.HandleFunc("/api/v1/endpoint/stepup/verify", s.requireAdminAuth(s.handleEndpointStepUpVerify))
@@ -709,6 +716,10 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "one_time_code is required")
 		return
 	}
+	if (s.IsProductionMode() || req.PublicKey != "") && authz.PresenterJKT(req.PublicKey) == "" {
+		writeError(w, http.StatusBadRequest, "Enrollment requires a valid Ed25519 public key")
+		return
+	}
 	// Before the code is spent, so a refusal here does not cost the admin a code.
 	if reason := s.hostNetworkRefusal(r); reason != "" {
 		writeError(w, http.StatusForbidden, reason)
@@ -815,8 +826,16 @@ func (s *Server) handleRegisterEdge(w http.ResponseWriter, r *http.Request) {
 		enrolled.UserEmail = enrolled.OwnerEmail
 	}
 
+	s.finishEdgeEnrollment(w, enrolled, req, enclave)
+}
+
+func (s *Server) finishEdgeEnrollment(w http.ResponseWriter, enrolled *types.RegisteredAgent, req types.RegisterEdgeRequest, enclave string) {
 	// 5. Issue initial session token
-	sessionToken, _, _ := s.minter.Mint(enrolled, req.BinaryHash, nil)
+	sessionToken, _, err := s.minter.Mint(enrolled, req.BinaryHash, nil)
+	if err != nil || sessionToken == "" {
+		writeError(w, http.StatusInternalServerError, "Enrollment credential could not be issued")
+		return
+	}
 
 	userEmail := enrolled.UserEmail
 
@@ -1027,7 +1046,7 @@ func (s *Server) handleDevOTCRequest(w http.ResponseWriter, r *http.Request) {
 		OwnerEmail:      ownerEmail,
 		AgentName:       agentName,
 		EnvProfile:      types.ProfileDev,
-		PermittedScopes: []string{"*"},
+		PermittedScopes: []string{},
 		TTLMins:         60,
 		MaxInstances:    10,
 	}
@@ -1073,7 +1092,7 @@ func (s *Server) handleOIDCDeviceCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid JSON: "+err.Error())
 		return
 	}
-	if req.PublicKey != "" && authz.PresenterJKT(req.PublicKey) == "" {
+	if (s.IsProductionMode() || req.PublicKey != "") && authz.PresenterJKT(req.PublicKey) == "" {
 		writeError(w, http.StatusBadRequest, "public_key must be a standard base64 raw Ed25519 public key")
 		return
 	}
@@ -1286,7 +1305,7 @@ func (s *Server) handleOIDCDeviceVerify(w http.ResponseWriter, r *http.Request) 
 	if department == "" {
 		department = "Engineering"
 	}
-	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, req.Groups, "cli:exec", "mcp:access")
+	session, err := s.authorizeDeviceSession(req.UserCode, email, department, req.Provider, req.Groups)
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
 		return
@@ -1415,8 +1434,8 @@ func (s *Server) authorizeDeviceSession(userCode, email, dept, provider string, 
 	}
 	agentName := fmt.Sprintf("%s @ %s (%s Workstation)", email, hostname, devTitle)
 
-	if len(scopes) == 0 {
-		scopes = []string{"cli:exec", "mcp:access"}
+	if s.IsProductionMode() && authz.PresenterJKT(session.PublicKey) == "" {
+		return nil, fmt.Errorf("workstation login requires a valid public key")
 	}
 	enrolled, err := s.registry.EnrollWorkstation(types.RegisteredAgent{
 		AppID: appID, AgentName: agentName, UserEmail: email,
@@ -1922,6 +1941,15 @@ func (s *Server) issueGrant(r *http.Request, agent *types.RegisteredAgent, req t
 	bundle := s.policyStore.GetBundle()
 	policyVersion := fmt.Sprintf("v%d-%s", bundle.Version, bundle.Digest)
 
+	// Both instance callers have checked the role and its rules for this operation.
+	if len(agent.PermittedScopes) == 0 {
+		if !s.policyStore.GrantDecider().Enforced() || req.Action == "" || req.Resource == "" {
+			return types.AcquireGrantResponse{}, http.StatusForbidden, "workstation has no assigned permissions"
+		}
+		scoped := *agent
+		scoped.PermittedScopes = []string{req.Action, "resource:" + req.Resource}
+		agent = &scoped
+	}
 	// Only the scopes here: the callers ask about the instance's role and rules.
 	if layer, reason := s.permissionRefusal(permissionQuery{action: req.Action, resource: req.Resource, scopes: agent.PermittedScopes,
 		skipKillSwitch: true, skipRoleTrust: true, skipRules: true}); layer != "" {
@@ -2792,6 +2820,10 @@ func (s *Server) handlePolicySettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			next := *req.GrantRules
+			if !next.Enforce && !s.rulesOffAllowed(time.Now()) {
+				writeError(w, http.StatusForbidden, "Disabling grant rules requires a signed, unexpired admin exception")
+				return
+			}
 			next.By = "admin token"
 			if who, ok := s.signedIn(r); ok {
 				next.By = who.Email
@@ -5753,48 +5785,20 @@ func (s *Server) handlePEPStatus(w http.ResponseWriter, r *http.Request) {
 	if gwURL == "" {
 		gwURL = "http://127.0.0.1:8090"
 	}
-	resp := map[string]any{
-		"service":          "bap-gateway-pep",
-		"status":           "OPERATIONAL",
-		"gateway_url":      gwURL,
-		"enforcement_mode": "RESOURCE_SIDE_ZERO_TRUST",
-		"derivation_rule":  "AUTHORITATIVE_DERIVATION_BAP_411",
-		"anti_spoofing":    "ACTIVE (Header X-Agent-Action Ignored)",
-		"single_use_burn":  "SYNCHRONOUS_BURN_BAP_412",
-		"protected_routes": []map[string]any{
-			{
-				"path":    "/api/v1/financial-records",
-				"methods": []string{"GET", "POST"},
-				"derived_actions": map[string]string{
-					"GET":  "financial.records.read",
-					"POST": "financial.records.write",
-				},
-				"auth_requirement": "Ephemeral BAP Grant Bearer",
-				"max_uses":         1,
-				"burn_on_use":      true,
-				"status":           "PROTECTED",
-			},
-			{
-				"path":    "/api/v1/core-banking/*",
-				"methods": []string{"GET", "POST"},
-				"derived_actions": map[string]string{
-					"GET":  "core_banking.read",
-					"POST": "core_banking.transfer",
-				},
-				"auth_requirement": "Ephemeral BAP Grant Bearer + Cedar Review",
-				"max_uses":         1,
-				"burn_on_use":      true,
-				"status":           "PROTECTED",
-			},
-		},
-		"architecture": map[string]string{
-			"caller":      "Untrusted AI Agent / MCP Tool",
-			"interceptor": "BAP Zero-Trust Gateway PEP (Reverse Proxy / Envoy ext_authz)",
-			"downstream":  "Protected Enterprise Microservices",
-			"principle":   "Zero Standing Privilege (No ambient database credentials or standing tokens)",
-		},
+	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	var health struct{ Service, Status string }
+	res, err := client.Get(strings.TrimRight(gwURL, "/") + "/health")
+	if err == nil {
+		defer res.Body.Close()
+		err = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&health)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	if err != nil || res.StatusCode != http.StatusOK || health.Service != "bap-gateway-pep" || health.Status != "healthy" {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "UNAVAILABLE"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"service": health.Service, "status": "OPERATIONAL", "gateway_url": gwURL})
 }
 
 // handlePEPSimulate executes or simulates live PEP decision and anti-spoofing tests.

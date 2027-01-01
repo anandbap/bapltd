@@ -384,13 +384,13 @@ try:
     clean_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("BAP_")}
     cp_port, gw_port = g.free_port(), g.free_port()
     cp, gw = f"http://127.0.0.1:{cp_port}", f"http://127.0.0.1:{gw_port}"
-    env = {**clean_env, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
+    env = {**clean_env, "BAP_GRANT_AUDIENCE": gw, "BAP_GATEWAY_URL": gw, "BAP_SECRET_KEY": g.SECRET, "BAP_ADMIN_TOKEN": g.ADMIN_TOKEN,
            "BAP_GATEWAY_TOKEN": g.GATEWAY_TOKEN, "BAP_STATE_DIR": f"{tmp}/state",
            "BAP_ISSUER_URL": cp, "BAP_ENFORCEMENT_MODE": "enforce"}
     p = start("controlplane", [os.path.join(bin_dir, "bapcontrolplane" + g.EXE), "-port", str(cp_port), "-mode", "dev",
               "-secret", g.SECRET, "-admin-token", g.ADMIN_TOKEN, "-db", f"{tmp}/cp.db"], env, tmp)
     g.wait_healthy(cp + "/health", p, "control plane", f"{tmp}/controlplane.log")
-    p = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port), "-controlplane", cp, "-consume=true",
+    p = start("gateway", [os.path.join(bin_dir, "bapgateway" + g.EXE), "-port", str(gw_port), "--host", "127.0.0.1", "--public-url", gw, "--audience", gw, "-controlplane", cp, "-consume=true",
               "-apis", apis_file], {**env, "ORDERS_API_TOKEN": BACKEND_TOKEN}, tmp)
     g.wait_healthy(gw + "/health", p, "gateway", f"{tmp}/gateway.log")
 

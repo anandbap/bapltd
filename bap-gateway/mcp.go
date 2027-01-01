@@ -244,7 +244,18 @@ func mcpRoutes(mux *http.ServeMux, cfg GatewayConfig, resource, backend string) 
 		control := http.NewResponseController(w)
 		_ = control.SetReadDeadline(time.Now().Add(mcpCallTime))
 		_ = control.SetWriteDeadline(time.Now().Add(mcpCallTime))
-		proxy.ServeHTTP(w, r.WithContext(contextWithCaller(r, who)))
+		if !beginGatewayCall(w, cfg, "", who.Subject, who.Client, r.URL.Path, r.Method) {
+			return
+		}
+		started := time.Now()
+		observed := &backendResponse{ResponseWriter: w}
+		proxy.ServeHTTP(observed, r.WithContext(contextWithCaller(r, who)))
+		status := observed.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		emitGatewayAudit(cfg, "", who.Subject, who.Client, r.URL.Path, r.Method, "allow",
+			fmt.Sprintf("MCP handler returned HTTP %d", status), time.Since(started).Milliseconds(), status)
 	})
 	return nil
 }
