@@ -4,6 +4,8 @@ One entry for each minor version. Taken from the git history.
 
 ## 2.0.0 (Release 1: one product)
 
+- A refused step now reads as "a person needs to run this", and the agent carries on with its other work.
+  It is still blocked and recorded the same way.
 - The packages are marked Beta. Product links point to the real repository.
 - One console. The older console pages are gone, and `/write-approvals` opens the inbox.
 - Setup is in the console: call limits, tasks, gateways, MCP servers, approved agents and APIs. A file

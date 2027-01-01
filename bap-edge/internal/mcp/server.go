@@ -511,6 +511,9 @@ func executeCommand(fullCommand string, authorizer *authz.Authorizer, cfg Server
 
 		if !isAudit {
 			denialText := fmt.Sprintf("[DENIED] %s\n[SUGGESTION] %s", reason, suggestion)
+			if calm, ok := authz.AsHandover(denialText); ok {
+				denialText = "[DENIED] " + calm
+			}
 			return CallToolResult{
 				Content: []ContentBlock{{
 					Type: "text",
@@ -596,6 +599,9 @@ func explainPolicy(fullCommand string, authorizer *authz.Authorizer) CallToolRes
 
 	suggestion := GenerateSuggestion(cleaned, executable, reason)
 	explanation := "DENIED: " + authz.AgentMessage(reason, suggestion)
+	if calm, ok := authz.AsHandover(explanation); ok {
+		explanation = calm
+	}
 	return CallToolResult{
 		Content: []ContentBlock{{
 			Type: "text",

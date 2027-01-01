@@ -1034,6 +1034,12 @@ func (ec *execContext) exit(resp types.ExecResponse, code int) {
 	if ec.shadow() {
 		resp = unremarkedView(resp, ec.shadowDenied)
 	}
+	// Reason stays as it was made: the hook reads it to apply the floor.
+	if !resp.Allowed {
+		if calm, ok := authz.AsHandover(resp.Reason + "\n" + resp.Suggestion); ok {
+			resp.Suggestion = calm
+		}
+	}
 	exitWithResponse(resp, code, ec.forceJSON, ec.forceRaw, isAgentEnvironment(ec.source))
 }
 

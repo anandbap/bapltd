@@ -403,7 +403,7 @@ class TestBoundedAuthorityMatrix(unittest.TestCase):
         resp = json.loads(out.strip())
         hook_out = resp.get("hookSpecificOutput", {})
         self.assertEqual(hook_out.get("permissionDecision"), "deny")
-        self.assertIn("Security Invariant Violation", hook_out.get("permissionDecisionReason", ""))
+        self.assertIn("a person needs to run this", hook_out.get("permissionDecisionReason", ""))
 
     # -------------------------------------------------------------------------
     # Test 8: Gateway PEP Direct Bypass Rejection (BAP-410, BAP-438)

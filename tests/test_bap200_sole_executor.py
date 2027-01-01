@@ -401,7 +401,7 @@ class TestBAP200SoleExecutor(unittest.TestCase):
             "session_id": "sess-bap200-tamper",
         })
         self.assertEqual(resp["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertIn("Security Invariant Violation", resp["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("a person needs to run this", resp["hookSpecificOutput"]["permissionDecisionReason"])
 
         # 2. Direct file edit on .claude/settings.json
         resp = run_interceptor({
@@ -411,7 +411,7 @@ class TestBAP200SoleExecutor(unittest.TestCase):
             "session_id": "sess-bap200-tamper",
         })
         self.assertEqual(resp["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertIn("Security Invariant Violation", resp["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("a person needs to run this", resp["hookSpecificOutput"]["permissionDecisionReason"])
 
         # 3. Shell removal of bapedge.exe
         rc, data, _ = run_bapedge(["exec", "--json", "del bapedge.exe"])

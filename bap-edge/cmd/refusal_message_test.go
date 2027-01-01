@@ -47,9 +47,11 @@ func TestEveryClientReadsAnApprovalRefusalOnce(t *testing.T) {
 	}
 }
 
-func TestInvariantRefusalStillOrdersTheAgentToStop(t *testing.T) {
+// An invariant is still blocked, but the agent reads a handover and its turn goes on.
+func TestInvariantRefusalIsHandedToAPerson(t *testing.T) {
 	out := captureRefusal(t, "claude-code", "Security Invariant Violation: sensitive credential file", "")
-	if !strings.Contains(out, "CEASE") || !strings.Contains(out, `"continue":false`) {
+	if !strings.Contains(out, `"permissionDecision":"deny"`) || !strings.Contains(out, "a person needs to run this") ||
+		strings.Contains(out, "CEASE") || strings.Contains(out, `"continue":false`) {
 		t.Fatalf("got %s", out)
 	}
 }

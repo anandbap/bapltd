@@ -2376,6 +2376,12 @@ func emitPluginDecisionHalt(client, event, decision, reason, suggestion string, 
 	if decision != "allow" && !isInvariant {
 		reason = authz.AgentMessage(reason, suggestion)
 	}
+	if decision != "allow" {
+		// A handover does not end the agent's turn: it carries on and hands the step over at the end.
+		if calm, ok := authz.AsHandover(reason); ok {
+			reason, isInvariant, halt, stopReason = calm, false, false, ""
+		}
+	}
 	denyOutput := map[string]any{
 		"hookEventName":            event,
 		"permissionDecision":       "deny",

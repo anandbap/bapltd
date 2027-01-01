@@ -4091,6 +4091,10 @@ func outputDecisionWithUpdatedInput(decision, reason, context string, updatedInp
 	}
 	if strings.EqualFold(decision, "deny") {
 		_ = spoolMCPObservation(activeMCPPayload, "denied")
+		// Reworded last, so the floor check and the record above see the refusal as it was made.
+		if calm, ok := asHandover(reason); ok {
+			reason, context = calm, ""
+		}
 	}
 	// If updatedInput has command, mirror across alternate tool input aliases
 	if updatedInput != nil {
