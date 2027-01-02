@@ -107,6 +107,8 @@ type Store struct {
 	agentRoles     map[string]AgentRole
 	grantDecider   *compiledGrantRules // grantRules compiled to Cedar; rebuilt when they change
 
+	trustedPlaces []string // folders whose approved, protected code gets an enterprise identity
+
 	approverKeys func(user string) []passkey.Key // the passkeys sent in a person's bundle
 
 	history []PastPolicy // oldest first

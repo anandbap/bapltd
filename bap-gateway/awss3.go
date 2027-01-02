@@ -159,6 +159,8 @@ func (t *awsTable) mount(mux *http.ServeMux, cfg GatewayConfig, creds *awsCreds)
 		// Rules name the bucket; the key and query are covered by the request digest.
 		routed.Derive = func(string, string) (string, string) { return action, resource }
 		routed.ResourceExcludesQuery = true
+		// The cloud credential is issued against the grant, which only a grant holder has.
+		routed.GrantOnly = true
 		pepGuard(routed, func(w http.ResponseWriter, r *http.Request) { creds.forward(w, r, b) })(w, r)
 	})
 }

@@ -48,6 +48,7 @@ type persistedSettings struct {
 	AgentApprovals  map[string]AgentApproval `json:"agent_approvals,omitempty"`
 	AgentRoles      map[string]AgentRole     `json:"agent_roles,omitempty"`
 	SensitivePaths  []string                 `json:"sensitive_paths,omitempty"`
+	TrustedPlaces   []string                 `json:"trusted_places,omitempty"`
 }
 
 // EnrolledAssetFor derives the asset id for an enrolled workstation: the hardware id it
@@ -173,6 +174,7 @@ func (s *Store) EnablePersistence(path string) error {
 	s.grantRules = ps.GrantRules
 	s.agentApprovals = ps.AgentApprovals
 	s.agentRoles = ps.AgentRoles
+	s.trustedPlaces = ps.TrustedPlaces
 	if ps.Version >= s.bundle.Version {
 		s.bundle.Version = ps.Version + 1
 		// The policy this server started with now has this version number.
@@ -219,7 +221,7 @@ func (s *Store) saveSettingsLocked() error {
 		return nil
 	}
 	ps := persistedSettings{Version: s.bundle.Version, FleetReadExempt: s.bundle.ZSPReadExempt, PromptCapture: s.bundle.PromptCapture, PermissionTiers: s.bundle.PermissionTiers, AssetOverrides: s.assetOverrides, EnrolledAssets: s.enrolledAssets,
-		WriteApproval: s.writeApproval, GrantRules: s.grantRules, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles, SensitivePaths: s.bundle.SensitivePaths}
+		WriteApproval: s.writeApproval, GrantRules: s.grantRules, AgentApprovals: s.agentApprovals, AgentRoles: s.agentRoles, SensitivePaths: s.bundle.SensitivePaths, TrustedPlaces: s.trustedPlaces}
 	data, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return err

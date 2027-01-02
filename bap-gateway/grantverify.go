@@ -312,7 +312,7 @@ func claimsFromWire(w *jose.GrantToken) *TokenClaims {
 		c.AgentName, c.EnvProfile = ctx.AgentName, ctx.EnvProfile
 		c.ParentGrantID, c.RootGrantID, c.RootAgentID = ctx.ParentGrantID, ctx.RootGrantID, ctx.RootAgentID
 		c.ParentAgentID, c.Lineage, c.LineageTree, c.Depth = ctx.ParentAgentID, ctx.Lineage, ctx.LineageTree, ctx.Depth
-		c.Instance, c.Assurance = ctx.Instance, ctx.Assurance
+		c.Instance, c.Assurance, c.IdentityTier = ctx.Instance, ctx.Assurance, ctx.IdentityTier
 	}
 	if w.Cnf != nil {
 		c.CnfJKT = w.Cnf.JKT
@@ -339,11 +339,16 @@ func claimsFromWire(w *jose.GrantToken) *TokenClaims {
 // signature and claims, DPoP, and the message signature. extraSigned names
 // headers the guard acts on, which must then be covered by the signature.
 func verifyGrantRequest(cfg GatewayConfig, r *http.Request, token string, extraSigned ...string) (*verifiedGrant, error) {
+	return verifyTokenRequest(cfg, r, token, jose.TypAccessToken, extraSigned...)
+}
+
+// verifyTokenRequest does those checks for a token of type want: a grant or an identity token.
+func verifyTokenRequest(cfg GatewayConfig, r *http.Request, token, want string, extraSigned ...string) (*verifiedGrant, error) {
 	j, err := jose.Parse(token)
 	if err != nil {
 		return nil, fmt.Errorf("malformed grant: %v", err)
 	}
-	if typ := j.HeaderString("typ"); typ != jose.TypAccessToken {
+	if typ := j.HeaderString("typ"); typ != want {
 		return nil, fmt.Errorf("token type %q is not an RFC 9068 access token", typ)
 	}
 	st := issuerFor(cfg)
@@ -383,6 +388,9 @@ func verifyGrantRequest(cfg GatewayConfig, r *http.Request, token string, extraS
 	claims := claimsFromWire(&w)
 	if claims.TokenUse == "workstation" {
 		return nil, errors.New("workstation identity is not an execution grant")
+	}
+	if (claims.TokenUse == identityUse) != (want == jose.TypIdentity) {
+		return nil, errors.New("the token's type and use do not match")
 	}
 	if claims.CnfJKT == "" {
 		return nil, errors.New("grant is not bound to a key (cnf.jkt); re-enroll with an instance proof key")
@@ -463,7 +471,12 @@ func introspectUse(cfg GatewayConfig, token string, v *verifiedGrant, method, ac
 	if cfg.CallFields != "" {
 		form.Set("bap_fields", cfg.CallFields)
 	}
-	req, err := http.NewRequest(http.MethodPost, cfg.ControlPlane+"/oauth2/introspect", strings.NewReader(form.Encode()))
+	return askControlPlane(cfg, "/oauth2/introspect", form)
+}
+
+// askControlPlane posts form as this gateway and returns the claims of an active answer.
+func askControlPlane(cfg GatewayConfig, path string, form url.Values) (*TokenClaims, error) {
+	req, err := http.NewRequest(http.MethodPost, cfg.ControlPlane+path, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}

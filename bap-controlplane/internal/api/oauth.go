@@ -439,7 +439,7 @@ func (s *Server) handleGrantExchange(w http.ResponseWriter, r *http.Request) {
 	scoped := *agent
 	scoped.PublicKey = inst.PublicKey
 	use := s.accessFor(inst, req.Action, req.Resource)
-	resp, status, msg := s.issueGrant(r, &scoped, req, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance), authz.NotAfter(use.until))
+	resp, status, msg := s.issueGrant(r, &scoped, req, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance, inst.Tier), authz.NotAfter(use.until))
 	if status != http.StatusOK {
 		s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, firstNonEmpty(msg, "the grant was not issued"), nil)
 		writeOAuthError(w, status, "access_denied", msg)

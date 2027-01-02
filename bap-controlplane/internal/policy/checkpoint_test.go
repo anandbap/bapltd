@@ -24,6 +24,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 		AgentApprovals: map[string]AgentApproval{"id": {ID: "id", Name: "role", Status: "approved"}},
 		AgentRoles:     map[string]AgentRole{"role": {Name: "role"}},
 		SensitivePaths: []string{"a"},
+		TrustedPlaces:  []string{"/opt/tools"},
 	}
 	for i, v := 0, reflect.ValueOf(want); i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
@@ -35,6 +36,7 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 	from.bundle.SensitivePaths = want.SensitivePaths
 	from.assetOverrides, from.enrolledAssets = want.AssetOverrides, want.EnrolledAssets
 	from.writeApproval, from.grantRules, from.agentApprovals, from.agentRoles = want.WriteApproval, want.GrantRules, want.AgentApprovals, want.AgentRoles
+	from.trustedPlaces = want.TrustedPlaces
 
 	raw, err := from.MarshalCheckpoint()
 	if err != nil {
@@ -59,14 +61,14 @@ func TestCheckpointCarriesEveryPersistedSetting(t *testing.T) {
 	}
 
 	// Removing the last entry must reach the other nodes too, not read as "not recorded".
-	from.grantRules, from.agentApprovals, from.agentRoles = nil, nil, nil
+	from.grantRules, from.agentApprovals, from.agentRoles, from.trustedPlaces = nil, nil, nil, nil
 	if raw, err = from.MarshalCheckpoint(); err != nil {
 		t.Fatal(err)
 	}
 	if err := to.RestoreCheckpoint(raw); err != nil {
 		t.Fatal(err)
 	}
-	if to.grantRules != nil || len(to.agentApprovals)+len(to.agentRoles) != 0 {
-		t.Fatalf("removed entries survived: %v %v %v", to.grantRules, to.agentApprovals, to.agentRoles)
+	if to.grantRules != nil || len(to.agentApprovals)+len(to.agentRoles)+len(to.trustedPlaces) != 0 {
+		t.Fatalf("removed entries survived: %v %v %v %v", to.grantRules, to.agentApprovals, to.agentRoles, to.trustedPlaces)
 	}
 }

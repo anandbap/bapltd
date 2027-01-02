@@ -20,6 +20,8 @@ type checkpointState struct {
 	AgentRoles     map[string]AgentRole
 	// History is absent in a checkpoint written before there was one.
 	History []PastPolicy
+	// TrustedPlaces is absent in a checkpoint written before there were any.
+	TrustedPlaces []string
 }
 
 // UseCheckpointPersistence disables per-setting file writes once the server's atomic authority
@@ -57,6 +59,7 @@ func (s *Store) MarshalCheckpoint() ([]byte, error) {
 		AgentApprovals: approvals,
 		AgentRoles:     roles,
 		History:        s.history,
+		TrustedPlaces:  s.trustedPlaces,
 	})
 }
 
@@ -79,6 +82,7 @@ func (s *Store) RestoreCheckpoint(raw []byte) error {
 	s.writeApproval = state.WriteApproval
 	s.grantRules, s.agentApprovals, s.agentRoles = state.GrantRules, state.AgentApprovals, state.AgentRoles
 	s.history = state.History
+	s.trustedPlaces = state.TrustedPlaces
 	if len(s.history) == 0 && s.bundle.PolicyCedar != "" {
 		at, _ := time.Parse(time.RFC3339, s.bundle.UpdatedAt)
 		s.recordLocked("", "", at)

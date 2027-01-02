@@ -200,6 +200,12 @@ func (s *Server) approvedOrAsked(w http.ResponseWriter, op writeapproval.Operati
 // When it says ok the caller spends the use and then calls done with the grant ID, or with "" if the
 // use failed: the approval and the grant use are spent together, or neither is.
 func (s *Server) gateCall(w http.ResponseWriter, token, action, resource, digest, fields string) (done func(grantID string), ok bool) {
+	return s.gateCallAs(w, token, "", action, resource, digest, fields)
+}
+
+// gateCallAs is gateCall where noSession names the approval's session for a grant that has none. A
+// grant made afresh for each call would otherwise never match its own approval.
+func (s *Server) gateCallAs(w http.ResponseWriter, token, noSession, action, resource, digest, fields string) (done func(grantID string), ok bool) {
 	nothing := func(string) {}
 	source, _ := s.setupSource(setup.CallRules)
 	rulesOn, degradedOn := source != "none", s.degradedWriteEnforced()
@@ -240,7 +246,7 @@ func (s *Server) gateCall(w http.ResponseWriter, token, action, resource, digest
 	op := writeapproval.Operation{
 		Subject:     claims.Sub,
 		InstanceID:  firstNonEmpty(claims.InstanceID, "agent:"+claims.Sub),
-		SessionID:   firstNonEmpty(claims.SessionID, "grant:"+claims.GrantID),
+		SessionID:   firstNonEmpty(claims.SessionID, noSession, "grant:"+claims.GrantID),
 		UserEmail:   claims.UserEmail,
 		Action:      effAction,
 		Resource:    recordedResource(effResource),

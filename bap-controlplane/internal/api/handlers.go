@@ -461,6 +461,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/v1/admin/agent-approvals", s.requireAdminAuth(s.handleAgentApprovals))
 	s.mux.HandleFunc("/api/v1/admin/agent-roles", s.requireAdminAuth(s.handleAgentRoles))
 	s.mux.HandleFunc("/api/v1/admin/agents/overview", s.requireAdminAuth(s.handleAgentOverview))
+	s.mux.HandleFunc("/api/v1/admin/trusted-places", s.requireAdminAuth(s.handleTrustedPlaces))
+	s.mux.HandleFunc("/api/v1/instances/identity", s.handleInstanceIdentity)
+	s.mux.HandleFunc("/api/v1/gateway/decide", s.requireGatewayOrAdmin(s.handleGatewayDecide))
 	s.mux.HandleFunc("/agents", s.handleAgentDashboard)
 	s.mux.HandleFunc("/agents/app.js", s.handleAgentDashboard)
 	s.mux.HandleFunc(setupPath, s.setupRoute)
@@ -2153,7 +2156,7 @@ func (s *Server) handleDelegateGrant(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	delegateOpts = append(delegateOpts, authz.WithChildInstance(childInst.ID, childInst.Parent, childInst.Assurance))
+	delegateOpts = append(delegateOpts, authz.WithChildInstance(childInst.ID, childInst.Parent, childInst.Assurance, childInst.Tier))
 	use := s.accessFor(childInst, firstNonEmpty(req.Action, parentClaims.Action), firstNonEmpty(req.Resource, parentClaims.Resource))
 	delegateOpts = append(delegateOpts, authz.WithNotAfter(use.until))
 
@@ -5380,10 +5383,17 @@ func (s *Server) consumeActiveGrantWithDetails(token, action, resource, sessionI
 }
 
 func (s *Server) consumePresentedGrant(token string, presented authz.PresentedRequest, action, resource, sessionID, digest string, keyExchanges ...string) (*authz.GrantClaims, error) {
+	return s.consumeAndRecord(token, action, resource, digest, func() (*authz.GrantClaims, error) {
+		return s.minter.ConsumePresentedWithDetails(token, presented, action, resource, sessionID)
+	}, keyExchanges...)
+}
+
+// consumeAndRecord spends one use of an active grant with spend and records the outcome.
+func (s *Server) consumeAndRecord(token, action, resource, digest string, spend func() (*authz.GrantClaims, error), keyExchanges ...string) (*authz.GrantClaims, error) {
 	claims, err := s.activeGrantClaims(token)
 	if err == nil {
 		var consumed *authz.GrantClaims
-		consumed, err = s.minter.ConsumePresentedWithDetails(token, presented, action, resource, sessionID)
+		consumed, err = spend()
 		if err == nil {
 			claims = consumed
 		}

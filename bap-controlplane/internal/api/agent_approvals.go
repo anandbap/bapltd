@@ -83,7 +83,12 @@ func (s *Server) stillTrusted(inst *instances.Instance) bool {
 			}
 			parent, caller.ParentRole = p, p.Definition
 		}
-		if _, ok := s.policyStore.AssumableRole(caller); !ok || inst.Definition == "" {
+		if inst.Inherited {
+			// Its own code was never approved; a later block of it still stops it.
+			if decision, _ := s.policyStore.AgentDecision(caller); decision == policy.DecisionBlocked || parent == nil {
+				return false
+			}
+		} else if _, ok := s.policyStore.AssumableRole(caller); !ok || inst.Definition == "" {
 			return false
 		}
 		if parent == nil {

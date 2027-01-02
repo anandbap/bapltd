@@ -3,6 +3,7 @@ package main
 import (
 	"bap-gateway/internal/egress"
 	"bap-gateway/internal/httptransport"
+	"bap-gateway/internal/jose"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -60,6 +61,8 @@ type GatewayConfig struct {
 	// ResourceExcludesQuery leaves the query out of the resource, for calls whose rules name something
 	// wider than one URL. The request digest still covers the query.
 	ResourceExcludesQuery bool
+	// GrantOnly is a route that uses the grant itself afterwards, so an identity token will not do.
+	GrantOnly bool
 	// Fields names the body fields of this route that the control plane checks; CallFields holds
 	// what one request put in them.
 	Fields     []string
@@ -131,7 +134,8 @@ type TokenClaims struct {
 	CnfJKT             string          `json:"-"`
 	Instance           string          `json:"instance,omitempty"`
 	Assurance          string          `json:"assurance,omitempty"`
-	EnvProfile         string          `json:"env_profile"`
+	IdentityTier       string          `json:"identity_tier,omitempty"`
+	EnvProfile        string          `json:"env_profile"`
 	SessionID          string          `json:"session_id,omitempty"`
 	Action             string          `json:"action,omitempty"`
 	Resource           string          `json:"resource,omitempty"`
@@ -1137,13 +1141,31 @@ func markOfflineGrantUsed(grantID string, exp int64) bool {
 // extraSigned names request headers the caller acts on; when present they
 // must be covered by the request's message signature.
 func validateGrantWithDetails(cfg GatewayConfig, r *http.Request, token, action, resource, sessionID, requestDigest string, extraSigned ...string) (bool, *TokenClaims, error) {
-	v, err := verifyGrantRequest(cfg, r, token, extraSigned...)
+	want := jose.TypAccessToken
+	if isIdentityToken(token) {
+		if cfg.GrantOnly {
+			return false, nil, fmt.Errorf("this route takes a grant, not an identity token")
+		}
+		if !cfg.UseConsume {
+			return false, nil, fmt.Errorf("an identity token needs the control plane to decide each request")
+		}
+		want = jose.TypIdentity
+	}
+	v, err := verifyTokenRequest(cfg, r, token, want, extraSigned...)
 	if err != nil {
 		return false, nil, err
 	}
 	claims := v.Claims
 	if claims.SessionID != "" && sessionID != "" && !strings.EqualFold(claims.SessionID, sessionID) {
 		return false, claims, fmt.Errorf("session mismatch: grant bound to %s, caller presented %s", claims.SessionID, sessionID)
+	}
+
+	if want == jose.TypIdentity {
+		decided, err := pullDecision(cfg, token, v, r.Method, action, resource, sessionID, requestDigest)
+		if err != nil {
+			return false, claims, err
+		}
+		return true, decided, nil
 	}
 
 	// Mode A: the control plane matches and spends the use atomically.

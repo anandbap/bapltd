@@ -258,7 +258,7 @@ func (s *Server) tryFederatedSVIDExchange(w http.ResponseWriter, r *http.Request
 		constraints,
 		policyVersion,
 		audience,
-		authz.ForInstance(inst.ID, "", inst.Assurance),
+		authz.ForInstance(inst.ID, "", inst.Assurance, inst.Tier),
 		authz.NotAfter(use.until),
 		authz.ForTask(taskID),
 		func(c *authz.GrantClaims) {

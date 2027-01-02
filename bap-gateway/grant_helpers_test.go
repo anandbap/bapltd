@@ -144,7 +144,7 @@ func makeTestToken(claims TokenClaims, secret string) string {
 		ClientID: claims.Sub, Sub: claims.Sub, Scope: strings.Join(claims.Scopes, " "), Sid: claims.SessionID,
 		Cnf: &jose.Confirmation{JKT: claims.CnfJKT},
 		BAP: &jose.BAPContext{TokenUse: claims.TokenUse, AppID: claims.AppID, InstanceID: claims.InstanceID,
-			Instance: claims.Instance, Assurance: claims.Assurance},
+			Instance: claims.Instance, Assurance: claims.Assurance, IdentityTier: claims.IdentityTier},
 	}
 	// Every grant belongs to an agent instance; a test that wants to see a grant without one sets
 	// Instance to "none".

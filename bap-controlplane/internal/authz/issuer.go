@@ -419,7 +419,7 @@ func (c *GrantClaims) wire() *jose.GrantToken {
 		ParentGrantID: c.ParentGrantID, ParentSessionID: c.ParentSessionID, RootGrantID: c.RootGrantID,
 		RootAgentID: c.RootAgentID, ParentAgentID: c.ParentAgentID, Lineage: c.Lineage,
 		LineageTree: c.LineageTree, Depth: c.Depth,
-		Instance: c.Instance, ParentInstance: c.ParentInstance, Assurance: c.Assurance,
+		Instance: c.Instance, ParentInstance: c.ParentInstance, Assurance: c.Assurance, IdentityTier: c.IdentityTier,
 	}
 	if raw, err := json.Marshal(c.Containment); err == nil {
 		ctx.Containment = raw
@@ -488,6 +488,7 @@ func fromWire(w *jose.GrantToken) *GrantClaims {
 		c.RootAgentID, c.ParentAgentID, c.Lineage = ctx.RootAgentID, ctx.ParentAgentID, ctx.Lineage
 		c.LineageTree, c.Depth, c.TaskID = ctx.LineageTree, ctx.Depth, ctx.TaskID
 		c.Instance, c.ParentInstance, c.Assurance = ctx.Instance, ctx.ParentInstance, ctx.Assurance
+		c.IdentityTier = ctx.IdentityTier
 		if len(ctx.Containment) > 0 {
 			var containment types.Containment
 			if json.Unmarshal(ctx.Containment, &containment) == nil {

@@ -31,6 +31,12 @@ const (
 	AssuranceAttested = "attested" // a hardware or platform attestation backs the key (not yet qualified)
 )
 
+// Identity tiers. Enterprise means approved code in a trusted place the user cannot change.
+const (
+	TierEnterprise = "enterprise"
+	TierLocal      = "local"
+)
+
 // MaxDepth bounds how deep subagents may nest: authority is delegated at most three times.
 const MaxDepth = 3
 
@@ -66,6 +72,13 @@ type Instance struct {
 	Env         []string `json:"env,omitempty"`
 	// AttestedBy is the SPIFFE ID SPIRE vouched for when this instance registered.
 	AttestedBy string `json:"attested_by,omitempty"`
+	// Tier is TierEnterprise or TierLocal. A row stored before tiers has none, which means local.
+	Tier string `json:"identity_tier,omitempty"`
+	// Inherited is a program its parent started that no administrator approved: it holds its parent's
+	// role and is trusted only as long as its parent is.
+	Inherited bool `json:"inherits_role,omitempty"`
+	// BinaryHash is the host program's hash given when an identity token was last asked for.
+	BinaryHash string `json:"binary_hash,omitempty"`
 }
 
 // Definition is an agent's name as the registry records it.
@@ -182,6 +195,10 @@ type Request struct {
 	Env         []string
 	// AttestedBy is the SPIFFE ID of an attestation the server has verified. Never from the caller.
 	AttestedBy string
+	// Tier is decided by the server. Never from the caller.
+	Tier string
+	// Inherited marks a child run in its parent's role. Never from the caller.
+	Inherited bool
 }
 
 // Register adds an instance. The claimed assurance is recorded but capped at Cap.
@@ -211,6 +228,10 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	tier := TierLocal
+	if q.Tier == TierEnterprise {
+		tier = TierEnterprise
+	}
 	depth := 0
 	if q.Parent != "" {
 		p, ok := r.byID[q.Parent]
@@ -231,6 +252,9 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 		if rank[granted] > rank[p.Assurance] {
 			granted = p.Assurance
 		}
+		if p.Tier != TierEnterprise {
+			tier = TierLocal
+		}
 	}
 	for _, o := range r.byID {
 		if o.JKT == q.JKT {
@@ -249,7 +273,7 @@ func (r *Registry) Register(q Request) (*Instance, error) {
 	in := &Instance{
 		ID: id, Host: q.Host, Definition: def, Parent: q.Parent, Depth: depth, JKT: q.JKT,
 		PublicKey: q.PublicKey, Assurance: granted, Status: "active", CreatedAt: time.Now().UTC(),
-		Fingerprint: q.Fingerprint, Runtime: q.Runtime, Env: q.Env, AttestedBy: q.AttestedBy,
+		Fingerprint: q.Fingerprint, Runtime: q.Runtime, Env: q.Env, AttestedBy: q.AttestedBy, Tier: tier, Inherited: q.Inherited,
 	}
 	if claim != granted && q.AttestedBy == "" {
 		in.Claimed = claim
@@ -323,6 +347,17 @@ func (r *Registry) RecordGrant(id, grantID string, expires time.Time) {
 	}
 	in.Grants = kept
 	in.pruneAt = max(64, 2*len(kept))
+}
+
+// SetBinaryHash keeps the host program's hash, which a later decision for this instance is checked
+// against.
+func (r *Registry) SetBinaryHash(id, hash string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if in, ok := r.byID[id]; ok && in.BinaryHash != hash {
+		in.BinaryHash = hash
+		r.save(in)
+	}
 }
 
 // A grant is expired a little after its time, to allow for clocks that differ, as the minter does.

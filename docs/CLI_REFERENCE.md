@@ -559,6 +559,12 @@ The workstation key no longer mints or presents grants. The control plane issues
 
 **Upgrading to 1.16.0.** Approve script agents again: a script is now identified by its own contents, with its interpreter approved separately, so earlier script approvals no longer match. Agents no longer inherit API keys, proxy settings or custom certificates; name each one with `--env` or `BAP_PASS_ENV` and approve it. After replacing `bapedge`, run `bapedge login` again on each machine.
 
+**Programs an agent starts.** A script or program an agent starts does not use the agent's identity. It gets its own, under the agent. Approved code takes its own role. Other code takes the agent's role as a local identity. Neither can do more than the agent.
+
+**Enterprise and local identities.** An identity is `enterprise` only when all three are true: an administrator approved the code, it is in a trusted place, and you cannot change its file or folder. Every other identity is `local`. Administrators set trusted places with `GET` or `POST /api/v1/admin/trusted-places` and the body `{"places": ["C:\\Program Files\\Tools"]}`.
+
+**Gateway decisions.** A gateway with central consumption also accepts an identity token in place of a grant. It checks the token and the proof, then asks the control plane at `/api/v1/gateway/decide` for each request. The agent holds no grant. If the control plane does not say yes, the request is refused. An S3 route still needs a grant.
+
 Gateway option: `bapgateway --min-assurance label|process|isolated|attested` rejects grants below that level.
 Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes the instance, its subtree and their grants). Instances are stored in the control plane's database, so they survive a restart.
 

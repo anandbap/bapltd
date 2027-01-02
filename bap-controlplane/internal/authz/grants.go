@@ -214,6 +214,7 @@ type GrantClaims struct {
 	Instance       string `json:"instance,omitempty"`
 	ParentInstance string `json:"parent_instance,omitempty"`
 	Assurance      string `json:"assurance,omitempty"`
+	IdentityTier   string `json:"identity_tier,omitempty"`
 
 	// ResourceLimits are the registration's resource restrictions. They bind this grant and its
 	// children even when the scopes asked for leave them out.
@@ -321,9 +322,10 @@ func ForTask(taskID string) ClaimMod {
 
 // ForInstance binds a grant to an agent instance. The instance's key, not the host's, is the one
 // the presenter must prove (the caller passes an agent copy carrying that key).
-func ForInstance(instanceSPIFFE, parentInstanceSPIFFE, assurance string) ClaimMod {
+func ForInstance(instanceSPIFFE, parentInstanceSPIFFE, assurance string, tier ...string) ClaimMod {
 	return func(c *GrantClaims) {
 		c.Instance, c.ParentInstance, c.Assurance = instanceSPIFFE, parentInstanceSPIFFE, assurance
+		c.IdentityTier = strings.Join(tier, "")
 	}
 }
 
@@ -697,13 +699,16 @@ type DelegateOption func(*delegateOptions)
 type delegateOptions struct {
 	childJKT                        string
 	instance, parentInst, assurance string
+	tier                            string
 	notAfter                        time.Time
 }
 
 // WithChildInstance makes the child grant belong to a registered agent instance. The caller must
 // already have checked that the instance is active, is a child of the parent's instance and holds the key.
-func WithChildInstance(id, parent, assurance string) DelegateOption {
-	return func(o *delegateOptions) { o.instance, o.parentInst, o.assurance = id, parent, assurance }
+func WithChildInstance(id, parent, assurance string, tier ...string) DelegateOption {
+	return func(o *delegateOptions) {
+		o.instance, o.parentInst, o.assurance, o.tier = id, parent, assurance, strings.Join(tier, "")
+	}
 }
 
 // WithNotAfter ends the child grant no later than t. The zero time changes nothing.
@@ -914,6 +919,7 @@ func (tm *TokenMinter) DelegateAttenuatedChild(
 		Instance:        options.instance,
 		ParentInstance:  options.parentInst,
 		Assurance:       options.assurance,
+		IdentityTier:    options.tier,
 		Iss:             tm.Issuer(),
 		Aud:             parentClaims.Aud, // a child is never valid at a resource its parent was not
 		Iat:             now.Unix(),

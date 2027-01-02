@@ -53,6 +53,7 @@ const (
 	TypAccessToken = "at+jwt"         // RFC 9068
 	TypDPoP        = "dpop+jwt"       // RFC 9449
 	TypStatusList  = "statuslist+jwt" // Token Status List
+	TypIdentity    = "bap-id+jwt"     // who a program is; it permits nothing by itself
 )
 
 var b64 = base64.RawURLEncoding

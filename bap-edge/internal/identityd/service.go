@@ -80,6 +80,7 @@ func (i *Instance) descendsFrom(a *Instance) bool {
 type Service struct {
 	cfg       Config
 	mu        sync.Mutex
+	childMu   sync.Mutex // one child run is registered at a time
 	byRoot    map[int]*Instance
 	ended     []*Instance          // root process gone, processes it left behind still running
 	dead      []*Instance          // agent exited, control plane not yet told
@@ -299,8 +300,18 @@ var isBAPClient = func(pid int) bool {
 	return errA == nil && errB == nil && os.SameFile(a, b)
 }
 
-// instanceFor finds the instance the calling process belongs to.
+// instanceFor finds the instance the caller acts as. A program an agent started acts as its own child
+// instance, which is registered on its first request.
 func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
+	return s.find(r, true)
+}
+
+// agentFor is instanceFor for what only an agent process itself may do: start agents and open links.
+func (s *Service) agentFor(r *http.Request) (*Instance, int, error) {
+	return s.find(r, false)
+}
+
+func (s *Service) find(r *http.Request, childRuns bool) (*Instance, int, error) {
 	pid, err := callerPID(r)
 	if err != nil {
 		return nil, 0, err
@@ -315,7 +326,12 @@ func (s *Service) instanceFor(r *http.Request) (*Instance, int, error) {
 	s.mu.Unlock()
 	if err == nil {
 		if err := mayAsk(inst, pid); err != nil {
-			return nil, pid, err
+			if !childRuns || !errors.Is(err, errInherited) {
+				return nil, pid, err
+			}
+			if inst, err = s.childRun(inst, pid); err != nil {
+				return nil, pid, err
+			}
 		}
 		// The checks above looked pid up again and again; it must still be the same process.
 		if !sameProcess(pid, started) {
@@ -382,6 +398,7 @@ func (s *Service) attestCaller(pid int) (*Instance, int, error) {
 		"kind":             kind,
 		"runtime":          runtimeHash,
 		"program":          program,
+		"protected":        Protected(program),
 		"definition":       rule.Definition,
 		"public_key":       proofkey.PublicKeyB64(key),
 		"proof":            proof,
@@ -519,7 +536,7 @@ func (s *Service) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a process outside every instance may start a top-level one. An agent that could would
 	// shed its parent's scope and put the new instance outside subtree revocation.
-	existing, caller, err := s.instanceFor(r)
+	existing, caller, err := s.agentFor(r)
 	if err == nil {
 		fail(w, http.StatusForbidden, "the caller already belongs to instance "+existing.ID+"; start a subagent instead")
 		return
@@ -547,7 +564,7 @@ func (s *Service) handleSpawn(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "pid is required")
 		return
 	}
-	parent, caller, err := s.instanceFor(r)
+	parent, caller, err := s.agentFor(r)
 	if err != nil {
 		fail(w, http.StatusForbidden, err.Error())
 		return
@@ -590,6 +607,12 @@ func (r registration) name(asked string) string {
 
 // register creates a key for a new instance and registers it with the control plane.
 func (s *Service) register(definition string, rootPID int, parent *Instance, spireSVID string, ask Ask) (*Instance, error) {
+	return s.registerWith(definition, rootPID, parent, spireSVID, ask, false)
+}
+
+// registerWith also registers a child run: a program the parent started, which stays in the parent's
+// container and may be code nobody named.
+func (s *Service) registerWith(definition string, rootPID int, parent *Instance, spireSVID string, ask Ask, childRun bool) (*Instance, error) {
 	host, err := s.hostToken()
 	if err != nil {
 		return nil, err
@@ -600,9 +623,11 @@ func (s *Service) register(definition string, rootPID int, parent *Instance, spi
 	if err != nil {
 		return nil, fmt.Errorf("the agent's process cannot be identified: %w", err)
 	}
-	contained, err := newBox(rootPID)
-	if err != nil {
-		return nil, fmt.Errorf("the agent's processes cannot be tracked: %w", err)
+	var contained box
+	if !childRun {
+		if contained, err = newBox(rootPID); err != nil {
+			return nil, fmt.Errorf("the agent's processes cannot be tracked: %w", err)
+		}
 	}
 	registered := false
 	defer func() {
@@ -621,9 +646,19 @@ func (s *Service) register(definition string, rootPID int, parent *Instance, spi
 	}
 	body := map[string]any{"definition": definition, "public_key": proofkey.PublicKeyB64(key), "proof": proof,
 		"assurance_claim": "process"}
-	body["fingerprint"], body["runtime"], body["program"], body["kind"] = fingerprint(rootPID)
-	if body["env"], err = launchEnv(rootPID); err != nil {
-		return nil, err
+	fp, runtimeHash, program, kind := fingerprint(rootPID)
+	env, err := launchEnv(rootPID)
+	if err != nil {
+		if !childRun {
+			return nil, err
+		}
+		// Its variables could change what it runs, so it counts as code nobody named.
+		fp, env = "", nil
+	}
+	body["fingerprint"], body["runtime"], body["program"], body["kind"] = fp, runtimeHash, program, kind
+	body["env"], body["protected"] = env, Protected(program)
+	if childRun {
+		body["child_run"] = true
 	}
 	if spireSVID != "" {
 		body["spire_jwt_svid"] = spireSVID
@@ -736,7 +771,7 @@ func (s *Service) handleGrant(w http.ResponseWriter, r *http.Request) {
 // handleMyLink asks for a one-time link to this machine's sessions. The request is signed with the
 // calling instance's key, so there is no link without this service.
 func (s *Service) handleMyLink(w http.ResponseWriter, r *http.Request) {
-	inst, _, err := s.instanceFor(r)
+	inst, _, err := s.agentFor(r)
 	if err != nil {
 		fail(w, http.StatusForbidden, err.Error())
 		return

@@ -105,6 +105,8 @@ type BAPContext struct {
 	Host           string `json:"host,omitempty"` // the workstation an instance runs on
 	Assurance      string `json:"assurance,omitempty"`
 	Depth          int    `json:"depth,omitempty"`
+	// IdentityTier is "enterprise" or "local"; none means local.
+	IdentityTier string `json:"identity_tier,omitempty"`
 }
 
 // GrantToken is the claim set of a BAP access token.

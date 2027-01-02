@@ -93,6 +93,10 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		// RequestApproval asks for a request to be filed when this program has none.
 		RequestApproval bool   `json:"request_approval,omitempty"`
 		LocalID         string `json:"local_id,omitempty"`
+		// Protected says the identity service found the program's file and folder closed to its user.
+		Protected bool `json:"protected,omitempty"`
+		// ChildRun is a program the parent instance started, as opposed to a subagent it named.
+		ChildRun bool `json:"child_run,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON body: "+err.Error())
@@ -113,8 +117,14 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	caller := policy.RoleCaller{Name: req.Definition, Fingerprint: req.Fingerprint, Host: agent.AgentID, Runtime: req.Runtime, Env: env}
+	var parent *instances.Instance
+	if req.ChildRun && req.ParentInstance == "" {
+		writeError(w, http.StatusBadRequest, "a child run needs its parent instance")
+		return
+	}
 	if req.ParentInstance != "" {
-		parent, ok := s.instances.Get(req.ParentInstance)
+		var ok bool
+		parent, ok = s.instances.Get(req.ParentInstance)
 		if !ok || parent.Host != agent.AgentID {
 			writeError(w, http.StatusForbidden, "Unknown parent instance for this host")
 			return
@@ -138,10 +148,32 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	caller.LocalID = req.LocalID
-	definition, refused := s.approvalRefusal(caller, req.Program, req.Kind, req.RequestApproval)
-	if refused != nil {
-		writeJSON(w, http.StatusForbidden, refused)
-		return
+	var definition string
+	// inherited is a child run of code no administrator approved: it acts in its parent's role.
+	inherited := false
+	if req.ChildRun {
+		caller.Name = instances.Definition(caller.Name)
+		if decision, _ := s.policyStore.AgentDecision(caller); decision == policy.DecisionBlocked {
+			writeJSON(w, http.StatusForbidden, &refusal{Error: "agent approval required: an administrator blocked this program", Decision: decision})
+			return
+		}
+		role, approved := s.policyStore.AssumableRole(caller)
+		if approved && caller.Fingerprint != "" {
+			definition = role
+		} else {
+			definition, inherited = parent.Definition, true
+		}
+	} else {
+		role, refused := s.approvalRefusal(caller, req.Program, req.Kind, req.RequestApproval)
+		if refused != nil {
+			writeJSON(w, http.StatusForbidden, refused)
+			return
+		}
+		definition = role
+	}
+	tier := instances.TierLocal
+	if !inherited && req.Protected && req.Fingerprint != "" && policy.UnderTrustedPlace(req.Program, s.policyStore.TrustedPlaces()) {
+		tier = instances.TierEnterprise
 	}
 	// A SPIRE identity that does not check out refuses the registration; it never registers the
 	// instance at a lower assurance than the caller expects.
@@ -158,6 +190,7 @@ func (s *Server) handleRegisterInstance(w http.ResponseWriter, r *http.Request) 
 		TrustDomain: s.trustDomainOf(agent), Host: agent.AgentID,
 		Definition: definition, Parent: req.ParentInstance, JKT: jkt, PublicKey: req.PublicKey,
 		Claim: req.AssuranceClaim, Fingerprint: req.Fingerprint, Runtime: req.Runtime, Env: env,
+		Tier: tier, Inherited: inherited,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -216,7 +249,7 @@ func (s *Server) handleInstanceGrant(w http.ResponseWriter, r *http.Request) {
 	acquire := req.AcquireGrantRequest
 	acquire.AgentID = agent.AgentID
 	use := s.accessFor(inst, req.Action, req.Resource)
-	resp, st, m := s.issueGrant(r, &scoped, acquire, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance), authz.NotAfter(use.until))
+	resp, st, m := s.issueGrant(r, &scoped, acquire, authz.ForInstance(inst.ID, inst.Parent, inst.Assurance, inst.Tier), authz.NotAfter(use.until))
 	if st != http.StatusOK {
 		s.recordAgentCall(inst, req.Action, req.Resource, req.SessionID, firstNonEmpty(m, "the grant was not issued"), nil)
 		if m == "" {
