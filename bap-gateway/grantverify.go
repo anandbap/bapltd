@@ -405,6 +405,9 @@ func verifyTokenRequest(cfg GatewayConfig, r *http.Request, token, want string, 
 	if err := checkAssurance(cfg.MinAssurance, claims.Assurance); err != nil {
 		return nil, err
 	}
+	if err := checkIdentityTier(cfg.RequireIdentity, claims.IdentityTier); err != nil {
+		return nil, err
+	}
 
 	htu := requestURL(cfg, r)
 	proof := r.Header.Get("DPoP")

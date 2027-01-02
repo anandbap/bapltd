@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -90,6 +91,8 @@ func identityServe(args []string) error {
 	credsPath := fs.String("credentials", DefaultCredentialsPath(), "Enrolled host credentials file")
 	binaryHash := fs.String("binary-hash", "", "Binary hash to state in grant requests (default: this executable's SHA-256)")
 	addrFile := fs.String("addr-file", identityAddrFile(), "Where to write the listening address")
+	gateway := fs.String("gateway", os.Getenv("BAP_GATEWAY_URL"), "BAP gateway that requests to /gw/ are sent to")
+	audience := fs.String("audience", cmp.Or(os.Getenv("BAP_GATEWAY_AUDIENCE"), "urn:bap:gateway"), "The gateway's audience")
 	var workloadFlags stringList
 	fs.Var(&workloadFlags, "workload", "Auto-attest an OS executable: NAME=PATH or NAME=sha256:HEX (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -129,6 +132,8 @@ func identityServe(args []string) error {
 	}
 	svc := identityd.New(identityd.Config{
 		ControlPlane: *cpURL, BinaryHash: hash, Workloads: workloads,
+		// An enrolled machine's requests go to its administrator's gateway.
+		Gateway: config.PermittedGatewayURL(*gateway), GatewayAudience: *audience,
 		HostToken: func() (string, error) {
 			raw, err := os.ReadFile(*credsPath)
 			if err != nil {
@@ -194,6 +199,7 @@ func identityStart(path string, args []string) error {
 		return err
 	}
 	child.Env = append(child.Env, identityd.AddrEnv+"="+addr)
+	child.Env = append(child.Env, identityd.LocalGateway(addr)...)
 	held, err := identityd.StartHeld(child)
 	if err != nil {
 		return err

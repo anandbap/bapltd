@@ -86,7 +86,7 @@ func TestCallDetailAnswersSixQuestions(t *testing.T) {
 	if code := readAs(t, g.s, "/api/v1/calls/"+id, &d); code != http.StatusOK {
 		t.Fatalf("detail: %d", code)
 	}
-	if d.Call.Outcome != "granted_unused" || d.Who.Identity != "instance" || d.Who.Assurance != "process" || d.OnBehalfOf.Person != "alice@corp.test" {
+	if d.Call.Outcome != "granted_unused" || d.Who.Identity != "instance" || d.Who.Assurance != "process" || d.Who.Tier != "local" || d.OnBehalfOf.Person != "alice@corp.test" {
 		t.Fatalf("who: %+v %+v %s", d.Who, d.OnBehalfOf, d.Call.Outcome)
 	}
 	if d.Allowed.PolicyVersion == "" || d.AuthorizedBy.Rule == "" || d.AuthorizedBy.Policy != "allow" || d.Did.Requested != "HTTP:GET /orders/7" {

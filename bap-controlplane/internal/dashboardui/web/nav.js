@@ -13,6 +13,7 @@
     ['setup/gateways', 'Setup', 'Gateways', 'A'],
     ['setup/mcp', 'Setup', 'MCP servers', 'A'],
     ['setup/agents', 'Setup', 'Approved agents', 'A'],
+    ['setup/places', 'Setup', 'Trusted places', 'A'],
     ['assurance', 'Security Assurance', 'Security Assurance', 'AV'],
     ['activity', 'Activity', 'Calls', 'AV'],
     ['activity/sessions', 'Activity', 'Sessions', 'AV'],

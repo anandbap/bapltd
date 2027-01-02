@@ -40,4 +40,9 @@ const revoked = calls.panel({ ...refused, call: { ...call, uses: 2, revoked_by: 
 for (const want of ['grant revoked by admin token', 'used 2 times', 'machine enrolled to a@x.test']) assert.ok(revoked.includes(want), want);
 assert.ok(calls.row({ ...call, uses: 2 }).includes('×2'));
 
+for (const [tier, word] of [['enterprise', 'Enterprise identity'], ['local', 'Local identity']]) {
+  assert.ok(calls.panel({ ...refused, who: { ...refused.who, identity_tier: tier } }).includes(word), word);
+}
+assert.ok(!panel.includes('Enterprise identity') && !panel.includes('Local identity'), 'no tier, none claimed');
+
 console.log('console calls: ok');

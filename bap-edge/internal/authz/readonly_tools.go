@@ -54,6 +54,8 @@ var harnessOnlyTools = map[string]bool{
 	"enterplanmode": true, "exitplanmode": true, "taskoutput": true, "bashoutput": true,
 	// Withdraws a task card the agent itself proposed.
 	"mcp__ccd_session__dismiss_task": true,
+	// Reads the developer's terminal panel, so they need not paste it. It runs and types nothing.
+	"mcp__terminal__read_terminal": true, "mcp__terminal__list_terminal_tabs": true,
 }
 
 // IsHarnessOnlyToolCall reports a call with no file, process or network effect, so no permit applies.

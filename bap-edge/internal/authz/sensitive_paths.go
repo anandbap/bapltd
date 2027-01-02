@@ -51,11 +51,14 @@ func SensitiveFile(p, dir, workspaceRoot string) (string, bool, error) {
 	return "", false, nil
 }
 
-// builtInSensitive matches at any depth: CI workflows and actions, CODEOWNERS, and .github itself.
+// builtInSensitive matches at any depth: CI workflows and actions, CODEOWNERS, .github itself, and
+// the git hooks and config, which git runs code from.
 func builtInSensitive(p string) bool {
 	norm := "/" + strings.ToLower(strings.Trim(sameFileName(p), "/")) + "/"
 	return strings.Contains(norm, "/.github/workflows/") || strings.Contains(norm, "/.github/actions/") ||
-		strings.HasSuffix(norm, "/.github/") || strings.HasSuffix(norm, "/codeowners/")
+		strings.HasSuffix(norm, "/.github/") || strings.HasSuffix(norm, "/codeowners/") ||
+		strings.Contains(norm, "/.git/hooks/") || strings.HasSuffix(norm, "/.git/config/") ||
+		strings.HasSuffix(norm, "/.git/config.worktree/")
 }
 
 func listedSensitive(relative string, entries []string) bool {

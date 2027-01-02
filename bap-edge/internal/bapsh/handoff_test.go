@@ -21,7 +21,7 @@ func TestHandoffRaisesNoRequest(t *testing.T) {
 	} {
 		t.Setenv(key, value)
 	}
-	for _, args := range [][]string{{"git", "commit", "-m", "x"}, {"git", "push"}, {"fixture-unknown-tool"}} {
+	for _, args := range [][]string{{"git", "stash"}, {"git", "reset", "--hard"}, {"fixture-unknown-tool"}} {
 		err := bapGuard(args, root, "sess-handoff-bapsh", "claude-code", time.Minute, nil, nil)
 		if err == nil || !strings.HasPrefix(err.Error(), "BAP HANDOFF") {
 			t.Fatalf("%v: want a handover, got %v", args, err)

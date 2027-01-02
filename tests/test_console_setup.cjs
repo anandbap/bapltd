@@ -53,7 +53,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
   // A rule that holds markup shows as text.
   let page = screen(saved);
-  assert.deepEqual(Object.keys(page.modules).sort(), ['setup/agents', 'setup/gateways', 'setup/limits', 'setup/mcp', 'setup/tasks']);
+  assert.deepEqual(Object.keys(page.modules).sort(), ['setup/agents', 'setup/gateways', 'setup/limits', 'setup/mcp', 'setup/places', 'setup/tasks']);
   page.modules['setup/limits'].show();
   await settle();
   assert.ok(page.body.innerHTML.includes('&lt;b&gt;pay&lt;/b&gt;') && !page.body.innerHTML.includes('<b>'));
@@ -96,4 +96,16 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(page.calls[0].body, { id: 'payments', resources: ['urn:a', 'urn:b'] });
   assert.ok(page.body.innerHTML.includes('k-123&lt;') && page.body.innerHTML.includes('You cannot see this key again.'));
   assert.ok(page.body.innerHTML.includes('Copy'));
+
+  // Trusted places: said when empty, then saved one folder on each line.
+  page = screen({ places: [] }, { reply: { places: ['C:\\Program Files\\<tools>', '/opt/tools'] } });
+  page.modules['setup/places'].show();
+  await settle();
+  assert.ok(page.body.innerHTML.includes('No places set. Every program has a local identity.'));
+  page.press('edit');
+  page.body.controls = [{ name: 'places', type: 'textarea', value: 'C:\\Program Files\\<tools>\r\n\n /opt/tools ' }];
+  page.submit();
+  await settle();
+  assert.deepEqual(page.calls[0], { url: '/api/v1/admin/trusted-places', method: 'POST', body: { places: ['C:\\Program Files\\<tools>', '/opt/tools'] } });
+  assert.ok(page.body.innerHTML.includes('&lt;tools&gt;') && !page.body.innerHTML.includes('<tools>'));
 })().catch((err) => { console.error(err); process.exit(1); });

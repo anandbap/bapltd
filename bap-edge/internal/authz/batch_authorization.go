@@ -157,7 +157,7 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 				// granted is decided by the layers (the build-test control) in
 				// AuthorizeSessionCommandBatch. localEffect keeps installs, publishing, network,
 				// interpreters and credentials out of this path whatever the policy says.
-				if !autoGrantCeiling(action) {
+				if !autoGrantCeiling(action) && !(isProjectScript(node.Args, workspace) && HandoffEnabled()) {
 					return nil, false
 				}
 			}
@@ -181,7 +181,7 @@ func automaticBatchChecks(command, workspace string, shell ...string) ([]ZSPActi
 // dev:test:exec (a recognised test runner) is the one exec action that is not an interpreter.
 func isInterpreterAction(action string) bool {
 	a := strings.ToLower(action)
-	if a == "dev:test:exec" {
+	if a == "dev:test:exec" || a == projectScriptAction {
 		return false
 	}
 	return strings.HasSuffix(a, ":exec") || strings.HasSuffix(a, ":run") || strings.HasPrefix(a, "dev:node:")

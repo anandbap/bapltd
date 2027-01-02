@@ -56,6 +56,8 @@ type GatewayConfig struct {
 	// MinAssurance is the weakest instance assurance this gateway accepts: label, process, isolated
 	// or attested. A grant that states none counts as label. Empty accepts any.
 	MinAssurance string
+	// RequireIdentity is "enterprise" to turn away local identities; "any" or empty accepts both.
+	RequireIdentity string
 	// Derive names the action and resource of a request. Nil uses deriveOperation.
 	Derive func(method, path string) (action, resource string)
 	// ResourceExcludesQuery leaves the query out of the resource, for calls whose rules name something
@@ -135,7 +137,7 @@ type TokenClaims struct {
 	Instance           string          `json:"instance,omitempty"`
 	Assurance          string          `json:"assurance,omitempty"`
 	IdentityTier       string          `json:"identity_tier,omitempty"`
-	EnvProfile        string          `json:"env_profile"`
+	EnvProfile         string          `json:"env_profile"`
 	SessionID          string          `json:"session_id,omitempty"`
 	Action             string          `json:"action,omitempty"`
 	Resource           string          `json:"resource,omitempty"`
@@ -194,6 +196,8 @@ Common Flags for 'start' / 'serve':
                        needs --tls-cert here, not a TLS terminator in front
   --min-assurance <l>  Refuse grants whose instance assurance is below label|process|isolated|attested
                        (default: $BAP_GATEWAY_MIN_ASSURANCE; a grant with no assurance counts as label)
+  --identity <tier>    any (default) or enterprise, which refuses local identities
+                       (or $BAP_GATEWAY_IDENTITY)
   --aws <file>         S3 buckets to list and read through AWS token trust (or $BAP_GATEWAY_AWS)
   --secret <key>       Unused; accepted so existing launch scripts keep working
   --consume            Spend grant uses at the control plane via RFC 7662 introspection (default: true)
@@ -348,6 +352,7 @@ func runStart(args []string) {
 	backendPrefix := fs.String("backend-prefix", "/orders/", "Path prefix routed to the protected backend")
 	apisFile := fs.String("apis", os.Getenv("BAP_GATEWAY_APIS"), "JSON file naming the APIs to protect: backends, and which action each method and path is")
 	minAssurance := fs.String("min-assurance", os.Getenv("BAP_GATEWAY_MIN_ASSURANCE"), "Weakest instance assurance accepted: label, process, isolated, attested (default: any)")
+	identity := fs.String("identity", os.Getenv("BAP_GATEWAY_IDENTITY"), "Identities accepted: any or enterprise (default: any)")
 	awsFile := fs.String("aws", os.Getenv("BAP_GATEWAY_AWS"), "JSON file naming the S3 buckets agents may list and read through AWS token trust")
 
 	tlsCert := fs.String("tls-cert", os.Getenv("BAP_GATEWAY_TLS_CERT"), "TLS certificate PEM file; serves HTTPS when set")
@@ -410,20 +415,21 @@ func runStart(args []string) {
 	}
 
 	cfg := GatewayConfig{
-		Port:          *port,
-		Demo:          *demo,
-		ControlPlane:  strings.TrimRight(*cpURL, "/"),
-		SecretKey:     *secret,
-		Issuer:        strings.TrimSpace(*issuer),
-		IssuerJWKS:    strings.TrimSpace(*issuerJWKS),
-		Audience:      strings.TrimSpace(*audience),
-		PublicURL:     strings.TrimSpace(*publicURL),
-		GatewayToken:  strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")),
-		UseConsume:    *consume,
-		BackendURL:    *backendURL,
-		BackendPrefix: *backendPrefix,
-		BackendToken:  strings.TrimSpace(os.Getenv("BAP_BACKEND_TOKEN")),
-		MinAssurance:  strings.ToLower(strings.TrimSpace(*minAssurance)),
+		Port:            *port,
+		Demo:            *demo,
+		ControlPlane:    strings.TrimRight(*cpURL, "/"),
+		SecretKey:       *secret,
+		Issuer:          strings.TrimSpace(*issuer),
+		IssuerJWKS:      strings.TrimSpace(*issuerJWKS),
+		Audience:        strings.TrimSpace(*audience),
+		PublicURL:       strings.TrimSpace(*publicURL),
+		GatewayToken:    strings.TrimSpace(os.Getenv("BAP_GATEWAY_TOKEN")),
+		UseConsume:      *consume,
+		BackendURL:      *backendURL,
+		BackendPrefix:   *backendPrefix,
+		BackendToken:    strings.TrimSpace(os.Getenv("BAP_BACKEND_TOKEN")),
+		MinAssurance:    strings.ToLower(strings.TrimSpace(*minAssurance)),
+		RequireIdentity: strings.ToLower(strings.TrimSpace(*identity)),
 	}
 	if cfg.UseConsume && cfg.GatewayToken == "" && strings.TrimSpace(os.Getenv("BAP_ADMIN_TOKEN")) == "" {
 		log.Print("[bap-gateway] WARNING: BAP_GATEWAY_TOKEN is not set; the control plane refuses every grant consumption without it")

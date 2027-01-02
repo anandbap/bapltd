@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"net/http"
 	"slices"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"bap-controlplane/internal/audit"
+	"bap-controlplane/internal/instances"
 )
 
 // defaultCallReadCap bounds how many of the newest events the call views are built from.
@@ -21,8 +23,9 @@ type CallDetail struct {
 		Definition string `json:"definition,omitempty"`
 		Instance   string `json:"instance,omitempty"`
 		Assurance  string `json:"assurance,omitempty"`
-		Identity   string `json:"identity"`              // "instance" | "session label only" | "identity record unavailable"
-		EnrolledTo string `json:"enrolled_to,omitempty"` // whose machine it runs on, which is not acting for them
+		Tier       string `json:"identity_tier,omitempty"` // "enterprise" or "local"
+		Identity   string `json:"identity"`                // "instance" | "session label only" | "identity record unavailable"
+		EnrolledTo string `json:"enrolled_to,omitempty"`   // whose machine it runs on, which is not acting for them
 	} `json:"who"`
 	OnBehalfOf struct {
 		Person string   `json:"person,omitempty"`
@@ -160,6 +163,8 @@ func (s *Server) callDetail(c CallView, all []audit.Event) CallDetail {
 	if known {
 		d.Who.Identity, d.Who.Instance = "instance", instance.ID
 		d.Who.Definition, d.Who.Assurance = instance.Definition, instance.Assurance
+		// A record stored before tiers has none, which means local.
+		d.Who.Tier = cmp.Or(instance.Tier, instances.TierLocal)
 	} else if c.Kind == "api" {
 		d.Who.Instance = c.InstanceID
 	}

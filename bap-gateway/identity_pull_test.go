@@ -72,10 +72,10 @@ func TestNoDecisionMeansNoRequest(t *testing.T) {
 		status int
 		body   map[string]any
 	}{
-		"inactive":          {http.StatusOK, map[string]any{"active": false, "bap_reason": "no rule"}},
-		"broken":            {http.StatusInternalServerError, map[string]any{}},
-		"for another key":   {http.StatusOK, activeDecision("someone-else")},
-		"needs a person":    {http.StatusForbidden, map[string]any{"error": "write_approval_required"}},
+		"inactive":        {http.StatusOK, map[string]any{"active": false, "bap_reason": "no rule"}},
+		"broken":          {http.StatusInternalServerError, map[string]any{}},
+		"for another key": {http.StatusOK, activeDecision("someone-else")},
+		"needs a person":  {http.StatusForbidden, map[string]any{"error": "write_approval_required"}},
 	} {
 		var calls []url.Values
 		cp := decisionServer(t, answer.status, answer.body, &calls)
@@ -102,11 +102,11 @@ func TestABadIdentityTokenIsRefusedBeforeAnyCall(t *testing.T) {
 		cfg   GatewayConfig
 		token string
 	}{
-		"another audience":    {central, makeIdentityToken("urn:bap:gateway:other", time.Now().Add(time.Minute))},
-		"expired":             {central, makeIdentityToken(defaultAudience, time.Now().Add(-time.Minute))},
-		"offline":             {offline, good},
-		"a grant-only route":  {grantOnly, good},
-		"changed signature":   {central, good[:strings.LastIndex(good, ".")+1] + "AAAA"},
+		"another audience":   {central, makeIdentityToken("urn:bap:gateway:other", time.Now().Add(time.Minute))},
+		"expired":            {central, makeIdentityToken(defaultAudience, time.Now().Add(-time.Minute))},
+		"offline":            {offline, good},
+		"a grant-only route": {grantOnly, good},
+		"changed signature":  {central, good[:strings.LastIndex(good, ".")+1] + "AAAA"},
 	} {
 		if ok, err := pull(c.cfg, c.token); ok || err == nil {
 			t.Errorf("%s: allowed", name)

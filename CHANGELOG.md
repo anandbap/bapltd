@@ -2,6 +2,16 @@
 
 One entry for each minor version. Taken from the git history.
 
+## Unreleased
+
+- With handoff on, `git add`, `git commit` and scripts in the project now run. BAP does not read a script before it runs.
+- A plain `git push` now raises an approval request. A force push is run by a person.
+- `git reset`, `git stash`, `git clean` and `git commit --amend` are run by a person.
+- A change to Git hooks or Git config now needs approval.
+- An agent can read your terminal panel without approval. It still cannot type into it without one.
+- Programs can have their own identity, and a gateway can decide each of their requests.
+- The console shows whether a call used an enterprise or a local identity. **Setup → Trusted places** sets the folders.
+
 ## 2.0.0 (Release 1: one product)
 
 - A refused step now reads as "a person needs to run this", and the agent carries on with its other work.

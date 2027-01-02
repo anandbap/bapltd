@@ -36,6 +36,7 @@
     return shown.length ? shown.join(' · ') : '<em>' + missing + '</em>';
   }
   function labelled(label, value) { return value ? label + ' ' + value : ''; }
+  var TIERS = { enterprise: 'Enterprise identity', local: 'Local identity' };
 
   function panel(d) {
     var call = d.call || {}, who = d.who || {}, behalf = d.on_behalf_of || {}, allowed = d.allowed || {};
@@ -48,7 +49,7 @@
     }).join(' ');
     var rows = [
       ['Who acted', part(who.identity === 'instance'
-        ? [who.definition, labelled('instance', who.instance), labelled('assurance:', who.assurance)]
+        ? [who.definition, labelled('instance', who.instance), TIERS[who.identity_tier], labelled('assurance:', who.assurance)]
         : [who.identity, who.instance], 'unknown') + (who.enrolled_to ? ' · machine enrolled to ' + esc(who.enrolled_to) : '')],
       ['On behalf of', part([behalf.person || 'person unknown', chain.length > 1 ? 'delegated ' + chain.join(' → ') : ''], 'unknown')],
       ['Allowed to', part([[allowed.action, allowed.resource].filter(Boolean).join(' '),

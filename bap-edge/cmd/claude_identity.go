@@ -77,6 +77,7 @@ func registerHeld(child *exec.Cmd, definition string, ask identityd.Ask) (*ident
 		}
 	}
 	child.Env = append(child.Env, identityd.AddrEnv+"="+addr)
+	child.Env = append(child.Env, identityd.LocalGateway(addr)...)
 	held, err := identityd.StartHeld(child)
 	if err != nil {
 		return nil, "", "", err

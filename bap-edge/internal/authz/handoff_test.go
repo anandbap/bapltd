@@ -17,15 +17,18 @@ func TestRiskyCommandsAreHandedOverAndOthersAreNot(t *testing.T) {
 	handoffOn(t)
 	dir, ws := batchFixture(t)
 	for command, want := range map[string]bool{
-		"git add .":                        true,
-		"git commit -m x":                  true,
-		"git -C sub commit -m x":           true,
-		"git push":                         true,
-		"git -c core.quotepath=false push": true,
-		"rm -r build":                      true,
-		"python check.py":                  true,
-		"git status":                       false,
-		"go test ./...":                    false,
+		"git add .":                           false,
+		"git commit -m x":                     false,
+		"git push":                            false,
+		"git -c core.quotepath=false push":    true, // -c can name a program for git to run
+		"git stash":                           true,
+		"git reset HEAD~1":                    true,
+		"git commit --amend -m x":             true,
+		"git -c core.hooksPath=x commit -m x": true,
+		"rm -r build":                         true,
+		"python check.py":                     true, // no such file, so not a project script
+		"git status":                          false,
+		"go test ./...":                       false,
 	} {
 		program := strings.Fields(command)[0]
 		checks := ResolveZSPCommandChecks(command, program, "", "", "", ws, "bash")
@@ -40,12 +43,13 @@ func TestRiskyCommandsAreHandedOverAndOthersAreNot(t *testing.T) {
 }
 
 func TestRememberedApprovalStillRunsUnderHandoff(t *testing.T) {
-	handoffOn(t)
 	f := newCoachFixture(t)
 	p := f.ask(t, "handoff-coach", f.command)
 	if _, _, err := DecidePendingApproval(f.zsp, p.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	// On only now: with it on, the fixture's script would run with no approval to remember.
+	handoffOn(t)
 	if _, err := f.run("handoff-coach", f.command); err != nil {
 		t.Fatalf("an approval the developer already gave was handed back to them: %v", err)
 	}

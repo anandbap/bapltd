@@ -2,6 +2,21 @@ package main
 
 import "fmt"
 
+// checkIdentityTier refuses a local identity where this gateway requires an enterprise one. A token
+// that states no tier is local. An unknown requirement refuses everything, as above.
+func checkIdentityTier(required, have string) error {
+	switch required {
+	case "", "any":
+		return nil
+	case "enterprise":
+		if have == "enterprise" {
+			return nil
+		}
+		return fmt.Errorf("this API accepts only enterprise identities; this program has a local one")
+	}
+	return fmt.Errorf("gateway requires unknown identity tier %q", required)
+}
+
 // assuranceRank orders the levels a grant can state about its instance, weakest first.
 var assuranceRank = map[string]int{"label": 0, "process": 1, "isolated": 2, "attested": 3}
 

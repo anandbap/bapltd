@@ -14,7 +14,7 @@ assert.equal(nav.role({ role: 'something-new' }), '');
 
 const viewer = ['home', 'freeze', 'inbox', 'assurance', 'activity', 'activity/sessions', 'activity/review', 'agents/machines',
   'resources/apis', 'resources/databases', 'resources/credentials', 'access/grants', 'access/delegation', 'policies/layers', 'settings/health'];
-const admin = ['home', 'freeze', 'inbox', 'setup/add-api', 'setup/limits', 'setup/tasks', 'setup/gateways', 'setup/mcp', 'setup/agents',
+const admin = ['home', 'freeze', 'inbox', 'setup/add-api', 'setup/limits', 'setup/tasks', 'setup/gateways', 'setup/mcp', 'setup/agents', 'setup/places',
   'assurance', 'activity', 'activity/sessions', 'activity/review', 'activity/events',
   'agents/programs', 'agents/instances', 'agents/machines', 'agents/discovery',
   'resources/apis', 'resources/databases', 'resources/mcp', 'resources/credentials',

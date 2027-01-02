@@ -14,7 +14,7 @@ func TestHookHandsRiskyCommandsOver(t *testing.T) {
 	previous := authz.HandoffEnabled
 	authz.HandoffEnabled = func() bool { return true }
 	t.Cleanup(func() { authz.HandoffEnabled = previous })
-	for _, command := range []string{"git add .", "git commit -m x", "git push", "python run_tests.py"} {
+	for _, command := range []string{"git stash", "git reset --hard", "git push --force", `python -c "print(1)"`, "python run_tests.py"} {
 		resp := evaluateWithBapedgeTool("sess-handoff-hook", "claude-code", "PowerShell", command, "")
 		if resp.Allowed || !strings.HasPrefix(resp.Suggestion, "BAP HANDOFF") {
 			t.Fatalf("%q: want a handover, got %+v", command, resp)
@@ -47,7 +47,7 @@ func TestSessionStartSaysWhatAPersonRuns(t *testing.T) {
 		os.Stdout = old
 		out, err := io.ReadAll(r)
 		r.Close()
-		if err != nil || strings.Contains(string(out), "git add, commit, stash and push") != on {
+		if err != nil || strings.Contains(string(out), "A person runs: git stash") != on {
 			t.Fatalf("handoff=%v: %s %v", on, out, err)
 		}
 	}

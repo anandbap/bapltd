@@ -565,6 +565,10 @@ The workstation key no longer mints or presents grants. The control plane issues
 
 **Gateway decisions.** A gateway with central consumption also accepts an identity token in place of a grant. It checks the token and the proof, then asks the control plane at `/api/v1/gateway/decide` for each request. The agent holds no grant. If the control plane does not say yes, the request is refused. An S3 route still needs a grant.
 
+**Calling the gateway from a program.** Start the service with `bapedge identity serve --gateway URL --audience URN`. The defaults are `BAP_GATEWAY_URL` and `urn:bap:gateway`. An enrolled machine uses its administrator's gateway. A launched agent gets `BAP_GATEWAY_LOCAL`. A program uses it as its base URL and sends a normal request. The service adds the identity token and the proof. It refuses a caller with no identity, a web page, and a body over 8 MB.
+
+Gateway option: `bapgateway --identity enterprise` (or `BAP_GATEWAY_IDENTITY`) refuses local identities, for grants and identity tokens. The default is `any`. It does not change the MCP route, where a person signs in.
+
 Gateway option: `bapgateway --min-assurance label|process|isolated|attested` rejects grants below that level.
 Control plane: `GET /api/v1/instances`, `POST /api/v1/instances/revoke` (revokes the instance, its subtree and their grants). Instances are stored in the control plane's database, so they survive a restart.
 

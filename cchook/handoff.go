@@ -8,7 +8,7 @@ import (
 )
 
 // handOverGuidance matches bap-edge's authz.HandOverGuidance.
-const handOverGuidance = "For shell commands, handoff is on and replaces approval requests. A person runs: git add, commit, stash and push; deletions; interpreters and unknown programs; installs; network calls. Do not try these. When your reads and edits are done, give one numbered list of exact commands in the person's shell, what each affects and what result to expect. Then check the result with reads or the output they paste."
+const handOverGuidance = "For shell commands, handoff is on. git status, add and commit, and scripts in the project, run. git push raises an approval request: give the developer the command it shows, wait, then retry. A person runs: git stash, reset, clean, force push and commit --amend; deletions; inline code and unknown programs; writes to Git hooks or config; installs; network calls. Do not try these. When your reads and edits are done, give one numbered list of exact commands in the person's shell, what each affects and what result to expect. Then check the result with reads or the output they paste."
 
 // hookHandoff reads the workstation's approval setting the way bap-edge does: a locked managed file
 // decides alone; otherwise the first workstation file that names one. Anything but "ask" is handoff.

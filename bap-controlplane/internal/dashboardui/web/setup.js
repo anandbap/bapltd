@@ -147,7 +147,16 @@
         if (v.signature) a.signature = v.signature;
         return a;
       }
-    }] }
+    }] },
+    // Saved on its own route, as one list of folders.
+    'setup/places': { url: '/api/v1/admin/trusted-places', intro: 'Approved code in these folders gets an enterprise identity. Use folders that people cannot change.', single: {
+      text: function (d) {
+        var places = d.places || [];
+        return places.length ? places.join(', ') : 'No places set. Every program has a local identity.';
+      },
+      fields: function (d) { return [{ id: 'places', label: 'Folders', type: 'textarea', value: (d.places || []).join('\n'), hint: 'One folder on each line.' }]; },
+      build: function (v) { return { places: lines(v.places) }; }
+    } }
   };
 
   var shell, body, page = null, view = null, editing = null, turn = 0;
@@ -202,9 +211,10 @@
     var at = ++turn;
     editing = null;
     ui.loading(body);
-    return shell.getJSON(BASE + page.section).then(function (next) {
+    var own = page.url;
+    return shell.getJSON(own || BASE + page.section).then(function (next) {
       if (at !== turn) return;
-      view = next;
+      view = own ? { data: next } : next;
       draw();
     }).catch(function (err) {
       if (at === turn) ui.failed(body, 'These settings could not be read: ' + err.message, load);
@@ -237,7 +247,10 @@
 
   function shown(next) { view = next; editing = null; draw(); }
 
-  function save(next) { change(send('PUT', BASE + page.section, { expected_version: view.version, data: next }), shown); }
+  function save(next) {
+    if (page.url) return change(send('POST', page.url, next), function (reply) { shown({ data: reply }); });
+    change(send('PUT', BASE + page.section, { expected_version: view.version, data: next }), shown);
+  }
 
   function showKey(reply) {
     editing = null;

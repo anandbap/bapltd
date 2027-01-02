@@ -914,6 +914,9 @@ func programChecks(fullCommand, executable, args, toolName, targetPath, workspac
 					nodeExec := node.Args[0]
 					nodeArgs := strings.Join(node.Args[1:], " ")
 					act, res, esc := ResolveZSPActionAndResource(node.FullCommand, nodeExec, nodeArgs, "", "", workspaceRoot)
+					if len(node.Assignments) == 0 && !changesFolder(atomicNodes) && isProjectScript(node.Args, workspaceRoot) && HandoffEnabled() {
+						act, res, esc = projectScriptAction, "repo:local", false
+					}
 					if len(atomicNodes) > 1 && !esc && isInWorkspaceNavBuiltin(nodeExec) {
 						continue
 					}

@@ -43,6 +43,9 @@ type Config struct {
 	BinaryHash   string
 	HTTP         *http.Client
 	Workloads    []WorkloadRule // optional selector rules for any OS executable
+	// Gateway and GatewayAudience are where /gw/ sends requests; with no Gateway it refuses.
+	Gateway         string
+	GatewayAudience string
 }
 
 // Instance is one registered agent instance.
@@ -58,6 +61,9 @@ type Instance struct {
 	box        box // nil where the platform has no containment
 
 	endFailures int // only Sweep touches it
+
+	idToken   string // its identity token for the gateway; guarded by Service.mu
+	idExpires time.Time
 }
 
 // box is an operating-system grouping of an instance's processes that survives re-parenting.
@@ -116,6 +122,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("/v1/my-link", s.handleMyLink)
 	mux.HandleFunc("/v1/socket", s.handleSocket)
 	mux.HandleFunc("/v1/status", s.handleStatus)
+	mux.HandleFunc(attachPrefix+"/", s.handleAttach)
 	return mux
 }
 
